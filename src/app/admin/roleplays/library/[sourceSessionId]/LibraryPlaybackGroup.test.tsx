@@ -46,6 +46,37 @@ describe('library preview playback', () => {
     expect(first.audio.currentTime).toBe(12);
   });
 
+  it('jumps explicitly to the selected scenario without playback and counts distinct ended events', async () => {
+    render(<LibraryPlaybackGroup scenarios={[
+      {title:'First',available:true}, {title:'Second',available:true}, {title:'Missing',available:false},
+    ]}>
+      <article id="library-scenario-1" tabIndex={-1}><audio data-scenario-index="0" aria-label="First"/></article>
+      <article id="library-scenario-2" tabIndex={-1} aria-label="Second scenario"><audio data-scenario-index="1" aria-label="Second"/></article>
+      <article id="library-scenario-3" tabIndex={-1}>Missing</article>
+    </LibraryPlaybackGroup>);
+    const first = mockAudio('First');
+    const second = mockAudio('Second');
+    const article = screen.getByRole('article', {name:'Second scenario'});
+    const scroll = vi.fn();
+    Object.defineProperty(article, 'scrollIntoView', { configurable:true, value:scroll });
+    expect(screen.getByRole('status').textContent).toContain('0 de 2');
+    fireEvent.change(screen.getByLabelText('Ir a escenario'), {target:{value:'1'}});
+    fireEvent.click(screen.getByRole('button',{name:'Ir',exact:true}));
+    expect(document.activeElement).toBe(article);
+    expect(scroll).toHaveBeenCalledOnce();
+    expect(first.play).not.toHaveBeenCalled();
+    expect(second.play).not.toHaveBeenCalled();
+    await first.play();
+    expect(screen.getByRole('status').textContent).toContain('0 de 2');
+    fireEvent.ended(first.audio);
+    fireEvent.ended(first.audio);
+    expect(screen.getByRole('status').textContent).toContain('1 de 2');
+    expect(screen.getByRole('option',{name:'1. First — Llegó al final'})).toBeTruthy();
+    fireEvent.ended(second.audio);
+    expect(screen.getByRole('status').textContent).toContain('2 de 2');
+    expect(screen.getByRole('status').textContent).toContain('1 sin audio disponible');
+  });
+
   it('pauses active playback on unmount and leaves idle controls untouched', async () => {
     const { unmount } = render(<LibraryPlaybackGroup>
       <audio aria-label="First"/>

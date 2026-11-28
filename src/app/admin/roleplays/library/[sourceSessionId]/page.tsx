@@ -137,9 +137,9 @@ export default async function RoleplayLibraryDetailPage({
         </p>
       </section>
 
-      <LibraryPlaybackGroup key={source.id}>
+      <LibraryPlaybackGroup key={source.id + ':' + fingerprint} scenarios={preview.map(scenario => ({ title: scenario.title, available: scenario.audioUrl !== null }))}>
         {preview.map((scenario, index) => (
-          <article key={index} className="rounded-2xl border border-white/10 bg-white/[0.03] p-5">
+          <article key={index} id={`library-scenario-${index + 1}`} tabIndex={-1} aria-label={`Escenario ${index + 1}: ${scenario.title}`} className="scroll-mt-24 rounded-2xl border border-white/10 bg-white/[0.03] p-5 focus-visible:outline focus-visible:outline-2">
             <div className="flex items-center gap-3">
               <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-blue-500/10 text-sm font-bold text-blue-300">{index + 1}</span>
               <div>
@@ -153,7 +153,7 @@ export default async function RoleplayLibraryDetailPage({
             {scenario.audioUrl ? (
               <div className="mt-4">
                 <p className="mb-2 flex items-center gap-2 text-sm text-gray-300"><AudioLines size={16} /> Audio de referencia</p>
-                <audio src={scenario.audioUrl} controls preload="none" className="w-full" aria-label={`Audio original de ${scenario.title}`} />
+                <audio data-scenario-index={index} src={scenario.audioUrl} controls preload="none" className="w-full" aria-label={`Audio original de ${scenario.title}`} />
               </div>
             ) : (
               <p role="alert" className="mt-4 text-sm text-amber-300">Este audio no está disponible para reproducción.</p>
