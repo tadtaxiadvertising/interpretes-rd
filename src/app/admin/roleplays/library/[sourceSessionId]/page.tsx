@@ -7,7 +7,7 @@ import { getAdminReviewUrl } from '@/lib/roleplay';
 import { getReusableRoleplayAudio, getRoleplaySnapshotHash } from '@/lib/roleplay-library';
 import { openingAssignmentConfigured } from '@/lib/roleplay/direct-upload-pilot-config';
 import { roleplayLibraryContextQuery, roleplayLibraryReturnHref, type RoleplayLibraryContext } from '@/lib/roleplay-library-topics';
-import { libraryReviewFindings } from '@/lib/roleplay-library-review';
+import { libraryReviewFindings, libraryAssignmentPreviewState } from '@/lib/roleplay-library-review';
 import LibraryPlaybackGroup, { LibraryScenarioReviewCheck } from './LibraryPlaybackGroup';
 import { ROLEPLAY_MAX_SCENARIOS } from '@/lib/roleplay-limits';
 
@@ -99,7 +99,9 @@ export default async function RoleplayLibraryDetailPage({
   }
 
   const findings = preview.map(libraryReviewFindings);
-  const allAvailable = preview.every((scenario) => scenario.audioUrl !== null);
+  const assignment = libraryAssignmentPreviewState(preview, reusable.kind, openingAssignmentConfigured(process.env));
+  const advisoryCount = findings.filter(items => items.length > 0).length;
+  const assignmentHref = `/admin/roleplays/new?sourceSessionId=${encodeURIComponent(source.id)}${reviewContext ? '&' + reviewContext : ''}`;
 
   return (
     <div className="space-y-7">
@@ -115,17 +117,17 @@ export default async function RoleplayLibraryDetailPage({
             {preview.length} escenarios · Creado el {source.createdAt.toLocaleDateString('es-DO')} · Estado de referencia: {source.status}
           </p>
         </div>
-        {allAvailable && reusable.kind === 'private' && !openingAssignmentConfigured(process.env) ? (
+        {assignment.status === 'private-disabled' ? (
           <p className="max-w-xs rounded-xl border border-[var(--theme-control-border)] p-3 text-sm text-[var(--theme-warning)]">Asignación privada no habilitada. Puedes escuchar y revisar esta plantilla.</p>
-        ) : allAvailable ? (
-          <Link href={`/admin/roleplays/new?sourceSessionId=${encodeURIComponent(source.id)}${reviewContext ? '&' + reviewContext : ''}`}
+        ) : assignment.status === 'open-form' ? (
+          <Link href={assignmentHref}
             prefetch={false}
             className="theme-action-primary inline-flex min-h-11 items-center gap-2 rounded-xl px-5 py-3 text-sm font-semibold">
             <ShieldCheck size={17} /> Asignar esta plantilla
           </Link>
         ) : (
           <span className="rounded-xl border border-[var(--theme-control-border)] bg-[var(--theme-surface-muted)] px-4 py-3 text-sm text-[var(--theme-warning)]">
-            Audio faltante: no se puede asignar
+            No se generaron todos los enlaces de escucha: revisa los audios antes de asignar
           </span>
         )}
       </header>
@@ -186,6 +188,40 @@ export default async function RoleplayLibraryDetailPage({
           </article>
         ))}
       </LibraryPlaybackGroup>
+
+      <section aria-labelledby="library-assignment-summary" className="space-y-4 rounded-2xl border border-[var(--border)] bg-[var(--theme-panel)] p-4 sm:p-5">
+        <div>
+          <h2 id="library-assignment-summary" className="text-lg font-semibold text-[var(--foreground)]">Continuar hacia la asignación</h2>
+          <p className="mt-1 text-sm text-[var(--text-secondary)]">Consulta el progreso manual en el panel de revisión. Las comprobaciones son temporales y no sustituyen las validaciones del formulario.</p>
+        </div>
+        <dl className="grid gap-3 sm:grid-cols-2">
+          <div className="rounded-xl bg-[var(--theme-surface-muted)] p-3">
+            <dt className="text-sm text-[var(--text-secondary)]">Enlaces de escucha generados</dt>
+            <dd className="mt-1 font-semibold tabular-nums text-[var(--foreground)]">{assignment.linkCount} de {assignment.total}</dd>
+            <p className="mt-1 text-xs text-[var(--text-secondary)]">No garantiza que cada archivo exista o pueda reproducirse.</p>
+          </div>
+          <div className="rounded-xl bg-[var(--theme-surface-muted)] p-3">
+            <dt className="text-sm text-[var(--text-secondary)]">Escenarios con avisos editoriales</dt>
+            <dd className="mt-1 font-semibold tabular-nums text-[var(--foreground)]">{advisoryCount} de {assignment.total}</dd>
+            <p className="mt-1 text-xs text-[var(--text-secondary)]">Los avisos permanecen aunque marques la comprobación manual.</p>
+          </div>
+        </dl>
+        {assignment.status === 'open-form' ? (
+          <div className="space-y-2">
+            <p className="text-sm text-[var(--text-secondary)]">Puedes abrir el formulario y seleccionar un intérprete. La sesión aún no se ha creado; se comprobarán los requisitos de asignación correspondientes.</p>
+            <Link href={assignmentHref} prefetch={false} className="theme-action-primary inline-flex min-h-11 items-center gap-2 rounded-xl px-5 py-3 text-sm font-semibold">
+              <ShieldCheck size={17} /> Continuar a la asignación
+            </Link>
+          </div>
+        ) : (
+          <p className="rounded-xl border border-[var(--theme-control-border)] p-3 text-sm text-[var(--theme-warning)]">
+            {assignment.status === 'missing-links'
+              ? `No se generaron ${assignment.missingCount} de los enlaces de escucha. Comprueba la disponibilidad antes de continuar.`
+              : 'La asignación privada todavía no está habilitada. Puedes seguir revisando el ejercicio, pero no omitir su protocolo de apertura.'}
+          </p>
+        )}
+        <Link href={roleplayLibraryReturnHref(context)} prefetch={false} className="inline-flex min-h-11 items-center text-sm font-medium text-[var(--theme-link)] hover:underline">Volver a los resultados de la biblioteca</Link>
+      </section>
     </div>
   );
 }
