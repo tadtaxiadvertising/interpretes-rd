@@ -6,7 +6,7 @@ import { prepareRoleplayManifestImport } from '@/lib/roleplay-manifest-import';
 import { extractStudioZip } from '@/lib/roleplay-studio/zip';
 import { extractExternalStudioZip } from '@/lib/roleplay-studio/external-zip';
 import NewRoleplayForm from './NewRoleplayForm';
-import { productionStatus, trackProductionTransfer } from '@/lib/roleplay-studio/production-tracking';
+import { advanceProductionTransfer, productionStatus, trackProductionTransfer } from '@/lib/roleplay-studio/production-tracking';
 import { stageStudioHandoff, peekStudioHandoff, stageLocalWavHandoff, peekLocalWavHandoff, clearStudioHandoff } from '@/lib/roleplay-studio/assignment-handoff';
 
 vi.mock('next/link', () => ({
@@ -72,6 +72,62 @@ describe('Admin roleplay import concurrency', () => {
     expect(peekStudioHandoff('test-transfer')).toBeNull();
     expect(productionStatus(trackedKey)).toBe('verified');
     expect(fetcher).not.toHaveBeenCalled();
+  });
+
+  it.each(['unconfirmed', 'created'] as const)('asks before creating a new assignment for a package with prior %s production', async status => {
+    const token = 'prior-' + status;
+    const key = (status === 'created' ? 'c' : 'd').repeat(64);
+    const zip = new File(['x'.repeat(22)], 'roleplay-studio.zip', { type: 'application/zip' });
+    const audio = new File(['ID3'], 'segment-01.mp3', { type: 'audio/mpeg' });
+    trackProductionTransfer(token, key);
+    advanceProductionTransfer(token, status);
+    stageStudioHandoff(token, zip);
+    vi.mocked(extractStudioZip).mockResolvedValueOnce([audio]);
+    vi.mocked(prepareRoleplayManifestImport).mockResolvedValueOnce([{
+      title: 'Paquete previo', baseAudioFile: audio, durationLimitSec: 120,
+      scriptPrompt: '', sha256: 'a'.repeat(64),
+    }]);
+    const request = vi.fn().mockResolvedValue({
+      json: async () => ({ success: true, data: { bulk: false, inviteLink: '/roleplays/new-assignment' } }),
+    });
+    vi.stubGlobal('fetch', request);
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false);
+    await act(async () => { render(<NewRoleplayForm interpreters={[{id: 1, name: 'Intérprete de prueba'}]} candidates={[]} studioTransfer={token} />); });
+    expect(screen.getByRole('region', { name: 'Asignación anterior de Audio Studio' })).toBeTruthy();
+    expect(productionStatus(key)).toBe(status);
+    fireEvent.change(screen.getByLabelText(/Destinatario/), { target: { value: '1' } });
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Crear roleplay' })); });
+    expect(confirm).toHaveBeenCalledWith(expect.stringContaining('¿Confirmas iniciar una nueva asignación?'));
+    expect(request).not.toHaveBeenCalled();
+    expect(screen.getByText('Paquete previo')).toBeTruthy();
+    confirm.mockReturnValue(true);
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Crear roleplay' })); });
+    expect(request).toHaveBeenCalledTimes(1);
+    expect(screen.getByText('¡Roleplay creado correctamente!')).toBeTruthy();
+  });
+
+  it('does not prompt for prior production on the first tracked assignment', async () => {
+    const token = 'first-production-assignment';
+    const zip = new File(['x'.repeat(22)], 'roleplay-studio.zip', { type: 'application/zip' });
+    const audio = new File(['ID3'], 'segment-01.mp3', { type: 'audio/mpeg' });
+    trackProductionTransfer(token, 'e'.repeat(64));
+    stageStudioHandoff(token, zip);
+    vi.mocked(extractStudioZip).mockResolvedValueOnce([audio]);
+    vi.mocked(prepareRoleplayManifestImport).mockResolvedValueOnce([{
+      title: 'Paquete nuevo', baseAudioFile: audio, durationLimitSec: 120,
+      scriptPrompt: '', sha256: 'a'.repeat(64),
+    }]);
+    const request = vi.fn().mockResolvedValue({
+      json: async () => ({ success: true, data: { bulk: false, inviteLink: '/roleplays/first-assignment' } }),
+    });
+    vi.stubGlobal('fetch', request);
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false);
+    await act(async () => { render(<NewRoleplayForm interpreters={[{id: 1, name: 'Intérprete de prueba'}]} candidates={[]} studioTransfer={token} />); });
+    expect(screen.queryByRole('region', { name: 'Asignación anterior de Audio Studio' })).toBeNull();
+    fireEvent.change(screen.getByLabelText(/Destinatario/), { target: { value: '1' } });
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Crear roleplay' })); });
+    expect(confirm).not.toHaveBeenCalled();
+    expect(request).toHaveBeenCalledTimes(1);
   });
 
   it('interrupts a Studio ZIP verification and retries without consuming the package or applying stale results', async () => {
