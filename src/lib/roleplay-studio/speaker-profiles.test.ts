@@ -71,12 +71,30 @@ describe('Studio three-party speaker review with bilingual role labels', () => {
     expect(classifyImportedSpeaker('Doctor')).toEqual({ speakerRole: 'doctor', language: 'unknown' });
     expect(classifyImportedSpeaker('Patient (EN)')).toEqual({ speakerRole: 'patient', language: 'en' });
     expect(hasStudioProfileLanguageMismatch('patient', 'en')).toBe(true);
-    for (const label of ['Dr. Ana Pérez (EN)', 'Speaker 1 (ES)', 'Cliente Juan · EN', 'Cliente (FR)', 'Doctor (EN) extra']) {
+    for (const label of ['Dr. Ana Pérez (EN)', 'Speaker 1 (FR)', 'Cliente Juan · EN', 'Cliente (FR)', 'Doctor (EN) extra']) {
       expect(classifyImportedSpeaker(label)).toEqual({ speakerRole: 'unknown', language: 'unknown' });
       expect(safePublishableSpeakerLabel(label)).toBeNull();
     }
     expect(safePublishableSpeakerLabel('Cliente · EN')).toBe('Cliente');
     expect(filterInterpreterCues([{speaker:'Interpreter (EN)'}, {speaker:'Interpreter Ana (EN)'}], true).excludedCount).toBe(1);
+  });
+
+  it.each([
+    ['Speaker 1 (ES)', 'es'],
+    ['SPEAKER_1 · EN', 'en'],
+    ['Hablante 2 (en)', 'en'],
+    ['Locutor-3 · ES', 'es'],
+    ['Speaker 1', 'unknown'],
+  ])('retains an explicit language without inferring a role from %s', (label, language) => {
+    expect(classifyImportedSpeaker(label)).toEqual({speakerRole:'unknown',language});
+    expect(safePublishableSpeakerLabel(label)).toBeNull();
+    expect(filterInterpreterCues([{speaker:label}],true).excludedCount).toBe(0);
+  });
+  it('rejects personal or ambiguous numbered labels', () => {
+    for (const label of ['Speaker 1 Ana (ES)', 'Speaker 1 (ES) extra', 'Speaker 1 (EN/ES)', 'Speaker 1 (FR)']) {
+      expect(classifyImportedSpeaker(label)).toEqual({speakerRole:'unknown',language:'unknown'});
+      expect(safePublishableSpeakerLabel(label)).toBeNull();
+    }
   });
 
   it('selects bilingual dialogue while omitting only the original interpreter', () => {
