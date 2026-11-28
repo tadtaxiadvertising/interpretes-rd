@@ -1,3 +1,4 @@
+import { ROLEPLAY_TOPICS, parseEditorialRoleplayTopic } from '@/lib/roleplay-library-topics';
 import { createLongMediaDraft, openLongMediaDraft } from './long-media';
 import { MAX_STUDIO_DRAFT_CHARS, type StudioDraftSegment } from './draft';
 
@@ -40,17 +41,32 @@ export function updateRecoveryProduction(raw: string, receipt: RecoveryProductio
   return next;
 }
 type RecoveryTurn = StudioDraftSegment & { id: string };
+type RecoveryTopic = { topic: string; subtopic: string };
+
+/** Only fixed editorial taxonomy IDs, never arbitrary text or provider metadata.
+ * Preserve a valid parent-only selection while the administrator is editing. */
+function recoveryTopic(value: unknown): RecoveryTopic | null {
+  if (!value || typeof value !== 'object') return null;
+  const { topic, subtopic } = value as Record<string, unknown>;
+  if (subtopic === '' && ROLEPLAY_TOPICS.some(item => item.id === topic)) {
+    return { topic: String(topic), subtopic: '' };
+  }
+  return parseEditorialRoleplayTopic(topic, subtopic);
+}
 
 export function createStudioRecovery(
   size: number, fingerprint: string, duration: number, turns: readonly RecoveryTurn[],
   confirmed: ReadonlySet<string>, activeId: string | undefined, playhead: number,
   excluded: readonly StudioDraftSegment[] = [],
   production: readonly RecoveryProductionReceipt[] = [],
+  editorialTopic?: RecoveryTopic,
 ): string {
   const draft = createLongMediaDraft(size, fingerprint, turns, duration);
   if (JSON.stringify(draft).length > MAX_STUDIO_DRAFT_CHARS) throw new Error('El borrador supera el tamaño permitido.');
+  const selection = recoveryTopic(editorialTopic);
   const raw = JSON.stringify({
     version: 1, draft,
+    ...(selection ? { editorialTopic: selection } : {}),
     ...(excluded.length ? { excluded: createLongMediaDraft(size, fingerprint, excluded, duration) } : {}),
     ...(production.length ? { production: validateProductionReceipts(production) } : {}),
     confirmed: turns.flatMap((turn, index) => confirmed.has(turn.id) ? [index] : []),
@@ -76,6 +92,6 @@ export function openStudioRecovery(raw: string, size: number, fingerprint: strin
     throw new Error('Progreso editorial incompatible.');
   }
   const excluded = saved.excluded === undefined ? [] : openLongMediaDraft(JSON.stringify(saved.excluded), size, fingerprint, duration);
-  return { segments, excluded, production: validateProductionReceipts(saved.production), confirmed: new Set<number>(saved.confirmed), active: saved.active as number,
+  return { segments, excluded, editorialTopic: recoveryTopic(saved.editorialTopic), production: validateProductionReceipts(saved.production), confirmed: new Set<number>(saved.confirmed), active: saved.active as number,
     playhead: Math.min(duration, saved.playhead as number) };
 }
