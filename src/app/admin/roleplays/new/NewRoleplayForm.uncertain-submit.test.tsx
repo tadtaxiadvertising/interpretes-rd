@@ -5,8 +5,8 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import NewRoleplayForm from './NewRoleplayForm';
 
 vi.mock('next/link', () => ({
-  default: ({ href, children, ...props }: { href: string; children: ReactNode; className?: string }) =>
-    <a href={href} {...props}>{children}</a>,
+  default: ({ href, children, prefetch, ...props }: { href: string; children: ReactNode; className?: string; target?: string; rel?: string; prefetch?: boolean }) =>
+    <a href={href} data-prefetch={prefetch === false ? 'false' : undefined} {...props}>{children}</a>,
 }));
 
 const props = {
@@ -39,8 +39,17 @@ describe('Roleplay admin: uncertain creation outcome', () => {
 
     await waitFor(() => expect(screen.getByRole('status').textContent)
       .toContain('podría haberse creado'));
-    const link = screen.getByRole('link', { name: 'Comprobar los roleplays existentes' });
+    const link = screen.getByRole('link', { name: 'Comprobar los roleplays existentes (nueva pestaña)' });
     expect(link.getAttribute('href')).toBe('/admin/roleplays');
+    expect(link.getAttribute('target')).toBe('_blank');
+    expect(link.getAttribute('data-prefetch')).toBe('false');
+    expect(link.getAttribute('rel')).toBe('noopener noreferrer');
+    expect(screen.getByRole('status').textContent).toContain('eso no demuestra que el intento haya fallado');
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false);
+    link.addEventListener('click', event => event.preventDefault(), {once:true});
+    fireEvent.click(link);
+    expect(confirm).not.toHaveBeenCalled();
+    expect((screen.getByLabelText(/Destinatario ·/) as HTMLSelectElement).value).toBe('11');
     expect(screen.getByText(/1\. Intervención sintética/)).toBeTruthy();
     expect(screen.getByText('No se pudo confirmar el resultado de la creación.')).toBeTruthy();
     expect(document.body.textContent).not.toContain('PRIVATE_SIGNED_TOKEN_SYNTHETIC');
@@ -55,7 +64,7 @@ describe('Roleplay admin: uncertain creation outcome', () => {
     submit();
 
     await waitFor(() => expect(screen.getByRole('link', {
-      name: 'Comprobar los roleplays existentes',
+      name: 'Comprobar los roleplays existentes (nueva pestaña)',
     })).toBeTruthy());
     expect(document.body.textContent).not.toContain('PRIVATE_PROXY_ERROR');
   });
@@ -70,7 +79,7 @@ describe('Roleplay admin: uncertain creation outcome', () => {
     await waitFor(() => expect(screen.getByText('No se pudo confirmar el resultado de la creación.'))
       .toBeTruthy());
     expect(screen.queryByText('¡Roleplay creado correctamente!')).toBeNull();
-    expect(screen.getByRole('link', { name: 'Comprobar los roleplays existentes' })).toBeTruthy();
+    expect(screen.getByRole('link', { name: 'Comprobar los roleplays existentes (nueva pestaña)' })).toBeTruthy();
   });
 
   it('keeps a definitive structured rejection distinct from an uncertain transport result', async () => {
@@ -81,7 +90,7 @@ describe('Roleplay admin: uncertain creation outcome', () => {
     submit();
 
     await waitFor(() => expect(screen.getByText('Ya existe una sesión de roleplay')).toBeTruthy());
-    expect(screen.queryByRole('link', { name: 'Comprobar los roleplays existentes' })).toBeNull();
+    expect(screen.queryByRole('link', { name: 'Comprobar los roleplays existentes (nueva pestaña)' })).toBeNull();
     expect(screen.queryByText('No se pudo confirmar el resultado de la creación.')).toBeNull();
   });
   it('treats a structured HTTP 500 as ambiguous because DB commit may have succeeded', async () => {
@@ -96,7 +105,7 @@ describe('Roleplay admin: uncertain creation outcome', () => {
     submit();
 
     await waitFor(() => expect(screen.getByText('No se pudo confirmar el resultado de la creación.')).toBeTruthy());
-    expect(screen.getByRole('link', { name: 'Comprobar los roleplays existentes' })).toBeTruthy();
+    expect(screen.getByRole('link', { name: 'Comprobar los roleplays existentes (nueva pestaña)' })).toBeTruthy();
     expect(document.body.textContent).not.toContain('FAKE_DB_CONNECTION_STRING');
     expect(fetchSpy).toHaveBeenCalledTimes(1);
   });
@@ -108,7 +117,7 @@ describe('Roleplay admin: uncertain creation outcome', () => {
     submit();
 
     await screen.findByText('No se pudo confirmar el resultado de la creación.');
-    expect(screen.getByRole('link', { name: 'Comprobar los roleplays existentes' })).toBeTruthy();
+    expect(screen.getByRole('link', { name: 'Comprobar los roleplays existentes (nueva pestaña)' })).toBeTruthy();
     expect(screen.getByText(/1\. Intervención sintética/)).toBeTruthy();
     expect(json).not.toHaveBeenCalled();
     expect(document.body.textContent).not.toContain('PRIVATE_PROXY_DETAIL');
@@ -128,7 +137,7 @@ describe('Roleplay admin: uncertain creation outcome', () => {
     submit();
 
     await screen.findByText('No se pudo confirmar el resultado de la creación.');
-    expect(screen.getByRole('link', { name: 'Comprobar los roleplays existentes' })).toBeTruthy();
+    expect(screen.getByRole('link', { name: 'Comprobar los roleplays existentes (nueva pestaña)' })).toBeTruthy();
     expect(document.body.textContent).not.toContain('PRIVATE_INCONSISTENT_DETAIL');
     expect(screen.queryByText('¡Roleplay creado correctamente!')).toBeNull();
     expect(fetchSpy).toHaveBeenCalledTimes(1);
@@ -141,7 +150,7 @@ describe('Roleplay admin: uncertain creation outcome', () => {
     submit();
 
     await waitFor(() => expect(screen.getByText('No se pudo confirmar el resultado de la creación.')).toBeTruthy());
-    expect(screen.getByRole('link', { name: 'Comprobar los roleplays existentes' })).toBeTruthy();
+    expect(screen.getByRole('link', { name: 'Comprobar los roleplays existentes (nueva pestaña)' })).toBeTruthy();
     expect(screen.queryByText('¡Roleplay creado correctamente!')).toBeNull();
     expect(document.body.textContent).not.toContain('undefined');
   });
@@ -163,7 +172,7 @@ describe('Roleplay admin: uncertain creation outcome', () => {
     }));
     submit();
     await waitFor(() => expect(screen.getByText('¡Roleplay creado correctamente!')).toBeTruthy());
-    expect(screen.queryByRole('link', { name: 'Comprobar los roleplays existentes' })).toBeNull();
+    expect(screen.queryByRole('link', { name: 'Comprobar los roleplays existentes (nueva pestaña)' })).toBeNull();
   });
 
 });

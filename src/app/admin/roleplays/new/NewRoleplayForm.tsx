@@ -1322,7 +1322,7 @@ export default function NewRoleplayForm({ interpreters, candidates, initialCandi
             <p className="text-xs text-[var(--text-secondary)]">Guarda esta referencia antes de cerrar o recargar. Identifica el intento original, incluso si la reserva aún no se ha registrado. No es un enlace de acceso ni permite recuperar automáticamente los archivos o iniciar otra reserva.</p>
           </div>
         )}
-        {directLocked && !isCreating && <Link href="/admin/roleplays" target="_blank" rel="noopener noreferrer" className="inline-block text-sm text-[var(--theme-link)] underline">Consultar sesiones existentes</Link>}
+        {directLocked && !isCreating && <Link href="/admin/roleplays" target="_blank" rel="noopener noreferrer" prefetch={false} className="inline-block text-sm text-[var(--theme-link)] underline">Consultar sesiones existentes</Link>}
       </section>}
       {error && (
         <div className="p-4 bg-red-500/10 border border-red-500/20 rounded-xl text-[var(--theme-danger)] flex items-center gap-3">
@@ -1358,7 +1358,7 @@ export default function NewRoleplayForm({ interpreters, candidates, initialCandi
             <Link href={`/admin/roleplays/${encodeURIComponent(recoveredSessionId)}`} prefetch={false}
               className="inline-flex min-h-11 w-full items-center justify-center rounded-xl theme-action-primary px-4 py-2 font-semibold sm:w-auto">Ver roleplay recuperado</Link>
           )}
-          <Link href="/admin/roleplays" target={hasPendingReceipt ? '_blank' : undefined}
+          <Link href="/admin/roleplays" prefetch={false} target={hasPendingReceipt ? '_blank' : undefined}
             rel={hasPendingReceipt ? 'noopener noreferrer' : undefined}
             className="block text-sm font-semibold text-[var(--theme-link)] underline">Consultar roleplays existentes{hasPendingReceipt ? ' (nueva pestaña)' : ''}</Link>
           {keyedStatus !== 'COMPLETED' && keyedAttempt.current && (
@@ -1378,9 +1378,11 @@ export default function NewRoleplayForm({ interpreters, candidates, initialCandi
       {submissionUncertain && keyedStatus === null && (
         <p role="status" className="rounded-xl border border-amber-400/25 bg-amber-400/5 px-4 py-3 text-sm text-[var(--theme-warning)]">
           El servidor no pudo confirmar la operación o se interrumpió la conexión. El roleplay podría haberse creado.
-          {' '}<Link href="/admin/roleplays" className="font-semibold underline underline-offset-2">
-            Comprobar los roleplays existentes
-          </Link>{' '}antes de volver a enviar los audios.
+          Conserva este formulario abierto y busca al destinatario del intento original.
+          {' '}<Link href="/admin/roleplays" target="_blank" rel="noopener noreferrer" prefetch={false}
+            className="inline-flex min-h-11 items-center font-semibold underline underline-offset-2">
+            Comprobar los roleplays existentes (nueva pestaña)
+          </Link>{' '}antes de repetir la asignación. Si no encuentras la sesión, eso no demuestra que el intento haya fallado.
         </p>
       )}
 
