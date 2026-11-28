@@ -78,7 +78,9 @@ export default function StudioFinalizationPanel({
                 : wavSource ? (!currentWavPlan
                   ? 'Calculando la compatibilidad y el tamaño de los cortes WAV.'
                   : currentWavPlan.issue || !currentWavPlan.parts.length
-                    ? 'Guarda el plan JSON y utiliza el exportador de escritorio para preparar los cortes.'
+                    ? (needsParts
+                      ? 'Selecciona una parte y descarga su plan JSON para utilizar el exportador de escritorio.'
+                      : 'Guarda el plan JSON y utiliza el exportador de escritorio para preparar los cortes.')
                     : currentWavPlan.parts.length > 1 && !selectedPublicationPart
                       ? 'Selecciona una parte del roleplay antes de preparar sus cortes WAV.'
                       : 'Prepara los cortes WAV locales para continuar a asignación sin descargar un ZIP.')
