@@ -209,10 +209,12 @@ export function useStudioPlayback(duration: number, setDuration: (duration: numb
     onTimeUpdate: (event: SyntheticEvent<HTMLAudioElement>) => {
       const current = pairPlayback.current;
       if (!current) return;
-      if (current.stage === 1 && event.currentTarget.currentTime >= current.plan.first.end - 0.025) {
+      // Never deliberately skip the last 25 ms of a retained clip. Native
+      // timeupdate delivery is approximate, but the target is the actual end.
+      if (current.stage === 1 && event.currentTarget.currentTime >= current.plan.first.end) {
         current.stage = 2;
         event.currentTarget.currentTime = current.plan.second.start;
-      } else if (current.stage === 2 && event.currentTarget.currentTime >= current.plan.second.end - 0.025) {
+      } else if (current.stage === 2 && event.currentTarget.currentTime >= current.plan.second.end) {
         stopPairPreview();
       }
     },
