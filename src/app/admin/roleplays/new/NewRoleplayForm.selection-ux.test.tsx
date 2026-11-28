@@ -92,6 +92,22 @@ describe('Crear roleplay: selección y resumen simplificados', () => {
     expect(screen.getByText('Plantilla seleccionada')).toBeTruthy();
   });
 
+  it.each([
+    ['missing', 'APPLIED', 'No se encontró un registro local de cuenta', 'La etapa de Roleplay aún no está confirmada'],
+    ['present', 'ROLEPLAY_PENDING', 'Hay un registro local de cuenta', 'La postulación se encuentra en la etapa de Roleplay'],
+    ['unknown', null, 'No se pudo comprobar el registro local de cuenta', 'La etapa de Roleplay aún no está confirmada'],
+  ] as const)('informa el estado local %s sin convertirlo en una autorización', (localAccountRecord, applicationStatus, accountText, stageText) => {
+    const fetchSpy = vi.fn();
+    vi.stubGlobal('fetch', fetchSpy);
+    render(<NewRoleplayForm interpreters={interpreters} candidates={[{ ...candidates[0], localAccountRecord, applicationStatus }]} initialCandidateId={11} />);
+    expect(screen.getByText(accountText, { exact: false })).toBeTruthy();
+    expect(screen.getByText(stageText, { exact: false })).toBeTruthy();
+    expect(screen.getByRole('link', { name: 'Revisar reclutamiento' }).getAttribute('href')).toBe('/recruitment');
+    expect(fetchSpy).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: 'Intérprete' }));
+    expect(screen.queryByText('Comprobación previa del acceso')).toBeNull();
+  });
+
   it('compacta las plantillas extensas y conserva el destinatario al consultar la biblioteca', () => {
     const scenarios = Array.from({length: 7}, (_, index) => ({title:'Intervención ' + (index + 1),durationLimitSec:120,scriptPrompt:null}));
     const href = '/admin/roleplays/library?topic=medical&page=2';

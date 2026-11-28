@@ -29,6 +29,8 @@ interface Participant {
   externalId?: string | null;
   emailCorporativo?: string | null;
   status?: string | null;
+  applicationStatus?: string | null;
+  localAccountRecord?: 'present' | 'missing' | 'unknown';
 }
 
 interface Scenario {
@@ -890,6 +892,13 @@ export default function NewRoleplayForm({ interpreters, candidates, initialCandi
           Creado para <span className="font-bold text-[var(--foreground)]">{success.participantName}</span>
         </p>
         <p className="text-[var(--text-secondary)] mb-6">{librarySource?.scenarios.length ?? scenarios.length} escenarios configurados</p>
+        {participantType === 'candidate' && (
+          <div className="mb-4 rounded-xl border border-[var(--border)] bg-[var(--theme-surface-muted)] p-4 text-left text-sm">
+            <p className="font-semibold text-[var(--foreground)]">Ejercicio preparado; acceso del candidato pendiente de comprobar</p>
+            <p className="mt-1 text-[var(--text-secondary)]">Antes de compartir el enlace, confirma que el candidato pueda iniciar sesión con el correo de su postulación y que su etapa de evaluación esté habilitada. Crear el ejercicio no activa su cuenta ni envía una invitación por correo.</p>
+            <Link href="/recruitment" className="mt-2 inline-flex min-h-11 items-center font-semibold text-[var(--theme-link)] underline">Revisar reclutamiento</Link>
+          </div>
+        )}
         {success.summary && <p className="text-sm text-[var(--text-secondary)] mb-6">{success.summary}</p>}
         {editorialTopicsEnabled && success.sessionId && success.topic && <PublishedRoleplayTopic sessionId={success.sessionId} selection={success.topic}/>}
         {transferredTopic && (!editorialTopicsEnabled || !success.sessionId) && <p className="mb-4 text-sm text-[var(--text-secondary)]">La sesión está creada. La categoría no se guardó automáticamente; puedes clasificarla en la biblioteca cuando esté habilitada la edición temática.</p>}
@@ -1058,6 +1067,24 @@ export default function NewRoleplayForm({ interpreters, candidates, initialCandi
                 <p className="break-words text-xs text-[var(--text-secondary)]">{selectedParticipant.email || selectedParticipant.externalId || selectedParticipant.emailCorporativo || 'Sin identificador adicional'}{selectedParticipant.status ? ' · ' + selectedParticipant.status : ''}</p>
               </div>
               <button type="button" onClick={() => selectParticipant('')} className="theme-action-secondary min-h-11 rounded-lg px-3 py-2 text-sm font-semibold">Quitar selección</button>
+            </div>
+          )}
+          {participantType === 'candidate' && selectedParticipant && (
+            <div role="status" className="rounded-xl border border-[var(--border)] bg-[var(--theme-surface-muted)] p-3 text-sm">
+              <p className="font-semibold text-[var(--foreground)]">Comprobación previa del acceso</p>
+              <p className="mt-1 text-[var(--text-secondary)]">
+                {selectedParticipant.localAccountRecord === 'missing'
+                  ? 'No se encontró un registro local de cuenta. Verifica o prepara el acceso antes de compartir la invitación.'
+                  : selectedParticipant.localAccountRecord === 'present'
+                    ? 'Hay un registro local de cuenta, pero el inicio de sesión no está verificado.'
+                    : 'No se pudo comprobar el registro local de cuenta.'}
+              </p>
+              <p className="mt-1 text-[var(--text-secondary)]">
+                {selectedParticipant.applicationStatus === 'ROLEPLAY_PENDING' || selectedParticipant.applicationStatus === 'ROLEPLAY_IN_PROGRESS'
+                  ? 'La postulación se encuentra en la etapa de Roleplay.'
+                  : 'La etapa de Roleplay aún no está confirmada. Puedes preparar el ejercicio, pero verifica la etapa antes de compartir el enlace.'}
+              </p>
+              <Link href="/recruitment" className="mt-2 inline-flex min-h-11 items-center font-semibold text-[var(--theme-link)] underline">Revisar reclutamiento</Link>
             </div>
           )}
           {search && matchingParticipants.length === 0 && (
