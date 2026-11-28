@@ -24,6 +24,7 @@ import {
 } from '@/services/recruitment/funnel';
 import type { RecruitmentApplicationStatus } from '@/lib/prisma-types';
 import { inviteCandidateAuthUser } from '@/lib/supabase/auth-users';
+import { safeServerErrorCategory } from '@/lib/security/safe-server-error';
 
 const db = prisma;
 
@@ -219,7 +220,7 @@ async function provisionCandidateAccess(params: {
   } catch (error) {
     // The application is already durably saved. Missing Supabase admin
     // configuration must not erase or roll back the candidate's application.
-    console.error('[recruitment] Candidate account provisioning deferred:', error);
+    console.warn('[recruitment] Candidate account provisioning deferred:', safeServerErrorCategory(error));
     return 'manual';
   }
 }
@@ -437,7 +438,7 @@ export async function submitApplicationAction(data: ApplicantData) {
     }
     return response;
   } catch (error) {
-    console.error('[Recruitment Action Error]:', error);
+    console.error('[Recruitment Action Error]:', safeServerErrorCategory(error));
     // Never expose database/provider details to anonymous applicants.
     return {
       success: false,
