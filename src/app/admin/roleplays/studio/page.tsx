@@ -264,6 +264,7 @@ export default function RoleplayStudioPage() {
   const workspaceExit = useRef<HTMLButtonElement>(null);
   const workspaceEnter = useRef<HTMLButtonElement>(null);
   const wasWorkspaceActive = useRef(false);
+  const [workspaceNavigationTarget, setWorkspaceNavigationTarget] = useState<'studio-transcript-review' | 'studio-export' | null>(null);
   const preferenceEdits = useRef({ exclude: false, compact: false, protocolLanguage: false });
   useEffect(() => {
     let active = true;
@@ -2401,9 +2402,20 @@ export default function RoleplayStudioPage() {
   }, [workspaceActive, workspaceTab, workspaceTurnId]);
   useEffect(() => {
     if (workspaceActive && !wasWorkspaceActive.current) workspaceExit.current?.focus({ preventScroll: true });
-    if (!workspaceActive && wasWorkspaceActive.current) workspaceEnter.current?.focus({ preventScroll: true });
+    if (!workspaceActive && wasWorkspaceActive.current && !workspaceNavigationTarget) workspaceEnter.current?.focus({ preventScroll: true });
     wasWorkspaceActive.current = workspaceActive;
-  }, [workspaceActive]);
+  }, [workspaceActive, workspaceNavigationTarget]);
+  useEffect(() => {
+    if (!workspaceNavigationTarget) return;
+    if (workspaceNavigationTarget === 'studio-transcript-review' && workspaceActive) return;
+    if (workspaceNavigationTarget === 'studio-export' && workspaceActive && workspaceTab !== 'finish') return;
+    const target = document.getElementById(workspaceNavigationTarget);
+    if (target && !target.closest('[hidden], [inert]')) {
+      target.focus({ preventScroll: true });
+      target.scrollIntoView?.({ block: 'nearest' });
+    }
+    setWorkspaceNavigationTarget(null);
+  }, [workspaceNavigationTarget, workspaceActive, workspaceTab]);
   const cardActions = useStudioCardActions({
     seekAudio, splitAtPlayhead, mergeWithNext, separateCompound,
     previewPairWithoutGap, previewSegment, removeIntervention, update,
@@ -2423,6 +2435,26 @@ export default function RoleplayStudioPage() {
     confirm: { title: 'Escucha y confirma la siguiente intervención', detail: `${readyUnconfirmedCount} intervenciones listas para revisión.`, href: '#studio-turns' },
     finish: { title: 'Revisa las opciones de exportación', detail: 'La revisión editorial está completa. La preparación conserva sus validaciones independientes.', href: '#studio-export' },
   }[nextEditorialStep];
+  const continueWorkspaceReview = () => {
+    if (busy || draftBusy || analyzingSilences) return;
+    if (nextEditorialStep === 'transcript') {
+      stopPreview();
+      stopPairPreview();
+      setWorkspaceNavigationTarget('studio-transcript-review');
+      setImmersiveMode(false);
+    } else if (nextEditorialStep === 'issues' && issueTurns[0]) {
+      openReviewEntry(issueTurns[0].turn.id, issueTurns[0].findings[0]?.code);
+    } else if (nextEditorialStep === 'confirm' && readyUnconfirmed[0]) {
+      openReviewEntry(readyUnconfirmed[0].turn.id);
+    } else if (nextEditorialStep === 'finish') {
+      stopPreview();
+      stopPairPreview();
+      setWorkspaceTab('finish');
+      setWorkspaceNavigationTarget('studio-export');
+    } else if (nextEditorialStep === 'cuts') {
+      setWorkspaceTab('edit');
+    }
+  };
   const studioSteps = [
     { id: 'studio-source', title: '1. Grabación', detail: sourceReady ? 'Grabación lista' : 'Selecciona audio o video', available: true, done: sourceReady },
     { id: reviewCues.length ? 'studio-transcript-review' : 'studio-subtitles', title: '2. Transcripción', detail: reviewCues.length ? 'Turnos para seleccionar' : 'Importa subtítulos o usa cortes manuales', available: sourceReady, done: segments.length > 0 && reviewCues.length === 0 },
@@ -2931,7 +2963,15 @@ export default function RoleplayStudioPage() {
         <section id="studio-turns" tabIndex={-1} className={`min-w-0 scroll-mt-6 rounded-2xl border border-[var(--border)] bg-[var(--theme-panel)] p-3 sm:p-4 ${workspaceActive ? 'space-y-2 lg:flex lg:h-[calc(100dvh-9rem)] lg:min-h-0 lg:flex-col lg:overflow-hidden' : 'space-y-3'}`}>
           {workspaceActive && (
             <StudioWorkspaceHeader stage={workspaceTab} onStageChange={setWorkspaceTab}
-              onExit={() => setImmersiveMode(false)} exitRef={workspaceExit}/>
+              onExit={() => setImmersiveMode(false)} exitRef={workspaceExit}
+              guidance={nextEditorialStep === 'source' ? undefined : {
+                title: editorialAction.title, detail: editorialAction.detail,
+                actionLabel: nextEditorialStep === 'transcript' ? 'Volver a transcripción'
+                  : nextEditorialStep === 'finish' ? 'Revisar exportación'
+                    : nextEditorialStep === 'cuts' ? 'Ir a edición' : 'Continuar revisión',
+                disabled: busy || draftBusy || analyzingSilences,
+                onContinue: continueWorkspaceReview,
+              }}/>
           )}
           {!workspaceActive && (
             <nav aria-label="Accesos rápidos del editor" className="flex flex-wrap gap-2">
