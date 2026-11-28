@@ -148,3 +148,51 @@ describe('finalization action guards', () => {
     expect(props.onDownloadPart).not.toHaveBeenCalled();
   });
 });
+
+
+describe('duration-based package limits', () => {
+  const durationParts = [
+    { key: 'first', number: 1, first: 1, last: 3, seconds: 900 },
+    { key: 'second', number: 2, first: 4, last: 4, seconds: 100 },
+  ];
+  it('recommends a valid part even when the project has fewer than 25 turns', () => {
+    const { props } = setup({
+      segmentCount: 4, duration: 1100, expandedEditor: false, fullPackageRequiresParts: true,
+      publicationPlan: { parts: durationParts, issue: null },
+      selectedPublicationPart: durationParts[1], wavSource: false, localMp3Eligible: false,
+      currentWavPlan: null,
+    });
+    expect(screen.getByText(/supera los 15 minutos de audio por paquete/)).toBeTruthy();
+    const part = screen.getByRole('button', { name: 'Descargar parte seleccionada (JSON local)' });
+    expect(part.className).toContain('theme-action-primary');
+    expect(screen.getByRole('button', { name: 'Descargar plan local de cortes (JSON)' })).toHaveProperty('disabled', true);
+    fireEvent.click(part);
+    expect(props.onDownloadPart).toHaveBeenCalledOnce();
+    expect(props.onDownload).not.toHaveBeenCalled();
+  });
+  it('disables full server preparation when the chronological plan needs multiple parts', () => {
+    const { props } = setup({
+      segmentCount: 4, duration: 1100, expandedEditor: false, fullPackageRequiresParts: true,
+      publicationPlan: { parts: durationParts, issue: null },
+      localOnly: false, sourceRequiresLocal: false, allowServerZipExport: true,
+      wavSource: false, currentWavPlan: null,
+    });
+    const prepare = screen.getByRole('button', { name: 'Preparar para asignación' });
+    const download = screen.getByRole('button', { name: /Exportar MP3 \+ manifiesto ZIP/ });
+    expect(prepare).toHaveProperty('disabled', true);
+    expect(download).toHaveProperty('disabled', true);
+    fireEvent.click(prepare);
+    fireEvent.click(download);
+    expect(props.onPrepareServer).not.toHaveBeenCalled();
+    expect(props.onDownload).not.toHaveBeenCalled();
+  });
+  it('does not disable a valid complete JSON solely because WAV transfers split by byte size', () => {
+    setup({
+      segmentCount: 4, fullPackageRequiresParts: false, expandedEditor: false,
+      publicationPlan: { parts: durationParts, issue: null },
+      currentWavPlan: { parts: durationParts.map(part => ({ key: part.key, bytes: 10 * 1024 * 1024 })), issue: null },
+    });
+    expect(screen.getByRole('button', { name: 'Descargar plan local de cortes (JSON)' })).toHaveProperty('disabled', false);
+    expect(screen.getByRole('button', { name: 'Preparar WAV local para asignación' })).toHaveProperty('disabled', true);
+  });
+});
