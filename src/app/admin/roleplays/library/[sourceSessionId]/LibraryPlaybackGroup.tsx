@@ -7,6 +7,7 @@ type Scenario = { title: string; available: boolean; reviewCount?: number };
 const ReviewContext = createContext<{
   checked: ReadonlySet<number>;
   toggle: (index: number, value: boolean) => void;
+  advance: (index: number) => void;
 } | null>(null);
 
 /** Explicit, reversible, session-local check; never inferred from playback. */
@@ -16,12 +17,17 @@ export function LibraryScenarioReviewCheck({ index, available }: { index: number
   return (
     <div className="mt-4 border-t border-[var(--border)] pt-3">
       <label className="flex min-h-11 items-center gap-3 text-sm font-medium text-[var(--foreground)]">
-        <input type="checkbox" className="h-5 w-5 shrink-0 accent-[var(--theme-link)]" checked={available && review.checked.has(index)}
+        <input type="checkbox" className="h-5 w-5 shrink-0 accent-[var(--theme-link)] focus-visible:outline-2 focus-visible:outline-[var(--theme-focus)] focus-visible:outline-offset-2" checked={available && review.checked.has(index)}
           disabled={!available} onChange={event => review.toggle(index, event.target.checked)}
           aria-label={`Comprobación editorial del escenario ${index + 1}`} />
         Comprobación editorial realizada
       </label>
-      {!available && <p className="text-xs text-[var(--text-secondary)]">No se puede marcar sin un audio disponible para revisar.</p>}
+      {available ? (
+        <button type="button" onClick={() => review.advance(index)}
+          className="theme-action-secondary mt-2 inline-flex min-h-11 w-full items-center justify-center rounded-lg px-4 py-2 text-sm font-semibold sm:w-auto">
+          {review.checked.has(index) ? 'Continuar revisión' : 'Comprobar y continuar'}
+        </button>
+      ) : <p className="text-xs text-[var(--text-secondary)]">No se puede marcar sin un audio disponible para revisar.</p>}
     </div>
   );
 }
@@ -30,6 +36,7 @@ export function LibraryScenarioReviewCheck({ index, available }: { index: number
  * rewind another scenario, and leave unrelated media outside the group alone. */
 export default function LibraryPlaybackGroup({ children, scenarios = [] }: { children: ReactNode; scenarios?: readonly Scenario[] }) {
   const group = useRef<HTMLElement>(null);
+  const summary = useRef<HTMLElement>(null);
   const [selected, setSelected] = useState(0);
   const [finished, setFinished] = useState<ReadonlySet<number>>(() => new Set());
   const [checked, setChecked] = useState<ReadonlySet<number>>(() => new Set());
@@ -62,6 +69,24 @@ export default function LibraryPlaybackGroup({ children, scenarios = [] }: { chi
     article.focus({ preventScroll: true });
     article.scrollIntoView({ block: 'start', behavior: 'instant' });
   };
+  const advance = (index: number) => {
+    if (!scenarios[index]?.available) return;
+    const remaining = pending.filter(candidate => candidate !== index);
+    const next = remaining.find(candidate => candidate > index) ?? remaining[0];
+    toggle(index, true);
+    // Explicit editorial advancement pauses playback without resetting position.
+    for (const audio of group.current?.querySelectorAll('audio') ?? []) {
+      if (!audio.paused) audio.pause();
+    }
+    if (next !== undefined) {
+      setSelected(next);
+      jump(next);
+    } else {
+      setSelected(index);
+      summary.current?.focus({ preventScroll: true });
+      summary.current?.scrollIntoView({ block: 'start', behavior: 'instant' });
+    }
+  };
   return (
     <section ref={group} aria-label="Escenarios de la plantilla" className="space-y-4"
       onPlayCapture={event => {
@@ -81,17 +106,18 @@ export default function LibraryPlaybackGroup({ children, scenarios = [] }: { chi
         setFinished(previous => previous.has(index) ? previous : new Set([...previous, index]));
       }}>
       {scenarios.length > 0 && (
-        <nav aria-label="Navegación de escenarios" className="space-y-3 rounded-xl border border-[var(--border)] bg-[var(--theme-panel)] p-4">
+        <nav ref={summary} tabIndex={-1} aria-label="Navegación de escenarios" className="scroll-mt-24 space-y-3 rounded-xl border border-[var(--border)] bg-[var(--theme-panel)] p-4 focus:outline-2 focus:outline-[var(--theme-focus)] focus:outline-offset-2">
           <p role="status" className="text-sm font-semibold text-[var(--foreground)]">{finishedCount} de {availableCount} audios disponibles llegaron al final{availableCount < scenarios.length ? ` · ${scenarios.length - availableCount} sin audio disponible` : ''}.</p>
-          {availableCount > 0 && <progress aria-label="Audios que llegaron al final" value={finishedCount} max={availableCount} className="h-2 w-full" />}
+          {availableCount > 0 && <progress aria-label="Audios que llegaron al final" value={finishedCount} max={availableCount} className="h-2 w-full accent-[var(--theme-link)]" />}
           <p className="text-xs text-[var(--text-secondary)]">Indicador temporal de reproducción, no certifica una revisión completa. Se reinicia al salir.</p>
           <div className="space-y-2 rounded-lg border border-[var(--theme-control-border)] p-3">
             <p aria-live="polite" className="text-sm font-semibold text-[var(--foreground)]">{checkedCount} de {scenarios.length} escenarios con comprobación editorial manual.</p>
-            <progress aria-label="Comprobación editorial manual" value={checkedCount} max={scenarios.length} className="h-2 w-full" />
+            <progress aria-label="Comprobación editorial manual" value={checkedCount} max={scenarios.length} className="h-2 w-full accent-[var(--theme-link)]" />
             <p className="text-xs text-[var(--text-secondary)]">Marca cada escenario después de comprobar su audio, hablante, idioma e instrucciones. Es una ayuda temporal: no modifica la plantilla ni autoriza su asignación.</p>
             <button type="button" disabled={nextPending === undefined} onClick={() => {
               if (nextPending !== undefined) { setSelected(nextPending); jump(nextPending); }
             }} className="theme-action-secondary min-h-11 rounded-lg px-3 py-2 text-sm font-semibold disabled:opacity-50">Siguiente comprobación pendiente</button>
+            {checkedCount === scenarios.length && <p className="text-sm font-medium text-[var(--theme-success)]">Todos los escenarios están marcados manualmente. La asignación conserva sus validaciones independientes.</p>}
             {availableCount < scenarios.length && <p className="text-xs text-[var(--text-secondary)]">Los escenarios sin audio disponible no pueden marcarse.</p>}
           </div>
           {reviewIndices.length > 0 && (
@@ -104,7 +130,7 @@ export default function LibraryPlaybackGroup({ children, scenarios = [] }: { chi
             <div className="min-w-0 flex-1">
               <label htmlFor="library-scenario-select" className="mb-1 block text-sm font-semibold text-[var(--foreground)]">Ir a escenario</label>
               <select id="library-scenario-select" value={selected} onChange={event => setSelected(Number(event.target.value))}
-                className="min-h-11 w-full rounded-lg border border-[var(--theme-control-border)] bg-[var(--theme-control-bg)] px-3 py-2 text-base text-[var(--theme-control-text)]">
+                className="min-h-11 w-full rounded-lg border border-[var(--theme-control-border)] bg-[var(--theme-control-bg)] px-3 py-2 text-base text-[var(--theme-control-text)] focus-visible:outline-2 focus-visible:outline-[var(--theme-focus)] focus-visible:outline-offset-2">
                 {scenarios.map((scenario, index) => <option key={index} value={index}>{index + 1}. {scenario.title}{!scenario.available ? ' — Sin audio' : finished.has(index) ? ' — Llegó al final' : ''}{(scenario.reviewCount ?? 0) > 0 ? ' — Revisar metadatos' : ''}{scenario.available && checked.has(index) ? ' — Comprobado manualmente' : ''}</option>)}
               </select>
             </div>
@@ -113,7 +139,7 @@ export default function LibraryPlaybackGroup({ children, scenarios = [] }: { chi
         </nav>
       )}
       <p className="text-sm text-[var(--text-secondary)]">Al reproducir otro escenario se pausa el anterior. Puedes continuar desde donde lo dejaste.</p>
-      <ReviewContext.Provider value={{ checked, toggle }}>{children}</ReviewContext.Provider>
+      <ReviewContext.Provider value={{ checked, toggle, advance }}>{children}</ReviewContext.Provider>
     </section>
   );
 }
