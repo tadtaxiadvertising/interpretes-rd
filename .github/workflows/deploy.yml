@@ -67,14 +67,8 @@ jobs:
           node-version: '22'
           cache: 'npm'
 
-      # CI runs CPU/WebAssembly inference only. Avoid downloading the CUDA
-      # NuGet package during onnxruntime-node's postinstall: that unused GPU
-      # dependency caused intermittent ETIMEDOUT failures on api.nuget.org.
       - name: Install dependencies
-        run: npm_config_onnxruntime_node_install=skip npm ci --legacy-peer-deps
-
-      - name: Verify ONNX Runtime CPU binding
-        run: node -e "const ort = require('onnxruntime-node'); if (typeof ort.InferenceSession?.create !== 'function') process.exit(1)"
+        run: npm ci --legacy-peer-deps
 
       # This probe is fully offline in CI: test doubles replace DNS/TCP.
       # The actual endpoint check runs only in the manual read-only workflow.
@@ -430,7 +424,7 @@ jobs:
 
       - name: Install migration dependencies
         if: steps.check_head.outputs.current == 'true'
-        run: npm_config_onnxruntime_node_install=skip npm ci --legacy-peer-deps
+        run: npm ci --legacy-peer-deps
 
       - name: Preflight production credentials and read-only connection
         if: steps.check_head.outputs.current == 'true'

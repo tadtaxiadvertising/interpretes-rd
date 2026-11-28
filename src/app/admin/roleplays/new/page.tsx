@@ -29,14 +29,35 @@ async function getInterpreters() {
 
 async function getCandidates(candidateId?: number) {
   try {
-    return await prisma.recruitmentCandidate.findMany({
+    const candidates = await prisma.recruitmentCandidate.findMany({
       where: candidateId
         ? { OR: [{ applications: { some: { status: 'APPLIED' } } }, { id: candidateId }] }
         : { applications: { some: { status: 'APPLIED' } } },
-      select: { id: true, name: true, email: true },
+      select: { id: true, name: true, email: true, applications: { orderBy: { createdAt: 'desc' }, take: 1, select: { status: true } } },
       orderBy: { fechaPostulacion: 'desc' },
       take: 500,
     });
+    // Two bounded local lookups, not a per-candidate Auth Admin call. These
+    // records are indicators only; they cannot prove a working login.
+    let accountEmails: Set<string> | null = null;
+    if (candidates.length) {
+      try {
+        const emails = [...new Set(candidates.map(candidate => candidate.email.toLowerCase().trim()))];
+        const [profiles, localUsers] = await Promise.all([
+          prisma.userProfile.findMany({ where: { email: { in: emails } }, select: { email: true } }),
+          prisma.rbacUser.findMany({ where: { email: { in: emails } }, select: { email: true } }),
+        ]);
+        accountEmails = new Set([...profiles, ...localUsers].map(record => record.email));
+      } catch {
+        // An unavailable account lookup must not hide candidates or imply readiness.
+      }
+    }
+    return candidates.map(({ applications, ...candidate }) => ({
+      ...candidate,
+      applicationStatus: applications[0]?.status ?? null,
+      localAccountRecord: accountEmails === null ? 'unknown' as const
+        : accountEmails.has(candidate.email.toLowerCase().trim()) ? 'present' as const : 'missing' as const,
+    }));
   } catch {
     return [];
   }
