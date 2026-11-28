@@ -1,6 +1,7 @@
 import { createClient } from '@/lib/supabase/server';
 import prisma from '@/lib/prisma';
 import { cache } from 'react';
+import { candidateAssignmentScope, interpreterAssignmentScope } from '@/lib/roleplay-assignment-ownership';
 import { UserRole } from '@/lib/types';
 import { auth } from '@/lib/auth-rbac';
 import { hasAuthoritativeAuthJsRole, resolveUserRoleByEmail } from '@/lib/admin-identity';
@@ -276,22 +277,23 @@ async function resolveActorFromSupabase(
     }
   }
 
-  // Check for active roleplay session (interpreter first, then candidate)
+  // Route only to sessions owned by the effective role. Legacy dual-linked
+  // recruitment rows must not become operational interpreter assignments.
   let roleplaySession: any = null;
-  if (interpreterId) {
+  if (resolvedRole === 'interpreter' && interpreterId) {
     roleplaySession = await prisma.roleplaySession.findFirst({
       where: { 
-        interpreterId, 
+        ...interpreterAssignmentScope(interpreterId),
         status: { in: ['DRAFT', 'INVITED', 'STARTED', 'IN_PROGRESS', 'SUBMITTED', 'UNDER_REVIEW', 'EVALUATED', 'PASSED', 'FAILED', 'EXPIRED', 'CANCELLED'] } 
       },
       include: { access: true },
       orderBy: { createdAt: 'desc' },
     });
   }
-  if (!roleplaySession && candidateId) {
+  if (resolvedRole === 'candidate' && candidateId) {
     roleplaySession = await prisma.roleplaySession.findFirst({
       where: { 
-        recruitmentCandidateId: candidateId, 
+        ...candidateAssignmentScope(candidateId),
         status: { in: ['DRAFT', 'INVITED', 'STARTED', 'IN_PROGRESS', 'SUBMITTED', 'UNDER_REVIEW', 'EVALUATED', 'PASSED', 'FAILED', 'EXPIRED', 'CANCELLED'] } 
       },
       include: { access: true },
@@ -408,22 +410,23 @@ async function resolveActorFromAuthJs(): Promise<ResolvedIdentity | null> {
       }
     }
 
-    // Check for active roleplay session (interpreter first, then candidate)
+    // Route only to sessions owned by the effective role. Legacy dual-linked
+    // recruitment rows must not become operational interpreter assignments.
     let roleplaySession: any = null;
-    if (resolvedInterpreterId) {
+    if (role === 'interpreter' && resolvedInterpreterId) {
       roleplaySession = await prisma.roleplaySession.findFirst({
         where: { 
-          interpreterId: resolvedInterpreterId, 
+          ...interpreterAssignmentScope(resolvedInterpreterId),
           status: { in: ['DRAFT', 'INVITED', 'STARTED', 'IN_PROGRESS', 'SUBMITTED', 'UNDER_REVIEW', 'EVALUATED', 'PASSED', 'FAILED', 'EXPIRED', 'CANCELLED'] } 
         },
         include: { access: true },
         orderBy: { createdAt: 'desc' },
       });
     }
-    if (!roleplaySession && candidateId) {
+    if (role === 'candidate' && candidateId) {
       roleplaySession = await prisma.roleplaySession.findFirst({
         where: { 
-          recruitmentCandidateId: candidateId, 
+          ...candidateAssignmentScope(candidateId),
           status: { in: ['DRAFT', 'INVITED', 'STARTED', 'IN_PROGRESS', 'SUBMITTED', 'UNDER_REVIEW', 'EVALUATED', 'PASSED', 'FAILED', 'EXPIRED', 'CANCELLED'] } 
         },
         include: { access: true },
