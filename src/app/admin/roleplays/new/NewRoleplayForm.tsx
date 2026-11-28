@@ -164,6 +164,8 @@ export default function NewRoleplayForm({ interpreters, candidates, initialCandi
   const [isImporting, setIsImporting] = useState(false);
   const [importNotice, setImportNotice] = useState<string | null>(null);
   const [importedTransfer, setImportedTransfer] = useState<string | null>(null);
+  const [unavailableTransfer, setUnavailableTransfer] = useState<string | null>(null);
+  const [manualRecoveryTransfer, setManualRecoveryTransfer] = useState<string | null>(null);
   const [transferredTopic, setTransferredTopic] = useState<StudioTopicSelection | null>(null);
   const trackedImportRevision = useRef<number | null>(null);
   const [productionBackupWarning, setProductionBackupWarning] = useState(false);
@@ -455,6 +457,7 @@ export default function NewRoleplayForm({ interpreters, candidates, initialCandi
         });
       if (identicalPackage) {
         if (transferToken) { setTransferredTopic(incomingTopic); clearStudioHandoff(transferToken); setImportedTransfer(transferToken); trackedImportRevision.current = revision; advanceProductionTransfer(transferToken, 'verified'); }
+        if (!transferToken && studioTransfer && unavailableTransfer === studioTransfer) setManualRecoveryTransfer(studioTransfer);
         setImportNotice('Este paquete ya está importado y no tiene cambios. Conservamos los escenarios existentes.');
         return;
       }
@@ -491,6 +494,10 @@ export default function NewRoleplayForm({ interpreters, candidates, initialCandi
         trackedImportRevision.current = revision;
         advanceProductionTransfer(transferToken, 'verified');
         setImportNotice('Paquete de Audio Studio verificado. Selecciona el destinatario y revisa los escenarios antes de crear.');
+      } else if (studioTransfer && unavailableTransfer === studioTransfer) {
+        // A manually chosen package is not proof of the expired transfer identity.
+        setManualRecoveryTransfer(studioTransfer);
+        setImportNotice('Paquete importado y verificado manualmente. Consulta las sesiones existentes antes de asignarlo; no se ha recuperado el seguimiento de la transferencia anterior.');
       }
     } catch (cause) {
       if (revision === importRevision.current) {
@@ -505,11 +512,12 @@ export default function NewRoleplayForm({ interpreters, candidates, initialCandi
   };
 
   const importStudioTransfer = () => {
-    if (!studioTransfer || importedTransfer === studioTransfer || librarySource || importPending.current || createPending.current || directAttempt.current) return;
+    if (!studioTransfer || importedTransfer === studioTransfer || manualRecoveryTransfer === studioTransfer || librarySource || importPending.current || createPending.current || directAttempt.current) return;
     const localFiles = peekLocalWavHandoff(studioTransfer);
     if (localFiles) { void importManifestFiles(localFiles, studioTransfer, true); return; }
     const file = peekStudioHandoff(studioTransfer);
     if (!file) {
+      setUnavailableTransfer(studioTransfer);
       setError('El paquete temporal ya no está disponible. Vuelve a Audio Studio o importa un ZIP guardado.');
       return;
     }
@@ -1101,10 +1109,24 @@ export default function NewRoleplayForm({ interpreters, candidates, initialCandi
       ) : (
       <div>
         <div className="mb-5 rounded-xl border border-blue-500/20 bg-blue-500/5 p-4">
-          {studioTransfer && importedTransfer !== studioTransfer && <div className="mb-3 rounded-lg border border-[var(--border)] p-3 text-sm">
-            <p className="text-[var(--text-secondary)]">Transferencia temporal de Audio Studio en esta pestaña. Si la verificación se interrumpe, puedes volver a intentarlo antes de que caduque.</p>
-            <button type="button" disabled={isImporting || isCreating || directLocked || submissionUncertain} onClick={importStudioTransfer}
-              className="mt-2 rounded-lg theme-action-secondary px-3 py-2 font-semibold disabled:opacity-50">Cargar paquete de Audio Studio</button>
+          {studioTransfer && importedTransfer !== studioTransfer && manualRecoveryTransfer !== studioTransfer && <div className="mb-3 rounded-lg border border-[var(--border)] p-3 text-sm">
+            {unavailableTransfer === studioTransfer ? (
+              <section aria-label="Recuperación de transferencia de Audio Studio" className="space-y-2">
+                <p className="font-semibold text-[var(--theme-warning)]">Transferencia no recuperable en esta pestaña</p>
+                <p className="text-xs text-[var(--text-secondary)]">El paquete temporal dura hasta cinco minutos y no sobrevive a una recarga. Si tienes un respaldo local, abre Audio Studio, selecciona la misma grabación y recupera el proyecto antes de preparar otro paquete. Si guardaste un ZIP, impórtalo debajo.</p>
+                <p className="text-xs text-[var(--text-secondary)]">Consulta las sesiones existentes antes de repetir una asignación. Importar otro archivo no recupera el seguimiento anterior.</p>
+                <div className="flex flex-wrap gap-2">
+                  <Link href="/admin/roleplays/studio" prefetch={false} target="_blank" rel="noopener noreferrer"
+                    className="inline-flex min-h-11 items-center rounded-lg theme-action-secondary px-3 py-2 font-semibold">Recuperar proyecto en Audio Studio (nueva pestaña)</Link>
+                  <Link href="/admin/roleplays" prefetch={false} target="_blank" rel="noopener noreferrer"
+                    className="inline-flex min-h-11 items-center rounded-lg theme-action-secondary px-3 py-2 font-semibold">Consultar sesiones existentes (nueva pestaña)</Link>
+                </div>
+              </section>
+            ) : <>
+              <p className="text-[var(--text-secondary)]">Transferencia temporal de Audio Studio en esta pestaña. Si la verificación se interrumpe, puedes volver a intentarlo antes de que caduque.</p>
+              <button type="button" disabled={isImporting || isCreating || directLocked || submissionUncertain} onClick={importStudioTransfer}
+                className="mt-2 rounded-lg theme-action-secondary px-3 py-2 font-semibold disabled:opacity-50">Cargar paquete de Audio Studio</button>
+            </>}
           </div>}
           <label htmlFor="manifest-roleplay-upload" className="block text-sm font-semibold text-[var(--theme-link)]">
             Importar roleplay preparado (ZIP de Audio Studio o manifest.json + MP3)

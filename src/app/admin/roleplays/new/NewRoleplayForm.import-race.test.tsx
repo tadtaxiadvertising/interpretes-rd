@@ -129,7 +129,40 @@ describe('Admin roleplay import concurrency', () => {
     render(<NewRoleplayForm interpreters={[]} candidates={[]} studioTransfer="expired" />);
     expect(screen.getByText(/paquete temporal ya no está disponible/)).toBeTruthy();
     expect(screen.getByTestId('draft-scenario')).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Cargar paquete de Audio Studio' })).toBeNull();
+    expect(screen.getByRole('link', { name: /Recuperar proyecto en Audio Studio/ }).getAttribute('href')).toBe('/admin/roleplays/studio');
+    expect(screen.getByRole('link', { name: /Consultar sesiones existentes/ }).getAttribute('href')).toBe('/admin/roleplays');
     expect(prepareRoleplayManifestImport).not.toHaveBeenCalled();
+  });
+
+  it('allows a manually recovered package without marking the expired transfer verified', async () => {
+    const token = 'expired-manual-recovery';
+    const key = '8'.repeat(64);
+    trackProductionTransfer(token, key);
+    const audio = new File(['ID3'], 'segment-01.mp3', { type: 'audio/mpeg' });
+    vi.mocked(prepareRoleplayManifestImport).mockResolvedValueOnce([{
+      title: 'Paquete recuperado manualmente', baseAudioFile: audio, durationLimitSec: 120,
+      scriptPrompt: '', sha256: 'a'.repeat(64),
+    }]);
+    const fetcher = vi.fn();
+    vi.stubGlobal('fetch', fetcher);
+    render(<NewRoleplayForm interpreters={[]} candidates={[]} studioTransfer={token} />);
+    await act(async () => { chooseManifest(); });
+    expect(screen.getByText('Paquete recuperado manualmente')).toBeTruthy();
+    expect(screen.getByText(/no se ha recuperado el seguimiento de la transferencia anterior/)).toBeTruthy();
+    expect(screen.queryByRole('region', { name: 'Recuperación de transferencia de Audio Studio' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Cargar paquete de Audio Studio' })).toBeNull();
+    expect(productionStatus(key)).toBe('transferred');
+    expect(fetcher).not.toHaveBeenCalled();
+  });
+
+  it('keeps recovery guidance after a failed manual import', async () => {
+    vi.mocked(prepareRoleplayManifestImport).mockRejectedValueOnce(new Error('Manifiesto no válido'));
+    render(<NewRoleplayForm interpreters={[]} candidates={[]} studioTransfer="expired-invalid" />);
+    await act(async () => { chooseManifest(); });
+    expect(screen.getByText(/Manifiesto no válido/)).toBeTruthy();
+    expect(screen.getByRole('region', { name: 'Recuperación de transferencia de Audio Studio' })).toBeTruthy();
+    expect(screen.getByTestId('draft-scenario')).toBeTruthy();
   });
 
   it('provides a direct path to prepare a valid ZIP in Audio Studio', () => {
