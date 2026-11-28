@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { parseTimedTranscript, parseTimedTranscriptForReview } from './transcript';
-import { selectTimedCues, fillCompatibleTimedCueSelection } from './cue-selection';
+import { selectTimedCues, fillCompatibleTimedCueSelection, suggestRepresentativeTimedCueSelection } from './cue-selection';
+import { validStudioRanges } from './compound-cuts';
 
 function makeSubtitle(count: number) {
   return Array.from({ length: count }, (_, index) => {
@@ -111,6 +112,18 @@ Doctor: Next line`;
     expect(() => selectTimedCues(cues, [100])).toThrow(/inexistente/);
     expect(() => selectTimedCues(cues, [-1])).toThrow(/inexistente/);
     expect(parseTimedTranscriptForReview(makeSubtitle(501))).toHaveLength(501);
+  });
+
+  it('accepts exact boundary durations from SRT in review, selection and editorial validation', () => {
+    const raw = '00:03:32.003 --> 00:08:32.003\nDoctor: Exact five minutes';
+    const cues = parseTimedTranscriptForReview(raw);
+    expect(selectTimedCues(cues, [0])).toHaveLength(1);
+    expect(suggestRepresentativeTimedCueSelection(cues, [0])).toEqual([0]);
+    expect(validStudioRanges(cues[0], 600)).toEqual([{start:212.003,end:512.003}]);
+    const invalid = {...cues[0], end:512.004};
+    expect(() => selectTimedCues([invalid], [0])).toThrow(/tiempos inválidos/);
+    expect(validStudioRanges(invalid, 600)).toBeNull();
+    expect(() => selectTimedCues([{...cues[0], end:212.102}], [0])).toThrow(/tiempos inválidos/);
   });
 
   it('fails if the chosen source turns exceed the 15-minute exported audio budget', () => {
