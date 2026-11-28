@@ -71,6 +71,21 @@ export default function StudioFinalizationPanel({
     )) return;
     onSelectPart(key);
   };
+  const configurationBusy = busy || draftBusy || analyzingSilences;
+  const changeMode = (mode: 'local' | 'server') => {
+    if (configurationBusy || (mode === 'server') === allowServerZipExport) return;
+    if (readyAssignment && !window.confirm(
+      'Cambiar el modo de preparación descartará el paquete temporal. La grabación y las intervenciones se conservarán. ¿Cambiar de modo?',
+    )) return;
+    onChangeMode(mode);
+  };
+  const releaseCopy = () => {
+    if (configurationBusy || convertedMp3Bytes === null) return;
+    if (readyAssignment && localOnly && !window.confirm(
+      'Liberar la copia WAV descartará también el paquete temporal preparado. Conservaremos la grabación original y las intervenciones. ¿Liberar la copia?',
+    )) return;
+    onReleaseMp3();
+  };
   const directPreparationAvailable = !localOnly || wavSource || localMp3Eligible;
   const localPlanRecommended = localOnly && (!directPreparationAvailable ||
     (wavSource && Boolean(currentWavPlan && (currentWavPlan.issue || !currentWavPlan.parts.length))));
@@ -147,14 +162,16 @@ export default function StudioFinalizationPanel({
           <label className="flex items-start gap-2 text-sm text-[var(--theme-info)]">
             <input type="radio" name="studio-export-location"
               checked={!allowServerZipExport}
-              onChange={() => onChangeMode('local')}
+              disabled={configurationBusy}
+              onChange={() => changeMode('local')}
               className="mt-1 accent-cyan-400"/>
             Local (predeterminado): no subir el MP3.
           </label>
           <label className="mt-2 flex items-start gap-2 text-sm text-[var(--foreground)]">
             <input type="radio" name="studio-export-location"
               checked={allowServerZipExport}
-              onChange={() => onChangeMode('server')}
+              disabled={configurationBusy}
+              onChange={() => changeMode('server')}
               className="mt-1 accent-blue-400"/>
             Servidor (opcional): el MP3 se subirá al exportar y consumirá recursos de la plataforma.
           </label>
@@ -168,7 +185,7 @@ export default function StudioFinalizationPanel({
         {convertedMp3Bytes !== null && (
           <div className="flex flex-wrap items-center gap-2 text-xs text-[var(--text-secondary)]">
             <span>Copia WAV temporal: {(convertedMp3Bytes/(1024*1024)).toFixed(2)} MiB. Se conserva para preparar otras partes sin reconvertir.</span>
-            <button type="button" onClick={onReleaseMp3} disabled={busy || draftBusy || analyzingSilences}
+            <button type="button" onClick={releaseCopy} disabled={configurationBusy}
               className="rounded-lg theme-action-secondary px-3 py-2 font-semibold disabled:opacity-50">Liberar copia WAV temporal</button>
           </div>
         )}
@@ -179,6 +196,7 @@ export default function StudioFinalizationPanel({
           <StudioProductionPanel parts={publicationPlan.parts} activeProductionKeys={activeProductionKeys}
             preparedPartKey={readyAssignment ? readyAssignment.partKey ?? (publicationPlan.parts.length === 1 ? publicationPlan.parts[0].key : null) : null}
             localOnly={localOnly} disabled={busy || draftBusy || analyzingSilences}
+            selectedPartKey={selectedPublicationPart?.key ?? null}
             onSelectPart={selectPart} onConfirmNavigation={onConfirmNavigation}/>
         )}
         {readyAssignment && (!activeProductionKeys || !activeProductionKeys.has(readyAssignment.partKey ?? publicationPlan.parts[0]?.key ?? '')) && <p className="text-xs text-[var(--theme-warning)]">Seguimiento no disponible para este paquete. Puedes continuar, pero verifica las sesiones existentes para evitar duplicados.</p>}
