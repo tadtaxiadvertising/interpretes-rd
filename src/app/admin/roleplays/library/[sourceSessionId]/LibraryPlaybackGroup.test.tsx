@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import LibraryPlaybackGroup from './LibraryPlaybackGroup';
+import LibraryPlaybackGroup, { LibraryScenarioReviewCheck } from './LibraryPlaybackGroup';
 
 afterEach(() => { cleanup(); vi.restoreAllMocks(); });
 
@@ -93,6 +93,51 @@ describe('library preview playback', () => {
     expect((screen.getByLabelText('Ir a escenario') as HTMLSelectElement).value).toBe('1');
     expect(second.play).not.toHaveBeenCalled();
     expect(screen.getByRole('status').textContent).toContain('0 de 2');
+  });
+
+  it('tracks only explicit reversible review checks, skips unavailable audio and wraps pending navigation', () => {
+    const { unmount } = render(<LibraryPlaybackGroup scenarios={[
+      {title:'First',available:true},{title:'Second',available:true},{title:'Missing',available:false},
+    ]}>
+      <article id="library-scenario-1" tabIndex={-1} aria-label="First scenario">
+        <audio data-scenario-index="0" aria-label="First"/>
+        <LibraryScenarioReviewCheck index={0} available/>
+      </article>
+      <article id="library-scenario-2" tabIndex={-1} aria-label="Second scenario">
+        <audio data-scenario-index="1" aria-label="Second"/>
+        <LibraryScenarioReviewCheck index={1} available/>
+      </article>
+      <article id="library-scenario-3" tabIndex={-1}><LibraryScenarioReviewCheck index={2} available={false}/></article>
+    </LibraryPlaybackGroup>);
+    const first = mockAudio('First');
+    const second = mockAudio('Second');
+    const checks = screen.getAllByRole('checkbox') as HTMLInputElement[];
+    const next = screen.getByRole('button',{name:'Siguiente comprobación pendiente'}) as HTMLButtonElement;
+    for (const name of ['First scenario','Second scenario']) {
+      Object.defineProperty(screen.getByRole('article',{name}),'scrollIntoView',{configurable:true,value:vi.fn()});
+    }
+    fireEvent.ended(first.audio);
+    expect(checks[0].checked).toBe(false);
+    expect(screen.getByText('0 de 3 escenarios con comprobación editorial manual.')).toBeTruthy();
+    expect(checks[2].disabled).toBe(true);
+    fireEvent.click(checks[0]);
+    expect(checks[0].checked).toBe(true);
+    expect(screen.getByText('1 de 3 escenarios con comprobación editorial manual.')).toBeTruthy();
+    fireEvent.click(next);
+    expect(document.activeElement).toBe(screen.getByRole('article',{name:'Second scenario'}));
+    expect(second.play).not.toHaveBeenCalled();
+    fireEvent.click(checks[1]);
+    expect(next.disabled).toBe(true);
+    expect(screen.getByText('2 de 3 escenarios con comprobación editorial manual.')).toBeTruthy();
+    fireEvent.click(checks[0]);
+    expect(next.disabled).toBe(false);
+    fireEvent.click(next);
+    expect(document.activeElement).toBe(screen.getByRole('article',{name:'First scenario'}));
+    expect(screen.getByRole('status').textContent).toContain('1 de 2');
+    expect(first.play).not.toHaveBeenCalled();
+    unmount();
+    render(<LibraryPlaybackGroup scenarios={[{title:'First',available:true}]}><LibraryScenarioReviewCheck index={0} available/></LibraryPlaybackGroup>);
+    expect((screen.getByRole('checkbox') as HTMLInputElement).checked).toBe(false);
   });
 
   it('pauses active playback on unmount and leaves idle controls untouched', async () => {
