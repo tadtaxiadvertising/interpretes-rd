@@ -56,6 +56,7 @@ interface NewRoleplayFormProps {
   receiptRecoveryEnabled?: boolean;
   studioTransfer?: string;
   editorialTopicsEnabled?: boolean;
+  libraryReturnHref?: string;
   librarySource?: {
     id: string;
     fingerprint: string;
@@ -101,7 +102,7 @@ async function awaitPublication<T>(operation: Promise<T>, signal?: AbortSignal):
   }
 }
 
-export default function NewRoleplayForm({ interpreters, candidates, initialCandidateId, librarySource, openingAssignmentEnabled = false, directUploadEnabled = false, creationRecoveryEnabled = false, receiptRecoveryEnabled = creationRecoveryEnabled, studioTransfer, editorialTopicsEnabled = false }: NewRoleplayFormProps) {
+export default function NewRoleplayForm({ interpreters, candidates, initialCandidateId, librarySource, libraryReturnHref = '/admin/roleplays/library', openingAssignmentEnabled = false, directUploadEnabled = false, creationRecoveryEnabled = false, receiptRecoveryEnabled = creationRecoveryEnabled, studioTransfer, editorialTopicsEnabled = false }: NewRoleplayFormProps) {
   const [participantType, setParticipantType] = useState<'interpreter' | 'candidate' | 'all-active-interpreters'>(initialCandidateId ? 'candidate' : 'interpreter');
   const [selectedParticipantId, setSelectedParticipantId] = useState<string>(initialCandidateId ? String(initialCandidateId) : '');
   const [participantSearch, setParticipantSearch] = useState('');
@@ -1059,26 +1060,43 @@ export default function NewRoleplayForm({ interpreters, candidates, initialCandi
         </section>
       )}
       {librarySource ? (
-        <section className="space-y-4 rounded-2xl border border-blue-500/20 bg-blue-500/5 p-5">
+        <section className="space-y-3 rounded-2xl border border-[var(--border)] bg-[var(--theme-panel)] p-4 sm:p-5">
           <h3 className="text-lg font-semibold text-[var(--foreground)]">Plantilla seleccionada</h3>
-          <p className="text-sm text-[var(--theme-link)]">
-            Los siguientes audios se reutilizarán sin volver a subir archivos. El servidor
-            verificará que sigan disponibles antes de asignarlos.
+          <p className="text-sm text-[var(--text-secondary)]">
+            {librarySource.scenarios.length} {librarySource.scenarios.length === 1 ? 'escenario' : 'escenarios'} · Sin nueva carga de audio
           </p>
+          <p className="text-xs text-[var(--text-secondary)]">Se reutilizarán las referencias de audio existentes. La disponibilidad y los requisitos se comprobarán al asignar.</p>
           <ol className="space-y-2">
-            {librarySource.scenarios.map((scenario, index) => (
+            {librarySource.scenarios.slice(0, 3).map((scenario, index) => (
               <li key={index} className="rounded-xl border border-[var(--border)] bg-[var(--theme-surface-muted)] p-3">
-                <p className="font-medium text-[var(--foreground)]">{index + 1}. {scenario.title}</p>
+                <p className="break-words font-medium text-[var(--foreground)]">{index + 1}. {scenario.title}</p>
                 <p className="mt-1 text-xs text-[var(--text-secondary)]">
                   {scenario.durationLimitSec ? `Límite de ${scenario.durationLimitSec} segundos` : 'Duración predeterminada'}
                 </p>
               </li>
             ))}
           </ol>
-          <p className="font-mono text-xs text-[var(--text-tertiary)]">Huella SHA-256: {librarySource.fingerprint.slice(0, 16)}…</p>
-          <Link href="/admin/roleplays/library" className="inline-block text-sm font-medium text-[var(--theme-link)] hover:text-[var(--theme-link)]">
-            Elegir otra plantilla
+          {librarySource.scenarios.length > 3 && (
+            <details className="rounded-xl border border-[var(--border)] p-3">
+              <summary className="min-h-11 cursor-pointer py-2 text-sm font-semibold text-[var(--theme-link)]">Ver {librarySource.scenarios.length - 3} escenarios restantes</summary>
+              <ol start={4} className="mt-2 space-y-2">
+                {librarySource.scenarios.slice(3).map((scenario, index) => (
+                  <li key={index + 3} className="rounded-xl bg-[var(--theme-surface-muted)] p-3">
+                    <p className="break-words font-medium text-[var(--foreground)]">{index + 4}. {scenario.title}</p>
+                    <p className="mt-1 text-xs text-[var(--text-secondary)]">{scenario.durationLimitSec ? `Límite de ${scenario.durationLimitSec} segundos` : 'Duración predeterminada'}</p>
+                  </li>
+                ))}
+              </ol>
+            </details>
+          )}
+          <details className="text-xs text-[var(--text-secondary)]">
+            <summary className="min-h-11 cursor-pointer py-3 text-[var(--theme-link)]">Referencia de la plantilla</summary>
+            <p className="break-all font-mono">{librarySource.fingerprint}</p>
+          </details>
+          <Link href={libraryReturnHref} prefetch={false} target="_blank" rel="noopener noreferrer" className="theme-action-secondary inline-flex min-h-11 items-center rounded-lg px-3 py-2 text-sm font-semibold">
+            Consultar otras plantillas (nueva pestaña)
           </Link>
+          <p className="text-xs text-[var(--text-secondary)]">Tu selección actual se conserva en esta pestaña.</p>
         </section>
       ) : (
       <div>
@@ -1230,7 +1248,7 @@ export default function NewRoleplayForm({ interpreters, candidates, initialCandi
           </span>
         </p>
         <p className="text-sm text-[var(--text-secondary)]">
-          Escenarios listos: <span className="font-medium text-[var(--foreground)]">{readyScenarioCount} de {scenarioCount}</span>
+          {librarySource ? 'Escenarios de la plantilla:' : 'Escenarios listos:'} <span className="font-medium text-[var(--foreground)]">{librarySource ? scenarioCount : `${readyScenarioCount} de ${scenarioCount}`}</span>
         </p>
         {!librarySource && selectedAudioBytes > 0 && (
           <p className="text-sm text-[var(--text-secondary)]">

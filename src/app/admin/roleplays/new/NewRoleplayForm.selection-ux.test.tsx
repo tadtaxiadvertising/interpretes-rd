@@ -5,8 +5,8 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import NewRoleplayForm from './NewRoleplayForm';
 
 vi.mock('next/link', () => ({
-  default: ({ href, children }: { href: string; children: ReactNode }) =>
-    <a href={href}>{children}</a>,
+  default: ({ href, children, target, rel }: { href: string; children: ReactNode; target?: string; rel?: string }) =>
+    <a href={href} target={target} rel={rel}>{children}</a>,
 }));
 vi.mock('./ScenarioCard', () => ({
   ScenarioCard: ({ scenario }: { scenario: { title: string } }) =>
@@ -90,6 +90,29 @@ describe('Crear roleplay: selección y resumen simplificados', () => {
     expect(selector.value).toBe('12');
     expect(screen.getByText(/Rosa Moreno · Candidato/)).toBeTruthy();
     expect(screen.getByText('Plantilla seleccionada')).toBeTruthy();
+  });
+
+  it('compacta las plantillas extensas y conserva el destinatario al consultar la biblioteca', () => {
+    const scenarios = Array.from({length: 7}, (_, index) => ({title:'Intervención ' + (index + 1),durationLimitSec:120,scriptPrompt:null}));
+    const href = '/admin/roleplays/library?topic=medical&page=2';
+    render(<NewRoleplayForm interpreters={interpreters} candidates={candidates} libraryReturnHref={href}
+      librarySource={{id:'fixture-template',fingerprint:'a'.repeat(64),audioKind:'legacy',scenarios}} />);
+    const selector = screen.getByLabelText(/Destinatario ·/) as HTMLSelectElement;
+    fireEvent.change(selector,{target:{value:'1'}});
+    const more = screen.getByText('Ver 4 escenarios restantes').closest('details')!;
+    expect(more.open).toBe(false);
+    expect(more.querySelector('ol')?.start).toBe(4);
+    expect(more.textContent).toContain('7. Intervención 7');
+    expect(screen.getByText('1. Intervención 1').closest('details')).toBeNull();
+    expect(screen.getByText('Escenarios de la plantilla:')).toBeTruthy();
+    const link = screen.getByRole('link',{name:'Consultar otras plantillas (nueva pestaña)'});
+    expect(link.getAttribute('href')).toBe(href);
+    expect(link.getAttribute('target')).toBe('_blank');
+    expect(link.getAttribute('rel')).toBe('noopener noreferrer');
+    link.addEventListener('click',event=>event.preventDefault(),{once:true});
+    fireEvent.click(link);
+    expect(selector.value).toBe('1');
+    expect(screen.getByText(/María García · Intérprete/)).toBeTruthy();
   });
 
   it('respeta el candidato precargado y limpia filtros solo cuando se cambia de tipo', () => {
