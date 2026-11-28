@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import '@testing-library/jest-dom/vitest';
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { ComponentProps, ReactNode } from 'react';
@@ -133,6 +134,23 @@ describe('next preparation step', () => {
 });
 
 describe('finalization action guards', () => {
+  it.each([{ hasAudio: false }, { duration: 0 }])('blocks all preparation when source is unavailable: %j', overrides => {
+    const { props } = setup({ ...overrides, selectedPublicationPart: parts[1] });
+    const actions = [
+      screen.getByRole('button', { name: 'Guardar borrador ampliado' }),
+      screen.getByRole('button', { name: 'Descargar parte seleccionada (JSON local)' }),
+      screen.getByRole('button', { name: 'Preparar parte 2 en WAV local' }),
+      screen.getByRole('button', { name: 'Descargar plan local de cortes (JSON)' }),
+    ];
+    for (const action of actions) {
+      expect(action).toBeDisabled();
+      fireEvent.click(action);
+    }
+    expect(props.onSaveDraft).not.toHaveBeenCalled();
+    expect(props.onDownloadPart).not.toHaveBeenCalled();
+    expect(props.onPrepareLocal).not.toHaveBeenCalled();
+    expect(props.onDownload).not.toHaveBeenCalled();
+  });
   it.each(['busy', 'draftBusy', 'analyzingSilences'] as const)('blocks export and preparation while %s', pending => {
     const { props } = setup({ selectedPublicationPart: parts[1], [pending]: true });
     const actions = [
