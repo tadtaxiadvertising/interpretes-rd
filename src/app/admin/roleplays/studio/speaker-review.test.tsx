@@ -207,7 +207,10 @@ describe('Roleplay Studio waveforms and bilingual speaker editing', () => {
 
     expect(screen.getByText(/Intervenciones \(3\/25\)/)).toBeTruthy();
     expect(screen.getByText('Interpreter: Original rendition')).toBeTruthy();
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(true);
     fireEvent.click(screen.getByRole('button', { name: 'Excluir 1 intervención del intérprete' }));
+    expect(confirm).toHaveBeenCalledWith(expect.stringContaining('Quedarán 2 intervenciones activas.'));
+    expect(screen.getByRole('region', { name: 'Intervenciones excluidas' })).toBeTruthy();
     expect(screen.getByText(/Intervenciones \(2\/25\)/)).toBeTruthy();
     expect(screen.queryByText('Interpreter: Original rendition')).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: 'Deshacer exclusión de intérpretes' }));

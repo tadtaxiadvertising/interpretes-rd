@@ -65,6 +65,15 @@ describe('local VAD',()=>{
     expect(result[0].end).toBeLessThanOrEqual(1);
     expect(result[0].end).toBe(1);
   });
+  it.each([16000,44100,48000])('preserves final activity at fractional-millisecond source ends (%s Hz)',sr=>{
+    const data=new Float32Array(sr+Math.floor(sr*0.00075));
+    data.fill(0.18, Math.floor(sr*0.3));
+    const result=detectLocalSpeech([data],sr,{ thresholdRms:0.05, postRollSec:1 });
+    expect(result).toHaveLength(1);
+    expect(result[0].start).toBeLessThanOrEqual(0.3);
+    expect(result[0].end).toBe(data.length/sr);
+    expect(result[0].end-result[0].start).toBeGreaterThan(0.7);
+  });
   it('does not count pre/post-roll as detected speech duration',()=>{
     const data=signal(16000,1,[[0.7,1]]);
     // Padding must not make a sub-threshold acoustic interval eligible.
