@@ -68,12 +68,24 @@ const SPEAKER_ALIASES: ReadonlyMap<string, { role: StudioSpeakerRole; label: str
   ['operador', { role: 'operator', label: 'Operador' }],
 ]);
 
+/** Numbered diarization labels are private reference metadata, not identities.
+ * Only an explicit, allowlisted language suffix is retained; no role is inferred. */
+export function parseNumberedSpeakerLabel(label: string | null): { group: string; language: StudioLanguage } | null {
+  const match = /^(speaker|hablante|locutor)[ _-]?(\d{1,4})(?:\s*·\s*(en|es)|\s*\((en|es)\))?$/i.exec(label?.trim() ?? '');
+  if (!match) return null;
+  const language = (match[3] ?? match[4])?.toLowerCase();
+  return { group: match[1].toLowerCase() + ' ' + match[2], language: language === 'en' || language === 'es' ? language : 'unknown' };
+}
+
 /** Only exact generic aliases and explicit EN/ES suffixes. A provider role
  * alone is not evidence of the spoken language. Never parse personal names,
- * speaker numbers, free-form text or ambiguous language descriptions. */
+ * free-form text or ambiguous language descriptions. Numbered labels can
+ * supply a language hint, but never a publishable role or name. */
 function importedSpeaker(label: string | null): { role: StudioSpeakerRole; label: string | null; language: StudioLanguage } {
   const normalized = label?.trim().toLocaleLowerCase('es') ?? '';
   const unknown = { role: 'unknown', label: null, language: 'unknown' } as const;
+  const numbered = parseNumberedSpeakerLabel(label);
+  if (numbered) return { ...unknown, language: numbered.language };
   const direct = SPEAKER_ALIASES.get(normalized);
   if (direct) return { ...direct, language: 'unknown' };
   const explicit = /^(.+?)(?:\s*·\s*(en|es)|\s*\((en|es)\))$/.exec(normalized);

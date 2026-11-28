@@ -753,6 +753,33 @@ describe('Audio Studio compact editing', () => {
     expect(URL.createObjectURL).toHaveBeenCalledTimes(2);
   });
 
+  it('auditions the removed edge of a proposed overlap repair without changing the edit', () => {
+    const player = loadAudio(120);
+    fireEvent.click(screen.getByRole('button', { name: /Añadir fragmento/ }));
+    fireEvent.click(screen.getByRole('button', { name: /Añadir fragmento/ }));
+    const starts = screen.getAllByLabelText('Inicio (segundos)');
+    const ends = screen.getAllByLabelText('Final (segundos)');
+    fireEvent.change(starts[0], { target: { value: '0' } });
+    fireEvent.change(ends[0], { target: { value: '5' } });
+    fireEvent.change(starts[1], { target: { value: '4.8' } });
+    fireEvent.change(ends[1], { target: { value: '10' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Modo enfoque' }));
+    const proposal = screen.getByRole('region', { name: 'Propuesta de ajuste de tiempos' });
+    expect(within(proposal).getByText(/Audio que se retiraría: 200 ms/)).toBeTruthy();
+    const initial = within(proposal).queryByRole('button', { name: 'Escuchar recorte inicial' });
+    const final = within(proposal).queryByRole('button', { name: 'Escuchar recorte final' });
+    expect(Boolean(initial) !== Boolean(final)).toBe(true);
+    fireEvent.click(initial ?? final!);
+    expect(player.currentTime).toBeCloseTo(4.8);
+    expect(within(proposal).getByRole('button', { name: /Detener recorte/ }).getAttribute('aria-pressed')).toBe('true');
+    player.currentTime = 5;
+    fireEvent.timeUpdate(player);
+    expect(within(proposal).getByRole('button', { name: /Escuchar recorte/ })).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Volver a lista' }));
+    expect(screen.getAllByLabelText('Inicio (segundos)').map(field => (field as HTMLInputElement).value)).toEqual(['0','4.8']);
+    expect(screen.getAllByLabelText('Final (segundos)').map(field => (field as HTMLInputElement).value)).toEqual(['5','10']);
+  });
+
   it('preserves listening opt-in on declined replacement and resets it on accepted new recording', () => {
     loadAudio(120);
     fireEvent.click(screen.getByRole('button', { name: /Añadir fragmento/ }));
