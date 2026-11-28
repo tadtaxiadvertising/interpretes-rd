@@ -6,19 +6,24 @@ import prisma from '@/lib/prisma';
 import { getAdminReviewUrl } from '@/lib/roleplay';
 import { getReusableRoleplayAudio, getRoleplaySnapshotHash } from '@/lib/roleplay-library';
 import { openingAssignmentConfigured } from '@/lib/roleplay/direct-upload-pilot-config';
+import { roleplayLibraryContextQuery, roleplayLibraryReturnHref, type RoleplayLibraryContext } from '@/lib/roleplay-library-topics';
+import LibraryPlaybackGroup from './LibraryPlaybackGroup';
 import { ROLEPLAY_MAX_SCENARIOS } from '@/lib/roleplay-limits';
 
 export const dynamic = 'force-dynamic';
 
 export default async function RoleplayLibraryDetailPage({
-  params,
+  params, searchParams,
 }: {
   params: Promise<{ sourceSessionId: string }>;
+  searchParams?: Promise<RoleplayLibraryContext>;
 }) {
   const identity = await resolveCurrentIdentity();
   if (!identity) redirect('/login');
   if (identity.role !== 'admin') redirect('/dashboard');
   const { sourceSessionId } = await params;
+  const context = (await searchParams) ?? {};
+  const reviewContext = roleplayLibraryContextQuery(context);
   const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL || process.env.SUPABASE_URL;
   if (!supabaseUrl || !/^[a-zA-Z0-9_-]{5,120}$/.test(sourceSessionId)) notFound();
 
@@ -98,7 +103,7 @@ export default async function RoleplayLibraryDetailPage({
     <div className="space-y-7">
       <header className="flex flex-wrap items-start justify-between gap-4">
         <div>
-          <Link href="/admin/roleplays/library" className="mb-3 inline-flex items-center gap-2 text-sm text-blue-300 hover:text-blue-200">
+          <Link href={roleplayLibraryReturnHref(context)} prefetch={false} className="mb-3 inline-flex items-center gap-2 text-sm text-blue-300 hover:text-blue-200">
             <ArrowLeft size={16} /> Volver a la biblioteca
           </Link>
           <div className="mb-2 flex items-center gap-2 text-sm text-gray-400"><Library size={17} /> Vista previa de plantilla</div>
@@ -111,7 +116,7 @@ export default async function RoleplayLibraryDetailPage({
         {allAvailable && reusable.kind === 'private' && !openingAssignmentConfigured(process.env) ? (
           <p className="max-w-xs rounded-xl border border-[var(--theme-control-border)] p-3 text-sm text-[var(--theme-warning)]">Asignación privada no habilitada. Puedes escuchar y revisar esta plantilla.</p>
         ) : allAvailable ? (
-          <Link href={`/admin/roleplays/new?sourceSessionId=${encodeURIComponent(source.id)}`}
+          <Link href={`/admin/roleplays/new?sourceSessionId=${encodeURIComponent(source.id)}${reviewContext ? '&' + reviewContext : ''}`}
             prefetch={false}
             className="inline-flex items-center gap-2 rounded-xl bg-blue-600 px-5 py-3 text-sm font-semibold text-white hover:bg-blue-500">
             <ShieldCheck size={17} /> Asignar esta plantilla
@@ -132,7 +137,7 @@ export default async function RoleplayLibraryDetailPage({
         </p>
       </section>
 
-      <section aria-label="Escenarios de la plantilla" className="space-y-4">
+      <LibraryPlaybackGroup key={source.id}>
         {preview.map((scenario, index) => (
           <article key={index} className="rounded-2xl border border-white/10 bg-white/[0.03] p-5">
             <div className="flex items-center gap-3">
@@ -169,7 +174,7 @@ export default async function RoleplayLibraryDetailPage({
             )}
           </article>
         ))}
-      </section>
+      </LibraryPlaybackGroup>
     </div>
   );
 }

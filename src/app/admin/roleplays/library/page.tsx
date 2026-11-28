@@ -5,7 +5,7 @@ import { Prisma } from '@prisma/client';
 import { safeServerErrorCategory } from '@/lib/security/safe-server-error';
 import { openingAssignmentConfigured } from '@/lib/roleplay/direct-upload-pilot-config';
 import { getReusableRoleplayAudio, getRoleplaySnapshotHash } from '@/lib/roleplay-library';
-import { ROLEPLAY_TOPICS, resolveRoleplayTopics, matchesRoleplayTopic, parseRoleplayTopicFilters, parseEditorialRoleplayTopic, parseRoleplayLibrarySearch, scoreRoleplayLibrarySearch, ROLEPLAY_LIBRARY_SIZE_OPTIONS, parseRoleplayLibrarySize, matchesRoleplayLibrarySize, selectRoleplayLibraryPreview, paginateRoleplayLibrary } from '@/lib/roleplay-library-topics';
+import { ROLEPLAY_TOPICS, resolveRoleplayTopics, matchesRoleplayTopic, parseRoleplayTopicFilters, parseEditorialRoleplayTopic, parseRoleplayLibrarySearch, scoreRoleplayLibrarySearch, ROLEPLAY_LIBRARY_SIZE_OPTIONS, parseRoleplayLibrarySize, matchesRoleplayLibrarySize, selectRoleplayLibraryPreview, paginateRoleplayLibrary, roleplayLibraryContextQuery } from '@/lib/roleplay-library-topics';
 import RoleplayTopicsReadiness from './RoleplayTopicsReadiness';
 import { RoleplayLibraryTopicEditor } from './RoleplayLibraryTopicEditor';
 import { RoleplayLibraryVisibilityButton } from './RoleplayLibraryVisibilityButton';
@@ -130,6 +130,7 @@ export default async function RoleplayLibraryPage({
     .sort((a, b) => b.searchScore - a.searchScore);
   const matches = searchable.filter(item => matchesRoleplayTopic(item.topicHints, topic, subtopic));
   const pagination = paginateRoleplayLibrary(matches, params.page);
+  const reviewContext = roleplayLibraryContextQuery({ q, topic, subtopic, size, page: String(pagination.page), archived: showArchived ? '1' : undefined });
   const selectedTopic = ROLEPLAY_TOPICS.find(item => item.id === topic);
   const topicCount = (id: string, child = '') => searchable.filter(item => matchesRoleplayTopic(item.topicHints, id, child)).length;
   const libraryHref = (nextTopic = '', nextSubtopic = '', nextQ = q, archived = showArchived, nextSize = size, nextPage = 1) => {
@@ -301,7 +302,7 @@ export default async function RoleplayLibraryPage({
                 {!showArchived && (
                   <>
                     <Link
-                      href={`/admin/roleplays/library/${encodeURIComponent(item.sourceSessionId)}`}
+                      href={`/admin/roleplays/library/${encodeURIComponent(item.sourceSessionId)}${reviewContext ? '?' + reviewContext : ''}`}
                       prefetch={false}
                       className="rounded-xl border border-[var(--border)] bg-[var(--theme-surface-muted)] px-4 py-3 text-sm font-medium text-[var(--foreground)] hover:bg-[var(--theme-hover)]"
                     >
@@ -311,7 +312,7 @@ export default async function RoleplayLibraryPage({
                       <p className="max-w-xs rounded-xl border border-[var(--theme-control-border)] p-3 text-xs text-[var(--theme-warning)]">Asignación privada no habilitada. Puedes revisar la plantilla sin volver a subir audio.</p>
                     ) : (
                       <Link
-                        href={`/admin/roleplays/new?sourceSessionId=${encodeURIComponent(item.sourceSessionId)}`}
+                        href={`/admin/roleplays/new?sourceSessionId=${encodeURIComponent(item.sourceSessionId)}${reviewContext ? '&' + reviewContext : ''}`}
                         prefetch={false}
                         className="rounded-xl theme-action-primary px-4 py-3 text-sm font-semibold"
                       >

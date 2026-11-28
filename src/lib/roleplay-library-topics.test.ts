@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { inferRoleplayTopics, matchesRoleplayTopic, parseRoleplayTopicFilters, parseEditorialRoleplayTopic, resolveRoleplayTopics, parseRoleplayLibrarySearch, matchesRoleplayLibrarySearch, scoreRoleplayLibrarySearch, parseRoleplayLibrarySize, matchesRoleplayLibrarySize, selectRoleplayLibraryPreview, paginateRoleplayLibrary } from './roleplay-library-topics';
+import { inferRoleplayTopics, matchesRoleplayTopic, parseRoleplayTopicFilters, parseEditorialRoleplayTopic, resolveRoleplayTopics, parseRoleplayLibrarySearch, matchesRoleplayLibrarySearch, scoreRoleplayLibrarySearch, parseRoleplayLibrarySize, matchesRoleplayLibrarySize, selectRoleplayLibraryPreview, paginateRoleplayLibrary, roleplayLibraryContextQuery, roleplayLibraryReturnHref } from './roleplay-library-topics';
 
 describe('library topic suggestions', () => {
   it('recognizes bilingual titles and ignores case and accents', () => {
@@ -159,5 +159,18 @@ describe('catalog pagination', () => {
     }
     expect(paginateRoleplayLibrary([], '3')).toEqual({page:1,totalPages:1,visible:[],first:0,last:0});
     expect(paginateRoleplayLibrary(items.slice(0,12), '2').page).toBe(1);
+  });
+});
+
+describe('safe catalog return context', () => {
+  it('restores search, page and all supported filters', () => {
+    const context = { q:'  consulta médica  ', topic:'medical', subtopic:'consultation', size:'single', page:'2', archived:'1' };
+    expect(roleplayLibraryReturnHref(context)).toBe('/admin/roleplays/library?q=consulta+m%C3%A9dica&size=single&page=2&archived=1&topic=medical&subtopic=consultation');
+  });
+  it('ignores repeated or invalid fields and never accepts a navigation destination', () => {
+    const context = { q:['one','two'], topic:'finance', subtopic:'pharmacy', size:['single'], page:'2e3', archived:['1'], returnTo:'https://external.invalid', sourceSessionId:'private-id' };
+    expect(roleplayLibraryReturnHref(context)).toBe('/admin/roleplays/library?topic=finance');
+    expect(roleplayLibraryContextQuery({q:' x&next=/outside ',page:'1'})).toBe('q=x%26next%3D%2Foutside');
+    expect(roleplayLibraryReturnHref({})).toBe('/admin/roleplays/library');
   });
 });
