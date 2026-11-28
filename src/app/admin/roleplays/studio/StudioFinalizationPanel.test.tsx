@@ -120,8 +120,8 @@ describe('next preparation step', () => {
     [{ publicationPlan: { parts: [], issue: 'Plan inválido' } }, 'Guarda el borrador ampliado'],
     [{ currentWavPlan: { parts: [], issue: 'WAV incompatible' } }, 'exportador de escritorio'],
     [{ wavSource: false, localMp3Eligible: true }, 'Habilita el procesamiento local MP3'],
-    [{ wavSource: false, localMp3Eligible: false, segmentCount: 1 }, 'Descarga el plan local JSON'],
-    [{ localOnly: false, segmentCount: 1 }, 'El original se enviará al servidor'],
+    [{ wavSource: false, localMp3Eligible: false, segmentCount: 1, publicationPlan: { parts: [parts[0]], issue: null } }, 'Descarga el plan local JSON'],
+    [{ localOnly: false, segmentCount: 1, publicationPlan: { parts: [parts[0]], issue: null } }, 'El original se enviará al servidor'],
     [{ readyAssignment: { token: 'opaque', partKey: 'a' } }, 'Continúa a asignación'],
   ] satisfies [Partial<ComponentProps<typeof StudioFinalizationPanel>>, string][])('guides the next action for %j', (overrides, expected) => {
     const { props } = setup(overrides);
@@ -146,5 +146,53 @@ describe('finalization action guards', () => {
     expect(screen.getByRole('combobox', { name: 'Parte del roleplay' })).toHaveProperty('disabled', true);
     expect(props.onPrepareLocal).not.toHaveBeenCalled();
     expect(props.onDownloadPart).not.toHaveBeenCalled();
+  });
+});
+
+
+describe('finalization respects actual multipart plan', () => {
+  const byDuration = [
+    {key:'x',number:1,first:1,last:4,seconds:800},
+    {key:'y',number:2,first:5,last:6,seconds:400},
+  ];
+  it.each([true,false])('recommends part download rather than an invalid whole export (local=%s)', localOnly => {
+    const {props} = setup({ segmentCount:6, expandedEditor:false, localOnly, wavSource:false,
+      localMp3Eligible:false, currentWavPlan:null, sourceRequiresLocal:localOnly,
+      allowServerZipExport:!localOnly, publicationPlan:{parts:byDuration,issue:null},selectedPublicationPart:byDuration[1] });
+    expect(screen.getByText(/necesita varias partes por duración o tamaño/)).toBeTruthy();
+    const part = screen.getByRole('button',{name:'Descargar parte seleccionada (JSON local)'});
+    const full = screen.getByRole('button',{name:localOnly ? /Descargar plan local de cortes/ : /Exportar MP3/});
+    expect(part.className).toContain('theme-action-primary');
+    expect(full).toBeDisabled();
+    fireEvent.click(full);
+    fireEvent.click(part);
+    expect(props.onDownload).not.toHaveBeenCalled();
+    expect(props.onDownloadPart).toHaveBeenCalledOnce();
+    if (!localOnly) {
+      const direct=screen.getByRole('button',{name:'Preparar para asignación'});
+      expect(direct).toBeDisabled();
+      fireEvent.click(direct);
+      expect(props.onPrepareServer).not.toHaveBeenCalled();
+    }
+    fireEvent.click(screen.getByRole('button',{name:'Guardar borrador ampliado'}));
+    expect(props.onSaveDraft).toHaveBeenCalledOnce();
+  });
+  it('keeps compatible multipart WAV preparation primary even with fewer than 25 turns',()=>{
+    const {props}=setup({segmentCount:6,expandedEditor:false,publicationPlan:{parts:byDuration,issue:null},
+      currentWavPlan:{parts:byDuration.map(p=>({key:p.key,bytes:1024})),issue:null},selectedPublicationPart:byDuration[1]});
+    const prepare=screen.getByRole('button',{name:'Preparar parte 2 en WAV local'});
+    expect(prepare.className).toContain('theme-action-primary');
+    expect(prepare).not.toBeDisabled();
+    expect(screen.getByRole('button',{name:'Descargar parte seleccionada (JSON local)'}).className).toContain('theme-action-secondary');
+    fireEvent.click(prepare);
+    expect(props.onPrepareLocal).toHaveBeenCalledOnce();
+    expect(props.onDownloadPart).not.toHaveBeenCalled();
+  });
+  it.each(['busy','draftBusy','analyzingSilences'] as const)('locks mode selection while %s',pending=>{
+    const {props}=setup({sourceRequiresLocal:false,[pending]:true});
+    expect(screen.getByRole('radio',{name:/Servidor \(opcional\)/})).toBeDisabled();
+    expect(screen.getByRole('radio',{name:/Local \(predeterminado\)/})).toBeDisabled();
+    expect(screen.getByRole('button',{name:'Guardar borrador ampliado'})).toBeDisabled();
+    expect(props.onChangeMode).not.toHaveBeenCalled();
   });
 });
