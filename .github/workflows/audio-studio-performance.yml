@@ -24,7 +24,7 @@ jobs:
           node-version: '22'
           cache: npm
       - name: Install locked dependencies
-        run: npm_config_onnxruntime_node_install=skip npm ci --legacy-peer-deps
+        run: npm ci --legacy-peer-deps
       - name: Install Chromium
         run: npx playwright install --with-deps chromium
       - name: Run local component benchmark
