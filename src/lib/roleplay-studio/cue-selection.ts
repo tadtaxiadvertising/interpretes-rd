@@ -34,11 +34,11 @@ export function selectTimedCues(
     }
     const cue = available[index];
     if (!Number.isFinite(cue.start) || !Number.isFinite(cue.end) ||
-        cue.start < lastEnd || cue.end <= cue.start || cue.end - cue.start > 300) {
+        cue.start < lastEnd || cue.end - cue.start < 0.1 - 1e-6 || cue.end - cue.start > 300 + 1e-6) {
       throw new Error('La selección contiene intervenciones solapadas o tiempos inválidos.');
     }
     total += cue.end - cue.start;
-    if (purpose === 'package' && total > MAX_PACKAGE_AUDIO_SECONDS) {
+    if (purpose === 'package' && total > MAX_PACKAGE_AUDIO_SECONDS + 1e-6) {
       throw new Error('La selección excede los 15 minutos máximos de audio del paquete.');
     }
     lastEnd = cue.end;
@@ -115,7 +115,7 @@ export function suggestRepresentativeTimedCueSelection(
     .filter(index => {
       const cue = available[index];
       return Number.isFinite(cue.start) && Number.isFinite(cue.end) &&
-        cue.start >= 0 && cue.end > cue.start && cue.end - cue.start <= 300;
+        cue.start >= 0 && cue.end - cue.start >= 0.1 - 1e-6 && cue.end - cue.start <= 300 + 1e-6;
     });
   if (indices.length <= ROLEPLAY_STUDIO_PACKAGE_MAX_SCENARIOS) {
     return fillCompatibleTimedCueSelection(available, [], indices);
