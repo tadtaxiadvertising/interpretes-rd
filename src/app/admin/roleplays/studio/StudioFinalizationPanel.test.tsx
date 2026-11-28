@@ -196,3 +196,41 @@ describe('duration-based package limits', () => {
     expect(screen.getByRole('button', { name: 'Preparar WAV local para asignación' })).toHaveProperty('disabled', true);
   });
 });
+
+
+describe('prepared package selection safety', () => {
+  it('protects the prepared package in both selection controls and allows explicit replacement', () => {
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false);
+    try {
+      const { props } = setup({ selectedPublicationPart: parts[2], readyAssignment: { token: 'opaque', partKey: 'c' } });
+      const select = screen.getByRole('combobox', { name: 'Parte del roleplay' });
+      fireEvent.change(select, { target: { value: 'a' } });
+      expect(confirm).toHaveBeenCalledTimes(1);
+      expect(props.onSelectPart).not.toHaveBeenCalled();
+      expect(select).toHaveProperty('value', 'c');
+      fireEvent.click(screen.getByRole('button', { name: 'Seleccionar parte 2' }));
+      expect(confirm).toHaveBeenCalledTimes(2);
+      expect(props.onSelectPart).not.toHaveBeenCalled();
+      expect(screen.getByRole('link', { name: 'Continuar a asignación' })).toBeTruthy();
+      fireEvent.click(screen.getByRole('button', { name: 'Seleccionar parte 3' }));
+      expect(confirm).toHaveBeenCalledTimes(2);
+      confirm.mockReturnValue(true);
+      fireEvent.click(screen.getByRole('button', { name: 'Seleccionar parte 2' }));
+      expect(props.onSelectPart).toHaveBeenCalledExactlyOnceWith('b');
+      expect(props.onPrepareLocal).not.toHaveBeenCalled();
+      expect(props.onContinue).not.toHaveBeenCalled();
+    } finally { confirm.mockRestore(); }
+  });
+
+  it('shows previous creation status before repeating a preparation', () => {
+    const { props, rerender } = setup({ selectedPublicationPart: parts[0] });
+    expect(screen.getByRole('option', { name: /Parte 1.*Creación confirmada/ })).toBeTruthy();
+    expect(screen.getByRole('option', { name: /Parte 2.*Intento sin confirmar/ })).toBeTruthy();
+    expect(screen.getByRole('status', { name: 'Estado de la parte elegida' }).textContent).toContain('ya tiene una creación confirmada');
+    rerender(<StudioFinalizationPanel {...props} selectedPublicationPart={parts[1]}/>);
+    expect(screen.getByRole('status', { name: 'Estado de la parte elegida' }).textContent).toContain('intento de creación sin confirmar');
+    rerender(<StudioFinalizationPanel {...props} selectedPublicationPart={parts[2]}/>);
+    expect(screen.queryByRole('status', { name: 'Estado de la parte elegida' })).toBeNull();
+    expect(props.onPrepareLocal).not.toHaveBeenCalled();
+  });
+});
