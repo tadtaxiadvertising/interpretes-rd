@@ -53,6 +53,45 @@ describe('Crear roleplay: selección y resumen simplificados', () => {
     expect(screen.getByText(/Sin coincidencias/)).toBeTruthy();
   });
 
+  it('ofrece selección rápida explícita sin cambiar el destinatario al buscar ni enviar solicitudes', () => {
+    const fetchSpy = vi.fn();
+    vi.stubGlobal('fetch', fetchSpy);
+    render(<NewRoleplayForm interpreters={interpreters} candidates={candidates} />);
+    const search = screen.getByRole('searchbox', { name: 'Buscar intérprete' });
+    const selector = screen.getByLabelText(/Destinatario ·/) as HTMLSelectElement;
+    expect(screen.queryByRole('button', { name: /^Seleccionar a / })).toBeNull();
+    fireEvent.change(search, { target: { value: 'maria' } });
+    expect(selector.value).toBe('');
+    fireEvent.click(screen.getByRole('button', { name: 'Seleccionar a María García' }));
+    expect(selector.value).toBe('1');
+    expect(screen.getByText('Destinatario seleccionado')).toBeTruthy();
+    expect(screen.getByText('INT-101 · Activo')).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Seleccionar a María García' })).toBeNull();
+    fireEvent.change(search, { target: { value: 'luis' } });
+    expect(selector.value).toBe('1');
+    fireEvent.click(screen.getByRole('button', { name: 'Seleccionar a Luis Pérez' }));
+    expect(selector.value).toBe('2');
+    fireEvent.click(screen.getByRole('button', { name: 'Quitar selección' }));
+    expect(selector.value).toBe('');
+    expect((search as HTMLInputElement).value).toBe('luis');
+    expect(screen.queryByText('Destinatario seleccionado')).toBeNull();
+    expect(fetchSpy).not.toHaveBeenCalled();
+  });
+
+  it('permite elegir explícitamente una coincidencia de candidato con una plantilla reutilizable', () => {
+    render(<NewRoleplayForm interpreters={interpreters} candidates={candidates}
+      librarySource={{id:'fixture-template',fingerprint:'a'.repeat(64),audioKind:'legacy',
+        scenarios:[{title:'Consulta médica',durationLimitSec:120,scriptPrompt:null}]}} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Candidato' }));
+    fireEvent.change(screen.getByRole('searchbox', { name: 'Buscar candidato' }), { target: { value: 'rosa@ejemplo.test' } });
+    const selector = screen.getByLabelText(/Destinatario ·/) as HTMLSelectElement;
+    expect(selector.value).toBe('');
+    fireEvent.click(screen.getByRole('button', { name: 'Seleccionar a Rosa Moreno' }));
+    expect(selector.value).toBe('12');
+    expect(screen.getByText(/Rosa Moreno · Candidato/)).toBeTruthy();
+    expect(screen.getByText('Plantilla seleccionada')).toBeTruthy();
+  });
+
   it('respeta el candidato precargado y limpia filtros solo cuando se cambia de tipo', () => {
     render(<NewRoleplayForm interpreters={interpreters} candidates={candidates} initialCandidateId={11} />);
     expect(screen.getByText(/Ana Guzmán · Candidato/)).toBeTruthy();
