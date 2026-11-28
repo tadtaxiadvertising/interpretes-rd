@@ -3472,6 +3472,7 @@ export default function RoleplayStudioPage() {
           {segments.length > 0 && <StudioTopicPicker value={editorialTopic} onChange={setEditorialTopic} disabled={busy || draftBusy || analyzingSilences}/>}
           <StudioFinalizationPanel
             segmentCount={segments.length} expandedEditor={expandedEditor}
+            fullPackageRequiresParts={genericPublicationPlan.parts.length > 1 || segments.length > ROLEPLAY_MAX_SCENARIOS}
             publicationPlan={publicationPlan} currentWavPlan={currentWavPlan} selectedPublicationPart={selectedPublicationPart}
             hasAudio={Boolean(audio)} duration={duration} sourceRequiresLocal={sourceRequiresLocal} hasCompound={hasCompound}
             allowServerZipExport={allowServerZipExport} localOnly={localOnly} wavSource={wavSource}
