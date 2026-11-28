@@ -307,6 +307,9 @@ describe('shared Audio Studio actions', () => {
     expect(studio).toContain('disabled={segments.length >= editorLimit}');
     expect(studio).toContain('expandedEditor ? STUDIO_MAX_EDITOR_SEGMENTS : ROLEPLAY_MAX_SCENARIOS');
     const finalization = readFileSync(resolve(process.cwd(), 'src/app/admin/roleplays/studio/StudioFinalizationPanel.tsx'), 'utf8');
+    expect(finalization).toContain('const sourceReady = hasAudio && duration > 0;');
+    expect(finalization).toContain('const preparationBlocked = !sourceReady || busy || draftBusy || analyzingSilences;');
+    expect(finalization).toContain('const needsParts = segmentCount > ROLEPLAY_MAX_SCENARIOS || publicationPlan.parts.length > 1;');
     expect(finalization).toContain('const preparationBlocked = !sourceReady || busy || draftBusy || analyzingSilences;');
     expect(finalization).toContain('disabled={preparationBlocked || !segmentCount || needsParts}');
     expect(finalization).toContain('disabled={!selectedPublicationPart || preparationBlocked || Boolean(publicationPlan.issue)}');
