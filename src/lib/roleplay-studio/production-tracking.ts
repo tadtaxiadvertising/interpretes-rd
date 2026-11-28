@@ -35,6 +35,12 @@ function record(key: string, status: ProductionStatus) {
 }
 export function productionStatus(key: string): ProductionStatus | undefined { return records.get(key); }
 
+/** Advisory status for the exact currently tracked transfer, not a recipient
+ * identity or server-side proof of a duplicate. */
+export function productionStatusForTransfer(token: string): ProductionStatus | undefined {
+  return transfer?.token === token ? records.get(transfer.key) : undefined;
+}
+
 export function restoreProductionReceipts(receipts: readonly RecoveryProductionReceipt[]) {
   for (const {key,status} of receipts) {
     if (records.get(key) !== 'created') record(key,status);
