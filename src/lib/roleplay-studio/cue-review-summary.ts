@@ -18,8 +18,8 @@ export type TimedCueReviewSummary = {
  * editing. This is a read-only review hint, never a correction to timestamps,
  * speaker identity or the chosen selection.
  *
- * At most 25 items are selected for a roleplay, so inspecting the ordered
- * intervals is cheap even when the source contains thousands of captions.
+ * Sorting plus a linear sweep identifies every conflicting interval in
+ * O(n log n) time, including nested cues and large source transcripts.
  */
 export function overlappingSelectedTimedCueIndices(
   cues: readonly TimedTranscriptCue[],
@@ -36,15 +36,17 @@ export function overlappingSelectedTimedCueIndices(
       cues[left].end - cues[right].end || left - right);
   const overlaps = new Set<number>();
 
-  for (let i = 0; i < selected.length; i++) {
-    const left = selected[i];
-    for (let j = i + 1; j < selected.length; j++) {
-      const right = selected[j];
-      // End == start is a valid adjacent pair, not an overlap.
-      if (cues[right].start >= cues[left].end) break;
-      overlaps.add(left);
-      overlaps.add(right);
+  let farthest: number | undefined;
+  for (const index of selected) {
+    const cue = cues[index];
+    // The earlier interval with the greatest end is a sufficient witness.
+    // Any other earlier interval that overlaps this cue must already have
+    // overlapped that witness or been the witness itself when visited.
+    if (farthest !== undefined && cue.start < cues[farthest].end) {
+      overlaps.add(farthest);
+      overlaps.add(index);
     }
+    if (farthest === undefined || cue.end > cues[farthest].end) farthest = index;
   }
   return [...overlaps].sort((a, b) => a - b);
 }
