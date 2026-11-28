@@ -54,6 +54,36 @@ describe('local Studio recovery', () => {
     expect(bounded).toHaveLength(100);
     expect(bounded[0].key).toBe('1'.padStart(64,'0'));
   });
+  it('preserves allowlisted complete and partial editorial topics and legacy backups', () => {
+    const build = (topic?: { topic: string; subtopic: string }) =>
+      createStudioRecovery(300, hash, 120, turns, new Set(), undefined, 0, [], [], topic);
+    for (const selection of [
+      { topic: 'medical', subtopic: 'consultation' },
+      { topic: 'medical', subtopic: '' },
+    ]) {
+      const raw = build(selection);
+      expect(openStudioRecovery(raw, 300, hash, 120).editorialTopic).toEqual(selection);
+      const updated = updateRecoveryProduction(raw, {key: '12'.repeat(32), status: 'created'});
+      expect(openStudioRecovery(updated, 300, hash, 120).editorialTopic).toEqual(selection);
+    }
+    expect(openStudioRecovery(build(), 300, hash, 120).editorialTopic).toBeNull();
+    expect(openStudioRecovery(build({topic: '', subtopic: ''}), 300, hash, 120).editorialTopic).toBeNull();
+  });
+  it('drops invalid taxonomy values without persisting arbitrary text or breaking valid cuts', () => {
+    const raw = createStudioRecovery(300, hash, 120, turns, new Set(), undefined, 0, [], [],
+      {topic: 'medical', subtopic: 'private patient name'});
+    expect(raw).not.toContain('private patient name');
+    for (const editorialTopic of [
+      {topic: 'medical', subtopic: 'banking'},
+      {topic: 'private patient name', subtopic: ''},
+      {topic: 'medical', subtopic: null},
+      'medical',
+    ]) {
+      const restored = openStudioRecovery(JSON.stringify({...JSON.parse(raw), editorialTopic}), 300, hash, 120);
+      expect(restored.editorialTopic).toBeNull();
+      expect(restored.segments).toHaveLength(30);
+    }
+  });
   it('supports empty projects and bounds playback position', () => {
     const raw = createStudioRecovery(300, hash, 120, [], new Set(), undefined, 200);
     expect(openStudioRecovery(raw, 300, hash, 120)).toMatchObject({ segments: [], active: -1, playhead: 120 });
