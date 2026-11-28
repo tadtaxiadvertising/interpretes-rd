@@ -1,4 +1,4 @@
-name: Live Whisper Worker CSP build contract
+name: Retired Live workspace build contract
 
 on:
   pull_request:
@@ -16,7 +16,7 @@ permissions:
 
 jobs:
   verify-whisper-worker-csp:
-    name: Whisper dedicated Worker + CSP HTTP contract
+    name: Verify Live route and Worker are absent
     runs-on: ubuntu-latest
     timeout-minutes: 20
     services:
@@ -33,7 +33,7 @@ jobs:
           --health-timeout 5s
           --health-retries 5
     env:
-      # This is a PR-only sandbox build. Do NOT enable this flag in production.
+      # Exercise stale pilot configuration: it must not restore the retired feature.
       NEXT_PUBLIC_LIVE_WHISPER_PILOT_ENABLED: 'true'
       DATABASE_URL: postgresql://postgres:postgres@localhost:5432/interpreters_e2e?schema=public&sslmode=disable
       DIRECT_URL: postgresql://postgres:postgres@localhost:5432/interpreters_e2e?schema=public&sslmode=disable
@@ -52,7 +52,7 @@ jobs:
           cache: 'npm'
       - name: Install exact npm dependency graph
         run: npm ci --legacy-peer-deps
-      - name: Build with experimental feature gate ONLY in isolated CI
+      - name: Build with legacy feature flag in isolated CI
         run: npm run build
-      - name: Verify emitted named Worker and actual standalone CSP HTTP headers
+      - name: Verify retired route, Worker and CSP exceptions are absent
         run: node scripts/ci/verify-live-whisper-csp-bundle.mjs

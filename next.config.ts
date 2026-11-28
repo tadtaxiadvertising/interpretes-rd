@@ -133,29 +133,6 @@ const nextConfig: NextConfig = {
           },
         ],
       },
-      // The model is fetched *inside the dedicated Whisper Worker*, not by the
-      // document. Keep /live itself on the unmodified site CSP, even when the
-      // experimental build flag is enabled. See MDN: CSP in Workers.
-      // Only an explicitly enabled experimental build can expand network hosts
-      // for bundled Worker scripts. Do not enable for general production use.
-      ...(process.env.NEXT_PUBLIC_LIVE_WHISPER_PILOT_ENABLED === 'true'
-        ? [
-            {
-              // Only the named Whisper Worker receives model-download rights.
-              // The app's normal page bundles, unrelated Workers, and /live
-              // itself retain the restrictive global CSP.
-              // CI proves the named output bundle exists when pilot is built.
-              source: '/_next/static/chunks/live-whisper-asr-worker.:hash([a-f0-9]+).js',
-              headers: [{
-                key: 'Content-Security-Policy',
-                value: baseCsp.replace(
-                  "connect-src 'self'",
-                  "connect-src 'self' https://huggingface.co https://cdn-lfs.hf.co https://us.aws.cdn.hf.co https://cas-bridge.xethub.hf.co https://cas-server.xethub.hf.co",
-                ),
-              }],
-            },
-          ]
-        : []),
     ];
   },
 };
