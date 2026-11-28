@@ -1,8 +1,7 @@
 'use client';
 
 import React, { useEffect, useState } from 'react';
-import { Lock, Mail, AlertCircle, Loader2, User } from 'lucide-react';
-import { useRouter } from 'next/navigation';
+import { Mail, AlertCircle, Loader2, User } from 'lucide-react';
 import Link from 'next/link';
 import Image from 'next/image';
 import { ThemeSwitcher } from '@/components/ThemeSwitcher';
@@ -13,7 +12,7 @@ export default function RegisterPage() {
   const [error, setError] = useState<string | null>(null);
   const [isLoading, setIsLoading] = useState(false);
   const [nextPath, setNextPath] = useState<string | null>(null);
-  const router = useRouter();
+  const [requested, setRequested] = useState(false);
 
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
@@ -29,13 +28,13 @@ export default function RegisterPage() {
       const formData = new FormData(e.currentTarget);
       const result = await register(formData);
 
-      if (result?.error) {
-        setError(result.error);
-      } else if (result?.success) {
-        router.push(nextPath || (result.role === 'admin' ? '/admin' : result.role === 'candidate' ? '/candidate' : '/dashboard'));
+      if (result?.success) {
+        setRequested(true);
+      } else {
+        setError(result.error || 'No pudimos preparar tu acceso.');
       }
     } catch {
-      setError('No pudimos crear tu cuenta. Inténtalo de nuevo.');
+      setError('No pudimos preparar tu acceso. Inténtalo de nuevo.');
     } finally {
       setIsLoading(false);
     }
@@ -57,7 +56,7 @@ export default function RegisterPage() {
           </h1>
           <p className="text-gray-500 text-sm mt-2 uppercase tracking-widest">Crear acceso seguro</p>
           <p className="mx-auto mt-3 max-w-sm text-sm leading-6 text-gray-400">
-            Si este correo ya tiene una postulación, tu cuenta se registrará como candidato y quedará vinculada a ese expediente automáticamente.
+            Utiliza el correo de tu postulación. Primero verifica el enlace recibido por correo y después establece tu contraseña.
           </p>
         </div>
 
@@ -69,6 +68,13 @@ export default function RegisterPage() {
             </div>
           )}
 
+          {requested ? (
+            <div role="status" className="space-y-4 text-center">
+              <h2 className="text-xl font-bold text-white">Revisa tu correo</h2>
+              <p className="text-sm text-gray-400">Si corresponde crear una cuenta, recibirás un enlace de activación. Si ya tienes acceso, inicia sesión o solicita una recuperación. No necesitas volver a postularte.</p>
+              <Link href="/forgot-password" className="inline-block text-sm font-semibold text-blue-400 underline">Recuperar o activar mi acceso</Link>
+            </div>
+          ) : (
           <form onSubmit={handleSubmit} className="space-y-5">
             <div>
               <label htmlFor="name" className="block text-sm font-medium text-gray-400 mb-2">
@@ -104,23 +110,6 @@ export default function RegisterPage() {
               </div>
             </div>
 
-            <div>
-              <label htmlFor="password" className="block text-sm font-medium text-gray-400 mb-2">
-                Contraseña
-              </label>
-              <div className="relative">
-                <Lock size={18} className="absolute left-4 top-1/2 -translate-y-1/2 text-gray-500" />
-                <input
-                  id="password"
-                  name="password"
-                  type="password"
-                  required
-                  placeholder="••••••••"
-                  className="w-full pl-12 pr-4 py-3 bg-white/5 border border-white/10 rounded-xl text-white placeholder-gray-600 focus:outline-none focus:ring-2 focus:ring-blue-500/50 focus:border-blue-500/50 transition-all"
-                />
-              </div>
-            </div>
-
             <button
               type="submit"
               disabled={isLoading}
@@ -129,13 +118,14 @@ export default function RegisterPage() {
               {isLoading ? (
                 <>
                   <Loader2 size={18} className="animate-spin" />
-                  Creando cuenta...
+                  Solicitando acceso...
                 </>
               ) : (
-                'Crear cuenta'
+                'Solicitar activación'
               )}
             </button>
           </form>
+          )}
 
           <div className="mt-6 text-center">
             <p className="text-gray-500 text-sm">

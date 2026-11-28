@@ -2,11 +2,13 @@
 
 import { createClient, isSupabaseConfigError } from '@/lib/supabase/server';
 import { getSupabaseServiceRoleKey } from '@/lib/supabase/admin';
-import { upsertConfirmedAuthUser, repairAuthUser } from '@/lib/supabase/auth-users';
+import { inviteCandidateAuthUser, repairAuthUser } from '@/lib/supabase/auth-users';
 import { redirect } from 'next/navigation';
-import { cookies } from 'next/headers';
+import { cookies, headers } from 'next/headers';
+import { createHash } from 'node:crypto';
+import { rateLimit } from '@/lib/security/rate-limit';
 import type { UserProfile, UserRole } from '@/lib/types';
-import { resolveRbacRoleByEmail, resolveUserRoleByEmail } from '@/lib/admin-identity';
+import { isProtectedAdminEmail, resolveRbacRoleByEmail, resolveUserRoleByEmail } from '@/lib/admin-identity';
 import prismaClient from '@/lib/prisma';
 import bcrypt from 'bcryptjs';
 import { z } from 'zod';
@@ -246,134 +248,53 @@ export async function login(formData: FormData) {
  * ACTION: User Registration
  */
 export async function register(formData: FormData) {
-  const email = ((formData.get('email') as string) || '').toLowerCase().trim();
-  const password = (formData.get('password') as string) || '';
-  const name = (formData.get('name') as string) || email.split('@')[0];
-  // The account role is derived from the persisted application, never from
-  // arbitrary client input. An unapproved applicant receives candidate access.
-  const existingCandidate = await prisma.recruitmentCandidate.findUnique({
-    where: { email },
-    select: { applications: { select: { status: true }, take: 1, orderBy: { createdAt: 'desc' } } },
-  });
-  const hasActiveApplication = !!existingCandidate && existingCandidate.applications[0]?.status !== 'HIRED';
-  const role: UserRole = resolveUserRoleByEmail(email, hasActiveApplication ? 'candidate' : 'interpreter');
+  const parsed = z.object({
+    email: z.string().trim().toLowerCase().email().max(254),
+    name: z.string().trim().min(1).max(150),
+  }).safeParse({ email: formData.get('email'), name: formData.get('name') });
+  if (!parsed.success) return { success: false, error: 'Datos de registro inválidos.' };
+  const { email, name } = parsed.data;
+  const unavailable = { success: false, error: 'No pudimos preparar el acceso. Intenta más tarde o utiliza la recuperación de cuenta.' };
+  const accepted = { success: true };
+  // Registration never provisions a protected administrative identity.
+  if (isProtectedAdminEmail(email)) return accepted;
 
   try {
-    const validated = AuthSchema.parse({ email, password, role });
-    const supabase = await createClient();
+    const requestHeaders = await headers();
+    const ip = (requestHeaders.get('x-real-ip')?.trim() ||
+      requestHeaders.get('x-forwarded-for')?.split(',').at(-1)?.trim() || 'unknown').slice(0, 128);
+    const recipientKey = createHash('sha256').update(email).digest('hex');
+    if (!rateLimit(ip, { maxRequests: 5, windowMs: 15 * 60_000, keyPrefix: 'registration-ip' }).success ||
+        !rateLimit(recipientKey, { maxRequests: 2, windowMs: 15 * 60_000, keyPrefix: 'registration-recipient' }).success) {
+      return unavailable;
+    }
 
-    // Reject duplicates in application tables before any Auth admin operation.
-    // Registration is not a password-reset mechanism and must not take over legacy RBAC accounts.
-    const [existingProfile, existingRbacUser] = await Promise.all([
-      prisma.userProfile.findUnique({
-        where: { email: validated.email },
-        select: { id: true },
-      }),
-      prisma.rbacUser.findUnique({
-        where: { email: validated.email },
-        select: { id: true },
+    const [existingProfile, existingRbacUser, existingCandidate] = await Promise.all([
+      prisma.userProfile.findUnique({ where: { email }, select: { id: true } }),
+      prisma.rbacUser.findUnique({ where: { email }, select: { id: true } }),
+      prisma.recruitmentCandidate.findUnique({
+        where: { email },
+        select: { applications: { select: { status: true }, take: 1, orderBy: { createdAt: 'desc' } } },
       }),
     ]);
+    // Do not expose account existence or reset existing credentials.
+    if (existingProfile || existingRbacUser) return accepted;
+    if (!getSupabaseServiceRoleKey()) return unavailable;
 
-    if (existingProfile || existingRbacUser) {
-      return {
-        success: false,
-        error: 'Ya existe una cuenta con este correo. Inicia sesión o utiliza la recuperación de contraseña.',
-      };
-    }
-
-    let userId: string;
-
-    const serviceKey = getSupabaseServiceRoleKey();
-    if (serviceKey) {
-      try {
-        const authUser = await upsertConfirmedAuthUser({
-          email: validated.email,
-          password: validated.password,
-          displayName: name,
-        });
-
-        if (!authUser) {
-          return { success: false, error: 'No se pudo crear la cuenta.' };
-        }
-        userId = authUser.id;
-
-        const { error: signInError } = await supabase.auth.signInWithPassword({
-          email: validated.email,
-          password: validated.password,
-        });
-        if (signInError) {
-          console.warn('[AUTH_REGISTER] Auto sign-in failed:', safeServerErrorCategory(signInError));
-        }
-      } catch (adminError) {
-        console.error('[AUTH_REGISTER] Admin API create failed:', safeServerErrorCategory(adminError));
-        return { success: false, error: 'Error al crear la cuenta. Intente nuevamente.' };
-      }
-    } else {
-      const { data, error } = await supabase.auth.signUp({
-        email: validated.email,
-        password: validated.password,
-        options: { data: { display_name: name } },
-      });
-
-      if (error) return { success: false, error: error.message };
-      if (!data.user) return { success: false, error: 'No se pudo crear el usuario.' };
-      userId = data.user.id;
-    }
-
-    const resolvedRole = resolveUserRoleByEmail(validated.email, validated.role);
-
-    const interpreter = resolvedRole === 'admin' || resolvedRole === 'candidate' ? null : await prisma.interpreter.findFirst({
-      // Do not associate a registration with an interpreter by name alone.
-      where: { emailCorporativo: validated.email },
-      select: { id: true },
+    const origin = new URL(process.env.NEXT_PUBLIC_SITE_URL || process.env.FRONTEND_ORIGIN ||
+      (process.env.NODE_ENV === 'production' ? 'https://interpretes.rd.ibusiness.com.do' : 'http://localhost:3001')).origin;
+    if (process.env.NODE_ENV === 'production' && !origin.startsWith('https://')) return unavailable;
+    const candidate = !!existingCandidate && existingCandidate.applications[0]?.status !== 'HIRED';
+    // Do not accept a password or create a local RBAC credential here.
+    // Only the recipient who verifies the emailed invitation may set a password.
+    await inviteCandidateAuthUser({
+      email, displayName: name, accountType: candidate ? 'candidate' : 'interpreter',
+      redirectTo: new URL('/auth/callback?next=/reset-password', origin).toString(),
     });
-
-    await prisma.userProfile.upsert({
-      where: { id: userId },
-      update: {
-        email: validated.email,
-        displayName: name,
-        role: resolvedRole,
-        interpreterId: resolvedRole === 'admin' || resolvedRole === 'candidate' ? null : (interpreter?.id ?? null),
-      },
-      create: {
-        id: userId,
-        email: validated.email,
-        displayName: name,
-        role: resolvedRole,
-        interpreterId: resolvedRole === 'admin' || resolvedRole === 'candidate' ? null : (interpreter?.id ?? null),
-      },
-    });
-
-    try {
-      const hashedPassword = await bcrypt.hash(validated.password, 10);
-      await (prisma as any).rbacUser.create({
-        data: {
-          email: validated.email,
-          password: hashedPassword,
-          name,
-          role: resolveRbacRoleByEmail(validated.email, validated.role.toUpperCase()),
-        },
-      });
-    } catch (rbacSyncErr) {
-      console.warn('[AUTH_REGISTER] Local RBAC sync skipped:', safeServerErrorCategory(rbacSyncErr));
-    }
-
-    return { success: true, role: resolvedRole };
-  } catch (err: unknown) {
-    if (err instanceof z.ZodError) return { success: false, error: 'Datos de registro inválidos.' };
-
-    if (isSupabaseConfigError(err)) {
-      console.warn('⚠️ [AUTH_REGISTER] Configuración de Supabase omitida.');
-      return {
-        success: false,
-        error: 'El servicio de registro está temporalmente deshabilitado por falta de configuración.',
-      };
-    }
-
-    console.error('[AUTH_REGISTER] Error:', safeServerErrorCategory(err));
-    return { success: false, error: 'Error interno durante el registro.' };
+    return accepted;
+  } catch (error) {
+    console.warn('[AUTH_REGISTER] Activation request deferred:', safeServerErrorCategory(error));
+    return unavailable;
   }
 }
 

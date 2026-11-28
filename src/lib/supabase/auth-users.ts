@@ -124,13 +124,14 @@ export async function inviteCandidateAuthUser(params: {
   email: string;
   displayName: string;
   redirectTo: string;
+  accountType?: 'candidate' | 'interpreter';
 }): Promise<{ user: User; invited: boolean }> {
   const email = normalizeAuthEmail(params.email);
   const existingUser = await findAuthUserByEmail(supabaseAdmin, email);
   if (existingUser) return { user: existingUser, invited: false };
 
   const { data, error } = await supabaseAdmin.auth.admin.inviteUserByEmail(email, {
-    data: { display_name: params.displayName, account_type: 'candidate' },
+    data: { display_name: params.displayName, account_type: params.accountType ?? 'candidate' },
     redirectTo: params.redirectTo,
   });
 
