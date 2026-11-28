@@ -2297,6 +2297,7 @@ export default function RoleplayStudioPage() {
     stopPreview();
     stopPairPreview();
     setSegments(restored);
+    setEditorialTopic(saved.editorialTopic ?? { topic: '', subtopic: '' });
     setExcludedTurns(saved.excluded.map(turn => ({ turn: { ...turn, id: crypto.randomUUID() } })));
     setTrashOpen(false);
     setConfirmedTurns(new Map(restored.filter((turn, index) => saved.confirmed.has(index) &&
@@ -2326,7 +2327,7 @@ export default function RoleplayStudioPage() {
     recoveryEnabled, recoveryAvailable, recoveryStatus, resetRecoveryForSource,
     startRecovery, pauseRecovery, clearRecovery, flushRecovery,
   } = useStudioLocalRecovery({
-    audio, duration, segments, excludedTurns, confirmedIds, workspaceTurnId, activeProductionKeys,
+    audio, duration, segments, excludedTurns, confirmedIds, workspaceTurnId, editorialTopic, activeProductionKeys,
     activeAudioFile, editorRevision: subtitleImportRevision, player,
     disabled: busy || draftBusy || analyzingSilences, hasActiveEditorWork,
     onRestore: applyRecoveredProject,
@@ -2490,7 +2491,7 @@ export default function RoleplayStudioPage() {
           }} />
         <div className="mt-3 space-y-2 rounded-lg border border-[var(--border)] p-3">
           <h3 className="text-sm font-semibold text-[var(--foreground)]">Recuperación local del proyecto</h3>
-          <p className="text-xs text-[var(--text-secondary)]">Opcional, solo en este navegador y equipo de confianza. Guarda cortes, títulos, instrucciones, confirmaciones y huellas de intentos de producción sin audio, destinatarios, enlaces privados ni transcripción privada. Para recuperar, selecciona la misma grabación. Otros usuarios de este navegador podrían acceder al respaldo; elimínalo al terminar.</p>
+          <p className="text-xs text-[var(--text-secondary)]">Opcional, solo en este navegador y equipo de confianza. Guarda cortes, títulos, instrucciones, confirmaciones, tema editorial y huellas de intentos de producción sin audio, destinatarios, enlaces privados ni transcripción privada. Para recuperar, selecciona la misma grabación. Otros usuarios de este navegador podrían acceder al respaldo; elimínalo al terminar.</p>
           <div className="flex flex-wrap gap-2">
             {!recoveryEnabled && !recoveryAvailable && <button type="button" disabled={!sourceReady || busy || draftBusy || analyzingSilences}
               onClick={() => void startRecovery(false)} className="theme-action-secondary rounded-lg px-3 py-2 text-xs font-semibold">Activar guardado local</button>}
