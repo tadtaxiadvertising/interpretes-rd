@@ -104,7 +104,8 @@ describe('Admin roleplay library protects server error logs', () => {
     };
     visit(page);
     const previews = links.filter(link => link.href.startsWith('/admin/roleplays/library/fixture-'));
-    expect(previews.map(link => link.href)).toEqual(sessions.slice(12,24).map(item => '/admin/roleplays/library/' + item.id));
+    expect(previews.map(link => link.href)).toEqual(sessions.slice(12,24).map(item => '/admin/roleplays/library/' + item.id + '?q=consulta&size=single&page=2&topic=medical&subtopic=consultation'));
+    expect(links).toContainEqual({href:'/admin/roleplays/new?sourceSessionId=fixture-12&q=consulta&size=single&page=2&topic=medical&subtopic=consultation',prefetch:false});
     expect(links).toContainEqual({href:'/admin/roleplays/library?q=consulta&size=single&page=3&topic=medical&subtopic=consultation',prefetch:false});
     expect(links).toContainEqual({href:'/admin/roleplays/library?q=consulta&size=single&topic=medical&subtopic=consultation',prefetch:false});
     expect(prisma.roleplaySession.findMany).toHaveBeenCalledOnce();

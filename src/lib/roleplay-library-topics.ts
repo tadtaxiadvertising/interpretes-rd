@@ -176,3 +176,28 @@ export function paginateRoleplayLibrary<T>(items: readonly T[], requestedPage: u
   const visible = items.slice(offset, offset + ROLEPLAY_LIBRARY_PAGE_SIZE);
   return { page, totalPages, visible, first: visible.length ? offset + 1 : 0, last: offset + visible.length };
 }
+
+export type RoleplayLibraryContext = {
+  q?: unknown; topic?: unknown; subtopic?: unknown; size?: unknown; page?: unknown; archived?: unknown;
+};
+
+/** Rebuild only allowlisted catalog parameters. Never accept a return URL,
+ * storage reference, or other arbitrary navigation destination. */
+export function roleplayLibraryContextQuery(context: RoleplayLibraryContext): string {
+  const query = new URLSearchParams();
+  const q = parseRoleplayLibrarySearch(context.q);
+  const size = parseRoleplayLibrarySize(context.size);
+  const { topic, subtopic } = parseRoleplayTopicFilters(context.topic, context.subtopic);
+  if (q) query.set('q', q);
+  if (size) query.set('size', size);
+  if (typeof context.page === 'string' && /^[1-9][0-9]{0,8}$/.test(context.page) && context.page !== '1') query.set('page', context.page);
+  if (context.archived === '1') query.set('archived', '1');
+  if (topic) query.set('topic', topic);
+  if (subtopic) query.set('subtopic', subtopic);
+  return query.toString();
+}
+
+export function roleplayLibraryReturnHref(context: RoleplayLibraryContext): string {
+  const query = roleplayLibraryContextQuery(context);
+  return '/admin/roleplays/library' + (query ? '?' + query : '');
+}
