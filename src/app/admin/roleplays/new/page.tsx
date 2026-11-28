@@ -133,7 +133,7 @@ export default async function NewRoleplayPage({
           </div>
         ) : (
           <NewRoleplayForm interpreters={interpreters} candidates={candidates}
-            initialCandidateId={initialCandidateId} librarySource={librarySource}
+            initialCandidateId={initialCandidateId} librarySource={librarySource} libraryReturnHref={libraryReturnHref}
             studioTransfer={!sourceSessionId && typeof studioTransfer === 'string' && /^[a-zA-Z0-9-]{1,80}$/.test(studioTransfer) ? studioTransfer : undefined}
             editorialTopicsEnabled={process.env.ROLEPLAY_LIBRARY_EDITORIAL_TOPICS_ENABLED === 'true'}
             openingAssignmentEnabled={openingAssignmentEnabled()}
