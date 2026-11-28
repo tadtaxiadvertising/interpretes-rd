@@ -2125,7 +2125,14 @@ export default function RoleplayStudioPage() {
     const active = segments.find(turn => turn.id === focusedTurn?.segment.id);
     return active ? proposeStudioBoundaries(active, segments, duration, serverConsent ? detectedSilences : []) : null;
   }, [segments, focusedTurn?.segment.id, duration, serverConsent, detectedSilences]);
-  const proposalPreviewId = focusedTurn ? 'boundary-proposal:' + focusedTurn.segment.id : '';
+  // Include the exact interval in the preview identity so editing a boundary
+  // cannot leave an obsolete audition running under the same turn ID.
+  const proposalPreviewId = focusedTurn && boundaryProposal
+    ? ['boundary-proposal', focusedTurn.segment.id, focusedTurn.segment.start,
+      focusedTurn.segment.end, boundaryProposal.start, boundaryProposal.end].join(':')
+    : '';
+  const isCurrentProposalPreview = Boolean(proposalPreviewId && previewingId &&
+    [proposalPreviewId, proposalPreviewId + ':trim-start', proposalPreviewId + ':trim-end'].includes(previewingId));
   const canUseBoundaryProposal = Boolean(focusedTurn && boundaryProposal && !busy && !draftBusy && !analyzingSilences);
   // Search, pending filters and edits can change the visible focus without a
   // navigation click. Stop stale bounded playback, including compound audio.
@@ -2134,15 +2141,15 @@ export default function RoleplayStudioPage() {
     const previous = previousReviewFocus.current;
     previousReviewFocus.current = { mode: focusMode, id: focusedTurnId };
     if (!focusMode || (previous.mode && previous.id === focusedTurnId)) return;
-    if (previewingId && previewingId !== focusedTurnId && previewingId !== proposalPreviewId) stopPreview();
+    if (previewingId && previewingId !== focusedTurnId && !isCurrentProposalPreview) stopPreview();
     if (pairPreviewId && pairPreviewId !== focusedTurnId) stopPairPreview();
-  }, [focusMode, focusedTurnId, previewingId, pairPreviewId, proposalPreviewId, stopPreview, stopPairPreview]);
+  }, [focusMode, focusedTurnId, previewingId, pairPreviewId, isCurrentProposalPreview, stopPreview, stopPairPreview]);
   useEffect(() => {
     if (!previewingId?.startsWith('boundary-proposal:')) return;
     if (focusMode && (!immersiveMode || workspaceTab === 'edit') &&
-        previewingId === proposalPreviewId && boundaryProposal) return;
+        isCurrentProposalPreview && boundaryProposal) return;
     stopPreview();
-  }, [previewingId, focusMode, immersiveMode, workspaceTab, proposalPreviewId, boundaryProposal]);
+  }, [previewingId, focusMode, immersiveMode, workspaceTab, isCurrentProposalPreview, boundaryProposal]);
   const applyBoundaryProposal = () => {
     if (!focusedTurn || !boundaryProposal || !canUseBoundaryProposal) return;
     const current = focusedTurn.segment;
@@ -3392,7 +3399,7 @@ export default function RoleplayStudioPage() {
               canUseBoundaryProposal={focusedTurn?.segment.id === segment.id && canUseBoundaryProposal}
               proposalPreviewId={focusedTurn?.segment.id === segment.id ? proposalPreviewId : ''}
               previewingId={previewingId === segment.id ||
-                (focusedTurn?.segment.id === segment.id && previewingId === proposalPreviewId) ? previewingId : null}
+                (focusedTurn?.segment.id === segment.id && isCurrentProposalPreview) ? previewingId : null}
               pairPreviewId={pairPreviewId === segment.id ? segment.id : null} duration={duration}
               {...cardActions}
             />;
