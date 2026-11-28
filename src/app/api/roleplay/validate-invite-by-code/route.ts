@@ -63,6 +63,9 @@ export async function POST(req: NextRequest) {
     // a different identity supplied in an explicit Authorization header.
     const credential = await verifyRoleplayCookieBearer(req, identity);
     if (credential !== 'ok') {
+      if (credential === 'forbidden') {
+        console.warn('[ROLEPLAY_INVITE_DENIED]', 'code', 'credential_mismatch');
+      }
       return privateRoleplayResponse(
         { success: false, error: credential === 'unauthorized' ? 'Not authenticated' : 'Access denied' },
         { status: credential === 'unauthorized' ? 401 : 403 },
@@ -79,6 +82,8 @@ export async function POST(req: NextRequest) {
     }
 
     if (!canBindRoleplayInvitation(identity, access.session)) {
+      // Fixed diagnostic labels only: never log codes, account or session identifiers.
+      console.warn('[ROLEPLAY_INVITE_DENIED]', 'code', 'ownership_mismatch');
       return privateRoleplayResponse(
         { success: false, error: 'Access denied' },
         { status: 403, headers: { 'Cache-Control': 'private, no-store' } },

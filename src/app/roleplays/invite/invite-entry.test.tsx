@@ -4,7 +4,9 @@ import { cleanup, render, screen, waitFor } from '@testing-library/react';
 import InvitePage from './[token]/page';
 import InviteByCodePage from '../invite-by-code/[code]/page';
 
-const m = vi.hoisted(() => ({ push: vi.fn() }));
+const m = vi.hoisted(() => ({ push: vi.fn(), logout: vi.fn(async () => {}) }));
+
+vi.mock('@/app/actions/auth', () => ({ logout: m.logout }));
 
 vi.mock('next/navigation', () => ({
   useParams: () => ({ token: 'private-invite-token', code: 'PRIVATE-CODE' }),
@@ -64,6 +66,11 @@ describe.each(pages)('%s participant entry', (_label, Page, apiPath) => {
     render(<Page />);
 
     expect(await screen.findByText(/Esta invitación no corresponde a la cuenta/)).toBeTruthy();
+    const portal = screen.getByRole('link', { name: 'Ir a mi portal' });
+    expect(portal.getAttribute('href')).toBe('/candidate');
+    expect(portal.getAttribute('referrerpolicy')).toBe('no-referrer');
+    expect(screen.getByRole('button', { name: 'Cerrar sesión y cambiar de cuenta' })).toBeTruthy();
+    expect(m.logout).not.toHaveBeenCalled();
     expect(m.push).not.toHaveBeenCalled();
   });
 

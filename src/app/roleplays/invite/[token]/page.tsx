@@ -5,6 +5,7 @@ import { useParams, useRouter } from 'next/navigation';
 import { Loader2, AlertCircle, Mic2 } from 'lucide-react';
 import Image from 'next/image';
 import { ThemeSwitcher } from '@/components/ThemeSwitcher';
+import { logout } from '@/app/actions/auth';
 
 export default function InvitePage() {
   const params = useParams();
@@ -13,10 +14,13 @@ export default function InvitePage() {
   const [status, setStatus] = useState<'loading' | 'success' | 'error'>('loading');
   const [error, setError] = useState<string | null>(null);
   const [needsLogin, setNeedsLogin] = useState(false);
+  const [accessDenied, setAccessDenied] = useState(false);
 
   useEffect(() => {
     async function validateToken() {
       try {
+        setAccessDenied(false);
+        setNeedsLogin(false);
         const res = await fetch('/api/roleplay/validate-invite', {
           method: 'POST',
           referrerPolicy: 'no-referrer',
@@ -34,10 +38,11 @@ export default function InvitePage() {
             // After login, the participant resumes from their own private portal.
             setNeedsLogin(true);
             setError('Inicia sesión con la cuenta a la que se asignó este roleplay. Luego ábrelo desde tu portal privado.');
+          } else if (res.status === 403) {
+            setAccessDenied(true);
+            setError('Esta invitación no corresponde a la cuenta con la que iniciaste sesión. Comprueba tu cuenta o continúa desde tu portal privado.');
           } else {
-            setError(res.status === 403
-              ? 'Esta invitación no corresponde a la cuenta con la que iniciaste sesión.'
-              : data.error || 'No se pudo validar la invitación.');
+            setError(data.error || 'No se pudo validar la invitación.');
           }
         }
       } catch {
@@ -74,7 +79,19 @@ export default function InvitePage() {
             <AlertCircle size={40} className="text-red-400" />
           </div>
           <h2 className="text-2xl font-bold text-white mb-2">{needsLogin ? 'Inicia sesión para continuar' : 'No se pudo validar la invitación'}</h2>
-          <p className="text-gray-400 mb-6">{error}</p>
+          <p role="alert" className="text-gray-400 mb-6">{error}</p>
+          {accessDenied ? (
+            <div className="flex flex-col gap-3">
+              <a href="/candidate" referrerPolicy="no-referrer" className="inline-flex min-h-11 items-center justify-center rounded-xl bg-blue-600 px-6 py-3 font-bold text-white hover:bg-blue-500">
+                Ir a mi portal
+              </a>
+              <form action={logout}>
+                <button type="submit" className="min-h-11 w-full rounded-xl border border-white/20 px-6 py-3 font-semibold text-white hover:bg-white/10">
+                  Cerrar sesión y cambiar de cuenta
+                </button>
+              </form>
+            </div>
+          ) : (
           <a
             href="/login"
             referrerPolicy="no-referrer" 
@@ -83,6 +100,7 @@ export default function InvitePage() {
             <Mic2 size={18} />
             {needsLogin ? 'Iniciar sesión' : 'Ir al acceso'}
           </a>
+          )}
         </div>
       </div>
     );
