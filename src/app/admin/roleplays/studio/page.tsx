@@ -725,6 +725,10 @@ export default function RoleplayStudioPage() {
     )) return;
     const removed = new Set(conflicts);
     subtitleImportRevision.current += 1;
+    // A removed selection can invalidate an adjusted/removed-edge preview.
+    // Stop it before the corresponding review controls disappear.
+    stopPreview();
+    stopPairPreview();
     setChosenCueIndices(previous => previous.filter(value => !removed.has(value)));
     setError('');
     setNotice(`Turno ${index + 1} conservado. ${conflicts.length} turnos incompatibles retirados solo de la selección; revisa los conflictos restantes antes de aplicar.`);
@@ -733,6 +737,7 @@ export default function RoleplayStudioPage() {
   const toggleCueSelection = (index: number) => {
     subtitleImportRevision.current += 1;
     if (chosenCueIndices.includes(index)) {
+      if (previewingId?.startsWith('subtitle-trim-') || previewingId?.startsWith('subtitle-removed-')) stopPreview();
       setChosenCueIndices(prev => prev.filter(value => value !== index));
       return;
     }
