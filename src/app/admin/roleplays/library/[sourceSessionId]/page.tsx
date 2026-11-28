@@ -8,7 +8,7 @@ import { getReusableRoleplayAudio, getRoleplaySnapshotHash } from '@/lib/rolepla
 import { openingAssignmentConfigured } from '@/lib/roleplay/direct-upload-pilot-config';
 import { roleplayLibraryContextQuery, roleplayLibraryReturnHref, type RoleplayLibraryContext } from '@/lib/roleplay-library-topics';
 import { libraryReviewFindings } from '@/lib/roleplay-library-review';
-import LibraryPlaybackGroup from './LibraryPlaybackGroup';
+import LibraryPlaybackGroup, { LibraryScenarioReviewCheck } from './LibraryPlaybackGroup';
 import { ROLEPLAY_MAX_SCENARIOS } from '@/lib/roleplay-limits';
 
 export const dynamic = 'force-dynamic';
@@ -182,6 +182,7 @@ export default async function RoleplayLibraryDetailPage({
                 </ul>
               </div>
             )}
+            <LibraryScenarioReviewCheck index={index} available={scenario.audioUrl !== null} />
           </article>
         ))}
       </LibraryPlaybackGroup>
