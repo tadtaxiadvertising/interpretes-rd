@@ -926,6 +926,53 @@ describe('Roleplay Studio waveforms and bilingual speaker editing', () => {
     expect(apply.disabled).toBe(false);
   });
 
+  it('auditions a small subtitle overlap, preserves both turns, and restores the original timing on undo', async () => {
+    const player = selectAudio();
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(true);
+    const source = new File(['srt'], 'small-overlap.srt', { type: 'text/plain' });
+    Object.defineProperty(source, 'text', { value: async () =>
+      '1\n00:00:01,000 --> 00:00:03,250\nDoctor: First\n\n2\n00:00:03,000 --> 00:00:05,000\nPatient: Second' });
+    await act(async () => {
+      fireEvent.change(screen.getByLabelText(/Opcional: importar tiempos de transcripción/i), {
+        target: { files: [source] },
+      });
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Limpiar selección SRT' }));
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Seleccionar turno 1' }));
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Seleccionar turno 2' }));
+    const apply = screen.getByRole('button', { name: /Aplicar selección al editor/i }) as HTMLButtonElement;
+    expect(apply.disabled).toBe(true);
+    const first = screen.getByRole('checkbox', { name: 'Seleccionar turno 1' }).parentElement!;
+    fireEvent.click(within(first).getByRole('button', { name: 'Escuchar solo turno 1' }));
+    expect(player.currentTime).toBe(1);
+    fireEvent.click(within(first).getByRole('button', { name: 'Escuchar ajuste' }));
+    expect(player.currentTime).toBe(1);
+    const removed = within(first).getByRole('button', { name: 'Escuchar parte que se retiraría del turno 1' });
+    fireEvent.click(removed);
+    expect(player.currentTime).toBe(3);
+    expect(removed.getAttribute('aria-pressed')).toBe('true');
+    expect(within(first).getByRole('button', { name: 'Escuchar ajuste' }).getAttribute('aria-pressed')).toBe('false');
+    expect(confirm).not.toHaveBeenCalled();
+    expect(apply.disabled).toBe(true);
+
+    fireEvent.click(within(first).getByRole('button', { name: 'Ajustar y conservar ambos turnos' }));
+    expect(confirm).toHaveBeenCalledTimes(1);
+    expect(apply.disabled).toBe(false);
+    expect((screen.getByRole('checkbox', { name: 'Seleccionar turno 1' }) as HTMLInputElement).checked).toBe(true);
+    expect((screen.getByRole('checkbox', { name: 'Seleccionar turno 2' }) as HTMLInputElement).checked).toBe(true);
+    expect(screen.getByText(/Intervenciones \(0\/25\)/)).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Deshacer último ajuste de subtítulos' }));
+    expect(apply.disabled).toBe(true);
+
+    fireEvent.click(within(first).getByRole('button', { name: 'Escuchar parte que se retiraría del turno 1' }));
+    vi.mocked(player.pause).mockClear();
+    fireEvent.click(within(first).getByRole('button', { name: /Conservar turno 1 y retirar 1 conflicto/ }));
+    expect(player.pause).toHaveBeenCalled();
+    expect(apply.disabled).toBe(false);
+    expect((screen.getByRole('checkbox', { name: 'Seleccionar turno 2' }) as HTMLInputElement).checked).toBe(false);
+    expect(screen.getByText('Patient: Second')).toBeTruthy();
+  });
+
   it('expands a transcript beyond 25 turns without allowing an oversized package', async () => {
     selectAudio();
     const file = new File(['srt'], 'expanded.srt', { type: 'text/plain' });
