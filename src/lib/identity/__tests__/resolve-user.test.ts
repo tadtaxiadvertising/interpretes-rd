@@ -357,6 +357,57 @@ describe('Identity Resolver', () => {
     });
   });
 
+  describe.each(['supabase', 'authjs'] as const)('Roleplay ownership routing (%s)', (provider) => {
+    function setupAccount(hired: boolean) {
+      const email = 'participant@example.test';
+      mockCreateClient.mockResolvedValue({
+        auth: { getUser: vi.fn().mockResolvedValue({ data: {
+          user: provider === 'supabase' ? { id: 'participant-1', email } : null,
+        } }) },
+      });
+      if (provider === 'authjs') {
+        mockAuth.mockResolvedValue({ user: { id: 'participant-1', email, role: 'INTERPRETER', interpreterId: 42 } });
+      }
+      mockPrisma.userProfile.findUnique.mockResolvedValue({
+        id: 'participant-1', email, role: 'interpreter', interpreterId: 42,
+        onboardingComplete: true,
+      });
+      mockPrisma.recruitmentCandidate.findUnique.mockResolvedValue({
+        id: 5, applications: [{ status: hired ? 'HIRED' : 'ROLEPLAY_PENDING', hiredInterpreterId: hired ? 42 : null }],
+      });
+    }
+
+    it('excludes candidate-owned legacy rows and never falls back to recruitment after hiring', async () => {
+      setupAccount(true);
+      mockPrisma.roleplaySession.findFirst.mockResolvedValue(null);
+      const identity = await resolveCurrentIdentity();
+
+      expect(identity?.role).toBe('interpreter');
+      expect(identity?.candidateId).toBe(5);
+      expect(identity?.roleplayState).toBe('NO_ROLEPLAY');
+      expect(identity?.roleplaySessionId).toBeNull();
+      expect(mockPrisma.roleplaySession.findFirst).toHaveBeenCalledTimes(1);
+      expect(mockPrisma.roleplaySession.findFirst).toHaveBeenCalledWith(expect.objectContaining({
+        where: expect.objectContaining({ interpreterId: 42, recruitmentCandidateId: null }),
+      }));
+    });
+
+    it('selects only the candidate assignment while recruitment remains active', async () => {
+      setupAccount(false);
+      mockPrisma.roleplaySession.findFirst.mockResolvedValue({ id: 'candidate-session', status: 'INVITED' });
+      const identity = await resolveCurrentIdentity();
+
+      expect(identity?.role).toBe('candidate');
+      expect(identity?.interpreterId).toBeNull();
+      expect(identity?.roleplaySessionId).toBe('candidate-session');
+      expect(mockPrisma.roleplaySession.findFirst).toHaveBeenCalledTimes(1);
+      expect(mockPrisma.roleplaySession.findFirst).toHaveBeenCalledWith(expect.objectContaining({
+        where: expect.objectContaining({ recruitmentCandidateId: 5 }),
+      }));
+      expect(resolveDestination(identity!)).toBe('/candidate');
+    });
+  });
+
   describe('Onboarding Status Computation', () => {
     it('should compute COMPLETED for user with all data', async () => {
       const mockUser = { id: 'user-1', email: 'complete@example.com', user_metadata: {} };

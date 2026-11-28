@@ -9,6 +9,15 @@ function listFiles(root) {
   });
 }
 
+const lock = JSON.parse(readFileSync('package-lock.json', 'utf8'));
+assert(!Object.keys(lock.packages).some(path => /(?:^|\/)node_modules\/(?:@huggingface\/transformers|onnxruntime-(?:node|web|common))$/.test(path)),
+  'Retired Live npm dependencies must not remain in the lockfile');
+const pkg = JSON.parse(readFileSync('package.json', 'utf8'));
+assert(!pkg.dependencies?.['@huggingface/transformers'] && !pkg.devDependencies?.['@huggingface/transformers'],
+  'Retired Transformers dependency must not remain in package.json');
+assert(!Object.values(pkg.scripts ?? {}).some(command => /prepare:live-wasm|prepare-local-ort-assets/.test(command)),
+  'Retired WASM preparation must not remain in package scripts');
+
 const paths = JSON.parse(readFileSync('.next/server/app-paths-manifest.json', 'utf8'));
 assert(!Object.keys(paths).some(path => path === '/live/page' || path.startsWith('/live/')),
   'Retired Live route must not appear in the app manifest');

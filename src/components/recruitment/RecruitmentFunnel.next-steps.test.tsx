@@ -133,12 +133,12 @@ describe('Registration completion and next actions', () => {
     const link = await screen.findByRole('link', { name: label });
     expect(link.getAttribute('href')).toBe(href);
     expect(link.getAttribute('href')).not.toContain('candidate@example.test');
-    if (accountAccess === 'existing') {
-      expect(screen.getByRole('link', { name: 'Iniciar sesión para continuar' }).getAttribute('href'))
-        .toBe('/login?next=%2Fcandidate');
-    } else {
-      expect(screen.queryByRole('link', { name: 'Iniciar sesión para continuar' })).toBeNull();
-      expect(screen.queryByRole('link', { name: 'Recuperar o activar acceso' })).toBeNull();
+    expect(screen.getByRole('link', { name: 'Iniciar sesión para continuar' }).getAttribute('href'))
+      .toBe('/login?next=%2Fcandidate');
+    expect(screen.getByRole('link', { name: 'Recuperar o activar acceso' }).getAttribute('href'))
+      .toBe('/forgot-password');
+    if (accountAccess === 'manual') {
+      expect(screen.getByRole('status').textContent).toContain('No necesitas volver a postularte');
     }
     expect(m.startCandidateRoleplay).not.toHaveBeenCalled();
   });

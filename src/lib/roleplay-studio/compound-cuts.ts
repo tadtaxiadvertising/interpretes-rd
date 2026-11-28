@@ -21,7 +21,7 @@ export function validStudioRanges(
 
   if (segment.ranges === undefined) {
     const single = { start: segment.start, end: segment.end };
-    return validate(single) && single.end - single.start <= 300 ? [single] : null;
+    return validate(single) && single.end - single.start <= 300 + 1e-6 ? [single] : null;
   }
 
   // v2 currently supports exactly two cuts. A newer version is needed for
