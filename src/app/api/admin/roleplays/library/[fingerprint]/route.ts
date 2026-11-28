@@ -75,7 +75,8 @@ export async function POST(
     const archivedAt = new Date();
     await prisma.$transaction(async (tx) => {
       // Coordinate with assignments using this exact content snapshot.
-      await tx.$queryRaw`SELECT pg_advisory_xact_lock(hashtextextended(${`roleplay:library:${fingerprint}`}, 0))`;
+      // PostgreSQL advisory locks return void; project an integer for Prisma.
+      await tx.$queryRaw`SELECT 1 AS locked FROM (SELECT pg_advisory_xact_lock(hashtextextended(${`roleplay:library:${fingerprint}`}, 0))) AS acquired_lock`;
       await tx.roleplayLibraryArchive.upsert({
         where: { fingerprint },
         create: { fingerprint, archivedAt, archivedBy: auth.user.userId },
@@ -114,7 +115,7 @@ export async function DELETE(
     }
 
     const result = await prisma.$transaction(async (tx) => {
-      await tx.$queryRaw`SELECT pg_advisory_xact_lock(hashtextextended(${`roleplay:library:${fingerprint}`}, 0))`;
+      await tx.$queryRaw`SELECT 1 AS locked FROM (SELECT pg_advisory_xact_lock(hashtextextended(${`roleplay:library:${fingerprint}`}, 0))) AS acquired_lock`;
       return tx.roleplayLibraryArchive.updateMany({
         where: { fingerprint, archivedAt: { not: null } },
         data: { archivedAt: null },
@@ -163,7 +164,7 @@ export async function PATCH(
     if (!storageUrl) return privateRoleplayResponse({ success: false, error: 'Almacenamiento no disponible.' }, { status: 503 });
     const sourceSessionId = payload.sourceSessionId;
     const changed = await prisma.$transaction(async tx => {
-      await tx.$queryRaw`SELECT pg_advisory_xact_lock(hashtextextended(${`roleplay:library:${fingerprint}`}, 0))`;
+      await tx.$queryRaw`SELECT 1 AS locked FROM (SELECT pg_advisory_xact_lock(hashtextextended(${`roleplay:library:${fingerprint}`}, 0))) AS acquired_lock`;
       const source = await tx.roleplaySession.findUnique({
         where: { id: sourceSessionId },
         select: { status: true, scenarios: { orderBy: { order: 'asc' }, select: {
