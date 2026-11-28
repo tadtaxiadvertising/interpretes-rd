@@ -6,6 +6,7 @@ import Link from 'next/link';
 import prisma from '@/lib/prisma';
 import NewRoleplayForm from './NewRoleplayForm';
 import { getReusableRoleplayAudio, getRoleplaySnapshotHash } from '@/lib/roleplay-library';
+import { roleplayLibraryReturnHref, type RoleplayLibraryContext } from '@/lib/roleplay-library-topics';
 import { ROLEPLAY_MAX_SCENARIOS } from '@/lib/roleplay-limits';
 import { openingAssignmentEnabled, readOpeningRequirement } from '@/lib/roleplay/bilingual-opening-assignment';
 
@@ -44,9 +45,11 @@ async function getCandidates(candidateId?: number) {
 export default async function NewRoleplayPage({
   searchParams,
 }: {
-  searchParams: Promise<{ candidateId?: string; sourceSessionId?: string; studioTransfer?: string }>;
+  searchParams: Promise<RoleplayLibraryContext & { candidateId?: string; sourceSessionId?: string; studioTransfer?: string }>;
 }) {
-  const { candidateId, sourceSessionId, studioTransfer } = await searchParams;
+  const context = await searchParams;
+  const { candidateId, sourceSessionId, studioTransfer } = context;
+  const libraryReturnHref = roleplayLibraryReturnHref(context);
   const storageUrl = process.env.NEXT_PUBLIC_SUPABASE_URL || process.env.SUPABASE_URL;
   const parsedCandidateId = candidateId && /^\d+$/.test(candidateId) ? Number(candidateId) : undefined;
   const [interpreters, candidates] = await Promise.all([
@@ -112,6 +115,7 @@ export default async function NewRoleplayPage({
         </div>
 
         <nav aria-label="Herramientas de creación" className="mb-4 flex flex-wrap gap-x-4 gap-y-1 text-sm font-semibold text-[var(--theme-link)]">
+          {librarySource && <Link href={libraryReturnHref} prefetch={false} target="_blank" rel="noopener noreferrer" className="inline-flex min-h-11 items-center underline">Biblioteca (nueva pestaña)</Link>}
           <Link href="/admin/roleplays/studio" prefetch={false} target="_blank" rel="noopener noreferrer" className="inline-flex min-h-11 items-center underline">Audio Studio (nueva pestaña)</Link>
           <Link href="/admin/roleplays/creation-readiness" prefetch={false} target="_blank" rel="noopener noreferrer" className="inline-flex min-h-11 items-center underline">Diagnóstico y recuperación (nueva pestaña)</Link>
         </nav>
@@ -119,13 +123,13 @@ export default async function NewRoleplayPage({
           <div role="alert" className="rounded-2xl border border-[var(--border)] bg-[var(--theme-surface-muted)] p-6">
             <p className="font-semibold text-[var(--foreground)]">La asignación privada todavía no está habilitada</p>
             <p className="mt-2 text-sm text-[var(--text-secondary)]">Puedes revisar la plantilla en la biblioteca. No se permite omitir su protocolo de apertura.</p>
-            <Link href="/admin/roleplays/library" className="mt-4 inline-block text-[var(--theme-link)] underline">Volver a la biblioteca</Link>
+            <Link href={libraryReturnHref} prefetch={false} className="mt-4 inline-block text-[var(--theme-link)] underline">Volver a la biblioteca</Link>
           </div>
         ) : sourceSessionId && !librarySource ? (
           <div role="alert" className="rounded-2xl border border-amber-500/30 bg-amber-500/10 p-6">
             <p className="font-semibold text-[var(--theme-warning)]">La plantilla solicitada no está disponible</p>
             <p className="mt-2 text-sm text-[var(--theme-warning)]">Puede haber cambiado, no tener audios reutilizables o haber sido retirada.</p>
-            <Link href="/admin/roleplays/library" className="mt-4 inline-block text-[var(--theme-link)] underline">Volver a la biblioteca</Link>
+            <Link href={libraryReturnHref} prefetch={false} className="mt-4 inline-block text-[var(--theme-link)] underline">Volver a la biblioteca</Link>
           </div>
         ) : (
           <NewRoleplayForm interpreters={interpreters} candidates={candidates}
