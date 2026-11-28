@@ -88,6 +88,21 @@ describe('Audio Studio recovery on leaving', () => {
     expect((screen.getByLabelText('Título') as HTMLInputElement).value).toBe('Cambio pendiente');
   });
 
+  it('saves changes to the topic alone and restores the selection in a reopened editor', async () => {
+    const { read } = await setup();
+    fireEvent.change(screen.getByLabelText('Tema principal'), { target: { value: 'medical' } });
+    act(() => { vi.advanceTimersByTime(650); });
+    expect(read().editorialTopic).toEqual({ topic: 'medical', subtopic: '' });
+    fireEvent.change(screen.getByLabelText('Subtema'), { target: { value: 'consultation' } });
+    act(() => { vi.advanceTimersByTime(650); });
+    expect(read().editorialTopic).toEqual({ topic: 'medical', subtopic: 'consultation' });
+    cleanup();
+    await setup(false);
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Recuperar respaldo local' })); });
+    expect((screen.getByLabelText('Tema principal') as HTMLSelectElement).value).toBe('medical');
+    expect((screen.getByLabelText('Subtema') as HTMLSelectElement).value).toBe('consultation');
+  });
+
   it('does not create a local backup without explicit opt-in', async () => {
     const { edit, leave } = await setup(false);
     edit('Sin respaldo');
