@@ -254,6 +254,11 @@ export default function NewRoleplayForm({ interpreters, candidates, initialCandi
   const visibleParticipants = selectedParticipant &&
     !matchingParticipants.some((participant) => participant.id === selectedParticipant.id)
     ? [selectedParticipant, ...matchingParticipants] : matchingParticipants;
+  const singleSearchMatch = search && matchingParticipants.length === 1 ? matchingParticipants[0] : undefined;
+  const selectParticipant = (id: string) => {
+    setSelectedParticipantId(id);
+    setError(null);
+  };
   const scenarioCount = librarySource?.scenarios.length ?? scenarios.length;
   const readyScenarioCount = librarySource?.scenarios.length ??
     scenarios.filter((scenario) => scenario.title.trim() && scenario.baseAudioFile).length;
@@ -1002,7 +1007,7 @@ export default function NewRoleplayForm({ interpreters, candidates, initialCandi
           <select
             id="roleplay-participant-select"
             value={selectedParticipantId}
-            onChange={(event) => { setSelectedParticipantId(event.currentTarget.value); setError(null); }}
+            onChange={(event) => selectParticipant(event.currentTarget.value)}
             className="w-full rounded-xl border border-[var(--theme-control-border)] bg-[var(--theme-control-bg)] px-4 py-3 text-[var(--theme-control-text)] focus:border-[var(--theme-focus)]"
           >
             <option value="">Selecciona un {participantType === 'candidate' ? 'candidato' : 'intérprete'}…</option>
@@ -1015,6 +1020,22 @@ export default function NewRoleplayForm({ interpreters, candidates, initialCandi
               );
             })}
           </select>
+          {singleSearchMatch && String(singleSearchMatch.id) !== selectedParticipantId && (
+            <button type="button" onClick={() => selectParticipant(String(singleSearchMatch.id))}
+              className="theme-action-secondary inline-flex min-h-11 w-full items-center justify-center rounded-xl px-4 py-2 text-sm font-semibold sm:w-auto">
+              Seleccionar a {singleSearchMatch.name}
+            </button>
+          )}
+          {selectedParticipant && (
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[var(--border)] bg-[var(--theme-surface-muted)] p-3">
+              <div className="min-w-0">
+                <p className="text-xs font-semibold text-[var(--text-secondary)]">Destinatario seleccionado</p>
+                <p className="break-words text-sm font-semibold text-[var(--foreground)]">{selectedParticipant.name}</p>
+                <p className="break-words text-xs text-[var(--text-secondary)]">{selectedParticipant.email || selectedParticipant.externalId || selectedParticipant.emailCorporativo || 'Sin identificador adicional'}{selectedParticipant.status ? ' · ' + selectedParticipant.status : ''}</p>
+              </div>
+              <button type="button" onClick={() => selectParticipant('')} className="theme-action-secondary min-h-11 rounded-lg px-3 py-2 text-sm font-semibold">Quitar selección</button>
+            </div>
+          )}
           {search && matchingParticipants.length === 0 && (
             <p className="text-xs text-[var(--theme-warning)]">
               Sin coincidencias. Prueba otro nombre, correo o identificador.
