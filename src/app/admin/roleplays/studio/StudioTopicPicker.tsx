@@ -12,7 +12,7 @@ export default function StudioTopicPicker({ value, onChange, disabled }: {
   return (
     <fieldset disabled={disabled} className="space-y-2 rounded-xl border border-[var(--border)] bg-[var(--theme-surface-muted)] p-3">
       <legend className="px-1 text-sm font-semibold text-[var(--foreground)]">Tema del roleplay (opcional)</legend>
-      <p className="text-xs text-[var(--text-secondary)]">La selección acompaña al paquete al continuar en esta pestaña. Todavía no se guarda en la biblioteca ni en archivos descargados.</p>
+      <p className="text-xs text-[var(--text-secondary)]">La selección acompaña al paquete al continuar en esta pestaña y se conserva si activas el respaldo local. Los archivos descargados no incluyen el tema.</p>
       <div className="grid gap-2 sm:grid-cols-2">
         <label className="text-sm text-[var(--foreground)]">Tema principal
           <select value={value.topic} onChange={event => onChange({ topic: event.target.value, subtopic: '' })}
