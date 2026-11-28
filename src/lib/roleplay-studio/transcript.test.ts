@@ -214,3 +214,43 @@ describe('Provider zero-length and inverted subtitles', () => {
     expect(() => parseTimedTranscriptForReviewWithDiagnostics(raw)).toThrow(/10000/);
   });
 });
+
+
+describe('millisecond-accurate transcript boundaries', () => {
+  it.each([
+    ['00:00:01,100 --> 00:00:01,200', 1.1, 1.2],
+    ['00:00:10.100 --> 00:00:10.200', 10.1, 10.2],
+    ['00:59:59.900 --> 01:00:00.000', 3599.9, 3600],
+  ])('retains exactly 100 ms at %s in strict and review modes', (timing, start, end) => {
+    const raw = timing + '\nDoctor: Short cue';
+    expect(parseTimedTranscript(raw)).toEqual([{start,end,speaker:'Doctor',text:'Doctor: Short cue'}]);
+    const result = parseTimedTranscriptForReviewWithDiagnostics(raw);
+    expect(result.cues).toEqual(parseTimedTranscript(raw));
+    expect(result.diagnostics.skipped).toBe(0);
+  });
+
+  it('still omits 99 ms in review without losing its valid neighbor', () => {
+    const raw = '00:00:01.100 --> 00:00:01.199\nDoctor: Short\n\n00:00:01.200 --> 00:00:01.300\nPatient: Valid';
+    expect(() => parseTimedTranscript(raw)).toThrow(/0,1 segundos/);
+    const result = parseTimedTranscriptForReviewWithDiagnostics(raw);
+    expect(result.cues.map(cue => [cue.start,cue.end])).toEqual([[1.2,1.3]]);
+    expect(result.diagnostics.skipped).toBe(1);
+  });
+
+  it.each([
+    '02:00:00.001 --> 02:00:00.000',
+    '02:00:00.000 --> 02:00:00.050',
+    '02:00:00.001 --> 01:59:59.999',
+  ])('rejects out-of-limit timestamps before skipping unusable cues (%s)', timing => {
+    const raw = '00:00:00.000 --> 00:00:01.000\nDoctor: Valid\n\n' + timing + '\nPatient: Invalid';
+    expect(() => parseTimedTranscriptForReviewWithDiagnostics(raw)).toThrow(/subtítulo 2.*posterior al límite/);
+  });
+
+  it('does not divide a 300-second cue or reject an exact 900-second package', () => {
+    const raw = '00:00:00.001 --> 00:05:00.001\nDoctor: A\n\n00:05:00.001 --> 00:10:00.001\nPatient: B\n\n00:10:00.001 --> 00:15:00.001\nDoctor: C';
+    expect(parseTimedTranscript(raw)).toHaveLength(3);
+    const result = parseTimedTranscriptForReviewWithDiagnostics(raw);
+    expect(result.cues).toHaveLength(3);
+    expect(result.diagnostics.divided).toBe(0);
+  });
+});
