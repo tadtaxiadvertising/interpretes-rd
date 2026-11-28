@@ -40,7 +40,7 @@ jobs:
           node-version: '22'
           cache: npm
       - name: Install pinned application dependencies
-        run: npm_config_onnxruntime_node_install=skip npm ci --legacy-peer-deps
+        run: npm ci --legacy-peer-deps
       - uses: supabase/setup-cli@v3
         with:
           # Candidate for #1118; baseline evidence is retained in #1120.

@@ -51,7 +51,7 @@ jobs:
           echo 'Backup/target confirmation received. No database URL will be printed.'
 
       - name: Install dependencies without GPU binary
-        run: npm_config_onnxruntime_node_install=skip npm ci --legacy-peer-deps
+        run: npm ci --legacy-peer-deps
 
       - name: Inspect current VPN schema without modifying the database
         run: npx tsx scripts/ensure-account-platform-vpn-migration.ts --check-only
