@@ -586,7 +586,8 @@ export async function POST(req: NextRequest) {
       const bulkResult = await db.$transaction(async (tx) => {
         if (useLibrary) {
           const fingerprint = rawLibraryFingerprint as string;
-          await tx.$queryRaw`SELECT pg_advisory_xact_lock(hashtextextended(${`roleplay:library:${fingerprint}`}, 0))`;
+          // PostgreSQL advisory locks return void; project an integer for Prisma.
+          await tx.$queryRaw`SELECT 1 AS locked FROM (SELECT pg_advisory_xact_lock(hashtextextended(${`roleplay:library:${fingerprint}`}, 0))) AS acquired_lock`;
           const visibility = await tx.roleplayLibraryArchive.findUnique({
             where: { fingerprint },
             select: { archivedAt: true },
@@ -601,7 +602,7 @@ export async function POST(req: NextRequest) {
         for (const interpreter of activeInterpreters) {
           // A transaction-scoped advisory lock serializes bulk and individual
           // assignments for this interpreter without requiring a schema change.
-          await tx.$queryRaw`SELECT pg_advisory_xact_lock(hashtextextended(${`roleplay:interpreter:${interpreter.id}`}, 0))`;
+          await tx.$queryRaw`SELECT 1 AS locked FROM (SELECT pg_advisory_xact_lock(hashtextextended(${`roleplay:interpreter:${interpreter.id}`}, 0))) AS acquired_lock`;
           const stillActive = await tx.interpreter.findFirst({
             where: { id: interpreter.id, status: 'Activo' },
             select: { id: true },
@@ -702,7 +703,7 @@ export async function POST(req: NextRequest) {
       : `roleplay:candidate:${parsedParticipantId!}`;
     stage = 'draft-reservation';
     const reservation = await db.$transaction(async (tx) => {
-      await tx.$queryRaw`SELECT pg_advisory_xact_lock(hashtextextended(${lockKey}, 0))`;
+      await tx.$queryRaw`SELECT 1 AS locked FROM (SELECT pg_advisory_xact_lock(hashtextextended(${lockKey}, 0))) AS acquired_lock`;
       const blocking = await tx.roleplaySession.findFirst({
         where: { ...participantWhere, status: { in: blockingAssignmentStatuses(false) } },
         orderBy: { createdAt: 'desc' },
@@ -807,10 +808,10 @@ export async function POST(req: NextRequest) {
     stage = 'individual-publication';
     audioCommitMayHaveStarted = true;
     await db.$transaction(async (tx) => {
-      await tx.$queryRaw`SELECT pg_advisory_xact_lock(hashtextextended(${lockKey}, 0))`;
+      await tx.$queryRaw`SELECT 1 AS locked FROM (SELECT pg_advisory_xact_lock(hashtextextended(${lockKey}, 0))) AS acquired_lock`;
       if (useLibrary) {
         const fingerprint = rawLibraryFingerprint as string;
-        await tx.$queryRaw`SELECT pg_advisory_xact_lock(hashtextextended(${`roleplay:library:${fingerprint}`}, 0))`;
+        await tx.$queryRaw`SELECT 1 AS locked FROM (SELECT pg_advisory_xact_lock(hashtextextended(${`roleplay:library:${fingerprint}`}, 0))) AS acquired_lock`;
         const visibility = await tx.roleplayLibraryArchive.findUnique({
           where: { fingerprint },
           select: { archivedAt: true },
