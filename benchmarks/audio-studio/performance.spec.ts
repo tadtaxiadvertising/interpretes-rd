@@ -371,6 +371,36 @@ test.describe('responsive transcript review', () => {
         }));
         expect(overflow.panel).toBeLessThanOrEqual(1);
         expect(overflow.document).toBeLessThanOrEqual(1);
+        // Resolve modern CSS color syntax and alpha layers through the
+        // browser's own canvas color conversion before measuring contrast.
+        const contrast = await first.locator('button:not(:disabled), p, span').evaluateAll(nodes => {
+          const canvas = document.createElement('canvas');
+          canvas.width = canvas.height = 1;
+          const ctx = canvas.getContext('2d', { willReadFrequently: true })!;
+          const pixel = () => Array.from(ctx.getImageData(0, 0, 1, 1).data).slice(0, 3);
+          const luminance = (rgb: number[]) => rgb.map(channel => {
+            const value = channel / 255;
+            return value <= 0.04045 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4;
+          }).reduce((sum, value, i) => sum + value * [0.2126, 0.7152, 0.0722][i], 0);
+          return nodes.filter(node => node.textContent?.trim()).map(node => {
+            const layers: Element[] = [];
+            for (let parent: Element | null = node; parent; parent = parent.parentElement) layers.unshift(parent);
+            ctx.clearRect(0, 0, 1, 1);
+            ctx.fillStyle = getComputedStyle(document.documentElement).getPropertyValue('--background').trim();
+            ctx.fillRect(0, 0, 1, 1);
+            for (const layer of layers) {
+              ctx.fillStyle = getComputedStyle(layer).backgroundColor;
+              ctx.fillRect(0, 0, 1, 1);
+            }
+            const bg = luminance(pixel());
+            ctx.fillStyle = getComputedStyle(node).color;
+            ctx.fillRect(0, 0, 1, 1);
+            const fg = luminance(pixel());
+            return { text: node.textContent!.trim().slice(0, 60), ratio: (Math.max(bg, fg) + 0.05) / (Math.min(bg, fg) + 0.05) };
+          });
+        });
+        expect(contrast.length).toBeGreaterThan(5);
+        for (const sample of contrast) expect(sample.ratio, `${theme}: ${sample.text}`).toBeGreaterThanOrEqual(4.5);
         const original = first.getByRole('button', { name: 'Escuchar solo turno 1' });
         await original.focus();
         await expect(original).toBeFocused();
