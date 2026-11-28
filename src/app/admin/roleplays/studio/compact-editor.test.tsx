@@ -347,6 +347,48 @@ describe('Audio Studio compact editing', () => {
     return file;
   }
 
+  it('returns from immersive guidance to pending subtitles without discarding the project or filters', async () => {
+    const player = loadAudio(90);
+    fireEvent.click(screen.getByRole('button', { name: /Añadir fragmento/ }));
+    fireEvent.change(screen.getByLabelText('Título'), { target: { value: 'Edición pendiente' } });
+    await act(async () => {
+      fireEvent.change(screen.getByLabelText(/Opcional: importar tiempos de transcripción/i), {
+        target: { files: [longTranscript()] },
+      });
+    });
+    fireEvent.change(screen.getByRole('searchbox', { name: 'Buscar turnos en transcripción' }), {
+      target: { value: 'Source turn 2' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Abrir escritorio de edición' }));
+    const guidance = screen.getByRole('group', { name: 'Siguiente paso del escritorio' });
+    expect(within(guidance).getByText('Revisa los turnos importados')).toBeTruthy();
+    expect(screen.queryByRole('region', { name: 'Seleccionar turnos de la transcripción' })).toBeNull();
+    fireEvent.click(within(guidance).getByRole('button', { name: 'Volver a transcripción' }));
+    const review = screen.getByRole('region', { name: 'Seleccionar turnos de la transcripción' });
+    expect(document.activeElement).toBe(review);
+    expect(within(review).getByRole('searchbox')).toHaveProperty('value', 'Source turn 2');
+    expect(within(review).getByText(/26 turnos disponibles y 25 seleccionados/)).toBeTruthy();
+    expect(screen.getByText(/Intervenciones \(1\/25\)/)).toBeTruthy();
+    expect(player.isConnected).toBe(true);
+    expect(window.confirm).not.toHaveBeenCalled();
+    expect(player.play).not.toHaveBeenCalled();
+  });
+
+  it('prioritizes unresolved editorial issues in the immersive finish view without exporting', () => {
+    loadAudio(90);
+    fireEvent.click(screen.getByRole('button', { name: /Añadir fragmento/ }));
+    fireEvent.click(screen.getByRole('button', { name: 'Abrir escritorio de edición' }));
+    const stages = screen.getByRole('group', { name: 'Etapas del escritorio' });
+    fireEvent.click(within(stages).getByRole('button', { name: 'Finalizar' }));
+    const guidance = screen.getByRole('group', { name: 'Siguiente paso del escritorio' });
+    expect(within(guidance).getByText('Corrige la primera incidencia')).toBeTruthy();
+    fireEvent.click(within(guidance).getByRole('button', { name: 'Continuar revisión' }));
+    expect(within(stages).getByRole('button', { name: 'Editar' })).toHaveAttribute('aria-pressed', 'true');
+    expect(screen.getByText(/Intervenciones \(1\/25\)/)).toBeTruthy();
+    expect(window.confirm).not.toHaveBeenCalled();
+    expect(HTMLMediaElement.prototype.play).not.toHaveBeenCalled();
+  });
+
   it('closes long SRT review only after successfully applying selected cuts', async () => {
     loadAudio(90);
     await act(async () => {
