@@ -14,6 +14,8 @@ type WavPart = Pick<LocalWavPart<unknown>, 'key' | 'bytes'>;
 type Props = {
   segmentCount: number;
   expandedEditor: boolean;
+  /** The chronological package limit may be reached by duration, not just count. */
+  fullPackageRequiresParts?: boolean;
   publicationPlan: { parts: Part[]; issue: string | null };
   currentWavPlan: { parts: WavPart[]; issue: string | null } | null;
   selectedPublicationPart?: Part;
@@ -46,7 +48,7 @@ type Props = {
 
 /** Presentation only: no audio files, provider calls, or editorial mutation. */
 export default function StudioFinalizationPanel({
-  segmentCount, expandedEditor, publicationPlan, currentWavPlan, selectedPublicationPart,
+  segmentCount, expandedEditor, fullPackageRequiresParts = segmentCount > ROLEPLAY_MAX_SCENARIOS, publicationPlan, currentWavPlan, selectedPublicationPart,
   hasAudio, duration, sourceRequiresLocal, hasCompound, allowServerZipExport, localOnly, wavSource,
   localMp3Eligible, convertedMp3Bytes, busy, draftBusy, analyzingSilences, activeProductionKeys, readyAssignment,
   onSelectPart, onSaveDraft, onDownloadPart, onChangeMode, onReleaseMp3, onEnableMp3,
@@ -55,10 +57,11 @@ export default function StudioFinalizationPanel({
   const directPreparationAvailable = !localOnly || wavSource || localMp3Eligible;
   const localPlanRecommended = localOnly && (!directPreparationAvailable ||
     (wavSource && Boolean(currentWavPlan && (currentWavPlan.issue || !currentWavPlan.parts.length))));
-  const partDownloadRecommended = !readyAssignment && segmentCount > ROLEPLAY_MAX_SCENARIOS &&
+  const requiresParts = fullPackageRequiresParts || segmentCount > ROLEPLAY_MAX_SCENARIOS;
+  const partDownloadRecommended = !readyAssignment && requiresParts &&
     (localPlanRecommended || !localOnly);
   const downloadRecommended = !readyAssignment && localPlanRecommended && segmentCount > 0 &&
-    segmentCount <= ROLEPLAY_MAX_SCENARIOS;
+    !requiresParts;
   const nextStep = !hasAudio || duration <= 0
     ? 'Selecciona una grabación válida para empezar.'
     : busy ? 'Hay una preparación en curso. Espera a que termine antes de continuar.'
@@ -66,10 +69,10 @@ export default function StudioFinalizationPanel({
         : analyzingSilences ? 'Finaliza el análisis de pausas antes de preparar el paquete.'
           : !segmentCount ? 'Añade al menos una intervención y revisa sus cortes.'
             : readyAssignment ? 'El paquete está preparado. Continúa a asignación para elegir el destinatario.'
-              : publicationPlan.issue && segmentCount > ROLEPLAY_MAX_SCENARIOS
+              : publicationPlan.issue && requiresParts
                 ? 'Guarda el borrador ampliado y revisa la incidencia del plan de publicación antes de preparar las partes.'
-                : !localOnly ? (segmentCount > ROLEPLAY_MAX_SCENARIOS
-                ? 'El proyecto supera el límite de publicación. Guarda el plan local de una parte para exportarla por separado.'
+                : !localOnly ? (requiresParts
+                ? 'El proyecto requiere varios paquetes por cantidad o duración. Selecciona una parte y guarda su plan JSON local.'
                 : 'Revisa los cortes y pulsa «Preparar para asignación». El original se enviará al servidor.')
                 : wavSource ? (!currentWavPlan
                   ? 'Calculando la compatibilidad y el tamaño de los cortes WAV.'
@@ -80,7 +83,7 @@ export default function StudioFinalizationPanel({
                       : 'Prepara los cortes WAV locales para continuar a asignación sin descargar un ZIP.')
                   : localMp3Eligible
                     ? 'Habilita el procesamiento local MP3 para preparar los cortes sin subir el original.'
-                    : segmentCount > ROLEPLAY_MAX_SCENARIOS
+                    : requiresParts
                       ? 'Selecciona una parte y descarga su plan JSON para utilizar el exportador de escritorio.'
                       : 'Descarga el plan local JSON y utiliza el exportador de escritorio junto con la grabación original.';
   return (
@@ -90,11 +93,13 @@ export default function StudioFinalizationPanel({
       <p className="font-semibold">Siguiente paso</p>
       <p className="mt-1 text-xs leading-5 text-[var(--text-secondary)]">{nextStep}</p>
     </div>
-    {segmentCount > ROLEPLAY_MAX_SCENARIOS && <div role="status" className="rounded-lg border border-[var(--border)] p-3 text-sm text-[var(--theme-warning)]">
-      Este proyecto supera el máximo publicable de {ROLEPLAY_MAX_SCENARIOS} intervenciones. Puedes preparar partes independientes sin borrar intervenciones.
+    {requiresParts && <div role="status" className="rounded-lg border border-[var(--border)] p-3 text-sm text-[var(--theme-warning)]">
+      {segmentCount > ROLEPLAY_MAX_SCENARIOS
+        ? `Este proyecto supera el máximo publicable de ${ROLEPLAY_MAX_SCENARIOS} intervenciones.`
+        : 'Este proyecto supera los 15 minutos de audio por paquete.'} Puedes preparar partes independientes sin borrar intervenciones.
       <button type="button" disabled={busy || draftBusy} onClick={onSaveDraft} className="ml-2 rounded-lg theme-action-secondary px-3 py-2">Guardar borrador ampliado</button>
     </div>}
-    {segmentCount > 0 && (expandedEditor || publicationPlan.parts.length > 1) && (
+    {segmentCount > 0 && (expandedEditor || requiresParts || publicationPlan.parts.length > 1) && (
       <div className="space-y-2 rounded-lg border border-[var(--border)] bg-[var(--theme-surface-muted)] p-3">
         <h4 className="text-sm font-semibold text-[var(--foreground)]">Preparar roleplays por partes</h4>
         <p className="text-xs text-[var(--text-secondary)]">Se proponen partes cronológicas de hasta {ROLEPLAY_MAX_SCENARIOS} intervenciones y 15 minutos de audio cada una. {currentWavPlan && !currentWavPlan.issue ? 'Para WAV también se aplica el máximo de 16 MiB por transferencia, incluido el manifiesto.' : 'Descarga solo la parte elegida, en formato local compatible.'} El proyecto completo no se modifica.</p>
@@ -139,7 +144,7 @@ export default function StudioFinalizationPanel({
     {directPreparationAvailable && (
       <div className="space-y-2 rounded-lg border border-[var(--border)] p-3">
         <h3 className="font-semibold text-[var(--foreground)]">Continuar a la asignación sin descargar ZIP</h3>
-        {hasAudio && duration > 0 && segmentCount > 0 && !localPlanRecommended && !(segmentCount > ROLEPLAY_MAX_SCENARIOS && !localOnly) && <p className="text-xs font-semibold text-[var(--theme-info)]">{readyAssignment ? 'Paquete preparado' : 'Ruta recomendada para esta grabación'}</p>}
+        {hasAudio && duration > 0 && segmentCount > 0 && !localPlanRecommended && !(requiresParts && !localOnly) && <p className="text-xs font-semibold text-[var(--theme-info)]">{readyAssignment ? 'Paquete preparado' : 'Ruta recomendada para esta grabación'}</p>}
         <p className="text-xs text-[var(--text-secondary)]">{localOnly ? 'WAV PCM de 16 bits compatible o MP3 corto convertido localmente: se preparan los cortes sin subir el original, hasta 16 MiB por transferencia. Los cortes se subirán únicamente al crear el roleplay.' : 'Se procesará el MP3 en el servidor según la opción autorizada.'} El paquete pasará temporalmente al formulario de esta pestaña; guarda el proyecto original antes de salir. No se creará ninguna sesión hasta confirmar el destinatario.</p>
         {convertedMp3Bytes !== null && (
           <div className="flex flex-wrap items-center gap-2 text-xs text-[var(--text-secondary)]">
@@ -172,14 +177,14 @@ export default function StudioFinalizationPanel({
               className="min-h-11 w-full rounded-xl theme-action-primary px-4 py-2 sm:min-h-0 sm:w-auto font-semibold disabled:opacity-50">{currentWavPlan && currentWavPlan.parts.length > 1 && selectedPublicationPart ? `Preparar parte ${selectedPublicationPart.number} en WAV local` : 'Preparar WAV local para asignación'}</button>}
           </div>
         ) : <button type="button" onClick={onPrepareServer}
-            disabled={busy || draftBusy || analyzingSilences || !segmentCount || segmentCount > ROLEPLAY_MAX_SCENARIOS}
+            disabled={busy || draftBusy || analyzingSilences || !segmentCount || requiresParts}
             className="min-h-11 w-full rounded-xl theme-action-primary px-4 py-2 sm:min-h-0 sm:w-auto font-semibold disabled:opacity-50">Preparar para asignación</button>}
       </div>
     )}
     <section aria-label="Descarga del plan o paquete" className="space-y-2 rounded-lg border border-[var(--border)] p-3">
       <h3 className="text-sm font-semibold text-[var(--foreground)]">{downloadRecommended ? 'Preparar con el exportador de escritorio' : 'Alternativa: descargar plan o paquete'}</h3>
       <p className="text-xs text-[var(--text-secondary)]">{localOnly ? 'El plan JSON no contiene la grabación. Conserva ambos archivos para preparar los cortes en tu equipo.' : 'El ZIP incluye los cortes y el manifiesto. La exportación envía la grabación original al servidor.'}</p>
-    <button type="button" onClick={onDownload} disabled={busy || draftBusy || analyzingSilences || !segmentCount || segmentCount > ROLEPLAY_MAX_SCENARIOS}
+    <button type="button" onClick={onDownload} disabled={busy || draftBusy || analyzingSilences || !segmentCount || requiresParts}
       className={`inline-flex min-h-11 w-full items-center justify-center gap-2 rounded-xl px-4 py-2 font-semibold sm:w-auto ${downloadRecommended ? 'theme-action-primary' : 'theme-action-secondary'}`}>
       <Download size={18} /> {busy
         ? 'Procesando segmentos…'
