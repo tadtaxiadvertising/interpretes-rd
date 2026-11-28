@@ -236,17 +236,7 @@ export default function RoleplayStudioPage() {
     suggestedClips.length > 0 || Object.keys(captionTexts).length > 0 ||
     [...history.past, ...history.future].some(hasRecoverableUndo) || excludedTurns.length > 0;
   const leaveEditorPrompt = 'Salir de Audio Studio descartará los cortes y las selecciones de esta pestaña. Comprueba que guardaste tu proyecto y conservas el audio original. ¿Continuar?';
-  useEffect(() => {
-    if (!hasActiveEditorWork) return;
-    const warnBeforeUnload = (event: BeforeUnloadEvent) => {
-      event.preventDefault();
-      event.returnValue = '';
-    };
-    window.addEventListener('beforeunload', warnBeforeUnload);
-    return () => window.removeEventListener('beforeunload', warnBeforeUnload);
-  }, [hasActiveEditorWork]);
-  const confirmEditorNavigation = () =>
-    !hasActiveEditorWork || window.confirm(leaveEditorPrompt);
+
   const [segmentSearch, setSegmentSearch] = useState('');
   const [showPendingReview, setShowPendingReview] = useState(false);
   const [compactPreference, setCompactPreference] = useState<boolean | null>(null);
@@ -2342,6 +2332,30 @@ export default function RoleplayStudioPage() {
     onRestore: applyRecoveredProject,
   });
 
+  // Internal Next.js navigation may unmount the editor without pagehide.
+  // Flush only an explicitly enabled backup, after the user accepts leaving.
+  const confirmEditorNavigation = (flushBeforeLeaving = true) => {
+    if (hasActiveEditorWork && !window.confirm(leaveEditorPrompt)) return false;
+    if (flushBeforeLeaving && recoveryEnabled && !flushRecovery.current?.()) {
+      return window.confirm('No se pudo actualizar el respaldo local. Los últimos cambios pueden perderse. ¿Salir de todos modos?');
+    }
+    return true;
+  };
+
+  useEffect(() => {
+    if (!hasActiveEditorWork && !recoveryEnabled) return;
+    const warnBeforeUnload = (event: BeforeUnloadEvent) => {
+      // Preserve the latest opted-in snapshot even if pagehide is delayed.
+      if (recoveryEnabled) flushRecovery.current?.();
+      if (hasActiveEditorWork) {
+        event.preventDefault();
+        event.returnValue = '';
+      }
+    };
+    window.addEventListener('beforeunload', warnBeforeUnload);
+    return () => window.removeEventListener('beforeunload', warnBeforeUnload);
+  }, [hasActiveEditorWork, recoveryEnabled, flushRecovery]);
+
   useEffect(() => {
     if (workspaceActive && workspaceContent.current) workspaceContent.current.scrollTop = 0;
   }, [workspaceActive, workspaceTab, workspaceTurnId]);
@@ -3472,7 +3486,7 @@ export default function RoleplayStudioPage() {
                     if (event.ctrlKey || event.metaKey || event.shiftKey || event.altKey || event.button !== 0) {
                       event.preventDefault(); setError('Continúa en esta misma pestaña para conservar el paquete temporal.'); return;
                     }
-                    if (readyAssignment.revision !== subtitleImportRevision.current || busy || draftBusy || !confirmEditorNavigation()) {
+                    if (readyAssignment.revision !== subtitleImportRevision.current || busy || draftBusy || !confirmEditorNavigation(false)) {
                       event.preventDefault(); return;
                     }
                     const key = activeProductionKeys?.get(readyAssignment.partKey ?? publicationPlan.parts[0]?.key ?? '');
