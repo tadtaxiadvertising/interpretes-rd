@@ -234,3 +234,60 @@ describe('prepared package selection safety', () => {
     expect(props.onPrepareLocal).not.toHaveBeenCalled();
   });
 });
+
+
+describe('prepared package configuration safety', () => {
+  it.each([true, false])('protects the prepared package when switching modes (local: %s)', localOnly => {
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false);
+    try {
+      const { props } = setup({ sourceRequiresLocal: false, localOnly, allowServerZipExport: !localOnly,
+        readyAssignment: { token: 'opaque', partKey: 'c' }, selectedPublicationPart: parts[2] });
+      const target = screen.getByRole('radio', { name: localOnly ? /Servidor \(opcional\)/ : /Local \(predeterminado\)/ });
+      fireEvent.click(target);
+      expect(confirm).toHaveBeenCalledOnce();
+      expect(props.onChangeMode).not.toHaveBeenCalled();
+      expect(screen.getByRole('link', { name: 'Continuar a asignación' })).toBeTruthy();
+      confirm.mockReturnValue(true);
+      fireEvent.click(target);
+      expect(props.onChangeMode).toHaveBeenCalledExactlyOnceWith(localOnly ? 'server' : 'local');
+      expect(props.onPrepareServer).not.toHaveBeenCalled();
+      expect(props.onPrepareLocal).not.toHaveBeenCalled();
+    } finally { confirm.mockRestore(); }
+  });
+
+  it.each([true, false])('protects a prepared package when freeing a WAV copy (local: %s)', localOnly => {
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false);
+    try {
+      const { props } = setup({ localOnly, convertedMp3Bytes: 1024, readyAssignment: { token: 'opaque' } });
+      const release = screen.getByRole('button', { name: 'Liberar copia WAV temporal' });
+      fireEvent.click(release);
+      expect(confirm).toHaveBeenCalledOnce();
+      expect(props.onReleaseMp3).not.toHaveBeenCalled();
+      confirm.mockReturnValue(true);
+      fireEvent.click(release);
+      expect(props.onReleaseMp3).toHaveBeenCalledOnce();
+    } finally { confirm.mockRestore(); }
+  });
+
+  it.each(['busy', 'draftBusy', 'analyzingSilences'] as const)('disables mode changes and WAV release during %s', flag => {
+    const { props } = setup({ sourceRequiresLocal: false, convertedMp3Bytes: 1024, [flag]: true });
+    for (const radio of screen.getAllByRole('radio')) {
+      expect(radio).toHaveProperty('disabled', true);
+      fireEvent.click(radio);
+    }
+    const release = screen.getByRole('button', { name: 'Liberar copia WAV temporal' });
+    expect(release).toHaveProperty('disabled', true);
+    fireEvent.click(release);
+    expect(props.onChangeMode).not.toHaveBeenCalled();
+    expect(props.onReleaseMp3).not.toHaveBeenCalled();
+  });
+
+  it('does not recommend selecting the pending part again when it is already selected', () => {
+    const { props } = setup({ selectedPublicationPart: parts[2] });
+    expect(screen.getByText(/La parte seleccionada está pendiente/)).toBeTruthy();
+    expect(screen.queryByRole('button', { name: /Elegir siguiente parte pendiente/ })).toBeNull();
+    expect(screen.getByRole('button', { name: 'Preparar parte 3 en WAV local' })).toHaveProperty('disabled', false);
+    expect(props.onSelectPart).not.toHaveBeenCalled();
+    expect(props.onPrepareLocal).not.toHaveBeenCalled();
+  });
+});
