@@ -8,6 +8,7 @@ import { formatStudioTime as formatTime } from '@/lib/roleplay-studio/format-tim
 import type { StudioPublicationPart } from '@/lib/roleplay-studio/publication-parts';
 import type { LocalWavPart } from '@/lib/roleplay-studio/local-wav-assignment';
 import StudioProductionPanel from './StudioProductionPanel';
+import { productionStatus } from '@/lib/roleplay-studio/production-tracking';
 
 type Part = Pick<StudioPublicationPart<unknown>, 'key' | 'number' | 'first' | 'last' | 'seconds'>;
 type WavPart = Pick<LocalWavPart<unknown>, 'key' | 'bytes'>;
@@ -54,6 +55,22 @@ export default function StudioFinalizationPanel({
   onSelectPart, onSaveDraft, onDownloadPart, onChangeMode, onReleaseMp3, onEnableMp3,
   onPrepareLocal, onPrepareServer, onDownload, onConfirmNavigation, onContinue,
 }: Props) {
+  const statusForPart = (key: string) => {
+    const identity = activeProductionKeys?.get(key);
+    return identity ? productionStatus(identity) : undefined;
+  };
+  const targetPart = selectedPublicationPart ?? (publicationPlan.parts.length === 1 ? publicationPlan.parts[0] : undefined);
+  const targetStatus = targetPart ? statusForPart(targetPart.key) : undefined;
+  const selectPart = (key: string) => {
+    if (busy || draftBusy || analyzingSilences) return;
+    if (key === (selectedPublicationPart?.key ?? '')) return;
+    // Both the select and the production list use the same guard. Changing
+    // a multipart handoff discards its temporary audio in the parent.
+    if (readyAssignment?.partKey && key !== readyAssignment.partKey && !window.confirm(
+      'Hay un paquete preparado para otra parte. Cambiar la selección descartará ese paquete temporal, pero conservará la grabación y las intervenciones. ¿Cambiar de parte?',
+    )) return;
+    onSelectPart(key);
+  };
   const directPreparationAvailable = !localOnly || wavSource || localMp3Eligible;
   const localPlanRecommended = localOnly && (!directPreparationAvailable ||
     (wavSource && Boolean(currentWavPlan && (currentWavPlan.issue || !currentWavPlan.parts.length))));
@@ -106,12 +123,14 @@ export default function StudioFinalizationPanel({
         {publicationPlan.issue ? <p role="alert" className="text-xs text-[var(--theme-warning)]">{publicationPlan.issue}</p> : <>
           <label className="block text-sm text-[var(--foreground)]">Parte del roleplay
             <select value={selectedPublicationPart?.key ?? ''} disabled={busy || draftBusy || analyzingSilences}
-              onChange={event => onSelectPart(event.currentTarget.value)}
+              onChange={event => selectPart(event.currentTarget.value)}
               className="mt-1 min-h-11 w-full min-w-0 rounded-lg border sm:min-h-0 border-[var(--theme-control-border)] bg-[var(--theme-control-bg)] p-2 text-[var(--theme-control-text)]">
               <option value="">Selecciona una parte ({publicationPlan.parts.length} disponibles)</option>
               {publicationPlan.parts.map(part => {
                 const wavPart = currentWavPlan?.parts.find(item => item.key === part.key);
-                return <option key={part.key} value={part.key}>Parte {part.number} · intervenciones {part.first}–{part.last} · {formatTime(part.seconds)}{wavPart ? ' · ' + (wavPart.bytes/(1024*1024)).toFixed(2) + ' MiB' : ''}</option>;
+                const status = statusForPart(part.key);
+                const label = status === 'created' ? ' · Creación confirmada' : status === 'unconfirmed' ? ' · Intento sin confirmar' : status === 'verified' ? ' · Importado y verificado' : status === 'transferred' ? ' · Transferido' : '';
+                return <option key={part.key} value={part.key}>Parte {part.number} · intervenciones {part.first}–{part.last} · {formatTime(part.seconds)}{wavPart ? ' · ' + (wavPart.bytes/(1024*1024)).toFixed(2) + ' MiB' : ''}{label}</option>;
               })}
             </select>
           </label>
@@ -160,9 +179,14 @@ export default function StudioFinalizationPanel({
           <StudioProductionPanel parts={publicationPlan.parts} activeProductionKeys={activeProductionKeys}
             preparedPartKey={readyAssignment ? readyAssignment.partKey ?? (publicationPlan.parts.length === 1 ? publicationPlan.parts[0].key : null) : null}
             localOnly={localOnly} disabled={busy || draftBusy || analyzingSilences}
-            onSelectPart={onSelectPart} onConfirmNavigation={onConfirmNavigation}/>
+            onSelectPart={selectPart} onConfirmNavigation={onConfirmNavigation}/>
         )}
         {readyAssignment && (!activeProductionKeys || !activeProductionKeys.has(readyAssignment.partKey ?? publicationPlan.parts[0]?.key ?? '')) && <p className="text-xs text-[var(--theme-warning)]">Seguimiento no disponible para este paquete. Puedes continuar, pero verifica las sesiones existentes para evitar duplicados.</p>}
+        {targetStatus && !readyAssignment && (
+          <p role="status" aria-label="Estado de la parte elegida" className="rounded-lg border border-[var(--border)] p-2 text-xs leading-5 text-[var(--theme-warning)]">
+            {targetStatus === 'created' ? 'Esta parte ya tiene una creación confirmada.' : targetStatus === 'unconfirmed' ? 'Esta parte tiene un intento de creación sin confirmar.' : 'Esta parte ya fue transferida al formulario de asignación, sin confirmación de creación.'} Consulta las sesiones existentes antes de repetir. El seguimiento local no verifica la existencia de sesiones en el servidor.
+          </p>
+        )}
         {readyAssignment ? (
           <Link href={'/admin/roleplays/new?studioTransfer=' + encodeURIComponent(readyAssignment.token)}
             prefetch={false}
