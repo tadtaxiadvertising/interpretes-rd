@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useStudioPlayback } from './useStudioPlayback';
+import { editorialNextStep } from '@/lib/roleplay-studio/editorial-next-step';
 import { focusStudioIntervention, isStudioShortcutTarget } from './studio-editor-focus';
 import Link from 'next/link';
 import { readAudioStudioEditorPreferences } from '@/app/actions/audio-studio-settings';
@@ -2410,10 +2411,22 @@ export default function RoleplayStudioPage() {
     onToggleExpanded: id => setExpandedSegmentId(previous => previous === id ? null : id),
     onToggleAdvanced: id => setAdvancedTurnId(previous => previous === id ? null : id),
   });
+  const nextEditorialStep = editorialNextStep({
+    sourceReady, pendingTranscript: reviewCues.length > 0, turnCount: segments.length,
+    issueCount: issueTurns.length, confirmedCount: confirmedIds.size,
+  });
+  const editorialAction = {
+    source: { title: 'Selecciona la grabación', detail: 'Usa un archivo de audio o video para comenzar.', href: '#studio-source' },
+    transcript: { title: 'Revisa los turnos importados', detail: 'Resuelve los conflictos y aplica la selección antes de continuar.', href: '#studio-transcript-review' },
+    cuts: { title: 'Prepara las intervenciones', detail: 'Importa subtítulos o añade cortes manualmente; la transcripción es opcional.', href: '#studio-turns' },
+    issues: { title: 'Corrige la primera incidencia', detail: `${issueTurns.length} intervenciones tienen incidencias editoriales.`, href: '#studio-turns' },
+    confirm: { title: 'Escucha y confirma la siguiente intervención', detail: `${readyUnconfirmedCount} intervenciones listas para revisión.`, href: '#studio-turns' },
+    finish: { title: 'Revisa las opciones de exportación', detail: 'La revisión editorial está completa. La preparación conserva sus validaciones independientes.', href: '#studio-export' },
+  }[nextEditorialStep];
   const studioSteps = [
     { id: 'studio-source', title: '1. Grabación', detail: sourceReady ? 'Grabación lista' : 'Selecciona audio o video', available: true, done: sourceReady },
     { id: reviewCues.length ? 'studio-transcript-review' : 'studio-subtitles', title: '2. Transcripción', detail: reviewCues.length ? 'Turnos para seleccionar' : 'Importa subtítulos o usa cortes manuales', available: sourceReady, done: segments.length > 0 && reviewCues.length === 0 },
-    { id: 'studio-turns', title: '3. Intervenciones', detail: segments.length ? `${segments.length} turnos · ${pendingReviewCount} pendientes` : 'Revisa voces, idiomas y cortes', available: sourceReady, done: segments.length > 0 && pendingReviewCount === 0 },
+    { id: 'studio-turns', title: '3. Intervenciones', detail: segments.length ? `${confirmedIds.size}/${segments.length} confirmadas · ${issueTurns.length} con incidencias` : 'Revisa voces, idiomas y cortes', available: sourceReady, done: segments.length > 0 && issueTurns.length === 0 && confirmedIds.size === segments.length && reviewCues.length === 0 },
     { id: 'studio-export', title: '4. Exportación', detail: 'Prepara el paquete para asignar', available: sourceReady && segments.length > 0, done: false },
   ];
 
@@ -2487,6 +2500,23 @@ export default function RoleplayStudioPage() {
       </header>
       <nav aria-label="Ruta de creación del roleplay" className="rounded-2xl border border-[var(--border)] bg-[var(--theme-panel)] p-4">
         <p className="mb-3 text-sm font-semibold text-[var(--foreground)]">Crea tu roleplay en cuatro pasos</p>
+        <div className="mb-3 flex min-w-0 flex-wrap items-center justify-between gap-3 rounded-xl border border-[var(--border)] bg-[var(--theme-surface-muted)] p-3">
+          <div className="min-w-0 flex-1">
+            <p className="text-xs font-semibold text-[var(--theme-link)]">Siguiente paso recomendado</p>
+            <p className="mt-1 text-sm font-bold text-[var(--foreground)]">{editorialAction.title}</p>
+            <p className="mt-1 text-xs leading-5 text-[var(--text-secondary)]">{editorialAction.detail}</p>
+          </div>
+          {nextEditorialStep === 'issues' || nextEditorialStep === 'confirm' ? (
+            <button type="button" disabled={busy || draftBusy || analyzingSilences}
+              onClick={() => {
+                if (nextEditorialStep === 'issues' && issueTurns[0]) openReviewEntry(issueTurns[0].turn.id, issueTurns[0].findings[0]?.code);
+                else if (readyUnconfirmed[0]) openReviewEntry(readyUnconfirmed[0].turn.id);
+              }}
+              className="theme-action-primary min-h-11 w-full rounded-lg px-4 py-2 text-sm font-semibold disabled:opacity-50 sm:w-auto">Continuar revisión</button>
+          ) : (
+            <a href={editorialAction.href} className="theme-action-primary inline-flex min-h-11 w-full items-center justify-center rounded-lg px-4 py-2 text-sm font-semibold sm:w-auto">Ir al siguiente paso</a>
+          )}
+        </div>
         <ol className="grid gap-2 sm:grid-cols-2 xl:grid-cols-4">
           {studioSteps.map(step => (
             <li key={step.id} className="min-w-0">
