@@ -1076,10 +1076,20 @@ export default function RoleplayStudioPage() {
   };
 
   const excludeOriginalInterpreterTurns = () => {
-    const excludedIds = new Set(segments.filter(item => item.speakerRole === 'interpreter')
-      .map(item => item.id));
+    if (busy || draftBusy || analyzingSilences) return;
+    const candidates = segments.filter(item => item.speakerRole === 'interpreter');
+    const excludedIds = new Set(candidates.map(item => item.id));
     if (!excludedIds.size) return;
-    if (!archiveTurns(segments.filter(turn => excludedIds.has(turn.id)))) return;
+    const hidden = candidates.filter(turn => !visibleSpeakerTurnIds.has(turn.id)).length;
+    const remaining = segments.length - candidates.length;
+    if (!window.confirm(
+      `¿Excluir ${candidates.length} intervenciones etiquetadas como intérprete original de todo el proyecto?` +
+      (hidden ? ` Incluye ${hidden} ocultas por los filtros actuales.` : '') +
+      ` Quedarán ${remaining} intervenciones activas.` +
+      (remaining === 0 ? ' No quedará ningún corte para publicar.' : '') +
+      ' Podrás recuperarlas desde la papelera editorial. La grabación original no se modifica.',
+    )) return;
+    if (!archiveTurns(candidates)) return;
     // This is an undoable bulk action; no remote export or upload is involved.
     subtitleImportRevision.current += 1;
     stopPreview();
@@ -1095,7 +1105,9 @@ export default function RoleplayStudioPage() {
     setExpandedSegmentId(previous => previous && excludedIds.has(previous) ? null : previous);
     setTurnActionFeedback(null);
     setError('');
-    setNotice('Intervenciones del intérprete original excluidas. Puedes recuperarlas desde la papelera editorial.');
+    setTrashOpen(true);
+    setReviewCenterOpen(false);
+    setNotice(`${candidates.length} intervenciones del intérprete original excluidas. Puedes recuperarlas desde la papelera editorial.`);
   };
 
   const setLanguageForPendingTurns = (language: 'en' | 'es', visibleIds: readonly string[]) => {
@@ -3353,10 +3365,17 @@ export default function RoleplayStudioPage() {
                 {originalInterpreterCount} {originalInterpreterCount === 1 ? 'turno identificado' : 'turnos identificados'}
                 {' '}como intérprete original. Excluye esos fragmentos antes de exportar el roleplay.
               </p>
-              <button type="button" onClick={excludeOriginalInterpreterTurns}
-                className="rounded-lg border border-amber-300/40 px-3 py-2 font-semibold text-[var(--theme-warning)] hover:bg-amber-400/10">
-                Excluir {originalInterpreterCount} {originalInterpreterCount === 1 ? 'intervención' : 'intervenciones'} del intérprete
-              </button>
+              <div className="flex flex-wrap gap-2">
+                <button type="button" disabled={busy || draftBusy || analyzingSilences}
+                  onClick={() => { setReviewCategory('interpreter'); setReviewCenterOpen(true); setTrashOpen(false); }}
+                  className="theme-action-secondary min-h-11 rounded-lg px-3 py-2 font-semibold disabled:opacity-50">
+                  Revisar intervenciones del intérprete
+                </button>
+                <button type="button" disabled={busy || draftBusy || analyzingSilences} onClick={excludeOriginalInterpreterTurns}
+                  className="min-h-11 rounded-lg border border-amber-300/40 px-3 py-2 font-semibold text-[var(--theme-warning)] hover:bg-amber-400/10 disabled:opacity-50">
+                  Excluir {originalInterpreterCount} {originalInterpreterCount === 1 ? 'intervención' : 'intervenciones'} del intérprete
+                </button>
+              </div>
             </div>
           )}
           {segments.length > 0 && (
