@@ -942,7 +942,15 @@ describe('Roleplay Studio waveforms and bilingual speaker editing', () => {
     fireEvent.click(screen.getByRole('checkbox', { name: 'Seleccionar turno 2' }));
     const apply = screen.getByRole('button', { name: /Aplicar selección al editor/i }) as HTMLButtonElement;
     expect(apply.disabled).toBe(true);
-    const first = screen.getByRole('checkbox', { name: 'Seleccionar turno 1' }).parentElement!;
+    const first = screen.getByRole('group', { name: 'Turno de transcripción 1' });
+    const review = screen.getByRole('region', { name: 'Seleccionar turnos de la transcripción' });
+    // The responsive panel exposes a full-size label for the small checkbox
+    // and keeps each playback/repair action in its own touch target.
+    const checkbox = within(first).getByRole('checkbox', { name: 'Seleccionar turno 1' }) as HTMLInputElement;
+    expect(checkbox.labels?.[0]?.classList.contains('min-h-11')).toBe(true);
+    expect(checkbox.labels?.[0]?.classList.contains('min-w-11')).toBe(true);
+    expect(within(review).getAllByRole('button').every(button => button.classList.contains('min-h-11'))).toBe(true);
+    expect(within(review).getByRole('searchbox', { name: 'Buscar turnos en transcripción' }).classList.contains('min-h-11')).toBe(true);
     fireEvent.click(within(first).getByRole('button', { name: 'Escuchar solo turno 1' }));
     expect(player.currentTime).toBe(1);
     fireEvent.click(within(first).getByRole('button', { name: 'Escuchar ajuste' }));
