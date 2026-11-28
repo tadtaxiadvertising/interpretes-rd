@@ -12,9 +12,7 @@ COPY package.json package-lock.json ./
 COPY scripts/ci/assert-build-memory.mjs ./scripts/ci/assert-build-memory.mjs
 RUN node scripts/ci/assert-build-memory.mjs
 COPY prisma ./prisma/
-# Browser local ASR uses ONNX Runtime Web (WASM). The native CUDA provider
-# is not needed in this frontend image; retain CPU binaries, skip GPU NuGet.
-RUN npm_config_onnxruntime_node_install=skip npm ci --legacy-peer-deps
+RUN npm ci --legacy-peer-deps
 
 FROM node:22 AS builder
 RUN apt-get update && apt-get install -y openssl

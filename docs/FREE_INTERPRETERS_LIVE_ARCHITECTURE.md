@@ -1,3 +1,5 @@
+> **Retired module:** `/live` was removed in PR #1315. This document is historical, not current operating guidance. The application UI, engine, browser model smoke and WASM preparation are retired; do not enable or restore the legacy pilot.
+
 # Free Interpreters Live — arquitectura local-first
 
 ## Decisiones aprobadas

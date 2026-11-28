@@ -172,6 +172,25 @@ describe('submitApplicationAction (create-or-resume with ownership)', () => {
     expect(m.cookieSet.mock.calls[0][1]).toContain('1.');
   });
 
+  it('preserves a saved application and returns manual recovery when account provisioning fails', async () => {
+    const tx = makeTx();
+    mockPrisma.$transaction.mockImplementation(async (cb: any) => cb(tx));
+    m.inviteCandidateAuthUser.mockRejectedValueOnce(new Error('PRIVATE_INVITATION_PROVIDER_DETAIL'));
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      const result = await submitApplicationAction(validApplicant);
+      expect(result).toMatchObject({ success: true, candidateId: 1, applicationId: 'app-1', accountAccess: 'manual' });
+      expect(tx.recruitmentApplication.create).toHaveBeenCalledOnce();
+      expect(m.cookieSet).toHaveBeenCalledOnce();
+      expect(mockPrisma.userProfile.upsert).not.toHaveBeenCalled();
+      expect(m.notifyCandidateMilestone).not.toHaveBeenCalled();
+      expect(warn).toHaveBeenCalledWith('[recruitment] Candidate account provisioning deferred:', 'Error');
+      expect(JSON.stringify(warn.mock.calls)).not.toContain('PRIVATE_INVITATION_PROVIDER_DETAIL');
+    } finally {
+      warn.mockRestore();
+    }
+  });
+
   it('resumes an existing candidate with the ownership cookie: full update, ids returned, cookie re-issued', async () => {
     const tx = makeTx({
       recruitmentCandidate: {
