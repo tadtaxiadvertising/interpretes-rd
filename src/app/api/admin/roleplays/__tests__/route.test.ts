@@ -36,7 +36,7 @@ vi.mock('@/lib/prisma', () => ({
     interpreter: { findUnique: vi.fn(), findMany: vi.fn(), findFirst: vi.fn() },
     recruitmentCandidate: { findUnique: vi.fn() },
     roleplaySession: { create: vi.fn(), update: vi.fn(), updateMany: vi.fn(), delete: vi.fn(), findFirst: vi.fn(), findMany: vi.fn(), findUnique: vi.fn() },
-    roleplayScenario: { create: vi.fn(), deleteMany: vi.fn() },
+    roleplayScenario: { createMany: vi.fn(), deleteMany: vi.fn() },
     roleplayAccess: { create: vi.fn(), findUnique: vi.fn() },
     roleplayLibraryArchive: { findUnique: vi.fn() },
     roleplayCreationRequest: { create: vi.fn(), findUnique: vi.fn(), updateMany: vi.fn() },
@@ -154,7 +154,7 @@ describe('POST /api/admin/roleplays', () => {
     (prisma.roleplaySession.updateMany as any).mockResolvedValue({ count: 1 });
     (prisma.roleplaySession.delete as any).mockResolvedValue({});
     (prisma.roleplaySession.findFirst as any).mockResolvedValue(null);
-    (prisma.roleplayScenario.create as any).mockResolvedValue({ id: 'sc-1' });
+    (prisma.roleplayScenario.createMany as any).mockImplementation(async ({ data }: { data: unknown[] }) => ({ count: data.length }));
     (prisma.roleplayScenario.deleteMany as any).mockResolvedValue({ count: 0 });
     (prisma.roleplayAccess.create as any).mockResolvedValue({ id: 'acc-1' });
     (prisma.$transaction as any).mockImplementation(async (cb: any) =>
@@ -162,7 +162,7 @@ describe('POST /api/admin/roleplays', () => {
         $queryRaw: vi.fn().mockImplementation(async (sql: TemplateStringsArray, ...values: unknown[]) =>
           sql.join('').includes('INSERT INTO public.roleplay_sessions') ? [{ id: values[0], updatedAt: draftUpdatedAt }] : []),
         interpreter: { findFirst: prisma.interpreter.findFirst },
-        roleplayScenario: { create: prisma.roleplayScenario.create, deleteMany: prisma.roleplayScenario.deleteMany },
+        roleplayScenario: { createMany: prisma.roleplayScenario.createMany, deleteMany: prisma.roleplayScenario.deleteMany },
         roleplaySession: {
           findFirst: prisma.roleplaySession.findFirst,
           findUnique: prisma.roleplaySession.findUnique,
@@ -763,7 +763,12 @@ describe('POST /api/admin/roleplays', () => {
       expect(res.status).toBe(200);
       expect((await res.json()).data.scenarioCount).toBe(21);
       expect(mockUpload).toHaveBeenCalledTimes(21);
-      expect(prisma.roleplayScenario.create).toHaveBeenCalledTimes(21);
+      expect(prisma.roleplayScenario.createMany).toHaveBeenCalledOnce();
+      expect(prisma.roleplayScenario.createMany).toHaveBeenCalledWith({
+        data: scenarios.map((scenario, order) => expect.objectContaining({
+          sessionId: 'sess-1', order, title: scenario.title,
+        })),
+      });
     });
 
     it('supports a 21-segment roleplay for all eligible active interpreters', async () => {
@@ -974,9 +979,9 @@ describe('POST /api/admin/roleplays', () => {
           data: expect.objectContaining({ interpreterId: 7, recruitmentCandidateId: null, status: 'DRAFT' }),
         })
       );
-      expect(prisma.roleplayScenario.create).toHaveBeenCalledWith(
+      expect(prisma.roleplayScenario.createMany).toHaveBeenCalledWith(
         expect.objectContaining({
-          data: expect.objectContaining({
+          data: [expect.objectContaining({
             sessionId: 'sess-1',
             order: 0,
             title: 'Escenario 1',
@@ -984,7 +989,7 @@ describe('POST /api/admin/roleplays', () => {
             durationLimitSec: null,
             scriptPrompt: 'Saluda',
             expectedKeys: [],
-          }),
+          })],
         })
       );
       expect(prisma.roleplaySession.updateMany).toHaveBeenCalledWith({
@@ -1167,7 +1172,12 @@ describe('POST /api/admin/roleplays', () => {
         expect(res.status).toBe(500);
         expect(JSON.stringify(body)).not.toContain('PRIVATE_ADMIN_UPLOAD_TOKEN');
         expect(JSON.stringify(logs.mock.calls)).not.toContain('PRIVATE_ADMIN_UPLOAD_TOKEN');
-        expect(logs).toHaveBeenCalledWith('Create Roleplay API Error:', 'Error');
+        expect(body.requestId).toMatch(/^[0-9a-f-]{36}$/);
+        expect(res.headers.get('X-Request-Id')).toBe(body.requestId);
+        expect(logs).toHaveBeenCalledWith('Create Roleplay API Error:', expect.objectContaining({
+          category: 'Error', stage: 'individual-audio-upload', requestId: body.requestId,
+          uploadedCount: 0, audioCommitMayHaveStarted: false,
+        }));
         expect(res.headers.get('Cache-Control')).toBe('private, no-store');
         expect(res.headers.get('Vary')).toBe('Cookie, Authorization');
       } finally {
@@ -1198,7 +1208,7 @@ describe('POST /api/admin/roleplays', () => {
       }) as any);
       expect(res.status).toBe(500);
       expect(mockUpload).toHaveBeenCalledOnce();
-      expect(prisma.roleplayScenario.create).toHaveBeenCalledOnce();
+      expect(prisma.roleplayScenario.createMany).toHaveBeenCalledOnce();
       expect(mockRemove).not.toHaveBeenCalled();
     });
 
@@ -1218,7 +1228,7 @@ describe('POST /api/admin/roleplays', () => {
       }) as any);
       expect(res.status).toBe(500);
       expect(mockUpload).toHaveBeenCalledOnce();
-      expect(prisma.roleplayScenario.create).not.toHaveBeenCalled();
+      expect(prisma.roleplayScenario.createMany).not.toHaveBeenCalled();
       expect(mockRemove).not.toHaveBeenCalled();
     });
 
@@ -1231,7 +1241,7 @@ describe('POST /api/admin/roleplays', () => {
       expect((await res.json()).error).toBe('No fue posible subir un audio. Revisa el archivo e inténtalo de nuevo.');
       expect(prisma.roleplaySession.create).toHaveBeenCalledTimes(1);
       expect(prisma.roleplaySession.delete).not.toHaveBeenCalled();
-      expect(prisma.roleplayScenario.create).not.toHaveBeenCalled();
+      expect(prisma.roleplayScenario.createMany).not.toHaveBeenCalled();
       expect(prisma.roleplaySession.updateMany).not.toHaveBeenCalled();
       expect(notificationMocks.notifyRoleplayAssignments).not.toHaveBeenCalled();
     });
@@ -1289,8 +1299,8 @@ describe('POST /api/admin/roleplays', () => {
       expect(prisma.roleplaySession.create).not.toHaveBeenCalled();
       expect(prisma.roleplayScenario.deleteMany).toHaveBeenCalledWith({ where: { sessionId: 'sess-d' } });
       expect(mockRemove).not.toHaveBeenCalled();
-      expect(prisma.roleplayScenario.create).toHaveBeenCalledWith(
-        expect.objectContaining({ data: expect.objectContaining({ sessionId: 'sess-d' }) })
+      expect(prisma.roleplayScenario.createMany).toHaveBeenCalledWith(
+        expect.objectContaining({ data: [expect.objectContaining({ sessionId: 'sess-d' })] })
       );
       expect(prisma.roleplayAccess.create).toHaveBeenCalledWith(
         expect.objectContaining({ data: expect.objectContaining({ sessionId: 'sess-d' }) })
@@ -1458,12 +1468,12 @@ describe('POST /api/admin/roleplays', () => {
         })
       );
       expect(notificationMocks.notifyRoleplayAssignments).toHaveBeenCalledWith([{ id: 'sess-1', interpreterId: 7 }]);
-      expect(prisma.roleplayScenario.create).toHaveBeenCalledWith(expect.objectContaining({
-        data: expect.objectContaining({
+      expect(prisma.roleplayScenario.createMany).toHaveBeenCalledWith(expect.objectContaining({
+        data: [expect.objectContaining({
           title: libraryScenario.title,
           baseAudioUrl: libraryAudio,
           expectedKeys: libraryScenario.expectedKeys,
-        }),
+        })],
       }));
     });
 
