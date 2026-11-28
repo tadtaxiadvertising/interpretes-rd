@@ -95,9 +95,14 @@ export function useStudioLocalRecovery({
   };
 
   const pauseRecovery = () => {
+    // Flush the current editorial snapshot before invalidating the debounced
+    // writer. Pausing immediately after an edit must not silently lose it.
+    const saved = flushRecovery.current?.();
     recoveryOperation.current += 1;
     setRecoveryEnabled(false);
-    setRecoveryStatus('Guardado pausado; se conserva el respaldo.');
+    setRecoveryStatus(saved
+      ? 'Guardado pausado; se conserva el respaldo actualizado.'
+      : 'Guardado pausado: los últimos cambios pueden no estar respaldados. Conserva el proyecto antes de salir.');
   };
 
   const clearRecovery = () => {

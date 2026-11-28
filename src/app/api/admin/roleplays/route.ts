@@ -138,6 +138,8 @@ function firstTrustedBaseAudioPath(
 }
 
 export async function POST(req: NextRequest) {
+  const requestId = randomUUID();
+  let stage = 'authorization';
   let draftConflict = false;
   let libraryArchivedDuringAssignment = false;
   let supabaseAdmin: ReturnType<typeof import('@supabase/supabase-js').createClient> | null = null;
@@ -184,11 +186,14 @@ export async function POST(req: NextRequest) {
     }
     // Only keyed creations require the hardened ledger. Check the actual
     // runtime DB connection before buffering audio or reserving any claim.
+    stage = 'ledger-readiness';
     if (creationRequestKey && !await isCreationLedgerReady(db)) {
       return privateRoleplayJson({ success: false, error: 'El registro seguro de creación todavía no está disponible.' }, { status: 503 });
     }
+    stage = 'multipart-read';
     multipartReadStarted = true;
     const formData = await readBoundedMultipartFormData(req, MAX_ROLEPLAY_MULTIPART_BYTES, ROLEPLAY_MULTIPART_IDLE_TIMEOUT_MS);
+    stage = 'payload-validation';
     const participantType = formData.get('participantType');
     const participantId = formData.get('participantId');
     const rawScenarios = formData.get('scenarios');
@@ -279,6 +284,7 @@ export async function POST(req: NextRequest) {
     let privateLibrary = false;
     let scenarios: ScenarioInput[] | null = null;
     if (useLibrary) {
+      stage = 'library-read';
       const source = await db.roleplaySession.findUnique({
         where: { id: rawLibrarySessionId as string },
         select: {
@@ -348,6 +354,7 @@ export async function POST(req: NextRequest) {
       }
       // Cap concurrent storage lookups: a medical exercise can contain 25 segments.
       // Verify every object before reserving a participant or writing to the database.
+      stage = 'library-storage-verification';
       const uniquePaths = [...new Set(reusable.paths)];
       for (let offset = 0; offset < uniquePaths.length; offset += 5) {
         const batch = await Promise.all(
@@ -440,9 +447,11 @@ export async function POST(req: NextRequest) {
     }
 
     if (!isBulk && participantType === 'interpreter') {
+      stage = 'participant-lookup';
       const interpreter = await db.interpreter.findUnique({ where: { id: parsedParticipantId! }, select: { id: true } });
       if (!interpreter) return privateRoleplayJson({ success: false, error: 'Interpreter not found' }, { status: 404 });
     } else if (!isBulk) {
+      stage = 'participant-lookup';
       const candidate = await db.recruitmentCandidate.findUnique({ where: { id: parsedParticipantId! }, select: { id: true } });
       if (!candidate) return privateRoleplayJson({ success: false, error: 'Candidate not found' }, { status: 404 });
     }
@@ -463,6 +472,7 @@ export async function POST(req: NextRequest) {
     }
 
     if (creationRequestKey && participantType === 'interpreter') {
+      stage = 'creation-claim';
       const claim = await prepareRoleplayCreationClaim(db, req, creationRequestKey, {
         participantType, participantId: parsedParticipantId, requiresBilingualOpening: requiresOpening, scenarios,
       }, useLibrary
@@ -496,6 +506,7 @@ export async function POST(req: NextRequest) {
     if (isBulk) {
       // Bulk creation uploads each scenario audio once, then reuses the same
       // immutable public asset URLs for every active interpreter session.
+      stage = 'bulk-eligibility';
       const activeInterpreters = await db.interpreter.findMany({
         where: { status: 'Activo' },
         select: { id: true },
@@ -539,6 +550,7 @@ export async function POST(req: NextRequest) {
       supabaseAdmin = createClient(supabaseUrl, serviceRoleKey, { auth: { persistSession: false } });
       const batchId = randomUUID();
       const batchPath = `base/bulk-${batchId}`;
+      stage = 'bulk-audio-upload';
       for (let i = 0; i < scenarios.length; i++) {
         // All files were validated (and hashed where required) before upload.
         const audio = scenarioAudios.shift() as File;
@@ -570,10 +582,12 @@ export async function POST(req: NextRequest) {
       }
 
       audioCommitMayHaveStarted = true;
+      stage = 'bulk-publication';
       const bulkResult = await db.$transaction(async (tx) => {
         if (useLibrary) {
           const fingerprint = rawLibraryFingerprint as string;
-          await tx.$queryRaw`SELECT pg_advisory_xact_lock(hashtextextended(${`roleplay:library:${fingerprint}`}, 0))`;
+          // PostgreSQL advisory locks return void; project an integer for Prisma.
+          await tx.$queryRaw`SELECT 1 AS locked FROM (SELECT pg_advisory_xact_lock(hashtextextended(${`roleplay:library:${fingerprint}`}, 0))) AS acquired_lock`;
           const visibility = await tx.roleplayLibraryArchive.findUnique({
             where: { fingerprint },
             select: { archivedAt: true },
@@ -588,7 +602,7 @@ export async function POST(req: NextRequest) {
         for (const interpreter of activeInterpreters) {
           // A transaction-scoped advisory lock serializes bulk and individual
           // assignments for this interpreter without requiring a schema change.
-          await tx.$queryRaw`SELECT pg_advisory_xact_lock(hashtextextended(${`roleplay:interpreter:${interpreter.id}`}, 0))`;
+          await tx.$queryRaw`SELECT 1 AS locked FROM (SELECT pg_advisory_xact_lock(hashtextextended(${`roleplay:interpreter:${interpreter.id}`}, 0))) AS acquired_lock`;
           const stillActive = await tx.interpreter.findFirst({
             where: { id: interpreter.id, status: 'Activo' },
             select: { id: true },
@@ -636,6 +650,7 @@ export async function POST(req: NextRequest) {
         }
         return { created, skippedCount };
       });
+      stage = 'bulk-post-commit';
       if (bulkResult.created.length === 0) {
         if (uploadedPaths.length > 0 && supabaseAdmin) {
           await supabaseAdmin.storage.from(uploadBucket).remove(uploadedPaths);
@@ -686,8 +701,9 @@ export async function POST(req: NextRequest) {
     const lockKey = participantType === 'interpreter'
       ? `roleplay:interpreter:${parsedParticipantId!}`
       : `roleplay:candidate:${parsedParticipantId!}`;
+    stage = 'draft-reservation';
     const reservation = await db.$transaction(async (tx) => {
-      await tx.$queryRaw`SELECT pg_advisory_xact_lock(hashtextextended(${lockKey}, 0))`;
+      await tx.$queryRaw`SELECT 1 AS locked FROM (SELECT pg_advisory_xact_lock(hashtextextended(${lockKey}, 0))) AS acquired_lock`;
       const blocking = await tx.roleplaySession.findFirst({
         where: { ...participantWhere, status: { in: blockingAssignmentStatuses(false) } },
         orderBy: { createdAt: 'desc' },
@@ -736,6 +752,7 @@ export async function POST(req: NextRequest) {
 
     const audioUrls: string[] = [...sourceAudioUrls];
     if (!useLibrary) {
+      stage = 'individual-audio-upload';
       const storageClient = supabaseAdmin;
       if (!storageClient) throw new Error('Storage is not configured');
       const batchId = randomUUID();
@@ -771,6 +788,7 @@ export async function POST(req: NextRequest) {
     if (!firstBaseAudioPath) throw new Error('Roleplay base audio path could not be resolved');
 
     // Non-bulk assignments cannot reach this point without a canonical origin.
+    stage = 'invitation-preparation';
     let inviteLink = `${frontendOrigin}/roleplays/${session.id}`;
     let candidateAccess: { tokenHash: string; inviteCode: string; expiresAt: Date } | null = null;
     if (participantType === 'candidate') {
@@ -787,12 +805,13 @@ export async function POST(req: NextRequest) {
       inviteLink = `${frontendOrigin}/r/${inviteCode}`;
     }
 
+    stage = 'individual-publication';
     audioCommitMayHaveStarted = true;
     await db.$transaction(async (tx) => {
-      await tx.$queryRaw`SELECT pg_advisory_xact_lock(hashtextextended(${lockKey}, 0))`;
+      await tx.$queryRaw`SELECT 1 AS locked FROM (SELECT pg_advisory_xact_lock(hashtextextended(${lockKey}, 0))) AS acquired_lock`;
       if (useLibrary) {
         const fingerprint = rawLibraryFingerprint as string;
-        await tx.$queryRaw`SELECT pg_advisory_xact_lock(hashtextextended(${`roleplay:library:${fingerprint}`}, 0))`;
+        await tx.$queryRaw`SELECT 1 AS locked FROM (SELECT pg_advisory_xact_lock(hashtextextended(${`roleplay:library:${fingerprint}`}, 0))) AS acquired_lock`;
         const visibility = await tx.roleplayLibraryArchive.findUnique({
           where: { fingerprint },
           select: { archivedAt: true },
@@ -821,25 +840,24 @@ export async function POST(req: NextRequest) {
         }
       }
       await tx.roleplayScenario.deleteMany({ where: { sessionId: session.id } });
-      for (let i = 0; i < scenarios.length; i++) {
-        await tx.roleplayScenario.create({
-          data: {
-            sessionId: session.id,
-            order: i,
-            title: scenarios[i].title,
-            baseAudioUrl: audioUrls[i],
-            durationLimitSec: scenarios[i].durationLimitSec,
-            scriptPrompt: scenarios[i].scriptPrompt,
-            studioTurn: scenarios[i].studioTurn,
-             studioSpeaker: scenarios[i].studioSpeaker,
-             studioLanguage: scenarios[i].studioLanguage,
-             sourceStartSec: scenarios[i].sourceStartSec,
-             sourceEndSec: scenarios[i].sourceEndSec,
-             expectedKeys: scenarios[i].expectedKeys ?? [],
-          },
-          select: { id: true },
-        });
-      }
+      // One statement instead of one round trip per scenario; retain atomic
+      // replacement, deterministic order and all scenario metadata.
+      await tx.roleplayScenario.createMany({
+        data: scenarios.map((scenario, i) => ({
+          sessionId: session.id,
+          order: i,
+          title: scenario.title,
+          baseAudioUrl: audioUrls[i],
+          durationLimitSec: scenario.durationLimitSec,
+          scriptPrompt: scenario.scriptPrompt,
+          studioTurn: scenario.studioTurn,
+          studioSpeaker: scenario.studioSpeaker,
+          studioLanguage: scenario.studioLanguage,
+          sourceStartSec: scenario.sourceStartSec,
+          sourceEndSec: scenario.sourceEndSec,
+          expectedKeys: scenario.expectedKeys ?? [],
+        })),
+      });
       if (participantType === 'interpreter') {
         // Publish only after every scenario is persisted. A concurrent start
         // or change must not be overwritten by a stale draft publication.
@@ -872,6 +890,7 @@ export async function POST(req: NextRequest) {
       }
     });
 
+    stage = 'individual-post-commit';
     if (participantType === 'interpreter') {
       await notifyRoleplayAssignments([{ id: session.id, interpreterId: parsedParticipantId! }]);
     }
@@ -894,7 +913,15 @@ export async function POST(req: NextRequest) {
     const message = error instanceof Error ? error.message : 'Unknown error';
     // Storage and database exceptions can include signed URLs, credentials,
     // or infrastructure details; preserve an error category, not its payload.
-    console.error('Create Roleplay API Error:', error instanceof Error ? 'Error' : 'UnknownError');
+    // Only static stages and explicitly allowlisted Prisma codes are logged.
+    // Never include request bodies, participant IDs, URLs or exception messages.
+    const knownDatabaseCodes = ['P1001', 'P1002', 'P1017', 'P2002', 'P2003', 'P2022', 'P2024', 'P2025', 'P2028', 'P2034'];
+    const code = typeof error === 'object' && error !== null && 'code' in error ? error.code : null;
+    console.error('Create Roleplay API Error:', {
+      requestId, stage, uploadedCount: uploadedPaths.length, audioCommitMayHaveStarted,
+      category: error instanceof Error ? 'Error' : 'UnknownError',
+      databaseCode: typeof code === 'string' && knownDatabaseCodes.includes(code) ? code : undefined,
+    });
 
     // The first upload may succeed before a later audio upload fails.
     // Before the publishing transaction starts, these unique paths cannot
@@ -928,11 +955,12 @@ export async function POST(req: NextRequest) {
     return privateRoleplayJson(
       {
         success: false,
+        requestId,
         error: isUploadFailure
           ? 'No fue posible subir un audio. Revisa el archivo e inténtalo de nuevo.'
           : 'No fue posible crear el roleplay. Inténtalo de nuevo.',
       },
-      { status: 500, headers: { 'Cache-Control': 'private, no-store' } }
+      { status: 500, headers: { 'Cache-Control': 'private, no-store', 'X-Request-Id': requestId } }
     );
   } finally {
     // Every pre-parser rejection must discard the unread upload, including
