@@ -147,6 +147,46 @@ describe('Audio Studio compact editing', () => {
     expect(URL.createObjectURL).toHaveBeenCalledTimes(1);
   });
 
+  it('reviews and confirms project-wide interpreter exclusion including hidden turns', () => {
+    loadAudio(120);
+    for (let i = 0; i < 3; i++) fireEvent.click(screen.getByRole('button', { name: /Añadir fragmento/ }));
+    chooseProfile(1, 'interpreter');
+    chooseProfile(2, 'interpreter');
+    chooseProfile(3, 'client');
+    const search = screen.getByRole('searchbox', { name: 'Buscar intervenciones' });
+    fireEvent.change(search, { target: { value: 'ningún resultado' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Revisar intervenciones del intérprete' }));
+    const review = screen.getByRole('region', { name: 'Centro de revisión editorial' });
+    expect(within(review).getByLabelText('Tipo de incidencia')).toHaveProperty('value', 'interpreter');
+    expect(within(review).getAllByRole('button', { name: /^Revisar intervención / })).toHaveLength(2);
+    const exclude = screen.getByRole('button', { name: 'Excluir 2 intervenciones del intérprete' });
+    vi.mocked(window.confirm).mockReturnValueOnce(false);
+    fireEvent.click(exclude);
+    expect(window.confirm).toHaveBeenLastCalledWith(expect.stringContaining('Incluye 2 ocultas por los filtros actuales.'));
+    expect(screen.getByText(/Intervenciones \(3\/25\)/)).toBeTruthy();
+    expect(screen.queryByRole('region', { name: 'Intervenciones excluidas' })).toBeNull();
+    expect(search).toHaveProperty('value', 'ningún resultado');
+    fireEvent.click(exclude);
+    expect(screen.getByText(/Intervenciones \(1\/25\)/)).toBeTruthy();
+    const trash = screen.getByRole('region', { name: 'Intervenciones excluidas' });
+    expect(within(trash).getAllByRole('button', { name: /^Recuperar / })).toHaveLength(2);
+    expect(screen.queryByRole('region', { name: 'Centro de revisión editorial' })).toBeNull();
+    fireEvent.click(within(trash).getAllByRole('button', { name: /^Recuperar / })[0]);
+    expect(screen.getByText(/Intervenciones \(2\/25\)/)).toBeTruthy();
+  });
+
+  it('warns before excluding the only remaining turn and leaves the original untouched on cancellation', () => {
+    loadAudio(120);
+    fireEvent.click(screen.getByRole('button', { name: /Añadir fragmento/ }));
+    chooseProfile(1, 'interpreter');
+    vi.mocked(window.confirm).mockReturnValueOnce(false);
+    fireEvent.click(screen.getByRole('button', { name: 'Excluir 1 intervención del intérprete' }));
+    expect(window.confirm).toHaveBeenLastCalledWith(expect.stringContaining('No quedará ningún corte para publicar.'));
+    expect(screen.getByText(/Intervenciones \(1\/25\)/)).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Ir al inicio de intervención 1' })).toBeTruthy();
+    expect(URL.createObjectURL).toHaveBeenCalledTimes(1);
+  });
+
   it('guides a project beyond fifteen minutes to independent parts without removing edited turns', () => {
     loadAudio(1200);
     for (let i = 1; i <= 4; i++) {
