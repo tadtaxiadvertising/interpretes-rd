@@ -16,7 +16,7 @@ export function LibraryScenarioReviewCheck({ index, available }: { index: number
   return (
     <div className="mt-4 border-t border-[var(--border)] pt-3">
       <label className="flex min-h-11 items-center gap-3 text-sm font-medium text-[var(--foreground)]">
-        <input type="checkbox" className="h-5 w-5 shrink-0 accent-[var(--theme-link)]" checked={available && review.checked.has(index)}
+        <input type="checkbox" className="h-5 w-5 shrink-0 accent-[var(--theme-link)] focus-visible:outline-2 focus-visible:outline-[var(--theme-focus)] focus-visible:outline-offset-2" checked={available && review.checked.has(index)}
           disabled={!available} onChange={event => review.toggle(index, event.target.checked)}
           aria-label={`Comprobación editorial del escenario ${index + 1}`} />
         Comprobación editorial realizada
@@ -83,11 +83,11 @@ export default function LibraryPlaybackGroup({ children, scenarios = [] }: { chi
       {scenarios.length > 0 && (
         <nav aria-label="Navegación de escenarios" className="space-y-3 rounded-xl border border-[var(--border)] bg-[var(--theme-panel)] p-4">
           <p role="status" className="text-sm font-semibold text-[var(--foreground)]">{finishedCount} de {availableCount} audios disponibles llegaron al final{availableCount < scenarios.length ? ` · ${scenarios.length - availableCount} sin audio disponible` : ''}.</p>
-          {availableCount > 0 && <progress aria-label="Audios que llegaron al final" value={finishedCount} max={availableCount} className="h-2 w-full" />}
+          {availableCount > 0 && <progress aria-label="Audios que llegaron al final" value={finishedCount} max={availableCount} className="h-2 w-full accent-[var(--theme-link)]" />}
           <p className="text-xs text-[var(--text-secondary)]">Indicador temporal de reproducción, no certifica una revisión completa. Se reinicia al salir.</p>
           <div className="space-y-2 rounded-lg border border-[var(--theme-control-border)] p-3">
             <p aria-live="polite" className="text-sm font-semibold text-[var(--foreground)]">{checkedCount} de {scenarios.length} escenarios con comprobación editorial manual.</p>
-            <progress aria-label="Comprobación editorial manual" value={checkedCount} max={scenarios.length} className="h-2 w-full" />
+            <progress aria-label="Comprobación editorial manual" value={checkedCount} max={scenarios.length} className="h-2 w-full accent-[var(--theme-link)]" />
             <p className="text-xs text-[var(--text-secondary)]">Marca cada escenario después de comprobar su audio, hablante, idioma e instrucciones. Es una ayuda temporal: no modifica la plantilla ni autoriza su asignación.</p>
             <button type="button" disabled={nextPending === undefined} onClick={() => {
               if (nextPending !== undefined) { setSelected(nextPending); jump(nextPending); }
@@ -104,7 +104,7 @@ export default function LibraryPlaybackGroup({ children, scenarios = [] }: { chi
             <div className="min-w-0 flex-1">
               <label htmlFor="library-scenario-select" className="mb-1 block text-sm font-semibold text-[var(--foreground)]">Ir a escenario</label>
               <select id="library-scenario-select" value={selected} onChange={event => setSelected(Number(event.target.value))}
-                className="min-h-11 w-full rounded-lg border border-[var(--theme-control-border)] bg-[var(--theme-control-bg)] px-3 py-2 text-base text-[var(--theme-control-text)]">
+                className="min-h-11 w-full rounded-lg border border-[var(--theme-control-border)] bg-[var(--theme-control-bg)] px-3 py-2 text-base text-[var(--theme-control-text)] focus-visible:outline-2 focus-visible:outline-[var(--theme-focus)] focus-visible:outline-offset-2">
                 {scenarios.map((scenario, index) => <option key={index} value={index}>{index + 1}. {scenario.title}{!scenario.available ? ' — Sin audio' : finished.has(index) ? ' — Llegó al final' : ''}{(scenario.reviewCount ?? 0) > 0 ? ' — Revisar metadatos' : ''}{scenario.available && checked.has(index) ? ' — Comprobado manualmente' : ''}</option>)}
               </select>
             </div>
