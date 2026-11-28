@@ -1047,7 +1047,9 @@ describe('Roleplay Studio waveforms and bilingual speaker editing', () => {
       });
     });
     expect(roles()).toEqual(['doctor','patient','unknown','patient','doctor']);
-    expect(languages()).toEqual(['en','es','unknown','en','unknown']);
+    // The numbered label explicitly declares ES, but must never infer a role.
+    expect(languages()).toEqual(['en','es','es','en','unknown']);
+    expect(metadata(profileGroups()[2])).toEqual({ role: 'unknown', language: 'es' });
     expect(within(profileGroups()[3]).getByText('Perfil o idioma pendiente de revisar')).toBeTruthy();
     expect(screen.queryByText(/Speaker 1 \(ES\) · 3/)).toBeNull();
   });
