@@ -1,9 +1,8 @@
-import { studioEditorialProfile, titleAfterProfileChange, type StudioLanguage, type StudioSpeakerRole } from './speaker-profiles';
+import { parseNumberedSpeakerLabel, studioEditorialProfile, titleAfterProfileChange, type StudioLanguage, type StudioSpeakerRole } from './speaker-profiles';
 
 /** Only explicit, numbered diarization labels; never infer identities from names or roles. */
 export function sourceSpeakerGroup(label: string | null): string | undefined {
-  const match = /^(speaker|hablante|locutor)[ _-]?(\d{1,4})$/i.exec(label?.trim() ?? '');
-  return match ? `${match[1].toLowerCase()} ${match[2]}` : undefined;
+  return parseNumberedSpeakerLabel(label)?.group;
 }
 
 type GroupTurn = { id: string; start: number; title: string; speakerRole: StudioSpeakerRole;

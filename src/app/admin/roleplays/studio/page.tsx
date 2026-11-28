@@ -2859,7 +2859,7 @@ export default function RoleplayStudioPage() {
                 <div className="min-w-0 flex-1">
                   <p className="text-xs font-semibold text-[var(--theme-warning)]">
                     {index + 1} · {formatTime(cue.start)}–{formatTime(cue.end)} ·
-                    {profile ? ` ${profile.label} · ${imported.language === 'unknown' ? 'Idioma por revisar' : imported.language.toUpperCase()}` : ' Hablante por revisar'}
+                    {profile ? ` ${profile.label} · ${imported.language === 'unknown' ? 'Idioma por revisar' : imported.language.toUpperCase()}` : ` Hablante por revisar${imported.language !== 'unknown' ? ' · ' + imported.language.toUpperCase() + ' (etiqueta)' : ''}`}
                     {hasStudioProfileLanguageMismatch(imported.speakerRole, imported.language) && ' · Revisar idioma del perfil'}
                     {overlappingSelectedCues.includes(index) ? (
                       <span className="font-semibold text-[var(--theme-danger)]"> · Solapa otro turno seleccionado</span>

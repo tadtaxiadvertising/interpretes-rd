@@ -20,6 +20,30 @@ describe('source speaker grouping', () => {
     }
   });
 
+  it('groups explicit language variants of the same numbered speaker without merging different labels', () => {
+    expect(sourceSpeakerGroup('SPEAKER_1 (ES)')).toBe('speaker 1');
+    expect(sourceSpeakerGroup('Speaker 1 · EN')).toBe('speaker 1');
+    expect(sourceSpeakerGroup('Hablante 2 (ES)')).toBe('hablante 2');
+    expect(sourceSpeakerGroup('Locutor-3 · EN')).toBe('locutor 3');
+    for (const label of ['Speaker 1 (FR)', 'Speaker 1 Ana (ES)', 'Speaker 1 (EN/ES)']) {
+      expect(sourceSpeakerGroup(label)).toBeUndefined();
+    }
+    const input = [
+      turn(1,{speakerRole:'doctor',language:'en',sourceSpeakerGroup:sourceSpeakerGroup('Speaker 1 (EN)')}),
+      turn(2,{language:'es',sourceSpeakerGroup:sourceSpeakerGroup('Speaker 1 (ES)')}),
+      turn(3,{sourceSpeakerGroup:sourceSpeakerGroup('Speaker 1')}),
+      turn(4,{sourceSpeakerGroup:sourceSpeakerGroup('Speaker 2 (EN)')}),
+    ];
+    const result = propagateSpeakerProfile(input,'1');
+    expect(result.changed).toBe(1);
+    expect(result.turns[1]).toBe(input[1]);
+    expect(result.turns[2]).toMatchObject({speakerRole:'doctor',language:'en'});
+    expect(result.turns[3]).toBe(input[3]);
+    expect(summarizeSourceSpeakerGroups(result.turns)).toEqual([
+      {id:'speaker 1',count:3,pending:1},{id:'speaker 2',count:1,pending:1},
+    ]);
+  });
+
   it('fills pending fields only within the chosen group and preserves custom titles', () => {
     const input = [turn(1, { speakerRole: 'doctor', language: 'en' }),
       turn(2), turn(3, { sourceSpeakerGroup: 'speaker 2' }),
