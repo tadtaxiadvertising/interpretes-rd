@@ -28,3 +28,18 @@ export function libraryReviewFindings(scenario: ScenarioMetadata): LibraryReview
   if (!scenario.scriptPrompt?.trim()) findings.push({ code: 'instructions', message: 'Sin instrucciones específicas. Comprueba si hacen falta para esta práctica.' });
   return findings;
 }
+
+/** Preview navigation gate only. A generated URL does not establish that an
+ * object exists or plays; the creation form and server retain their checks. */
+export function libraryAssignmentPreviewState(
+  scenarios: readonly { audioUrl: string | null }[],
+  audioKind: 'private' | 'legacy',
+  privateAssignmentConfigured: boolean,
+) {
+  const total = scenarios.length;
+  const linkCount = scenarios.filter(scenario => Boolean(scenario.audioUrl)).length;
+  const missingCount = total - linkCount;
+  const status = total === 0 || missingCount > 0 ? 'missing-links'
+    : audioKind === 'private' && !privateAssignmentConfigured ? 'private-disabled' : 'open-form';
+  return { total, linkCount, missingCount, status } as const;
+}
