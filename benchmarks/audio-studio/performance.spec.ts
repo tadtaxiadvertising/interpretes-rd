@@ -1,5 +1,6 @@
 import { expect, test } from '@playwright/test';
-import { mkdir, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, writeFile } from 'node:fs/promises';
+import * as ts from 'typescript';
 import { dirname } from 'node:path';
 import type { BenchmarkSample } from './fixture';
 
@@ -239,5 +240,92 @@ test.describe('mobile focus navigation', () => {
         await expect(slider).toHaveValue(String(before));
       }
     });
+  }
+});
+
+
+test('stops short real audio previews using the actual media clock', async ({ page, browser }, testInfo) => {
+  // Compile the production helper, rather than duplicate its timing algorithm.
+  const source = await readFile(new URL('../../src/lib/roleplay-studio/preview-end-watch.ts', import.meta.url), 'utf8');
+  const compiled = ts.transpileModule(source, {
+    compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ESNext },
+  }).outputText;
+  await page.setContent('<audio preload="auto"></audio>');
+  const results = await page.evaluate(async code => {
+    const moduleUrl = URL.createObjectURL(new Blob([code], { type: 'text/javascript' }));
+    const { watchPreviewEnd } = await import(/* @vite-ignore */ moduleUrl) as typeof import('../../src/lib/roleplay-studio/preview-end-watch');
+    URL.revokeObjectURL(moduleUrl);
+    const media = document.querySelector('audio')!;
+    const sampleRate = 16000;
+    const count = sampleRate * 5;
+    const wav = new ArrayBuffer(44 + count * 2);
+    const view = new DataView(wav);
+    const tag = (offset: number, text: string) => {
+      for (let i = 0; i < text.length; i++) view.setUint8(offset + i, text.charCodeAt(i));
+    };
+    tag(0, 'RIFF'); view.setUint32(4, wav.byteLength - 8, true);
+    tag(8, 'WAVE'); tag(12, 'fmt '); view.setUint32(16, 16, true);
+    view.setUint16(20, 1, true); view.setUint16(22, 1, true);
+    view.setUint32(24, sampleRate, true); view.setUint32(28, sampleRate * 2, true);
+    view.setUint16(32, 2, true); view.setUint16(34, 16, true);
+    tag(36, 'data'); view.setUint32(40, count * 2, true);
+    for (let i = 0; i < count; i++) {
+      view.setInt16(44 + i * 2, Math.round(4000 * Math.sin(i * 2 * Math.PI * 440 / sampleRate)), true);
+    }
+    const mediaUrl = URL.createObjectURL(new Blob([wav], { type: 'audio/wav' }));
+    const samples: Array<{ seconds: number; rate: number; at: number; overrunMs: number; paused: boolean; stops: number }> = [];
+    try {
+      await new Promise<void>((resolve, reject) => {
+        media.addEventListener('loadedmetadata', () => resolve(), { once: true });
+        media.addEventListener('error', () => reject(new Error('Synthetic WAV failed to load')), { once: true });
+        media.src = mediaUrl;
+      });
+      for (const seconds of [0.05, 0.1, 0.25, 0.5]) {
+        for (const rate of [0.5, 1, 2]) {
+          media.pause();
+          media.playbackRate = rate;
+          media.currentTime = 1;
+          if (media.seeking) await new Promise<void>(resolve => media.addEventListener('seeked', () => resolve(), { once: true }));
+          let stops = 0;
+          let cancel: () => void = () => {};
+          try {
+            const at = await new Promise<number>((resolve, reject) => {
+              const timeout = setTimeout(() => reject(new Error('Short preview did not stop')), 4000);
+              cancel = watchPreviewEnd(media, 1 + seconds, () => true, () => {
+                stops++;
+                const position = media.currentTime;
+                media.pause();
+                clearTimeout(timeout);
+                resolve(position);
+              });
+              void media.play().catch(error => { clearTimeout(timeout); reject(error); });
+            });
+            await new Promise(resolve => setTimeout(resolve, 60));
+            samples.push({ seconds, rate, at, overrunMs: Math.round((at - 1 - seconds) * 1000), paused: media.paused, stops });
+          } finally {
+            cancel();
+            media.pause();
+          }
+        }
+      }
+      return samples;
+    } finally {
+      media.removeAttribute('src');
+      media.load();
+      URL.revokeObjectURL(mediaUrl);
+    }
+  }, compiled);
+  await testInfo.attach('short-preview-timing.json', {
+    body: JSON.stringify({ browser: browser.version(), samples: results }, null, 2),
+    contentType: 'application/json',
+  });
+  expect(results).toHaveLength(12);
+  for (const sample of results) {
+    expect(sample.paused).toBe(true);
+    expect(sample.stops).toBe(1);
+    expect(sample.at + 1e-6).toBeGreaterThanOrEqual(1 + sample.seconds);
+    // Guard against significant overruns without promising real-time
+    // scheduling under the load of a shared CI runner.
+    expect(sample.overrunMs).toBeLessThan(250);
   }
 });
