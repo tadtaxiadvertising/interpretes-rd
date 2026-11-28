@@ -81,7 +81,7 @@ export default function StudioFinalizationPanel({
   };
   const releaseCopy = () => {
     if (configurationBusy || convertedMp3Bytes === null) return;
-    if (readyAssignment && localOnly && !window.confirm(
+    if (readyAssignment && !window.confirm(
       'Liberar la copia WAV descartará también el paquete temporal preparado. Conservaremos la grabación original y las intervenciones. ¿Liberar la copia?',
     )) return;
     onReleaseMp3();
