@@ -140,6 +140,66 @@ describe('library preview playback', () => {
     expect((screen.getByRole('checkbox') as HTMLInputElement).checked).toBe(false);
   });
 
+  it('checks directly from each card and advances to the next pending scenario without autoplay', async () => {
+    render(<LibraryPlaybackGroup scenarios={[
+      {title:'First',available:true},{title:'Missing',available:false},{title:'Last',available:true},
+    ]}>
+      <article id="library-scenario-1" tabIndex={-1} aria-label="First scenario">
+        <audio data-scenario-index="0" aria-label="First"/>
+        <LibraryScenarioReviewCheck index={0} available/>
+      </article>
+      <article id="library-scenario-2" tabIndex={-1}><LibraryScenarioReviewCheck index={1} available={false}/></article>
+      <article id="library-scenario-3" tabIndex={-1} aria-label="Last scenario">
+        <audio data-scenario-index="2" aria-label="Last"/>
+        <LibraryScenarioReviewCheck index={2} available/>
+      </article>
+    </LibraryPlaybackGroup>);
+    const first = mockAudio('First');
+    const last = mockAudio('Last');
+    const firstArticle = screen.getByRole('article',{name:'First scenario'});
+    const lastArticle = screen.getByRole('article',{name:'Last scenario'});
+    const summary = screen.getByRole('navigation',{name:'Navegación de escenarios'});
+    for (const element of [firstArticle,lastArticle,summary]) {
+      Object.defineProperty(element,'scrollIntoView',{configurable:true,value:vi.fn()});
+    }
+    const checks = screen.getAllByRole('checkbox') as HTMLInputElement[];
+    const actions = screen.getAllByRole('button',{name:'Comprobar y continuar'});
+    expect(actions).toHaveLength(2);
+    await first.play();
+    first.audio.currentTime = 7;
+    fireEvent.click(actions[0]);
+    expect(checks[0].checked).toBe(true);
+    expect(first.pause).toHaveBeenCalledOnce();
+    expect(first.audio.currentTime).toBe(7);
+    expect(document.activeElement).toBe(lastArticle);
+    expect(last.play).not.toHaveBeenCalled();
+    expect(checks[1].checked).toBe(false);
+    fireEvent.click(actions[1]);
+    expect(checks[2].checked).toBe(true);
+    expect(document.activeElement).toBe(summary);
+    expect(screen.getByText('2 de 3 escenarios con comprobación editorial manual.')).toBeTruthy();
+    expect(screen.queryByText(/Todos los escenarios están marcados manualmente/)).toBeNull();
+    expect(screen.getByRole('status').textContent).toContain('0 de 2');
+    fireEvent.click(checks[0]);
+    const continueButton = screen.getByRole('button',{name:'Continuar revisión'});
+    fireEvent.click(continueButton);
+    expect(document.activeElement).toBe(firstArticle);
+    expect(checks[0].checked).toBe(false);
+    expect(last.play).not.toHaveBeenCalled();
+  });
+
+  it('reports all manually marked scenarios without asserting assignment authorization', () => {
+    render(<LibraryPlaybackGroup scenarios={[{title:'Only',available:true}]}>
+      <LibraryScenarioReviewCheck index={0} available/>
+    </LibraryPlaybackGroup>);
+    const summary = screen.getByRole('navigation',{name:'Navegación de escenarios'});
+    Object.defineProperty(summary,'scrollIntoView',{configurable:true,value:vi.fn()});
+    fireEvent.click(screen.getByRole('button',{name:'Comprobar y continuar'}));
+    expect(screen.getByText('Todos los escenarios están marcados manualmente. La asignación conserva sus validaciones independientes.')).toBeTruthy();
+    expect(document.activeElement).toBe(summary);
+    expect(screen.getByRole('status').textContent).toContain('0 de 1');
+  });
+
   it('pauses active playback on unmount and leaves idle controls untouched', async () => {
     const { unmount } = render(<LibraryPlaybackGroup>
       <audio aria-label="First"/>
