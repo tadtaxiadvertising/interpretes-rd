@@ -105,7 +105,7 @@ export function parseTimedTranscript(
   const blocks = raw.replace(/^\uFEFF/, '').replace(/\r\n?/g, '\n').trim()
     .split(/\n\s*\n/).flatMap(unpackAdjacentTimedCues);
   const cues: TimedTranscriptCue[] = [];
-  let sum = 0;
+  let totalMillis = 0;
   let previousEnd = 0;
   let previousStart = 0;
   let originalCueCount = 0;
@@ -128,21 +128,27 @@ export function parseTimedTranscript(
     if (!timing) throw new Error(`El subtítulo ${originalCueCount} tiene un intervalo de tiempo no válido.`);
     const start = decodeTimestamp(timing[1]);
     const end = decodeTimestamp(timing[2]);
+    // Parsed timestamps have millisecond precision. Subtract integer ticks
+    // instead of floats so an exact 100 ms cue cannot be rounded below the minimum.
+    const spanMillis = start === null || end === null ? NaN :
+      Math.round(end * 1000) - Math.round(start * 1000);
+    const outsideSource = start !== null && end !== null &&
+      (start > maxSourceSeconds || end > maxSourceSeconds);
     // HappyScribe sometimes emits a zero-length or reversed caption. Keep
     // valid neighbors available for manual review without fabricating timing.
     // In strict/publish mode, the existing rejection behavior remains intact.
     if (limits.skipUnusableTiming && start !== null && end !== null &&
-        end - start < 0.1) {
+        !outsideSource && spanMillis < 100) {
       limits.skipUnusableTiming(end <= start ? 'reversed' : 'tiny');
       continue;
     }
-    if (start === null || end === null || end - start < 0.1 ||
+    if (start === null || end === null || spanMillis < 100 ||
         (!limits.sortOutOfOrder && start < previousStart) ||
         (!limits.allowOverlaps && start < previousEnd) ||
-        (!limits.splitLongCues && end - start > MAX_CLIP_DURATION) || end > maxSourceSeconds) {
+        (!limits.splitLongCues && spanMillis > MAX_CLIP_DURATION * 1000) || outsideSource) {
       const reason = start === null || end === null ? 'marca de tiempo inválida'
-        : end > maxSourceSeconds ? 'tiempo posterior al límite de la grabación'
-          : end - start < 0.1 ? 'duración inferior a 0,1 segundos o intervalo invertido'
+        : outsideSource ? 'tiempo posterior al límite de la grabación'
+          : spanMillis < 100 ? 'duración inferior a 0,1 segundos o intervalo invertido'
             : !limits.sortOutOfOrder && start < previousStart ? 'intervalo fuera de orden'
               : !limits.allowOverlaps && start < previousEnd ? 'intervalo superpuesto'
                 : 'duración superior a 5 minutos';
@@ -160,21 +166,21 @@ export function parseTimedTranscript(
     // Long SRT cues are reference windows, not automatically published clips.
     // Divide their timing into bounded windows without guessing word alignments.
     // Repeating the original reference text is preferable to inventing dialogue.
-    const parts = limits.splitLongCues ? Math.ceil((end - start) / MAX_CLIP_DURATION) : 1;
+    const parts = limits.splitLongCues ? Math.ceil(spanMillis / (MAX_CLIP_DURATION * 1000)) : 1;
     if (cues.length + parts > maxCues) {
       throw new Error(`El archivo supera ${maxCues} intervenciones. Divide la transcripción en archivos más pequeños.`);
     }
     for (let part = 0; part < parts; part++) {
       // Even partitions avoid a trailing fragment shorter than 100 ms.
-      const partStart = part === 0 ? start : Math.round((start + (end - start) * part / parts) * 1000) / 1000;
-      const partEnd = part === parts - 1 ? end : Math.round((start + (end - start) * (part + 1) / parts) * 1000) / 1000;
+      const partStart = part === 0 ? start : (Math.round(start * 1000) + Math.round(spanMillis * part / parts)) / 1000;
+      const partEnd = part === parts - 1 ? end : (Math.round(start * 1000) + Math.round(spanMillis * (part + 1) / parts)) / 1000;
       cues.push({ start: partStart, end: partEnd, speaker, text });
     }
     if (cues.length > maxCues) {
       throw new Error(`El archivo supera ${maxCues} intervenciones. Divide la transcripción en archivos más pequeños.`);
     }
-    sum += end - start;
-    if (!limits.useSourceTimelineBudget && sum > maxTotalSeconds) {
+    totalMillis += spanMillis;
+    if (!limits.useSourceTimelineBudget && totalMillis > maxTotalSeconds * 1000) {
       throw new Error('La duración acumulada de los subtítulos supera el límite permitido.');
     }
     previousStart = start;
@@ -189,12 +195,14 @@ export function parseTimedTranscript(
     // Caption streams can overlap (e.g. simultaneous bilingual speakers).
     // For review, count seconds of source media covered, not repeated speech
     // streams. The final selected roleplay still has its own 900 s cap.
-    let covered = 0;
-    let latestEnd = 0;
+    let coveredMillis = 0;
+    let latestEndMillis = 0;
     for (const cue of cues) {
-      covered += Math.max(0, cue.end - Math.max(cue.start, latestEnd));
-      latestEnd = Math.max(latestEnd, cue.end);
-      if (covered > maxTotalSeconds + 0.0005) {
+      const startMillis = Math.round(cue.start * 1000);
+      const endMillis = Math.round(cue.end * 1000);
+      coveredMillis += Math.max(0, endMillis - Math.max(startMillis, latestEndMillis));
+      latestEndMillis = Math.max(latestEndMillis, endMillis);
+      if (coveredMillis > maxTotalSeconds * 1000) {
         throw new Error('La duración acumulada de los subtítulos supera el límite permitido.');
       }
     }
@@ -234,7 +242,7 @@ export function parseTimedTranscriptForReviewWithDiagnostics(
     skipUnusableTiming: () => { diagnostics.skipped += 1; },
     onOriginalCue: (start, end) => {
       if (start < lastOriginalStart) diagnostics.reordered += 1;
-      if (end - start > MAX_CLIP_DURATION) diagnostics.divided += 1;
+      if (Math.round(end * 1000) - Math.round(start * 1000) > MAX_CLIP_DURATION * 1000) diagnostics.divided += 1;
       lastOriginalStart = start;
     },
   });
