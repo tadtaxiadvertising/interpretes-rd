@@ -15,6 +15,7 @@ type Options = {
   excludedTurns: Array<{turn: Segment; caption?: string}>;
   confirmedIds: ReadonlySet<string>;
   workspaceTurnId: string | undefined;
+  editorialTopic?: { topic: string; subtopic: string };
   activeProductionKeys: ReadonlyMap<string,string> | null;
   activeAudioFile: {current: File | null};
   editorRevision: {current: number};
@@ -27,7 +28,7 @@ type Options = {
 /** Owns only the opt-in local backup lifecycle. Applying restored editor
  * state, playback, and publication remain responsibilities of the editor. */
 export function useStudioLocalRecovery({
-  audio,duration,segments,excludedTurns,confirmedIds,workspaceTurnId,activeProductionKeys,
+  audio,duration,segments,excludedTurns,confirmedIds,workspaceTurnId,editorialTopic,activeProductionKeys,
   activeAudioFile,editorRevision,player,disabled,hasActiveEditorWork,onRestore,
 }: Options) {
   const [recoveryEnabled, setRecoveryEnabled] = useState(false);
@@ -134,7 +135,7 @@ export function useStudioLocalRecovery({
         }
         const receipts = mergeProductionReceipts(recoveryReceipts.current, productionReceipts(activeProductionKeys?.values() ?? []));
         const raw = createStudioRecovery(audio.size, recoveryFingerprint.hash, duration, segments,
-          confirmedIds, workspaceTurnId, player.current?.currentTime ?? 0, excludedTurns.map(entry => entry.turn), receipts);
+          confirmedIds, workspaceTurnId, player.current?.currentTime ?? 0, excludedTurns.map(entry => entry.turn), receipts, editorialTopic);
         localStorage.setItem(STUDIO_RECOVERY_KEY, raw);
         recoveryExpected.current = raw;
         recoveryReceipts.current = receipts;
@@ -156,7 +157,7 @@ export function useStudioLocalRecovery({
       document.removeEventListener('visibilitychange', flush);
       window.removeEventListener('pagehide', write);
     };
-  }, [recoveryEnabled, recoveryFingerprint, audio, duration, segments, confirmedIds, workspaceTurnId, excludedTurns, activeProductionKeys, activeAudioFile, player]);
+  }, [recoveryEnabled, recoveryFingerprint, audio, duration, segments, confirmedIds, workspaceTurnId, excludedTurns, editorialTopic, activeProductionKeys, activeAudioFile, player]);
 
   return {
     recoveryEnabled,recoveryAvailable,recoveryStatus,resetRecoveryForSource,
