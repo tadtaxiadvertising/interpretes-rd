@@ -194,6 +194,22 @@ describe('Audio Studio compact editing', () => {
     expect(screen.getAllByLabelText('Inicio (segundos)')).toHaveLength(6);
   });
 
+  it('flags source overlaps even when the suggested selection is compatible', async () => {
+    loadAudio(90);
+    const file = new File(['srt'], 'overlap.srt', { type: 'text/plain' });
+    Object.defineProperty(file, 'text', { configurable:true, value:async () =>
+      '1\n00:00:00,000 --> 00:00:05,000\nDoctor: A\n\n2\n00:00:02,000 --> 00:00:03,000\nPaciente: B\n\n3\n00:00:05,000 --> 00:00:06,000\nDoctor: C' });
+    await act(async () => {
+      fireEvent.change(screen.getByLabelText(/Opcional: importar tiempos de transcripción/i), {target:{files:[file]}});
+    });
+    expect(screen.getByRole('status',{name:'Solapamientos de origen'}).textContent).toContain('2 turnos');
+    expect(screen.getAllByText(/· Solapamiento de origen/)).toHaveLength(2);
+    expect(screen.queryByText(/Solapa otro turno seleccionado/)).toBeNull();
+    expect(screen.getByRole('button',{name:/Aplicar selección al editor/})).toHaveProperty('disabled',false);
+    expect(screen.getByRole('checkbox',{name:'Seleccionar turno 1'})).toHaveProperty('checked',false);
+    expect(screen.getByRole('checkbox',{name:'Seleccionar turno 2'})).toHaveProperty('checked',true);
+  });
+
   it('preserves editor-only SRT reference for both halves after splitting', async () => {
     const player = loadAudio(90);
     const captions = '1\n00:00:00,000 --> 00:00:10,000\nDoctor: Review instructions';

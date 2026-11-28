@@ -1958,6 +1958,11 @@ export default function RoleplayStudioPage() {
     if (assignmentPackage && !readyAssignment) setAssignmentPackage(null);
   }, [assignmentPackage, readyAssignment]);
   const videoSource = audio !== null && mediaKind(audio) === 'video';
+  // Identify source conflicts even when the proposed selection avoids them.
+  const overlappingSourceCues = useMemo(
+    () => new Set(overlappingSelectedTimedCueIndices(reviewCues, reviewCues.map((_, index) => index))),
+    [reviewCues],
+  );
   const overlappingSelectedCues = useMemo(
     () => overlappingSelectedTimedCueIndices(reviewCues, chosenCueIndices),
     [reviewCues, chosenCueIndices],
@@ -2764,6 +2769,9 @@ export default function RoleplayStudioPage() {
             Escucha y ajusta los turnos; después pulsa «Aplicar» para revisar hablantes e idiomas.
             Tus cortes actuales no se reemplazan sin confirmación.
           </p>
+          {overlappingSourceCues.size > 0 && <p role="status" aria-label="Solapamientos de origen" className="text-xs leading-5 text-[var(--theme-warning)]">
+            {overlappingSourceCues.size} turnos se solapan en la transcripción original. Escucha las zonas marcadas aunque no estén seleccionadas; una selección compatible no garantiza que el audio esté libre de voces simultáneas.
+          </p>}
           <div className="mb-2 flex flex-wrap items-center gap-2 text-xs text-[var(--text-secondary)]">
             <input type="search" aria-label="Buscar turnos en transcripción"
               value={cueSearch} placeholder="Buscar texto, hablante o número…"
@@ -2846,8 +2854,10 @@ export default function RoleplayStudioPage() {
                     {index + 1} · {formatTime(cue.start)}–{formatTime(cue.end)} ·
                     {profile ? ` ${profile.label} · ${imported.language === 'unknown' ? 'Idioma por revisar' : imported.language.toUpperCase()}` : ' Hablante por revisar'}
                     {hasStudioProfileLanguageMismatch(imported.speakerRole, imported.language) && ' · Revisar idioma del perfil'}
-                    {overlappingSelectedCues.includes(index) && (
+                    {overlappingSelectedCues.includes(index) ? (
                       <span className="font-semibold text-[var(--theme-danger)]"> · Solapa otro turno seleccionado</span>
+                    ) : overlappingSourceCues.has(index) && (
+                      <span className="font-semibold text-[var(--theme-warning)]"> · Solapamiento de origen</span>
                     )}
                   </p>
                   <p className="mt-1 break-words text-xs text-[var(--text-secondary)]">

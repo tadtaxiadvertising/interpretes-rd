@@ -85,6 +85,22 @@ describe('pre-apply SRT quality summary', () => {
     expect(overlappingSelectedTimedCueIndices(cues, [0, 1])).toEqual([0, 1]);
   });
 
+  it('marks all source conflicts across nested, tied, chained and adjacent intervals', () => {
+    const cues = [
+      [12, 14], [0, 4], [2, 3], [4, 6], [5, 8], [8, 10], [12, 13], [12, 15],
+    ].map(([start,end]) => ({start,end,speaker:'Doctor',text:'Private reference'}));
+    expect(overlappingSelectedTimedCueIndices(cues, cues.map((_,i)=>i))).toEqual([0,1,2,3,4,6,7]);
+    expect(overlappingSelectedTimedCueIndices(cues, [1,3,5])).toEqual([]);
+  });
+
+  it('handles a fully overlapping 10,000-cue transcript without dropping any source conflicts', () => {
+    const cues = Array.from({length:10_000},(_,i)=>({
+      start:i/1000,end:20,speaker:null,text:'Private reference',
+    }));
+    const indices = cues.map((_,i)=>i);
+    expect(overlappingSelectedTimedCueIndices(cues, indices)).toEqual(indices);
+  });
+
   it('ignores invalid source times and indexes while providing review hints', () => {
     const cues = [
       { start: 0, end: 6, speaker: null, text: 'valid' },
