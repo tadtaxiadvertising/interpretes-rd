@@ -77,6 +77,24 @@ describe('library preview playback', () => {
     expect(screen.getByRole('status').textContent).toContain('1 sin audio disponible');
   });
 
+  it('jumps to the first advisory metadata finding without playing or certifying review', () => {
+    render(<LibraryPlaybackGroup scenarios={[
+      {title:'First',available:true,reviewCount:0}, {title:'Second',available:true,reviewCount:2},
+    ]}>
+      <article id="library-scenario-1" tabIndex={-1}><audio aria-label="First"/></article>
+      <article id="library-scenario-2" tabIndex={-1} aria-label="Second scenario"><audio aria-label="Second"/></article>
+    </LibraryPlaybackGroup>);
+    const second = mockAudio('Second');
+    const article = screen.getByRole('article',{name:'Second scenario'});
+    Object.defineProperty(article,'scrollIntoView',{configurable:true,value:vi.fn()});
+    expect(screen.getByText('1 de 2 escenarios con avisos editoriales. Son orientativos, no bloquean la asignación.')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button',{name:'Ver primer aviso'}));
+    expect(document.activeElement).toBe(article);
+    expect((screen.getByLabelText('Ir a escenario') as HTMLSelectElement).value).toBe('1');
+    expect(second.play).not.toHaveBeenCalled();
+    expect(screen.getByRole('status').textContent).toContain('0 de 2');
+  });
+
   it('pauses active playback on unmount and leaves idle controls untouched', async () => {
     const { unmount } = render(<LibraryPlaybackGroup>
       <audio aria-label="First"/>

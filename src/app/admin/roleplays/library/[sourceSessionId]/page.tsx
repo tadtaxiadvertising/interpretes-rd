@@ -7,6 +7,7 @@ import { getAdminReviewUrl } from '@/lib/roleplay';
 import { getReusableRoleplayAudio, getRoleplaySnapshotHash } from '@/lib/roleplay-library';
 import { openingAssignmentConfigured } from '@/lib/roleplay/direct-upload-pilot-config';
 import { roleplayLibraryContextQuery, roleplayLibraryReturnHref, type RoleplayLibraryContext } from '@/lib/roleplay-library-topics';
+import { libraryReviewFindings } from '@/lib/roleplay-library-review';
 import LibraryPlaybackGroup from './LibraryPlaybackGroup';
 import { ROLEPLAY_MAX_SCENARIOS } from '@/lib/roleplay-limits';
 
@@ -97,6 +98,7 @@ export default async function RoleplayLibraryDetailPage({
     });
   }
 
+  const findings = preview.map(libraryReviewFindings);
   const allAvailable = preview.every((scenario) => scenario.audioUrl !== null);
 
   return (
@@ -137,19 +139,27 @@ export default async function RoleplayLibraryDetailPage({
         </p>
       </section>
 
-      <LibraryPlaybackGroup key={source.id + ':' + fingerprint} scenarios={preview.map(scenario => ({ title: scenario.title, available: scenario.audioUrl !== null }))}>
+      <LibraryPlaybackGroup key={source.id + ':' + fingerprint} scenarios={preview.map((scenario, index) => ({ title: scenario.title, available: scenario.audioUrl !== null, reviewCount: findings[index].length }))}>
         {preview.map((scenario, index) => (
           <article key={index} id={`library-scenario-${index + 1}`} tabIndex={-1} aria-label={`Escenario ${index + 1}: ${scenario.title}`} className="scroll-mt-24 rounded-2xl border border-white/10 bg-white/[0.03] p-5 focus-visible:outline focus-visible:outline-2">
             <div className="flex items-center gap-3">
               <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-blue-500/10 text-sm font-bold text-blue-300">{index + 1}</span>
               <div>
                 <h2 className="text-lg font-semibold text-white">{scenario.title}</h2>
-                {(scenario.studioTurn || scenario.studioSpeaker || scenario.studioLanguage) && <p className="text-xs text-gray-400">Turno {scenario.studioTurn ?? '—'} · {scenario.studioSpeaker ?? 'Hablante no indicado'} · {(scenario.studioLanguage ?? 'mixed').toUpperCase()}{scenario.sourceStartSec !== null && scenario.sourceEndSec !== null ? ' · ' + scenario.sourceStartSec.toFixed(2) + 's–' + scenario.sourceEndSec.toFixed(2) + 's' : ''}</p>}
+                {(scenario.studioTurn || scenario.studioSpeaker || scenario.studioLanguage) && <p className="text-xs text-gray-400">Turno {scenario.studioTurn ?? '—'} · {scenario.studioSpeaker ?? 'Hablante no indicado'} · {scenario.studioLanguage === 'en' ? 'Inglés' : scenario.studioLanguage === 'es' ? 'Español' : scenario.studioLanguage === 'mixed' ? 'Mixto' : 'Idioma no indicado'}{scenario.sourceStartSec !== null && scenario.sourceEndSec !== null ? ' · ' + scenario.sourceStartSec.toFixed(2) + 's–' + scenario.sourceEndSec.toFixed(2) + 's' : ''}</p>}
                 <p className="text-xs text-gray-400">
                   {scenario.durationLimitSec ? `Límite de respuesta: ${scenario.durationLimitSec} segundos` : 'Duración predeterminada'}
                 </p>
               </div>
             </div>
+            {findings[index].length > 0 && (
+              <aside aria-label="Avisos de revisión editorial" className="mt-4 rounded-xl border border-[var(--theme-control-border)] p-3 text-sm">
+                <h3 className="font-semibold text-[var(--theme-warning)]">Comprobar antes de reutilizar</h3>
+                <ul className="mt-2 list-disc space-y-1 pl-5 text-[var(--text-secondary)]">
+                  {findings[index].map(finding => <li key={finding.code}>{finding.message}</li>)}
+                </ul>
+              </aside>
+            )}
             {scenario.audioUrl ? (
               <div className="mt-4">
                 <p className="mb-2 flex items-center gap-2 text-sm text-gray-300"><AudioLines size={16} /> Audio de referencia</p>
