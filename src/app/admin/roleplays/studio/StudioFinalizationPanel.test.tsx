@@ -163,14 +163,14 @@ describe('finalization respects actual multipart plan', () => {
     const part = screen.getByRole('button',{name:'Descargar parte seleccionada (JSON local)'});
     const full = screen.getByRole('button',{name:localOnly ? /Descargar plan local de cortes/ : /Exportar MP3/});
     expect(part.className).toContain('theme-action-primary');
-    expect(full).toBeDisabled();
+    expect(full.matches(':disabled')).toBe(true);
     fireEvent.click(full);
     fireEvent.click(part);
     expect(props.onDownload).not.toHaveBeenCalled();
     expect(props.onDownloadPart).toHaveBeenCalledOnce();
     if (!localOnly) {
       const direct=screen.getByRole('button',{name:'Preparar para asignación'});
-      expect(direct).toBeDisabled();
+      expect(direct.matches(':disabled')).toBe(true);
       fireEvent.click(direct);
       expect(props.onPrepareServer).not.toHaveBeenCalled();
     }
@@ -182,7 +182,7 @@ describe('finalization respects actual multipart plan', () => {
       currentWavPlan:{parts:byDuration.map(p=>({key:p.key,bytes:1024})),issue:null},selectedPublicationPart:byDuration[1]});
     const prepare=screen.getByRole('button',{name:'Preparar parte 2 en WAV local'});
     expect(prepare.className).toContain('theme-action-primary');
-    expect(prepare).not.toBeDisabled();
+    expect(prepare.matches(':disabled')).toBe(false);
     expect(screen.getByRole('button',{name:'Descargar parte seleccionada (JSON local)'}).className).toContain('theme-action-secondary');
     fireEvent.click(prepare);
     expect(props.onPrepareLocal).toHaveBeenCalledOnce();
@@ -190,9 +190,9 @@ describe('finalization respects actual multipart plan', () => {
   });
   it.each(['busy','draftBusy','analyzingSilences'] as const)('locks mode selection while %s',pending=>{
     const {props}=setup({sourceRequiresLocal:false,[pending]:true});
-    expect(screen.getByRole('radio',{name:/Servidor \(opcional\)/})).toBeDisabled();
-    expect(screen.getByRole('radio',{name:/Local \(predeterminado\)/})).toBeDisabled();
-    expect(screen.getByRole('button',{name:'Guardar borrador ampliado'})).toBeDisabled();
+    expect(screen.getByRole('radio',{name:/Servidor \(opcional\)/}).matches(':disabled')).toBe(true);
+    expect(screen.getByRole('radio',{name:/Local \(predeterminado\)/}).matches(':disabled')).toBe(true);
+    expect(screen.getByRole('button',{name:'Guardar borrador ampliado'}).matches(':disabled')).toBe(true);
     expect(props.onChangeMode).not.toHaveBeenCalled();
   });
 });

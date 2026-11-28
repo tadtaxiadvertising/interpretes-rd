@@ -212,13 +212,29 @@ function StudioInterventionCard({
       <section aria-label="Propuesta de ajuste de tiempos" className="space-y-2 rounded-lg border border-[var(--border)] p-3">
         <h4 className="text-sm font-semibold text-[var(--foreground)]">{boundaryProposal.reason === 'overlap' ? 'Propuesta: corregir solapamiento breve' : 'Propuesta: reducir silencio en los bordes'}</h4>
         <p className="text-xs text-[var(--text-secondary)]">Actual: {segment.start.toFixed(3)}–{segment.end.toFixed(3)} s · Propuesto: {boundaryProposal.start.toFixed(3)}–{boundaryProposal.end.toFixed(3)} s</p>
-        <p className="text-xs text-[var(--text-secondary)]">Escucha ambos cortes antes de aplicar. La sugerencia no garantiza que se preserve toda la voz.</p>
+        <p className="text-xs text-[var(--text-secondary)]">Audio que se retiraría: {((boundaryProposal.start - segment.start + segment.end - boundaryProposal.end) * 1000).toFixed(0)} ms. Escucha el audio retirado y la propuesta antes de aplicar. La sugerencia no garantiza que se preserve toda la voz.</p>
         <div className="flex flex-wrap gap-2">
           <button type="button" data-review-field="preview-proposal" disabled={!canUseBoundaryProposal} onClick={() => previewSegment({ ...segment, id: proposalPreviewId, start: boundaryProposal.start, end: boundaryProposal.end })}
             aria-pressed={previewingId === proposalPreviewId}
             className="theme-action-secondary min-h-11 rounded-lg px-3 py-2 text-xs font-semibold">
             {previewingId === proposalPreviewId ? 'Detener propuesta' : 'Escuchar propuesta'}
           </button>
+          {boundaryProposal.start > segment.start && (
+            <button type="button" disabled={!canUseBoundaryProposal}
+              onClick={() => previewSegment({ ...segment, id: proposalPreviewId + ':trim-start', end: boundaryProposal.start })}
+              aria-pressed={previewingId === proposalPreviewId + ':trim-start'}
+              className="theme-action-secondary min-h-11 rounded-lg px-3 py-2 text-xs font-semibold">
+              {previewingId === proposalPreviewId + ':trim-start' ? 'Detener recorte inicial' : 'Escuchar recorte inicial'}
+            </button>
+          )}
+          {boundaryProposal.end < segment.end && (
+            <button type="button" disabled={!canUseBoundaryProposal}
+              onClick={() => previewSegment({ ...segment, id: proposalPreviewId + ':trim-end', start: boundaryProposal.end })}
+              aria-pressed={previewingId === proposalPreviewId + ':trim-end'}
+              className="theme-action-secondary min-h-11 rounded-lg px-3 py-2 text-xs font-semibold">
+              {previewingId === proposalPreviewId + ':trim-end' ? 'Detener recorte final' : 'Escuchar recorte final'}
+            </button>
+          )}
           <button type="button" disabled={!canUseBoundaryProposal} onClick={applyBoundaryProposal}
             className="theme-action-primary min-h-11 rounded-lg px-3 py-2 text-xs font-semibold disabled:opacity-50">Aplicar ajuste de tiempos</button>
         </div>
