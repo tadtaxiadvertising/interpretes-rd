@@ -329,3 +329,68 @@ test('stops short real audio previews using the actual media clock', async ({ pa
     expect(sample.overrunMs).toBeLessThan(250);
   }
 });
+
+
+test.describe('responsive transcript review', () => {
+  for (const width of [320, 390, 768]) {
+    test(`keeps transcript review controls usable at ${width}px in both themes`, async ({ page, context }) => {
+      const external: string[] = [];
+      await context.route('**/*', async route => {
+        if (new URL(route.request().url()).origin === 'http://127.0.0.1:4178') return route.continue();
+        external.push(route.request().url());
+        await route.abort();
+      });
+      await page.setViewportSize({ width, height: 844 });
+      for (const theme of ['light', 'dark']) {
+        await page.goto('/?transcript');
+        await page.evaluate(value => { document.documentElement.dataset.theme = value; }, theme);
+        const review = page.getByRole('region', { name: 'Seleccionar turnos de la transcripción' });
+        const first = review.getByRole('group', { name: 'Turno de transcripción 1' });
+        const second = review.getByRole('group', { name: 'Turno de transcripción 2' });
+        await expect(first).toBeVisible();
+        const apply = review.getByRole('button', { name: /Aplicar selección al editor/ });
+        await expect(apply).toBeDisabled();
+        const targets = [
+          ...await review.getByRole('button').all(),
+          ...await review.getByRole('searchbox').all(),
+          ...await review.getByRole('spinbutton').all(),
+          ...await review.locator('label').filter({ has: page.getByRole('checkbox') }).all(),
+        ];
+        expect(targets.length).toBeGreaterThan(15);
+        for (const target of targets) {
+          const box = await target.boundingBox();
+          expect(box).not.toBeNull();
+          expect(box!.height).toBeGreaterThanOrEqual(44);
+          expect(box!.width).toBeGreaterThanOrEqual(44);
+          expect(box!.x).toBeGreaterThanOrEqual(0);
+          expect(box!.x + box!.width).toBeLessThanOrEqual(width + 1);
+        }
+        const overflow = await review.evaluate(element => ({
+          panel: element.scrollWidth - element.clientWidth,
+          document: document.documentElement.scrollWidth - document.documentElement.clientWidth,
+        }));
+        expect(overflow.panel).toBeLessThanOrEqual(1);
+        expect(overflow.document).toBeLessThanOrEqual(1);
+        const original = first.getByRole('button', { name: 'Escuchar solo turno 1' });
+        await original.focus();
+        await expect(original).toBeFocused();
+        await original.press('Enter');
+        await expect(first.getByRole('button', { name: 'Detener escucha de turno 1' })).toHaveAttribute('aria-pressed', 'true');
+        await first.getByRole('button', { name: 'Escuchar ajuste' }).click();
+        await expect(first.getByRole('button', { name: 'Detener ajuste' })).toHaveAttribute('aria-pressed', 'true');
+        await first.getByRole('button', { name: 'Escuchar parte que se retiraría del turno 1' }).click();
+        await expect(first.getByRole('button', { name: 'Detener parte retirada del turno 1' })).toHaveAttribute('aria-pressed', 'true');
+        await first.getByRole('button', { name: 'Ajustar y conservar ambos turnos' }).click();
+        await expect(apply).toBeEnabled();
+        await expect(first.getByRole('checkbox')).toBeChecked();
+        await expect(second.getByRole('checkbox')).toBeChecked();
+        await review.getByRole('button', { name: 'Deshacer último ajuste de subtítulos' }).click();
+        await expect(apply).toBeDisabled();
+        await review.getByRole('searchbox').fill('TextoSinEspacios');
+        await expect(review.getByRole('group', { name: 'Turno de transcripción 3' })).toBeVisible();
+        await expect(first).toHaveCount(0);
+      }
+      expect(external).toHaveLength(0);
+    });
+  }
+});
