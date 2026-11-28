@@ -8,6 +8,7 @@ type Props = {
   parts: Pick<StudioPublicationPart<unknown>, 'key' | 'number' | 'first' | 'last'>[];
   activeProductionKeys: ReadonlyMap<string, string>;
   preparedPartKey: string | null;
+  selectedPartKey?: string | null;
   localOnly: boolean;
   disabled: boolean;
   onSelectPart: (key: string) => void;
@@ -16,7 +17,7 @@ type Props = {
 
 /** Advisory progress only. The parent owns package identity and handoff. */
 export default function StudioProductionPanel({
-  parts, activeProductionKeys, preparedPartKey, localOnly, disabled, onSelectPart, onConfirmNavigation,
+  parts, activeProductionKeys, preparedPartKey, selectedPartKey = null, localOnly, disabled, onSelectPart, onConfirmNavigation,
 }: Props) {
   // A missing receipt is only pending for a known package identity. A prepared
   // package is still active even before its first transfer is recorded.
@@ -31,7 +32,8 @@ export default function StudioProductionPanel({
   const transferred = tracked.filter(item => !item.prepared && item.status === 'transferred');
   const verified = tracked.filter(item => !item.prepared && item.status === 'verified');
   const untrackedCount = parts.length - tracked.length;
-  const next = preparedPartKey === null ? pending[0]?.part : undefined;
+  const selectedPending = pending.some(item => item.part.key === selectedPartKey);
+  const next = preparedPartKey === null && !selectedPending ? pending[0]?.part : undefined;
   return (
     <section aria-label="Seguimiento de producción" className="space-y-2 rounded-lg border border-[var(--border)] p-3">
       <h4 className="text-sm font-semibold text-[var(--foreground)]">Seguimiento de producción</h4>
@@ -53,7 +55,7 @@ export default function StudioProductionPanel({
           const label = status === 'created' ? 'Creación confirmada' : status === 'unconfirmed' ? 'Intento sin confirmar' :
             prepared ? 'Preparado' : status === 'verified' ? 'Importado y verificado' : status === 'transferred' ? 'Transferido' : 'Pendiente';
           return <li key={part.key} className="flex flex-wrap items-center justify-between gap-2 rounded border border-[var(--border)] p-2">
-            <span>Parte {part.number} · {part.first}–{part.last}</span>
+            <span>Parte {part.number} · {part.first}–{part.last}{selectedPartKey === part.key && ' · Seleccionada'}</span>
             <span className={status === 'created' ? 'text-[var(--theme-success)]' : status === 'unconfirmed' ? 'text-[var(--theme-warning)]' : 'text-[var(--text-secondary)]'}>{label}</span>
             {prepared && (status === 'created' || status === 'unconfirmed') && <span className="text-[var(--text-secondary)]">Nuevo paquete preparado</span>}
             {localOnly && parts.length > 1 && <button type="button" disabled={disabled}
@@ -61,6 +63,7 @@ export default function StudioProductionPanel({
           </li>;
         })}
       </ul>
+      {localOnly && parts.length > 1 && selectedPending && preparedPartKey === null && <p className="text-xs font-semibold text-[var(--theme-info)]">La parte seleccionada está pendiente. Puedes preparar sus cortes cuando estén revisados.</p>}
       {localOnly && parts.length > 1 && next && <button type="button" disabled={disabled}
         onClick={() => onSelectPart(next.key)}
         className="theme-action-secondary min-h-11 w-full rounded px-3 py-2 text-xs font-semibold disabled:opacity-50 sm:min-h-0 sm:w-auto">Elegir siguiente parte pendiente ({next.number})</button>}
