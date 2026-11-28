@@ -147,7 +147,7 @@ describe('Audio Studio compact editing', () => {
     expect(URL.createObjectURL).toHaveBeenCalledTimes(1);
   });
 
-  it('reveals the turn that pushes selected audio beyond fifteen minutes without exporting', () => {
+  it('guides a project beyond fifteen minutes to independent parts without removing edited turns', () => {
     loadAudio(1200);
     for (let i = 1; i <= 4; i++) {
       fireEvent.click(screen.getByRole('button', { name: /Añadir fragmento/ }));
@@ -155,20 +155,25 @@ describe('Audio Studio compact editing', () => {
       fireEvent.change(ends[i - 1], { target: { value: String(i * 300) } });
     }
 
-    fireEvent.change(screen.getByRole('searchbox', { name: 'Buscar intervenciones' }), {
-      target: { value: 'ningún resultado' },
-    });
+    const search = screen.getByRole('searchbox', { name: 'Buscar intervenciones' });
+    fireEvent.change(search, { target: { value: 'ningún resultado' } });
     expect(screen.queryByLabelText('Final (segundos)')).toBeNull();
 
-    fireEvent.click(screen.getByRole('button', { name: /Descargar plan local de cortes/ }));
-    expect(screen.getAllByRole('alert').some(item =>
-      item.textContent?.includes('Intervención 4: la selección acumulada supera 15 minutos'))).toBe(true);
-    expect(screen.getByText('la selección acumulada supera 15 minutos. Reduce este corte o alguno de los anteriores antes de exportar.')).toBeTruthy();
-    expect((screen.getByRole('searchbox', { name: 'Buscar intervenciones' }) as HTMLInputElement).value).toBe('');
-    expect(document.activeElement).toBe(
-      screen.getByRole('button', { name: 'Ir al inicio de intervención 4' }).closest('article'),
-    );
-    // Source preview only; an invalid export must not generate another download.
+    const whole = screen.getByRole('button', { name: /Descargar plan local de cortes/ });
+    expect(whole).toHaveProperty('disabled', true);
+    fireEvent.click(whole);
+    expect(screen.getByText(/necesita varias partes por duración o tamaño del audio/)).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Guardar borrador ampliado' })).toHaveProperty('disabled', false);
+    const part = screen.getByRole('combobox', { name: 'Parte del roleplay' }) as HTMLSelectElement;
+    expect(part.options).toHaveLength(3);
+    expect(part.options[1].textContent).toContain('intervenciones 1–3');
+    expect(part.options[2].textContent).toContain('intervenciones 4–4');
+    fireEvent.change(part, { target: { value: part.options[2].value } });
+    expect(screen.getByRole('button', { name: 'Descargar parte seleccionada (JSON local)' })).toHaveProperty('disabled', false);
+    // Selecting a part must neither modify the master nor export it automatically.
+    expect(search).toHaveProperty('value', 'ningún resultado');
+    fireEvent.change(search, { target: { value: '' } });
+    expect(screen.getAllByLabelText('Final (segundos)').map(field => (field as HTMLInputElement).value)).toEqual(['300', '600', '900', '1200']);
     expect(URL.createObjectURL).toHaveBeenCalledTimes(1);
   });
 
