@@ -635,6 +635,39 @@ describe('Roleplay Studio waveforms and bilingual speaker editing', () => {
     expect(player.play).not.toHaveBeenCalled();
   });
 
+  it('discloses secondary immersive tools while preserving filters and keeping primary edits available', () => {
+    const player = selectAudio();
+    fireEvent.click(screen.getByRole('button', { name: /Añadir fragmento/i }));
+    fireEvent.click(screen.getByRole('button', { name: 'Abrir escritorio de edición' }));
+    const more = () => screen.getByRole('button', { name: /Más herramientas|Ocultar herramientas/ });
+    expect(more().getAttribute('aria-expanded')).toBe('false');
+    expect(screen.queryByRole('searchbox', { name: 'Buscar intervenciones' })).toBeNull();
+    expect(screen.getByRole('button', { name: /Añadir fragmento/i })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Deshacer adición manual' })).toBeTruthy();
+    fireEvent.click(more());
+    const tools = screen.getByRole('group', { name: 'Herramientas de búsqueda y selección' });
+    expect(more().getAttribute('aria-expanded')).toBe('true');
+    fireEvent.change(within(tools).getByRole('searchbox'), { target: { value: 'no-coincide' } });
+    fireEvent.click(more());
+    expect(more().textContent).toContain('Filtros activos');
+    expect(screen.queryByRole('searchbox', { name: 'Buscar intervenciones' })).toBeNull();
+    fireEvent.click(more());
+    expect(within(tools).getByRole('searchbox')).toHaveProperty('value', 'no-coincide');
+    fireEvent.click(within(tools).getByRole('button', { name: 'Limpiar filtros' }));
+    expect(within(tools).getByRole('searchbox')).toHaveProperty('value', '');
+    expect(profileGroup()).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Finalizar' }));
+    expect(screen.queryByRole('group', { name: 'Acciones de edición' })).toBeNull();
+    expect(screen.queryByRole('group', { name: 'Herramientas de búsqueda y selección' })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Editar' }));
+    expect(screen.getByRole('group', { name: 'Herramientas de búsqueda y selección' })).toBeTruthy();
+    expect(screen.getByText(/Intervenciones \(1\/25\)/)).toBeTruthy();
+    expect(player.isConnected).toBe(true);
+    expect(player.play).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: 'Salir del escritorio' }));
+    expect(screen.getByRole('searchbox', { name: 'Buscar intervenciones' })).toBeTruthy();
+  });
+
   it('shows global finalization quality and returns directly to the affected cut without playing', () => {
     const player = selectAudio();
     for (let i = 0; i < 3; i++) fireEvent.click(screen.getByRole('button', { name: /Añadir fragmento/i }));
