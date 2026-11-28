@@ -107,7 +107,7 @@ export default function RecruitmentFunnel() {
           setInfoMsg("Tu postulación está guardada. Si ya configuraste una contraseña, inicia sesión. Si nunca creaste una o no puedes entrar, utiliza «Recuperar o activar acceso» para recibir un enlace seguro en tu correo.");
           setAccessNextAction("recover");
         } else if ("accountAccess" in result && result.accountAccess === 'manual') {
-          setInfoMsg("Tu postulación quedó guardada. No pudimos enviar automáticamente el acceso; utiliza «Crear cuenta» con este mismo correo para continuar como candidato.");
+          setInfoMsg("Tu postulación quedó guardada. No pudimos preparar automáticamente tu acceso. Si todavía no tienes cuenta, créala con el mismo correo; si ya existe una cuenta, inicia sesión o recupera tu acceso. No necesitas volver a postularte.");
           setAccessNextAction("register");
         } else if ("alreadyApplied" in result && result.alreadyApplied) {
           setInfoMsg("Ya existe una postulación con este correo. Si nunca configuraste una contraseña, recupérala mediante un enlace seguro enviado a tu correo.");
@@ -369,7 +369,13 @@ function CandidateAccessLinks({ action }: { action: "login" | "register" | "reco
   const primary = "inline-flex min-h-11 items-center justify-center rounded-xl bg-[#1764bf] px-5 py-3 text-sm font-semibold text-white transition-colors hover:bg-[#1554a8] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1764bf]";
   const secondary = "inline-flex min-h-11 items-center justify-center rounded-xl border border-[#1764bf] px-5 py-3 text-sm font-semibold text-[var(--theme-recruitment-accent)] hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1764bf]";
   if (action === "register") {
-    return <Link href="/register?next=%2Fcandidate" className={primary}>Crear acceso de candidato</Link>;
+    return (
+      <div className="flex flex-col gap-2 sm:flex-row sm:flex-wrap">
+        <Link href="/register?next=%2Fcandidate" className={primary}>Crear acceso de candidato</Link>
+        <Link href="/login?next=%2Fcandidate" className={secondary}>Iniciar sesión para continuar</Link>
+        <Link href="/forgot-password" className={secondary}>Recuperar o activar acceso</Link>
+      </div>
+    );
   }
   return (
     <div className="flex flex-col gap-2 sm:flex-row sm:flex-wrap">
