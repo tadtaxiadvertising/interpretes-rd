@@ -7,6 +7,7 @@ import { getAdminReviewUrl } from '@/lib/roleplay';
 import { getReusableRoleplayAudio, getRoleplaySnapshotHash } from '@/lib/roleplay-library';
 import { openingAssignmentConfigured } from '@/lib/roleplay/direct-upload-pilot-config';
 import { roleplayLibraryContextQuery, roleplayLibraryReturnHref, type RoleplayLibraryContext } from '@/lib/roleplay-library-topics';
+import LibraryPlaybackGroup from './LibraryPlaybackGroup';
 import { ROLEPLAY_MAX_SCENARIOS } from '@/lib/roleplay-limits';
 
 export const dynamic = 'force-dynamic';
@@ -136,7 +137,7 @@ export default async function RoleplayLibraryDetailPage({
         </p>
       </section>
 
-      <section aria-label="Escenarios de la plantilla" className="space-y-4">
+      <LibraryPlaybackGroup key={source.id}>
         {preview.map((scenario, index) => (
           <article key={index} className="rounded-2xl border border-white/10 bg-white/[0.03] p-5">
             <div className="flex items-center gap-3">
@@ -173,7 +174,7 @@ export default async function RoleplayLibraryDetailPage({
             )}
           </article>
         ))}
-      </section>
+      </LibraryPlaybackGroup>
     </div>
   );
 }
