@@ -9,7 +9,7 @@ import { ROLEPLAY_MAX_SCENARIOS, ROLEPLAY_RESPONSE_MAX_DURATION_SEC } from '@/li
 import { prepareRoleplayManifestImport } from '@/lib/roleplay-manifest-import';
 import { inspectRoleplayAdminAudioDraft } from '@/lib/roleplay/browser-audio-preflight';
 import { extractStudioZip } from '@/lib/roleplay-studio/zip';
-import { advanceProductionTransfer } from '@/lib/roleplay-studio/production-tracking';
+import { advanceProductionTransfer, productionStatusForTransfer } from '@/lib/roleplay-studio/production-tracking';
 import { confirmRoleplayCreationRetry } from '@/lib/roleplay/creation-retry-guard';
 import { formatCreationRecoveryReference, isConfirmedRoleplaySessionId, parseCreationRecoveryReference, recoverSingleRoleplayCreation, type SingleCreationRecovery } from '@/lib/roleplay/creation-receipt-browser';
 import { peekStudioHandoff, peekLocalWavHandoff, clearStudioHandoff, peekStudioHandoffTopic, type StudioTopicSelection } from '@/lib/roleplay-studio/assignment-handoff';
@@ -164,6 +164,11 @@ export default function NewRoleplayForm({ interpreters, candidates, initialCandi
   const [isImporting, setIsImporting] = useState(false);
   const [importNotice, setImportNotice] = useState<string | null>(null);
   const [importedTransfer, setImportedTransfer] = useState<string | null>(null);
+  const [priorStudioProduction, setPriorStudioProduction] = useState<{ token: string; status: 'unconfirmed' | 'created' } | null>(null);
+  const rememberPriorStudioProduction = (token: string) => {
+    const status = productionStatusForTransfer(token);
+    setPriorStudioProduction(status === 'created' || status === 'unconfirmed' ? { token, status } : null);
+  };
   const [unavailableTransfer, setUnavailableTransfer] = useState<string | null>(null);
   const [manualRecoveryTransfer, setManualRecoveryTransfer] = useState<string | null>(null);
   const [transferredTopic, setTransferredTopic] = useState<StudioTopicSelection | null>(null);
@@ -456,7 +461,7 @@ export default function NewRoleplayForm({ interpreters, candidates, initialCandi
             (current.sourceEndSec ?? null) === (incoming.sourceEndSec ?? null);
         });
       if (identicalPackage) {
-        if (transferToken) { setTransferredTopic(incomingTopic); clearStudioHandoff(transferToken); setImportedTransfer(transferToken); trackedImportRevision.current = revision; advanceProductionTransfer(transferToken, 'verified'); }
+        if (transferToken) { rememberPriorStudioProduction(transferToken); setTransferredTopic(incomingTopic); clearStudioHandoff(transferToken); setImportedTransfer(transferToken); trackedImportRevision.current = revision; advanceProductionTransfer(transferToken, 'verified'); }
         if (!transferToken && studioTransfer && unavailableTransfer === studioTransfer) setManualRecoveryTransfer(studioTransfer);
         setImportNotice('Este paquete ya está importado y no tiene cambios. Conservamos los escenarios existentes.');
         return;
@@ -489,6 +494,7 @@ export default function NewRoleplayForm({ interpreters, candidates, initialCandi
       setScenarios(prev => revision === importRevision.current ? next : [...prev]);
       setTransferredTopic(incomingTopic);
       if (transferToken) {
+        rememberPriorStudioProduction(transferToken);
         clearStudioHandoff(transferToken);
         setImportedTransfer(transferToken);
         trackedImportRevision.current = revision;
@@ -589,6 +595,15 @@ export default function NewRoleplayForm({ interpreters, candidates, initialCandi
     if (directReview || directObservationPending.current || keyedAttempt.current || createPending.current || importPending.current || (!directAttempt.current && !validateForm())) return;
     if (!confirmRoleplayCreationRetry(submissionUncertain, Boolean(directAttempt.current), message => window.confirm(message))) return;
     const trackedToken = importedTransfer && trackedImportRevision.current === importRevision.current ? importedTransfer : null;
+    // A fresh form must not bypass the earlier Studio warning. This is advisory
+    // package-level tracking, so explicit reassignment remains possible.
+    if (!submissionUncertain && !directAttempt.current && trackedToken &&
+        priorStudioProduction?.token === trackedToken &&
+        !window.confirm(
+          'Este paquete tiene una creación anterior confirmada o un intento sin confirmar. ' +
+          'El seguimiento no identifica destinatarios. Consulta las sesiones existentes para evitar duplicados. ' +
+          '¿Confirmas iniciar una nueva asignación?',
+        )) return;
     if (directAttempt.current || useDirectUpload) {
       setDirectObservation(null);
       createPending.current = true;
@@ -1397,6 +1412,15 @@ export default function NewRoleplayForm({ interpreters, candidates, initialCandi
           )}
         </section>
       )}
+      {priorStudioProduction && importedTransfer === priorStudioProduction.token &&
+        trackedImportRevision.current === importRevision.current && !submissionUncertain && !directLocked && keyedStatus === null && (
+         <section aria-label="Asignación anterior de Audio Studio" className="space-y-2 rounded-xl border border-[var(--border)] p-4 text-sm">
+           <p className="font-semibold text-[var(--theme-warning)]">{priorStudioProduction.status === 'created' ? 'Este paquete tiene una creación anterior confirmada' : 'Este paquete tiene un intento anterior sin confirmar'}</p>
+           <p className="text-xs text-[var(--text-secondary)]">El seguimiento es por paquete, no por destinatario. Comprueba las sesiones existentes antes de iniciar otra asignación.</p>
+           <Link href="/admin/roleplays" target="_blank" rel="noopener noreferrer" prefetch={false}
+             className="inline-flex min-h-11 items-center text-[var(--theme-link)] font-semibold underline">Consultar asignaciones anteriores (nueva pestaña)</Link>
+         </section>
+       )}
       {submissionUncertain && keyedStatus === null && (
         <p role="status" className="rounded-xl border border-amber-400/25 bg-amber-400/5 px-4 py-3 text-sm text-[var(--theme-warning)]">
           El servidor no pudo confirmar la operación o se interrumpió la conexión. El roleplay podría haberse creado.
