@@ -51,7 +51,6 @@ export const adminMenu: MenuItem[] = [
   { icon: UserPlus, label: 'Reclutamiento', href: '/recruitment', section: 'Personas' },
   { icon: Mic2, label: 'Roleplays', href: '/admin/roleplays', section: 'Operaciones' },
   { icon: AudioLines, label: 'Estudio de audio', href: '/admin/roleplays/studio', section: 'Operaciones' },
-  { icon: AudioLines, label: 'Interpretación en vivo (IA local)', href: '/live', exact: true, section: 'Operaciones' },
   { icon: Library, label: 'Biblioteca roleplays', href: '/admin/roleplays/library', section: 'Operaciones' },
   { icon: Clock, label: 'Producción', href: '/production', section: 'Operaciones' },
   { icon: Users, label: 'Clientes', href: '/admin/clients', section: 'Operaciones' },
@@ -73,7 +72,6 @@ export const adminMenu: MenuItem[] = [
 export const interpreterMenu: MenuItem[] = [
   { icon: LayoutDashboard, label: 'Mi panel', href: '/dashboard', exact: true },
   { icon: Mic2, label: 'Mis Roleplays', href: '/dashboard/roleplays' },
-  { icon: AudioLines, label: 'Interpretación en vivo (IA local)', href: '/live', exact: true },
   { icon: Clock, label: 'Calendario de metas', href: '/dashboard/calendar' },
   { icon: Trophy, label: 'Mi Ranking', href: '/dashboard/ranking' },
   { icon: DollarSign, label: 'Mis Ganancias', href: '/dashboard/earnings' },
