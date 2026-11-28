@@ -260,6 +260,7 @@ export default function RoleplayStudioPage() {
   const [advancedTurnId, setAdvancedTurnId] = useState<string | null>(null);
   const [immersiveMode, setImmersiveMode] = useState(false);
   const [workspaceTab, setWorkspaceTab] = useState<'edit' | 'finish'>('edit');
+  const [workspaceToolsOpen, setWorkspaceToolsOpen] = useState(false);
   const workspaceContent = useRef<HTMLDivElement>(null);
   const workspaceExit = useRef<HTMLButtonElement>(null);
   const workspaceEnter = useRef<HTMLButtonElement>(null);
@@ -2982,29 +2983,15 @@ export default function RoleplayStudioPage() {
           )}
           <div className="flex shrink-0 flex-wrap items-center justify-between gap-3">
             <h2 className="flex items-center gap-2 text-lg font-bold text-[var(--foreground)]"><AudioLines size={20} /> Intervenciones ({segments.length}/{editorLimit})</h2>
-            <div className="flex w-full min-w-0 flex-wrap items-center gap-2 sm:w-auto">
-              <input type="search" aria-label="Buscar intervenciones" value={segmentSearch}
-                onChange={event => setSegmentSearch(event.currentTarget.value)}
-                placeholder="Buscar cliente, hispanohablante o nota…"
-                className="min-h-11 w-full min-w-0 rounded-lg sm:min-h-0 sm:w-48 border border-[var(--theme-control-border)] bg-[var(--theme-control-bg)] px-2 py-1.5 text-xs text-[var(--theme-control-text)] placeholder:text-[var(--text-tertiary)]"/>
-              <label className="inline-flex min-h-11 cursor-pointer items-center gap-2 sm:min-h-0 text-xs text-[var(--foreground)]">
-                <input type="checkbox" checked={showPendingReview}
-                  onChange={event => setShowPendingReview(event.currentTarget.checked)}
-                  className="size-5 shrink-0 accent-[var(--theme-link)] sm:size-auto"/>
-                {focusMode ? `Sin confirmar (${segments.length - confirmedIds.size})` : `Pendientes (${pendingReviewCount})`}
-              </label>
-              {visiblePendingTurns.length > 1 && (
-                <button type="button" onClick={() => focusPendingTurn(-1)}
-                  aria-label="Ir al pendiente anterior"
-                  className="min-h-11 min-w-11 rounded-lg border sm:min-h-0 sm:min-w-0 border-cyan-400/30 px-3 py-1.5 text-xs font-semibold text-[var(--theme-info)] hover:bg-cyan-500/10">
-                  Anterior pendiente
-                </button>
-              )}
-              {visiblePendingTurns.length > 0 && (
-                <button type="button" onClick={() => focusPendingTurn(1)}
-                  aria-label="Ir al siguiente pendiente"
-                  className="min-h-11 min-w-11 rounded-lg border sm:min-h-0 sm:min-w-0 border-cyan-400/30 px-3 py-1.5 text-xs font-semibold text-[var(--theme-info)] hover:bg-cyan-500/10">
-                  Siguiente pendiente
+            <div role="group" aria-label="Acciones de edición"
+              hidden={workspaceActive && workspaceTab !== 'edit'}
+              className={workspaceActive && workspaceTab !== 'edit' ? 'hidden' : 'flex w-full min-w-0 flex-wrap items-center gap-2 sm:w-auto'}>
+              {workspaceActive && (
+                <button type="button" aria-expanded={workspaceToolsOpen} aria-controls="studio-editor-secondary-tools"
+                  onClick={() => setWorkspaceToolsOpen(previous => !previous)}
+                  className="theme-action-secondary min-h-11 rounded-lg px-3 py-2 text-xs font-semibold">
+                  {workspaceToolsOpen ? 'Ocultar herramientas' : 'Más herramientas'}
+                  {(segmentSearch.trim() || showPendingReview) && ' · Filtros activos'}
                 </button>
               )}
               <button type="button" onClick={() => {
@@ -3021,6 +3008,7 @@ export default function RoleplayStudioPage() {
                   if (focusedTurn) setExpandedSegmentId(focusedTurn.segment.id);
                   setFocusMode(true);
                   setWorkspaceTab('edit');
+                  setWorkspaceToolsOpen(false);
                   setImmersiveMode(true);
                 }} className="theme-action-secondary min-h-11 min-w-11 rounded-lg sm:min-h-0 sm:min-w-0 px-3 py-1.5 text-xs font-semibold">
                   Abrir escritorio de edición
@@ -3066,11 +3054,45 @@ export default function RoleplayStudioPage() {
                 disabled={busy || draftBusy || analyzingSilences} aria-label="Rehacer último cambio"
                 className="theme-action-secondary min-h-11 min-w-11 rounded-lg sm:min-h-0 sm:min-w-0 px-3 py-1.5 text-xs font-semibold disabled:opacity-50">Rehacer {nextStructuralEdit.kind}</button>}
               {(history.past.length > 0 || history.future.length > 0) && <span className="text-xs text-[var(--text-secondary)]" title="Ctrl/Cmd+Z · Ctrl/Cmd+Shift+Z fuera de campos de texto">Historial: {history.past.length}/{STUDIO_HISTORY_LIMIT} · {history.future.length} para rehacer</span>}
+              <button type="button" onClick={addSegment} disabled={segments.length >= editorLimit}
+                className="inline-flex min-h-11 w-full items-center justify-center gap-2 rounded-lg theme-action-primary sm:min-h-0 sm:w-auto px-3 py-1.5 text-sm font-semibold"><Plus size={16}/> Añadir fragmento</button>
+            </div>
+            <div id="studio-editor-secondary-tools"
+              role="group" aria-label="Herramientas de búsqueda y selección"
+              hidden={workspaceActive && (workspaceTab !== 'edit' || !workspaceToolsOpen)}
+              className={workspaceActive && (workspaceTab !== 'edit' || !workspaceToolsOpen)
+                ? 'hidden' : 'flex w-full min-w-0 flex-wrap items-center gap-2'}>
+              <input type="search" aria-label="Buscar intervenciones" value={segmentSearch}
+                onChange={event => setSegmentSearch(event.currentTarget.value)}
+                placeholder="Buscar cliente, hispanohablante o nota…"
+                className="min-h-11 w-full min-w-0 rounded-lg sm:min-h-0 sm:w-48 border border-[var(--theme-control-border)] bg-[var(--theme-control-bg)] px-2 py-1.5 text-xs text-[var(--theme-control-text)] placeholder:text-[var(--text-tertiary)]"/>
+              <label className="inline-flex min-h-11 cursor-pointer items-center gap-2 sm:min-h-0 text-xs text-[var(--foreground)]">
+                <input type="checkbox" checked={showPendingReview}
+                  onChange={event => setShowPendingReview(event.currentTarget.checked)}
+                  className="size-5 shrink-0 accent-[var(--theme-link)] sm:size-auto"/>
+                {focusMode ? `Sin confirmar (${segments.length - confirmedIds.size})` : `Pendientes (${pendingReviewCount})`}
+              </label>
+              {visiblePendingTurns.length > 1 && (
+                <button type="button" onClick={() => focusPendingTurn(-1)}
+                  aria-label="Ir al pendiente anterior"
+                  className="min-h-11 min-w-11 rounded-lg border sm:min-h-0 sm:min-w-0 border-cyan-400/30 px-3 py-1.5 text-xs font-semibold text-[var(--theme-info)] hover:bg-cyan-500/10">
+                  Anterior pendiente
+                </button>
+              )}
+              {visiblePendingTurns.length > 0 && (
+                <button type="button" onClick={() => focusPendingTurn(1)}
+                  aria-label="Ir al siguiente pendiente"
+                  className="min-h-11 min-w-11 rounded-lg border sm:min-h-0 sm:min-w-0 border-cyan-400/30 px-3 py-1.5 text-xs font-semibold text-[var(--theme-info)] hover:bg-cyan-500/10">
+                  Siguiente pendiente
+                </button>
+              )}
               {!expandedEditor && <button type="button" onClick={() => { setExpandedEditor(true); setFocusMode(true); }}
                 className="theme-action-secondary min-h-11 min-w-11 rounded-lg sm:min-h-0 sm:min-w-0 px-3 py-1.5 text-xs font-semibold">Ampliar editor a {STUDIO_MAX_EDITOR_SEGMENTS}</button>}
               {expandedEditor && <span className="text-xs text-[var(--text-secondary)]">Edición ampliada · publicación: {ROLEPLAY_MAX_SCENARIOS}</span>}
-              <button type="button" onClick={addSegment} disabled={segments.length >= editorLimit}
-                className="inline-flex min-h-11 w-full items-center justify-center gap-2 rounded-lg theme-action-primary sm:min-h-0 sm:w-auto px-3 py-1.5 text-sm font-semibold"><Plus size={16}/> Añadir fragmento</button>
+              {workspaceActive && (segmentSearch.trim() || showPendingReview) && (
+                <button type="button" onClick={() => { setSegmentSearch(''); setShowPendingReview(false); }}
+                  className="theme-action-secondary min-h-11 rounded-lg px-3 py-2 text-xs font-semibold">Limpiar filtros</button>
+              )}
             </div>
           </div>
           {segments.length > 0 && (
