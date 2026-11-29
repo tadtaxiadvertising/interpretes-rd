@@ -57,6 +57,25 @@ describe('Roleplay Studio waveforms and bilingual speaker editing', () => {
     return player;
   }
 
+  it('offers explicit master project and backup controls in immersive finalization', async () => {
+    localStorage.removeItem(STUDIO_RECOVERY_KEY);
+    const fingerprint = vi.spyOn(longMedia, 'fingerprintLocalMedia').mockResolvedValue('ab'.repeat(32));
+    try {
+      selectAudio();
+      fireEvent.click(screen.getByRole('button',{name:/Añadir fragmento/i}));
+      await act(async()=>{fireEvent.click(screen.getByRole('button',{name:'Activar guardado local'}));});
+      fireEvent.click(screen.getByRole('button',{name:'Abrir escritorio de edición'}));
+      chooseProfile('doctor');
+      fireEvent.click(screen.getByRole('button',{name:'Finalizar'}));
+      const backup=screen.getByRole('region',{name:'Conservar proyecto antes de asignar'});
+      expect(within(backup).getByRole('button',{name:'Guardar proyecto maestro (JSON)'})).toBeTruthy();
+      fireEvent.click(within(backup).getByRole('button',{name:'Actualizar respaldo local ahora'}));
+      expect(within(backup).getByRole('status').textContent).toContain('Respaldo local actualizado');
+      expect(localStorage.getItem(STUDIO_RECOVERY_KEY)).not.toBeNull();
+      expect(screen.queryByRole('link',{name:'Continuar a asignación'})).toBeNull();
+    } finally {fingerprint.mockRestore(); localStorage.removeItem(STUDIO_RECOVERY_KEY);}
+  });
+
   it('opts in to local recovery and restores confirmed cuts on the original recording', async () => {
     localStorage.removeItem(STUDIO_RECOVERY_KEY);
     const fingerprint = vi.spyOn(longMedia, 'fingerprintLocalMedia').mockResolvedValue('ab'.repeat(32));
