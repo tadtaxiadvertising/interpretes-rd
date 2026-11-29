@@ -8,6 +8,7 @@ import { filterHappyScribeLibrary, happyScribeResultPage, happyScribeReady, type
 type Props = {
   items: HappyScribeLibraryItem[];
   sourceReady: boolean;
+  audioMatchesSelection: boolean;
   waitingCombinedMetadata: boolean;
   hasSource: boolean;
   selectedId: string;
@@ -33,7 +34,7 @@ type Props = {
 /** Local search state stays inside the panel. The Studio owns network requests,
  * editorial preflight, cancellation, and source replacement. */
 export default function HappyScribeLibraryPanel({
-  items: happyScribeItems, selectedId: happyScribeSelectedId, sourceReady, hasSource, waitingCombinedMetadata,
+  items: happyScribeItems, selectedId: happyScribeSelectedId, sourceReady, audioMatchesSelection, hasSource, waitingCombinedMetadata,
   loading: happyScribeLoading, importing: happyScribeImporting,
   mediaImporting: happyScribeMediaImporting, mediaEnabled: happyScribeMediaEnabled,
   hasMore: happyScribeHasMore, configUnavailable: happyScribeConfigUnavailable,
@@ -144,11 +145,11 @@ export default function HappyScribeLibraryPanel({
         {happyScribeMediaEnabled && happyScribeSelection?.state === 'automatic_done' && (
           <div className="space-y-2 rounded-lg border border-[var(--theme-control-border)] p-3">
             <button type="button" onClick={onImportBoth}
-              disabled={waitingCombinedMetadata || happyScribeLoading || happyScribeImporting || happyScribeMediaImporting}
+              disabled={waitingCombinedMetadata || happyScribeLoading || happyScribeImporting || happyScribeMediaImporting || (audioMatchesSelection && !sourceReady)}
               className="theme-action-primary min-h-11 w-full rounded-lg px-4 py-2 text-sm font-semibold sm:w-auto">
-              Importar audio y transcripción
+              {audioMatchesSelection ? 'Continuar con la transcripción' : 'Importar audio y transcripción'}
             </button>
-            <p className="text-xs text-[var(--text-secondary)]">Descarga el audio original y después sus subtítulos, sin convertir archivos manualmente. Conserva la revisión de voces.</p>
+            <p className="text-xs text-[var(--text-secondary)]">{audioMatchesSelection ? 'Ya tienes el audio descargado de esta selección. Continúa con los subtítulos sin descargar otra vez la grabación.' : 'Descarga el audio original y después sus subtítulos, sin convertir archivos manualmente. Conserva la revisión de voces.'}</p>
           </div>
         )}
         {waitingCombinedMetadata && (
@@ -169,7 +170,7 @@ export default function HappyScribeLibraryPanel({
             disabled={waitingCombinedMetadata || !happyScribeSelectedId || happyScribeMediaImporting || happyScribeImporting || happyScribeLoading ||
               happyScribeItems.find(item => item.id === happyScribeSelectedId)?.state !== 'automatic_done'}
             className="theme-action-secondary min-h-11 rounded-lg px-4 py-2 text-sm font-semibold disabled:opacity-50">
-            {happyScribeMediaImporting ? 'Descargando audio…' : 'Importar audio original'}
+            {happyScribeMediaImporting ? 'Descargando audio…' : audioMatchesSelection ? 'Volver a descargar audio' : 'Importar audio original'}
           </button>
         )}
         {happyScribeMediaImporting && (
