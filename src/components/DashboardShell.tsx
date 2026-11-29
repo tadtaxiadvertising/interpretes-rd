@@ -1,7 +1,9 @@
 'use client';
 
 import React, { useState, useEffect } from 'react';
-import { Sidebar } from './Sidebar';
+import { Sidebar, adminMenu } from './Sidebar';
+import { usePathname } from 'next/navigation';
+import { useAdminNavigationPreferences } from '@/hooks/useAdminNavigationPreferences';
 import { Navbar } from './Navbar';
 import { MobileBottomNav } from './MobileBottomNav';
 import { PresenceContext } from '@/contexts/PresenceContext';
@@ -29,6 +31,8 @@ interface DashboardShellProps {
 
 export function DashboardShell({ children, role, userName, interpreterId, userEmail = '', notifications = [], notificationUnreadCount, notificationPreferenceScope, ranking = null }: DashboardShellProps) {
   const [isCollapsed, setIsCollapsed] = useState(false);
+  const pathname = usePathname();
+  const adminNavigation = useAdminNavigationPreferences(role === 'admin' ? notificationPreferenceScope : undefined, pathname, adminMenu);
 
   const presenceState = usePresence({
     interpreterId: role === 'interpreter' ? (interpreterId ?? null) : null,
@@ -63,6 +67,7 @@ export function DashboardShell({ children, role, userName, interpreterId, userEm
           isCollapsed={isCollapsed}
           onToggle={handleToggle}
           ranking={ranking}
+          adminNavigation={adminNavigation}
         />
 
         <div className="flex min-w-0 flex-col flex-1 h-dvh overflow-hidden">
@@ -76,7 +81,7 @@ export function DashboardShell({ children, role, userName, interpreterId, userEm
         </div>
 
         {/* Mobile Bottom Navigation */}
-        <MobileBottomNav role={role} />
+        <MobileBottomNav role={role} adminNavigation={adminNavigation} />
       </div>
     </PresenceContext.Provider>
   );

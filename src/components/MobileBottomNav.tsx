@@ -3,13 +3,15 @@
 import { useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
-import { Menu, Search, X } from 'lucide-react';
+import { Menu, Search, Star, Clock, X } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { adminMenu, filterAdminMenu, interpreterMenu } from './Sidebar';
 import type { UserRole } from '@/lib/types';
+import type { AdminNavigationControls } from '@/hooks/useAdminNavigationPreferences';
 
 interface MobileBottomNavProps {
   role: UserRole | string;
+  adminNavigation?: AdminNavigationControls;
 }
 
 type MenuEntry = (typeof adminMenu)[number];
@@ -22,7 +24,7 @@ function matchesPath(pathname: string, item: MenuEntry) {
 const ADMIN_PRIMARY = ['/admin', '/interpreters', '/recruitment', '/admin/roleplays'];
 const INTERPRETER_PRIMARY = ['/dashboard', '/dashboard/roleplays', '/dashboard/calendar', '/dashboard/earnings'];
 
-export function MobileBottomNav({ role }: MobileBottomNavProps) {
+export function MobileBottomNav({ role, adminNavigation }: MobileBottomNavProps) {
   const pathname = usePathname();
   const [showMore, setShowMore] = useState(false);
   const [query, setQuery] = useState('');
@@ -77,6 +79,9 @@ export function MobileBottomNav({ role }: MobileBottomNavProps) {
 
   const searching = isAdmin && Boolean(query.trim());
   const panelItems = searching ? filterAdminMenu(items, query) : secondary;
+  const preferences = isAdmin ? adminNavigation : undefined;
+  const favorites = (preferences?.favorites || []).flatMap((href) => items.filter((item) => item.href === href));
+  const recent = (preferences?.recent || []).flatMap((href) => items.filter((item) => item.href === href && href !== current?.href && !preferences?.favorites.includes(href)));
   const sections = Array.from(new Set(panelItems.map((item) => item.section || 'Más opciones')));
 
   return (
@@ -121,6 +126,24 @@ export function MobileBottomNav({ role }: MobileBottomNavProps) {
               </div>
             )}
             {searching && !panelItems.length && <p className="px-2 py-4 text-sm text-[var(--text-secondary)]">No encontramos módulos. Prueba con otro término.</p>}
+            {preferences && !searching && (
+              <div className="mb-4 border-b border-[var(--border)] pb-3">
+                <h3 className="mb-2 flex items-center gap-2 px-2 text-xs font-semibold text-[var(--text-secondary)]"><Star size={16} aria-hidden="true" /> Favoritos ({favorites.length}/5)</h3>
+                {!favorites.length && <p className="px-2 pb-2 text-xs text-[var(--text-secondary)]">Marca la estrella de un módulo para fijarlo aquí.</p>}
+                {favorites.map((item) => (
+                  <div key={item.href} className="flex items-center gap-1">
+                    <Link href={item.href} onClick={closeMore} className="flex min-h-11 min-w-0 flex-1 items-center gap-3 rounded-xl px-3 text-sm hover:bg-[var(--theme-hover)]"><item.icon size={18} aria-hidden="true" className="shrink-0" /><span>{item.label}</span></Link>
+                    <button type="button" aria-label={'Quitar ' + item.label + ' de favoritos'} onClick={() => preferences.toggleFavorite(item.href)} className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl text-[var(--theme-warning)] hover:bg-[var(--theme-hover)]"><Star size={17} fill="currentColor" aria-hidden="true" /></button>
+                  </div>
+                ))}
+                {recent.length > 0 && (
+                  <>
+                    <div className="mt-2 flex items-center gap-2 px-2 text-xs font-semibold text-[var(--text-secondary)]"><Clock size={16} aria-hidden="true" /><span className="flex-1">Recientes</span><button type="button" onClick={preferences.clearRecent} className="min-h-9 px-2 hover:text-[var(--foreground)]">Limpiar</button></div>
+                    {recent.map((item) => <Link key={item.href} href={item.href} onClick={closeMore} className="flex min-h-11 items-center gap-3 rounded-xl px-3 text-sm hover:bg-[var(--theme-hover)]"><item.icon size={18} aria-hidden="true" className="shrink-0" /><span>{item.label}</span></Link>)}
+                  </>
+                )}
+              </div>
+            )}
             {sections.map((section) => (
               <div key={section} className="mb-4 last:mb-0">
                 <h3 className="mb-2 px-2 text-[11px] font-semibold uppercase tracking-wider text-[var(--text-secondary)]">{section}</h3>
@@ -128,7 +151,9 @@ export function MobileBottomNav({ role }: MobileBottomNavProps) {
                   {panelItems.filter((item) => (item.section || 'Más opciones') === section).map((item) => {
                     const Icon = item.icon;
                     const active = current?.href === item.href;
+                    const favorite = Boolean(preferences?.favorites.includes(item.href));
                     return (
+                      <div key={item.href} className="flex items-center gap-1">
                       <Link
                         key={item.href}
                         href={item.href}
@@ -136,13 +161,15 @@ export function MobileBottomNav({ role }: MobileBottomNavProps) {
                         aria-current={active ? 'page' : undefined}
                         onClick={() => { setShowMore(false); setQuery(''); }}
                         className={cn(
-                          'flex min-h-11 items-center gap-3 rounded-xl px-3 text-sm font-medium transition-colors',
+                          'flex min-h-11 min-w-0 flex-1 items-center gap-3 rounded-xl px-3 text-sm font-medium transition-colors',
                           active ? 'bg-blue-500/10 text-[var(--theme-active)]' : 'text-[var(--text-secondary)] hover:bg-[var(--theme-hover)] hover:text-[var(--foreground)]'
                         )}
                       >
                         <Icon size={18} className="shrink-0" aria-hidden="true" />
                         <span>{item.label}</span>
                       </Link>
+                      {preferences && <button type="button" aria-label={(favorite ? 'Quitar de favoritos: ' : 'Añadir a favoritos: ') + item.label} aria-pressed={favorite} disabled={!favorite && preferences.favorites.length >= 5} title={!favorite && preferences.favorites.length >= 5 ? 'Máximo de cinco favoritos' : undefined} onClick={() => preferences.toggleFavorite(item.href)} className={cn('flex h-11 w-11 shrink-0 items-center justify-center rounded-xl hover:bg-[var(--theme-hover)] focus-visible:outline-2 focus-visible:outline-[var(--theme-focus)] disabled:opacity-30', favorite ? 'text-[var(--theme-warning)]' : 'text-[var(--text-secondary)]')}><Star size={17} fill={favorite ? 'currentColor' : 'none'} aria-hidden="true" /></button>}
+                      </div>
                     );
                   })}
                 </div>

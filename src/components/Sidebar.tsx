@@ -11,6 +11,7 @@ import {
   ChevronRight,
   ChevronDown,
   Search,
+  Star,
   X,
   ShieldCheck,
   UserPlus,
@@ -33,6 +34,7 @@ import {
 } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import type { UserRole } from '@/lib/types';
+import type { AdminNavigationControls } from '@/hooks/useAdminNavigationPreferences';
 
 // ── Menu Definitions ──────────────────────────────────────────────
 // Each item has an `href` and an optional `exact` flag.
@@ -146,6 +148,7 @@ interface SidebarProps {
   customMenu?: MenuItem[];
   appName?: string;
   appSubtitle?: string;
+  adminNavigation?: AdminNavigationControls;
 }
 
 /**
@@ -185,7 +188,7 @@ function getActiveIndex(pathname: string, items: MenuItem[]): number {
   return bestIdx;
 }
 
-export function Sidebar({ role, isCollapsed, onToggle, ranking, customMenu, appName, appSubtitle }: SidebarProps) {
+export function Sidebar({ role, isCollapsed, onToggle, ranking, customMenu, appName, appSubtitle, adminNavigation }: SidebarProps) {
   const pathname = usePathname();
   
   // Determine the correct menu based on role + context
@@ -197,6 +200,9 @@ export function Sidebar({ role, isCollapsed, onToggle, ranking, customMenu, appN
   const [menuQuery, setMenuQuery] = useState('');
   const isSearching = role === 'admin' && !isCollapsed && Boolean(menuQuery.trim());
   const visibleItems = isSearching ? filterAdminMenu(menuItems, menuQuery) : menuItems;
+  const preferences = role === 'admin' && !customMenu ? adminNavigation : undefined;
+  const favorites = (preferences?.favorites || []).flatMap((href) => menuItems.filter((item) => item.href === href));
+  const recent = (preferences?.recent || []).flatMap((href) => menuItems.filter((item) => item.href === href && !preferences?.favorites.includes(href) && href !== menuItems[activeIndex]?.href));
   const [sectionOverrides, setSectionOverrides] = useState<Record<string, { path: string; open: boolean }>>({});
 
   // Inline ranking data for the sidebar (interpreter only)
@@ -254,6 +260,34 @@ export function Sidebar({ role, isCollapsed, onToggle, ranking, customMenu, appN
         </div>
       )}
       <nav aria-label={role === 'admin' ? 'Menú administrativo' : 'Menú principal'} className="mt-3 px-3 flex-1 overflow-y-auto custom-scrollbar">
+        {preferences && !isCollapsed && !isSearching && (
+          <div className="mb-3 border-b border-[var(--border)] pb-3">
+            <div className="flex items-center gap-2 px-3 py-2 text-xs font-semibold text-[var(--text-secondary)]">
+              <Star size={15} aria-hidden="true" />
+              <span className="flex-1">Favoritos</span>
+              <span>{favorites.length}/5</span>
+            </div>
+            {!favorites.length && <p className="px-3 pb-2 text-xs text-[var(--text-secondary)]">Marca la estrella de un módulo para fijarlo aquí.</p>}
+            {favorites.map((item) => (
+              <div key={item.href} className="flex items-center gap-1">
+                <Link href={item.href} className="flex min-h-10 min-w-0 flex-1 items-center gap-2 rounded-lg px-3 text-xs text-[var(--foreground)] hover:bg-[var(--theme-hover)] focus-visible:outline-2 focus-visible:outline-[var(--theme-focus)]">
+                  <item.icon size={16} aria-hidden="true" className="shrink-0" />
+                  <span className="truncate">{item.label}</span>
+                </Link>
+                <button type="button" aria-label={'Quitar ' + item.label + ' de favoritos'} onClick={() => preferences.toggleFavorite(item.href)} className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg text-[var(--theme-warning)] hover:bg-[var(--theme-hover)] focus-visible:outline-2 focus-visible:outline-[var(--theme-focus)]"><Star size={15} fill="currentColor" aria-hidden="true" /></button>
+              </div>
+            ))}
+            {recent.length > 0 && (
+              <>
+                <div className="mt-2 flex items-center gap-2 px-3 py-2 text-xs font-semibold text-[var(--text-secondary)]">
+                  <Clock size={15} aria-hidden="true" /><span className="flex-1">Recientes</span>
+                  <button type="button" onClick={preferences.clearRecent} className="rounded px-1 py-1 text-[11px] hover:text-[var(--foreground)] focus-visible:outline-2 focus-visible:outline-[var(--theme-focus)]">Limpiar</button>
+                </div>
+                {recent.map((item) => <Link key={item.href} href={item.href} className="flex min-h-10 items-center gap-2 rounded-lg px-3 text-xs text-[var(--foreground)] hover:bg-[var(--theme-hover)] focus-visible:outline-2 focus-visible:outline-[var(--theme-focus)]"><item.icon size={16} aria-hidden="true" className="shrink-0" /><span className="truncate">{item.label}</span></Link>)}
+              </>
+            )}
+          </div>
+        )}
         {role === 'admin' ? (
           (() => {
             const sections = Array.from(new Set(visibleItems.map((item) => item.section || 'General')));
@@ -263,13 +297,16 @@ export function Sidebar({ role, isCollapsed, onToggle, ranking, customMenu, appN
               const SectionIcon = adminSectionIcons[section] || LayoutDashboard;
               const containsActive = sectionItems.includes(menuItems[activeIndex]);
               const override = sectionOverrides[section];
-              const open = isSearching || isCollapsed || sectionItems.length === 1 || (override?.path === pathname ? override.open : containsActive);
+              const open = isSearching || isCollapsed || sectionItems.length === 1 || (override?.path === pathname ? override.open : containsActive || Boolean(preferences?.expanded.includes(section)));
               const panelId = `admin-menu-section-${sections.indexOf(section)}`;
               return (
                 <div key={section} className="mb-2 last:mb-0">
                   {!isCollapsed && !isSearching && sectionItems.length > 1 && (
                     <button type="button" aria-expanded={open} aria-controls={panelId}
-                      onClick={() => setSectionOverrides((previous) => ({ ...previous, [section]: { path: pathname, open: !open } }))}
+                      onClick={() => {
+                        setSectionOverrides((previous) => ({ ...previous, [section]: { path: pathname, open: !open } }));
+                        if (preferences && preferences.expanded.includes(section) === open) preferences.toggleSection(section);
+                      }}
                       className={cn("flex w-full min-h-11 items-center justify-between gap-2 rounded-lg px-3 text-left text-xs font-semibold hover:bg-[var(--theme-hover)] focus-visible:outline-2 focus-visible:outline-[var(--theme-focus)]", containsActive ? "text-[var(--theme-active)]" : "text-[var(--text-secondary)]")}>
                       <SectionIcon size={17} aria-hidden="true" className="shrink-0" />
                       <span className="flex-1">{section}</span>
@@ -281,7 +318,9 @@ export function Sidebar({ role, isCollapsed, onToggle, ranking, customMenu, appN
                     {sectionItems.map((item) => {
                       const Icon = item.icon;
                       const isActive = menuItems.indexOf(item) === activeIndex;
+                      const favorite = Boolean(preferences?.favorites.includes(item.href));
                       return (
+                        <div key={item.href} className="flex items-center gap-1">
                         <Link
                           key={item.href}
                           href={item.href}
@@ -290,7 +329,7 @@ export function Sidebar({ role, isCollapsed, onToggle, ranking, customMenu, appN
                           onClick={() => setMenuQuery('')}
                           aria-current={isActive ? 'page' : undefined}
                           className={cn(
-                            "flex items-center min-h-11 px-3 rounded-xl transition-all duration-200 group relative",
+                            "flex min-w-0 flex-1 items-center min-h-11 px-3 rounded-xl transition-all duration-200 group relative",
                             isActive
                               ? "bg-blue-500/15 text-[var(--theme-active)] ring-1 ring-inset ring-blue-400/20 shadow-[inset_3px_0_0_0_rgba(96,165,250,0.95)]"
                               : "text-[var(--text-secondary)] hover:bg-[var(--theme-hover)] hover:text-[var(--foreground)]",
@@ -301,6 +340,8 @@ export function Sidebar({ role, isCollapsed, onToggle, ranking, customMenu, appN
                           {!isCollapsed && <span className="text-[13px] font-medium truncate">{item.label}</span>}
                           {!isCollapsed && isActive && <ChevronRight size={15} className="ml-auto shrink-0 text-[var(--theme-active)]" />}
                         </Link>
+                        {preferences && !isCollapsed && <button type="button" aria-label={(favorite ? 'Quitar de favoritos: ' : 'Añadir a favoritos: ') + item.label} aria-pressed={favorite} disabled={!favorite && preferences.favorites.length >= 5} title={!favorite && preferences.favorites.length >= 5 ? 'Máximo de cinco favoritos' : favorite ? 'Quitar de favoritos' : 'Añadir a favoritos'} onClick={() => preferences.toggleFavorite(item.href)} className={cn('flex h-9 w-8 shrink-0 items-center justify-center rounded-lg hover:bg-[var(--theme-hover)] focus-visible:outline-2 focus-visible:outline-[var(--theme-focus)] disabled:opacity-30', favorite ? 'text-[var(--theme-warning)]' : 'text-[var(--text-secondary)]')}><Star size={15} fill={favorite ? 'currentColor' : 'none'} aria-hidden="true" /></button>}
+                        </div>
                       );
                     })}
                   </div>
