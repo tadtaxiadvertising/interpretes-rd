@@ -67,12 +67,27 @@ test.describe('complete isolated editor',()=>{
       await expect(link).toBeVisible();
       const token=new URL((await link.getAttribute('href'))!,'http://127.0.0.1:4178').searchParams.get('studioTransfer')!;
       expect(await page.evaluate(t=>window.inspectEditorTransfer(t),token)).toBeNull();
-      page.on('dialog',dialog=>dialog.accept());
+      // Cancelling the leave-editor warning must not stage the package or lose edits.
+      const cancelledDialog=page.waitForEvent('dialog');
+      const cancelTap=link.tap();
+      const warning=await cancelledDialog;
+      const warningMessage=warning.message();
+      await warning.dismiss();
+      await cancelTap;
+      expect(warning.type()).toBe('confirm');
+      expect(warningMessage).toContain('Salir de Audio Studio');
+      expect(await page.evaluate(t=>window.inspectEditorTransfer(t),token)).toBeNull();
+      await expect(link).toBeVisible();
+      await expect(link).toHaveAttribute('href',new RegExp('studioTransfer='+token+'(?:&|$)'));
+      await expect(page.getByRole('status',{name:'Confirmaciones editoriales'})).toContainText('2/2');
+
+      // Explicitly accepting the same prepared package still works after cancellation.
+      page.once('dialog',dialog=>dialog.accept());
       await link.tap();
       const result=await page.evaluate(t=>window.inspectEditorTransfer(t),token);
       expect(result).toEqual({count:2,languages:['en','es'],sizes:[32044,32044],privateTextInManifest:false});
       expect(requests).toHaveLength(0);
-      await testInfo.attach('editor-transfer.json',{body:JSON.stringify({width,...result,blockedRequests:requests.length},null,2),contentType:'application/json'});
+      await testInfo.attach('editor-transfer.json',{body:JSON.stringify({width,...result,cancelledTransferPreserved:true,blockedRequests:requests.length},null,2),contentType:'application/json'});
     });
   }
 });
