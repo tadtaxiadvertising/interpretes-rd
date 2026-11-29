@@ -10,6 +10,8 @@ import {
   DollarSign,
   ChevronRight,
   ChevronDown,
+  Search,
+  X,
   ShieldCheck,
   UserPlus,
   Settings,
@@ -69,6 +71,54 @@ export const adminMenu: MenuItem[] = [
   { icon: MessageSquare, label: 'Mensajería', href: '/admin/messages', section: 'Comunicación' },
   { icon: SlidersHorizontal, label: 'Configuración del sistema', href: '/settings', section: 'Administración del sistema' },
 ];
+
+const adminSectionIcons: Record<string, React.ElementType> = {
+  'Gestión de personal': Users,
+  'Capacitación y evaluación': Mic2,
+  'Producción': Clock,
+  'Gestión comercial': Building2,
+  'Finanzas y reportes': DollarSign,
+  'Calidad y cumplimiento': ShieldCheck,
+  'Comunicación': MessageSquare,
+  'Administración del sistema': Settings,
+};
+
+const adminSearchAliases: Record<string, string> = {
+  '/admin': 'inicio panel dashboard resumen',
+  '/interpreters': 'personal empleados equipo interpretes',
+  '/recruitment': 'postulantes candidatos solicitudes contratación empleo',
+  '/admin/assignments': 'asignar intérprete cuenta',
+  '/admin/roleplays': 'simulaciones prácticas evaluación capacitación',
+  '/admin/roleplays/studio': 'grabación crear editar audios audio studio',
+  '/admin/roleplays/library': 'catálogo guiones escenarios prácticas',
+  '/production': 'minutos rendimiento actividad horas',
+  '/admin/production/manual': 'agregar minutos horas manual',
+  '/admin/calendar': 'objetivos calendario metas',
+  '/admin/clients': 'contratantes clientes',
+  '/admin/companies': 'empresas compañías',
+  '/admin/accounts': 'cuentas accesos operativos',
+  '/admin/platforms': 'servicios integraciones externas',
+  '/payroll': 'pagos salarios sueldos ganancias tarifas',
+  '/admin/reconciliation': 'conciliar diferencias pagos',
+  '/admin/reports': 'informes estadísticas reportes empresas',
+  '/qa': 'auditoría calidad control QA',
+  '/admin/legal-agreements': 'contratos documentos acuerdos legales',
+  '/admin/messages': 'chat mensajes comunicación',
+  '/settings': 'ajustes preferencias sistema configuración',
+};
+
+function normalizeMenuSearch(value: string): string {
+  return value.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().trim();
+}
+
+export function filterAdminMenu(items: MenuItem[], query: string): MenuItem[] {
+  const terms = normalizeMenuSearch(query).split(/\s+/).filter(Boolean);
+  if (!terms.length) return items;
+  return items.filter((item) => {
+    const text = normalizeMenuSearch([item.label, item.section, item.href.replace(/[-/]/g, ' '), adminSearchAliases[item.href]].filter(Boolean).join(' '));
+    return terms.every((term) => text.includes(term));
+  });
+}
 
 export const interpreterMenu: MenuItem[] = [
   { icon: LayoutDashboard, label: 'Mi panel', href: '/dashboard', exact: true },
@@ -144,6 +194,9 @@ export function Sidebar({ role, isCollapsed, onToggle, ranking, customMenu, appN
   
   const menuItems = customMenu || defaultMenu;
   const activeIndex = getActiveIndex(pathname, menuItems);
+  const [menuQuery, setMenuQuery] = useState('');
+  const isSearching = role === 'admin' && !isCollapsed && Boolean(menuQuery.trim());
+  const visibleItems = isSearching ? filterAdminMenu(menuItems, menuQuery) : menuItems;
   const [sectionOverrides, setSectionOverrides] = useState<Record<string, { path: string; open: boolean }>>({});
 
   // Inline ranking data for the sidebar (interpreter only)
@@ -152,12 +205,12 @@ export function Sidebar({ role, isCollapsed, onToggle, ranking, customMenu, appN
   return (
     <aside className={cn(
       "sticky top-0 h-dvh glass border-r border-[var(--border)] z-50 hidden md:flex flex-col transition-all duration-500 ease-in-out",
-      isCollapsed ? "w-20 shrink-0" : "w-72 shrink-0"
+      isCollapsed ? "w-20 shrink-0" : role === "admin" ? "w-72 shrink-0" : "w-64 shrink-0"
     )}>
-      <div className={cn("px-4 py-5 flex items-center border-b border-[var(--border)]", isCollapsed ? "justify-center" : "justify-between")}>
+      <div className={cn("px-4 py-5 flex items-center border-b border-[var(--border)]", isCollapsed ? "flex-col gap-2 justify-center px-2" : "justify-between")}>
         {isCollapsed && <Image src="/interpretes-rd-logo.webp" alt="Intérpretes RD" width={38} height={38} className="rounded-lg bg-white p-1" />}
         {!isCollapsed && (
-          <div className="animate-in fade-in duration-500 flex items-center gap-3">
+          <div className="animate-in fade-in duration-500 flex min-w-0 items-center gap-3">
             <Image src="/interpretes-rd-logo.webp" alt="Intérpretes RD" width={44} height={44} className="shrink-0 rounded-xl bg-white p-1" />
             <div className="min-w-0">
             <h1 className="brand-heading text-xl font-bold truncate">
@@ -182,27 +235,48 @@ export function Sidebar({ role, isCollapsed, onToggle, ranking, customMenu, appN
         </button>
       </div>
 
+      {role === 'admin' && !isCollapsed && (
+        <div className="px-3 pt-3">
+          <div className="flex min-h-11 items-center gap-2 rounded-xl border border-[var(--border)] bg-[var(--theme-hover)] px-3 focus-within:ring-2 focus-within:ring-[var(--theme-focus)]">
+            <Search size={17} aria-hidden="true" className="shrink-0 text-[var(--text-secondary)]" />
+            <input
+              type="search"
+              value={menuQuery}
+              onChange={(event) => setMenuQuery(event.target.value)}
+              onKeyDown={(event) => { if (event.key === 'Escape') { event.preventDefault(); setMenuQuery(''); } }}
+              aria-label="Buscar funciones administrativas"
+              placeholder="Buscar módulo…"
+              className="min-w-0 flex-1 bg-transparent text-sm text-[var(--foreground)] outline-none placeholder:text-[var(--text-secondary)] [&::-webkit-search-cancel-button]:appearance-none"
+            />
+            {menuQuery && <button type="button" aria-label="Limpiar búsqueda" onClick={() => setMenuQuery('')} className="shrink-0 rounded p-1 text-[var(--text-secondary)] hover:text-[var(--foreground)] focus-visible:outline-2 focus-visible:outline-[var(--theme-focus)]"><X size={16} aria-hidden="true" /></button>}
+          </div>
+          {isSearching && <p role="status" className="mt-2 px-1 text-xs text-[var(--text-secondary)]">{visibleItems.length} {visibleItems.length === 1 ? 'resultado' : 'resultados'}</p>}
+        </div>
+      )}
       <nav aria-label={role === 'admin' ? 'Menú administrativo' : 'Menú principal'} className="mt-3 px-3 flex-1 overflow-y-auto custom-scrollbar">
         {role === 'admin' ? (
           (() => {
-            const sections = Array.from(new Set(menuItems.map((item) => item.section || 'General')));
+            const sections = Array.from(new Set(visibleItems.map((item) => item.section || 'General')));
+            if (!sections.length) return <p className="px-3 py-5 text-sm text-[var(--text-secondary)]">No encontramos módulos. Prueba con otro término.</p>;
             return sections.map((section) => {
-              const sectionItems = menuItems.filter((item) => (item.section || 'General') === section);
+              const sectionItems = visibleItems.filter((item) => (item.section || 'General') === section);
+              const SectionIcon = adminSectionIcons[section] || LayoutDashboard;
               const containsActive = sectionItems.includes(menuItems[activeIndex]);
               const override = sectionOverrides[section];
-              const open = isCollapsed || sectionItems.length === 1 || (override?.path === pathname ? override.open : containsActive);
+              const open = isSearching || isCollapsed || sectionItems.length === 1 || (override?.path === pathname ? override.open : containsActive);
               const panelId = `admin-menu-section-${sections.indexOf(section)}`;
               return (
                 <div key={section} className="mb-2 last:mb-0">
-                  {!isCollapsed && sectionItems.length > 1 && (
+                  {!isCollapsed && !isSearching && sectionItems.length > 1 && (
                     <button type="button" aria-expanded={open} aria-controls={panelId}
                       onClick={() => setSectionOverrides((previous) => ({ ...previous, [section]: { path: pathname, open: !open } }))}
                       className={cn("flex w-full min-h-11 items-center justify-between gap-2 rounded-lg px-3 text-left text-xs font-semibold hover:bg-[var(--theme-hover)] focus-visible:outline-2 focus-visible:outline-[var(--theme-focus)]", containsActive ? "text-[var(--theme-active)]" : "text-[var(--text-secondary)]")}>
-                      <span>{section}</span>
+                      <SectionIcon size={17} aria-hidden="true" className="shrink-0" />
+                      <span className="flex-1">{section}</span>
                       <ChevronDown size={16} aria-hidden="true" className={cn("shrink-0 transition-transform", open && "rotate-180")} />
                     </button>
                   )}
-                  {!isCollapsed && sectionItems.length === 1 && section !== 'Resumen' && <p className="px-3 mb-1 text-[10px] font-semibold uppercase tracking-wide text-[var(--text-secondary)]">{section}</p>}
+                  {!isCollapsed && (isSearching || sectionItems.length === 1) && section !== 'Resumen' && <p className="px-3 mb-1 text-[10px] font-semibold uppercase tracking-wide text-[var(--text-secondary)]">{section}</p>}
                   <div id={panelId} hidden={!open} className={cn("space-y-1", !isCollapsed && sectionItems.length > 1 && "ml-3 border-l border-[var(--border)] pl-2")}>
                     {sectionItems.map((item) => {
                       const Icon = item.icon;
@@ -211,7 +285,9 @@ export function Sidebar({ role, isCollapsed, onToggle, ranking, customMenu, appN
                         <Link
                           key={item.href}
                           href={item.href}
-                          title={isCollapsed ? item.label : undefined}
+                          title={item.label}
+                          aria-label={item.label}
+                          onClick={() => setMenuQuery('')}
                           aria-current={isActive ? 'page' : undefined}
                           className={cn(
                             "flex items-center min-h-11 px-3 rounded-xl transition-all duration-200 group relative",
@@ -221,7 +297,7 @@ export function Sidebar({ role, isCollapsed, onToggle, ranking, customMenu, appN
                             isCollapsed ? "justify-center" : "gap-3"
                           )}
                         >
-                          <Icon size={18} strokeWidth={isActive ? 2.3 : 1.8} className="shrink-0" />
+                          <Icon size={18} strokeWidth={isActive ? 2.3 : 1.8} className="shrink-0" aria-hidden="true" />
                           {!isCollapsed && <span className="text-[13px] font-medium truncate">{item.label}</span>}
                           {!isCollapsed && isActive && <ChevronRight size={15} className="ml-auto shrink-0 text-[var(--theme-active)]" />}
                         </Link>
