@@ -1,0 +1,46 @@
+{
+  "schemaVersion": 1,
+  "provenance": {
+    "date": "2026-11-29",
+    "commit": "f07c5f0b99d358bd4b4aa4dcb60694d29d6e09af",
+    "workflowRun": 46257841317,
+    "job": 141330455897,
+    "passed": 9,
+    "failed": 0,
+    "suiteDurationSeconds": 15.2
+  },
+  "measurement": {
+    "schemaVersion": 1,
+    "browser": "156.0.8078.4",
+    "viewport": {
+      "width": 1280,
+      "height": 720
+    },
+    "scenarios": 60,
+    "syntheticMedia": "PCM WAV, local intercepted responses",
+    "initialRequests": 0,
+    "mediaRequests": [
+      {
+        "index": 0,
+        "bytes": 480044,
+        "status": 206
+      }
+    ],
+    "responseBodyBytes": 480044,
+    "blockedExternalRequests": 0,
+    "heapUsedBytesBefore": 5036288,
+    "heapUsedBytesAfter": 7502228,
+    "rendererMetricDeltasMs": {
+      "TaskDuration": 294.188,
+      "ScriptDuration": 30.99,
+      "LayoutDuration": 9.547,
+      "RecalcStyleDuration": 9.922
+    }
+  },
+  "limitations": [
+    "Single isolated Chromium run; not a statistical baseline or hardware-independent timing budget.",
+    "Body bytes served by intercepted fixture, not Supabase egress or actual received bytes.",
+    "Heap snapshots omit native audio memory; do not establish a leak or peak.",
+    "No production authenticated journey or real network latency measured."
+  ]
+}
