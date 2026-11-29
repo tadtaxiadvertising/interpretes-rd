@@ -30,11 +30,13 @@ export async function GET(req: Request, { params }: { params: Promise<{ id: stri
 
 ### 2. Middleware & Auth Integration
 
-- **Current State**: `src/middleware.ts` handles **both** Supabase Auth session refreshing and Auth.js (NextAuth) session protection for `/portal-rbac`.
+- **Current State**: `src/middleware.ts` refreshes Supabase sessions only when a Supabase cookie is present, then applies a coarse edge gate to protected page prefixes and non-public `/api/*` routes. Historical `/portal-rbac` routes are not part of this app: `src/app` has no such directory and the middleware has no `RBAC_PREFIX`.
 - **Logic**: 
-  1. `updateSession(req)` from Supabase is called first to refresh cookies.
-  2. RBAC protection checks the `next-auth.session-token` (or `__Secure-` variant).
-- **Do NOT** move RBAC logic out of middleware unless instructed; it is the current gatekeeper.
+  1. Health check and CORS preflight run before any auth I/O; the matcher excludes static assets.
+  2. `updateSession(req)` from Supabase runs only when a Supabase cookie exists. A refresh failure is logged and continues with `NextResponse.next()`; protected routes are still redirected later when no valid session remains.
+  3. The edge gate accepts a refreshed Supabase session, an Auth.js session cookie (`authjs.session-token`/`next-auth.session-token` or `__Secure-` variant), or a verified Supabase Bearer token.
+  4. Role and ownership authorization remains in Server Components/Actions and API route handlers.
+- **Do NOT** remove this edge gate without replacing it; route handlers still depend on it as the first authentication boundary.
 
 ### 3. Configuration (Next.js 15+)
 
@@ -249,12 +251,13 @@ Verify these exact cases:
 
 Before claiming production readiness, explicitly re-check these repository-specific risks:
 
-1. The latest observed `main` commit had a failing Vercel status; deployment is therefore P0 until a later green deployment is verified.
-2. `src/lib/identity/resolve-user.ts` currently contains legacy roleplay-state interpretation (`PENDING`) while the documented state machine uses `DRAFT/INVITED/STARTED/IN_PROGRESS/...`; verify that persisted statuses, service transitions, migrations, and tests use one canonical vocabulary.
-3. `src/lib/identity/resolve-user.ts` currently has an email/name repair fallback. It must remain a migration fallback and must never override an authoritative linked identity.
-4. Candidate session access must bind the request to the candidate/invitation, not merely to the session being in an active status.
-5. `src/app/page.tsx` delegates to the route-group entry router. Verify the `/entry` runtime path rather than assuming the physical `(entry)` directory is directly routable.
-6. The latest repository workflow validates/tests/builds before Easypanel webhooks, but skipped webhook secrets currently produce a successful no-op. Treat “deployment skipped” as operationally incomplete for production unless the environment explicitly documents that deployment is managed elsewhere.
+1. **BLOQUEO EXTERNO**: el estado real de Vercel/Easypanel para `main` no se pudo reverificar en este entorno; mantener P0 hasta comprobarlo con acceso autorizado.
+2. **RESUELTO**: `src/lib/identity/resolve-user.ts` usa el vocabulario canónico (`DRAFT/INVITED/STARTED/IN_PROGRESS/SUBMITTED/UNDER_REVIEW/EVALUATED/PASSED/FAILED/EXPIRED/CANCELLED`) y lanza error ante un estado desconocido. Cobertura en `src/lib/identity/__tests__/roleplay-state.test.ts`.
+3. **VERIFICADO**: el fallback por correo usa `interpreter.emailCorporativo` sólo cuando no existe un `interpreterId` autoritativo; nunca usa nombre ni sobrescribe un vínculo existente. Debe permanecer como reparación temporal de migración.
+4. **VERIFICADO**: `checkSessionAccess` exige `identity.candidateId === session.recruitmentCandidateId` y la cookie de sesión; las rutas de invitación validan/consumen el token por hash.
+5. **RESUELTO**: no existe ruta `/entry` ni grupo `(entry)`; `src/app/page.tsx` llama directamente a `resolveDestination(identity)`. La matriz de enrutamiento se prueba en `src/lib/identity/__tests__/entry-routing-matrix.test.ts`.
+6. **CONGELADO**: `.github/workflows/deploy.yml` conserva validación/CI, pero los tres jobs de deploy están desactivados por código (`if: ${{ false }}`) durante el incidente de Easypanel; no rehabilitarlos sin acceso productivo verificado. Las guardas de webhook siguen fallando (`exit 1`) si se reactivan sin secreto.
+7. **RESUELTO**: la auditoría de audio huérfano es read-only (`scripts/audit_orphan_audio.ts` rechaza argumentos y usa `src/lib/roleplay/orphan-mp3-inventory.ts`); `.github/workflows/orphan-audio-cleanup.yml` está desactivado y sin `schedule`. No reintroducir `--delete`, inputs de borrado ni un helper paralelo durante el congelamiento.
 
 ## Change-loop contract
 

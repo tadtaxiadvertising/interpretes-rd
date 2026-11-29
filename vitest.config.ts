@@ -22,9 +22,9 @@ export default defineConfig({
   },
   resolve: {
     alias: {
-      '@': path.resolve(__dirname, './src'),
+      '@': path.resolve(import.meta.dirname, './src'),
       // Next resolves this marker itself; Vitest needs a test-only shim.
-      'server-only': path.resolve(__dirname, './src/test/server-only-shim.ts'),
+      'server-only': path.resolve(import.meta.dirname, './src/test/server-only-shim.ts'),
     },
   },
 });
