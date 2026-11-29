@@ -54,6 +54,15 @@ export default function StudioFinalizationPanel({
   onPrepareLocal, onPrepareServer, onDownload, onConfirmNavigation, onContinue,
 }: Props) {
   const sourceReady = hasAudio && duration > 0;
+  // All part selectors share this guard, including the production panel.
+  // A prepared package is ephemeral; changing its part requires consent.
+  const selectPart = (key: string) => {
+    if (key === (selectedPublicationPart?.key ?? '')) return;
+    if (busy || draftBusy || analyzingSilences || !sourceReady) return;
+    if (readyAssignment?.partKey && key !== readyAssignment.partKey &&
+        !window.confirm('Cambiar de parte descartará el paquete temporal preparado. Se conservarán la grabación y las intervenciones. ¿Continuar?')) return;
+    onSelectPart(key);
+  };
   const preparationBlocked = !sourceReady || busy || draftBusy || analyzingSilences;
   // A project may exceed the duration or WAV byte budget even with 25 or fewer turns.
   const needsParts = segmentCount > ROLEPLAY_MAX_SCENARIOS || publicationPlan.parts.length > 1;
@@ -110,7 +119,7 @@ export default function StudioFinalizationPanel({
         {publicationPlan.issue ? <p role="alert" className="text-xs text-[var(--theme-warning)]">{publicationPlan.issue}</p> : <>
           <label className="block text-sm text-[var(--foreground)]">Parte del roleplay
             <select value={selectedPublicationPart?.key ?? ''} disabled={preparationBlocked}
-              onChange={event => onSelectPart(event.currentTarget.value)}
+              onChange={event => selectPart(event.currentTarget.value)}
               className="mt-1 min-h-11 w-full min-w-0 rounded-lg border sm:min-h-0 border-[var(--theme-control-border)] bg-[var(--theme-control-bg)] p-2 text-[var(--theme-control-text)]">
               <option value="">Selecciona una parte ({publicationPlan.parts.length} disponibles)</option>
               {publicationPlan.parts.map(part => {
@@ -164,7 +173,7 @@ export default function StudioFinalizationPanel({
           <StudioProductionPanel parts={publicationPlan.parts} activeProductionKeys={activeProductionKeys}
             preparedPartKey={readyAssignment ? readyAssignment.partKey ?? (publicationPlan.parts.length === 1 ? publicationPlan.parts[0].key : null) : null}
             localOnly={localOnly} disabled={busy || draftBusy || analyzingSilences}
-            onSelectPart={onSelectPart} onConfirmNavigation={onConfirmNavigation}/>
+            onSelectPart={selectPart} onConfirmNavigation={onConfirmNavigation}/>
         )}
         {readyAssignment && (!activeProductionKeys || !activeProductionKeys.has(readyAssignment.partKey ?? publicationPlan.parts[0]?.key ?? '')) && <p className="text-xs text-[var(--theme-warning)]">Seguimiento no disponible para este paquete. Puedes continuar, pero verifica las sesiones existentes para evitar duplicados.</p>}
         {readyAssignment ? (
