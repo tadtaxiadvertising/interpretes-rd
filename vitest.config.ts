@@ -5,12 +5,15 @@ import path from 'path';
 export default defineConfig({
   plugins: [react()],
   test: {
-    // Reuse one jsdom environment per worker while keeping per-file isolation.
-    // Measured on 2026-11-29: full suite 326.67s -> 44.79s (769 tests, all green).
-    pool: 'vmThreads',
     environment: 'jsdom',
     setupFiles: ['./vitest.setup.ts'],
-    include: ['src/**/*.{test,spec}.{ts,tsx}'],
+    include: [
+      'src/**/*.{test,spec}.{ts,tsx}',
+      'scripts/account-platform-vpn-schema.test.ts',
+      'scripts/call-idempotency-schema-state.test.ts',
+      // Enforce the aggregate-only privacy boundary in normal npm test/CI.
+      'scripts/call-production-audit-summary.test.ts',
+    ],
     coverage: {
       provider: 'v8',
       reporter: ['text', 'json', 'html'],
@@ -20,6 +23,8 @@ export default defineConfig({
   resolve: {
     alias: {
       '@': path.resolve(import.meta.dirname, './src'),
+      // Next resolves this marker itself; Vitest needs a test-only shim.
+      'server-only': path.resolve(import.meta.dirname, './src/test/server-only-shim.ts'),
     },
   },
 });

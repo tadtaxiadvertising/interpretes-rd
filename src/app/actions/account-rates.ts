@@ -3,16 +3,31 @@
 import prisma from '@/lib/prisma';
 import { revalidatePath } from 'next/cache';
 import { ActionResult } from '@/lib/types';
-import { Account, InterpreterAccountRate } from '@prisma/client';
+import { Prisma, type Account, type InterpreterAccountRate } from '@prisma/client';
 import { z } from 'zod';
 import { validateAction } from '@/lib/auth/actions';
 import { operationalAccountInputSchema } from '@/lib/client-validation';
+import { notifyPayrateChange } from '@/lib/notifications/notify-payrate';
+import { safeServerErrorCategory } from '@/lib/security/safe-server-error';
 
 const db = prisma;
+
+// Revalidation runs after a committed database write. Do not report a saved
+// account or rate change as failed: retrying could duplicate financial audits.
+function refreshAccountRateViews(paths: readonly string[]) {
+  for (const path of paths) {
+    try {
+      revalidatePath(path);
+    } catch (error) {
+      // Errors from frameworks/providers can include database URLs or PII.
+      console.warn('[ACCOUNT_RATES] Saved but cache refresh failed:', safeServerErrorCategory(error));
+    }
+  }
+}
 const accountRateInputSchema = z.object({
   interpreterId: z.number().int().positive(),
   accountId: z.number().int().positive(),
-  tariffPerHour: z.number().finite().positive().max(99999),
+  tariffPerHour: z.number().finite().min(0.01).max(99999),
 });
 type ManagedAccount = Pick<Account, 'id' | 'name' | 'description' | 'clientId'> & { clientName: string | null };
 export type AccountOption = Pick<Account, 'id' | 'name'> & {
@@ -34,10 +49,7 @@ export async function createAccount(name: string, description: string | undefine
       data: { name: parsed.data.name, description: parsed.data.description || null, clientId: client.id },
       select: { id: true, name: true, description: true, clientId: true, client: { select: { name: true } } }
     });
-    revalidatePath('/admin/payrates');
-    revalidatePath('/admin/accounts');
-    revalidatePath('/admin/clients');
-    revalidatePath('/settings');
+    refreshAccountRateViews(['/admin/payrates', '/admin/accounts', '/admin/clients', '/settings']);
     return { success: true, data: { ...account, clientName: client.name } };
   } catch (error) {
     if (error && typeof error === 'object' && 'code' in error && error.code === 'P2002') {
@@ -66,10 +78,7 @@ export async function updateAccount(id: number, name: string, description?: stri
       data: { name: parsed.data.name, description: parsed.data.description || null },
       select: { id: true, name: true, description: true, clientId: true, client: { select: { name: true } } }
     });
-    revalidatePath('/admin/payrates');
-    revalidatePath('/admin/accounts');
-    revalidatePath('/admin/clients');
-    revalidatePath('/settings');
+    refreshAccountRateViews(['/admin/payrates', '/admin/accounts', '/admin/clients', '/settings']);
     return { success: true, data: { ...account, clientName: account.client?.name ?? null } };
   } catch (error) {
     if (error && typeof error === 'object' && 'code' in error && error.code === 'P2002') {
@@ -88,10 +97,7 @@ export async function deleteAccount(id: number): Promise<ActionResult<void>> {
       where: { id },
       select: { id: true }
     });
-    revalidatePath('/admin/payrates');
-    revalidatePath('/admin/accounts');
-    revalidatePath('/admin/clients');
-    revalidatePath('/settings');
+    refreshAccountRateViews(['/admin/payrates', '/admin/accounts', '/admin/clients', '/settings']);
     return { success: true };
   } catch {
     return { success: false, error: 'Error al eliminar la cuenta (puede tener registros asociados)', code: 'INTERNAL_ERROR' };
@@ -114,7 +120,7 @@ export async function getAccounts(): Promise<ActionResult<AccountOption[]>> {
     });
     return { success: true, data: accounts };
   } catch (error) {
-    console.error('Error fetching accounts:', error instanceof Error ? error.message : 'Unknown error');
+    console.error('[ACCOUNT_RATES] Fetch failed:', safeServerErrorCategory(error));
     return { success: false, error: 'Error fetching accounts', code: 'INTERNAL_ERROR' };
   }
 }
@@ -129,28 +135,34 @@ export async function setInterpreterAccountRate(
   const parsed = accountRateInputSchema.safeParse({ interpreterId, accountId, tariffPerHour });
   if (!parsed.success) return { success: false, error: 'Revisa el intérprete, la cuenta y la tarifa.', code: 'VALIDATION_ERROR' };
 
+  const effectiveRate = new Prisma.Decimal(parsed.data.tariffPerHour).toDecimalPlaces(2, Prisma.Decimal.ROUND_HALF_UP);
   try {
     const result = await db.$transaction(async (tx) => {
       const oldRate = await tx.interpreterAccountRate.findUnique({
         where: { interpreterId_accountId: { interpreterId: parsed.data.interpreterId, accountId: parsed.data.accountId } },
-        select: { tariffPerHour: true }
-      });
-      const rate = await tx.interpreterAccountRate.upsert({
-        where: { interpreterId_accountId: { interpreterId: parsed.data.interpreterId, accountId: parsed.data.accountId } },
-        update: { tariffPerHour: parsed.data.tariffPerHour },
-        create: parsed.data,
         select: { id: true, interpreterId: true, accountId: true, tariffPerHour: true, createdAt: true, updatedAt: true }
       });
-      await tx.payrateAuditLog.create({
-        data: { interpreterId: parsed.data.interpreterId, oldRate: oldRate?.tariffPerHour, newRate: parsed.data.tariffPerHour, changedBy: auth.user.userId },
+      if (oldRate && effectiveRate.equals(oldRate.tariffPerHour)) return { rate: oldRate, auditId: null };
+      const rate = await tx.interpreterAccountRate.upsert({
+        where: { interpreterId_accountId: { interpreterId: parsed.data.interpreterId, accountId: parsed.data.accountId } },
+        update: { tariffPerHour: effectiveRate },
+        create: { ...parsed.data, tariffPerHour: effectiveRate },
+        select: { id: true, interpreterId: true, accountId: true, tariffPerHour: true, createdAt: true, updatedAt: true }
+      });
+      const audit = await tx.payrateAuditLog.create({
+        data: { interpreterId: parsed.data.interpreterId, oldRate: oldRate?.tariffPerHour, newRate: effectiveRate, changedBy: auth.user.userId },
         select: { id: true }
       });
-      return rate;
-    });
-    revalidatePath('/admin/payrates');
-    return { success: true, data: result as InterpreterAccountRate };
+      return { rate, auditId: audit.id };
+    }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable });
+    refreshAccountRateViews(['/admin/payrates']);
+    if (result.auditId !== null) await notifyPayrateChange({ interpreterId: parsed.data.interpreterId, auditId: result.auditId, kind: 'special' });
+    return { success: true, data: result.rate as InterpreterAccountRate };
   } catch (error) {
-    console.error('Error setting account rate:', error);
+    if (error && typeof error === 'object' && 'code' in error && ['P2034', 'P2002'].includes(String(error.code))) {
+      return { success: false, error: 'Otra operación modificó las tarifas. Actualiza la página y verifica el valor antes de repetir.', code: 'CONFLICT' };
+    }
+    console.error('[ACCOUNT_RATES] Rate update failed:', safeServerErrorCategory(error));
     return { success: false, error: 'Error setting account rate', code: 'INTERNAL_ERROR' };
   }
 }
@@ -165,14 +177,15 @@ export async function deleteInterpreterAccountRate(
   if (!parsed.success) return { success: false, error: 'Selecciona un intérprete y una cuenta válidos.', code: 'VALIDATION_ERROR' };
 
   try {
-    await db.interpreterAccountRate.delete({
+    const removed = await db.interpreterAccountRate.delete({
       where: { interpreterId_accountId: { interpreterId: parsed.data.interpreterId, accountId: parsed.data.accountId } },
-      select: { interpreterId: true }
+      select: { id: true, interpreterId: true }
     });
-    revalidatePath('/admin/payrates');
+    refreshAccountRateViews(['/admin/payrates']);
+    if (removed.interpreterId !== null) await notifyPayrateChange({ interpreterId: removed.interpreterId, rateId: removed.id, kind: 'removed' });
     return { success: true };
   } catch (error) {
-    console.error('Error deleting account rate:', error);
+    console.error('[ACCOUNT_RATES] Rate delete failed:', safeServerErrorCategory(error));
     return { success: false, error: 'Error deleting account rate', code: 'INTERNAL_ERROR' };
   }
 }

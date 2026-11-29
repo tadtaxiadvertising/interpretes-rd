@@ -53,7 +53,7 @@ export function SessionActions({ sessionId, status }: { sessionId: string; statu
             type="button"
             onClick={() => setConfirming(false)}
             disabled={isPending}
-            className="px-3 py-2 bg-white/5 hover:bg-white/10 text-gray-300 rounded-xl text-sm font-medium border border-white/10 transition-colors"
+            className="px-3 py-2 theme-action-secondary rounded-xl text-sm font-medium transition-colors"
           >
             Keep
           </button>
@@ -61,13 +61,13 @@ export function SessionActions({ sessionId, status }: { sessionId: string; statu
             type="button"
             onClick={handleCancel}
             disabled={isPending}
-            className="px-3 py-2 bg-red-600 hover:bg-red-500 text-white rounded-xl text-sm font-medium transition-colors flex items-center gap-2 disabled:opacity-50"
+            className="px-3 py-2 theme-action-danger rounded-xl text-sm font-medium transition-colors flex items-center gap-2 disabled:opacity-50"
           >
             {isPending ? <Loader2 size={16} className="animate-spin" /> : <XCircle size={16} />}
             Confirm cancel
           </button>
         </div>
-        {error && <span className="text-xs text-red-400">{error}</span>}
+        {error && <span className="text-xs text-[var(--theme-danger)]">{error}</span>}
       </div>
     );
   }
@@ -79,7 +79,7 @@ export function SessionActions({ sessionId, status }: { sessionId: string; statu
       title="Cancel this session so the participant can be invited again"
       className={cn(
         'px-4 py-2 rounded-xl font-medium transition-colors border text-sm',
-        'bg-red-500/10 hover:bg-red-500/20 text-red-400 border-red-500/20'
+        'bg-red-500/10 hover:bg-red-500/20 text-[var(--theme-danger)] border-red-500/20'
       )}
     >
       Cancel

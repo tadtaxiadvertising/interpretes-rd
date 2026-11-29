@@ -1,0 +1,167 @@
+// @vitest-environment jsdom
+import type { ReactNode } from 'react';
+import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import NewRoleplayForm from './NewRoleplayForm';
+
+vi.mock('next/link', () => ({
+  default: ({ href, children, target, rel }: { href: string; children: ReactNode; target?: string; rel?: string }) =>
+    <a href={href} target={target} rel={rel}>{children}</a>,
+}));
+vi.mock('./ScenarioCard', () => ({
+  ScenarioCard: ({ scenario }: { scenario: { title: string } }) =>
+    <div data-testid="scenario-card">{scenario.title || 'Sin título'}</div>,
+}));
+
+const interpreters = [
+  { id: 1, name: 'María García', externalId: 'INT-101', emailCorporativo: 'maria@ejemplo.test', status: 'Activo' },
+  { id: 2, name: 'Luis Pérez', externalId: 'INT-202', emailCorporativo: 'luis@ejemplo.test', status: 'Activo' },
+];
+const candidates = [
+  { id: 11, name: 'Ana Guzmán', email: 'ana@ejemplo.test' },
+  { id: 12, name: 'Rosa Moreno', email: 'rosa@ejemplo.test' },
+];
+
+afterEach(() => {
+  cleanup();
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+});
+
+describe('Crear roleplay: selección y resumen simplificados', () => {
+  it('busca por identificador, conserva el destinatario al filtrar y no cambia una selección implícitamente', () => {
+    render(<NewRoleplayForm interpreters={interpreters} candidates={candidates} />);
+    const search = screen.getByRole('searchbox', { name: 'Buscar intérprete' });
+    const selector = screen.getByLabelText(/Destinatario ·/) as HTMLSelectElement;
+
+    fireEvent.change(search, { target: { value: 'int-202' } });
+    expect(screen.getByRole('option', { name: /Luis Pérez/ })).toBeTruthy();
+    expect(screen.queryByRole('option', { name: /María García/ })).toBeNull();
+
+    fireEvent.change(selector, { target: { value: '2' } });
+    expect(screen.getByText(/Luis Pérez · Intérprete/)).toBeTruthy();
+
+    fireEvent.change(search, { target: { value: 'maria' } });
+    // Selected option stays accessible even when it does not match the search.
+    expect(screen.getByRole('option', { name: /Luis Pérez/ })).toBeTruthy();
+    expect(screen.getByRole('option', { name: /María García/ })).toBeTruthy();
+    expect(selector.value).toBe('2');
+    expect(screen.getByText(/Luis Pérez · Intérprete/)).toBeTruthy();
+
+    fireEvent.change(search, { target: { value: 'sin coincidencias' } });
+    expect(selector.value).toBe('2');
+    expect(screen.getByText(/Sin coincidencias/)).toBeTruthy();
+  });
+
+  it('ofrece selección rápida explícita sin cambiar el destinatario al buscar ni enviar solicitudes', () => {
+    const fetchSpy = vi.fn();
+    vi.stubGlobal('fetch', fetchSpy);
+    render(<NewRoleplayForm interpreters={interpreters} candidates={candidates} />);
+    const search = screen.getByRole('searchbox', { name: 'Buscar intérprete' });
+    const selector = screen.getByLabelText(/Destinatario ·/) as HTMLSelectElement;
+    expect(screen.queryByRole('button', { name: /^Seleccionar a / })).toBeNull();
+    fireEvent.change(search, { target: { value: 'maria' } });
+    expect(selector.value).toBe('');
+    fireEvent.click(screen.getByRole('button', { name: 'Seleccionar a María García' }));
+    expect(selector.value).toBe('1');
+    expect(screen.getByText('Destinatario seleccionado')).toBeTruthy();
+    expect(screen.getByText('INT-101 · Activo')).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Seleccionar a María García' })).toBeNull();
+    fireEvent.change(search, { target: { value: 'luis' } });
+    expect(selector.value).toBe('1');
+    fireEvent.click(screen.getByRole('button', { name: 'Seleccionar a Luis Pérez' }));
+    expect(selector.value).toBe('2');
+    fireEvent.click(screen.getByRole('button', { name: 'Quitar selección' }));
+    expect(selector.value).toBe('');
+    expect((search as HTMLInputElement).value).toBe('luis');
+    expect(screen.queryByText('Destinatario seleccionado')).toBeNull();
+    expect(fetchSpy).not.toHaveBeenCalled();
+  });
+
+  it('permite elegir explícitamente una coincidencia de candidato con una plantilla reutilizable', () => {
+    render(<NewRoleplayForm interpreters={interpreters} candidates={candidates}
+      librarySource={{id:'fixture-template',fingerprint:'a'.repeat(64),audioKind:'legacy',
+        scenarios:[{title:'Consulta médica',durationLimitSec:120,scriptPrompt:null}]}} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Candidato' }));
+    fireEvent.change(screen.getByRole('searchbox', { name: 'Buscar candidato' }), { target: { value: 'rosa@ejemplo.test' } });
+    const selector = screen.getByLabelText(/Destinatario ·/) as HTMLSelectElement;
+    expect(selector.value).toBe('');
+    fireEvent.click(screen.getByRole('button', { name: 'Seleccionar a Rosa Moreno' }));
+    expect(selector.value).toBe('12');
+    expect(screen.getByText(/Rosa Moreno · Candidato/)).toBeTruthy();
+    expect(screen.getByText('Plantilla seleccionada')).toBeTruthy();
+  });
+
+  it.each([
+    ['missing', 'APPLIED', 'No se encontró un registro local de cuenta', 'La etapa de Roleplay aún no está confirmada'],
+    ['present', 'ROLEPLAY_PENDING', 'Hay un registro local de cuenta', 'La postulación se encuentra en la etapa de Roleplay'],
+    ['unknown', null, 'No se pudo comprobar el registro local de cuenta', 'La etapa de Roleplay aún no está confirmada'],
+  ] as const)('informa el estado local %s sin convertirlo en una autorización', (localAccountRecord, applicationStatus, accountText, stageText) => {
+    const fetchSpy = vi.fn();
+    vi.stubGlobal('fetch', fetchSpy);
+    render(<NewRoleplayForm interpreters={interpreters} candidates={[{ ...candidates[0], localAccountRecord, applicationStatus }]} initialCandidateId={11} />);
+    expect(screen.getByText(accountText, { exact: false })).toBeTruthy();
+    expect(screen.getByText(stageText, { exact: false })).toBeTruthy();
+    expect(screen.getByRole('link', { name: 'Revisar reclutamiento' }).getAttribute('href')).toBe('/recruitment');
+    expect(fetchSpy).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: 'Intérprete' }));
+    expect(screen.queryByText('Comprobación previa del acceso')).toBeNull();
+  });
+
+  it('compacta las plantillas extensas y conserva el destinatario al consultar la biblioteca', () => {
+    const scenarios = Array.from({length: 7}, (_, index) => ({title:'Intervención ' + (index + 1),durationLimitSec:120,scriptPrompt:null}));
+    const href = '/admin/roleplays/library?topic=medical&page=2';
+    render(<NewRoleplayForm interpreters={interpreters} candidates={candidates} libraryReturnHref={href}
+      librarySource={{id:'fixture-template',fingerprint:'a'.repeat(64),audioKind:'legacy',scenarios}} />);
+    const selector = screen.getByLabelText(/Destinatario ·/) as HTMLSelectElement;
+    fireEvent.change(selector,{target:{value:'1'}});
+    const more = screen.getByText('Ver 4 escenarios restantes').closest('details')!;
+    expect(more.open).toBe(false);
+    expect(more.querySelector('ol')?.start).toBe(4);
+    expect(more.textContent).toContain('7. Intervención 7');
+    expect(screen.getByText('1. Intervención 1').closest('details')).toBeNull();
+    expect(screen.getByText('Escenarios de la plantilla:')).toBeTruthy();
+    const link = screen.getByRole('link',{name:'Consultar otras plantillas (nueva pestaña)'});
+    expect(link.getAttribute('href')).toBe(href);
+    expect(link.getAttribute('target')).toBe('_blank');
+    expect(link.getAttribute('rel')).toBe('noopener noreferrer');
+    link.addEventListener('click',event=>event.preventDefault(),{once:true});
+    fireEvent.click(link);
+    expect(selector.value).toBe('1');
+    expect(screen.getByText(/María García · Intérprete/)).toBeTruthy();
+  });
+
+  it('respeta el candidato precargado y limpia filtros solo cuando se cambia de tipo', () => {
+    render(<NewRoleplayForm interpreters={interpreters} candidates={candidates} initialCandidateId={11} />);
+    expect(screen.getByText(/Ana Guzmán · Candidato/)).toBeTruthy();
+
+    fireEvent.change(screen.getByRole('searchbox', { name: 'Buscar candidato' }), {
+      target: { value: 'rosa' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Intérprete' }));
+    expect((screen.getByRole('searchbox', { name: 'Buscar intérprete' }) as HTMLInputElement).value).toBe('');
+    expect((screen.getByLabelText(/Destinatario ·/) as HTMLSelectElement).value).toBe('');
+
+    fireEvent.change(screen.getByLabelText(/Destinatario ·/), { target: { value: '1' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Intérprete' }));
+    expect((screen.getByLabelText(/Destinatario ·/) as HTMLSelectElement).value).toBe('1');
+    fireEvent.click(screen.getByRole('button', { name: 'Candidato' }));
+    expect((screen.getByLabelText(/Destinatario ·/) as HTMLSelectElement).value).toBe('');
+  });
+
+  it('muestra la elegibilidad masiva sin crear sesiones ni saltar la verificación del servidor', async () => {
+    const fetchSpy = vi.fn().mockResolvedValue({
+      ok: true,
+      json: async () => ({ success: true, data: { activeCount: 2, eligibleCount: 1, skippedCount: 1 } }),
+    });
+    vi.stubGlobal('fetch', fetchSpy);
+    render(<NewRoleplayForm interpreters={interpreters} candidates={candidates} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Todos los intérpretes activos' }));
+
+    expect(await screen.findByText(/Vista previa \(solo lectura\): 1 elegibles/)).toBeTruthy();
+    expect(screen.getByText(/1 intérprete elegible de 2 activos/)).toBeTruthy();
+    expect(fetchSpy).toHaveBeenCalledTimes(1);
+    expect(fetchSpy.mock.calls[0][0]).toBe('/api/admin/roleplays/eligibility');
+    expect(fetchSpy.mock.calls[0][1]).toMatchObject({ credentials: 'same-origin' });
+  });
+});

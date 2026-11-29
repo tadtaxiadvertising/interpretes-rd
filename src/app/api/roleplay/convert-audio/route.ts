@@ -1,10 +1,14 @@
-import { NextRequest, NextResponse } from 'next/server';
+import { NextRequest } from 'next/server';
+import { privateRoleplayResponse as privateJson } from '@/lib/roleplay/private-response';
+import { actorFromBearer } from '@/lib/api-auth';
 import { randomUUID } from 'node:crypto';
 import { resolveCurrentIdentity } from '@/lib/identity/resolve-user';
 import prisma from '@/lib/prisma';
 import { applyRateLimit, createRateLimitHeaders, RATE_LIMITS } from '@/lib/security/rate-limit';
 import { BUCKET, getSupabaseAdmin } from '@/lib/roleplay-audio-conversion';
 import { confirmRoleplayResponse } from '@/app/actions/roleplay';
+import { candidateCanUploadRoleplayAudio } from '@/lib/roleplay/recording-invite-guard';
+import { canProgressPastBilingualOpening, OPENING_REQUIRED_MESSAGE } from '@/lib/roleplay/bilingual-opening-guard';
 
 const MAX_FILE_SIZE = 15 * 1024 * 1024; // 15 MB
 const ALLOWED_MIME_TYPES = [
@@ -57,6 +61,12 @@ async function checkUploadAccess(identity: Awaited<ReturnType<typeof resolveCurr
     if (!['STARTED', 'IN_PROGRESS'].includes(session.status)) {
       return { hasAccess: false, error: 'Session not in a valid state for recording' };
     }
+    if (!candidateCanUploadRoleplayAudio(session)) {
+      return { hasAccess: false, error: 'Invitation not validated for recording' };
+    }
+    if (!(await canProgressPastBilingualOpening(prisma, session.id))) {
+      return { hasAccess: false, error: OPENING_REQUIRED_MESSAGE };
+    }
     return { hasAccess: true };
   }
 
@@ -67,6 +77,9 @@ async function checkUploadAccess(identity: Awaited<ReturnType<typeof resolveCurr
   ) {
     if (!['STARTED', 'IN_PROGRESS'].includes(session.status)) {
       return { hasAccess: false, error: 'Session not in a valid state for recording' };
+    }
+    if (!(await canProgressPastBilingualOpening(prisma, session.id))) {
+      return { hasAccess: false, error: OPENING_REQUIRED_MESSAGE };
     }
     return { hasAccess: true };
   }
@@ -89,7 +102,12 @@ function validateAudioFile(file: File): { valid: boolean; error?: string } {
 }
 
 function normalizeMimeType(mime: string): string {
-  const normalized = mime.trim().toLowerCase();
+  // RFC-compliant media-type parameters permit optional spaces around ; and =.
+  // Normalize only that whitespace; unknown codecs and extra parameters must
+  // still fail the existing allowlist rather than broadening accepted audio.
+  const normalized = mime.trim().toLowerCase()
+    .replace(/[ \t]*;[ \t]*/g, ';')
+    .replace(/[ \\t]*=[ \\t]*/g, '=');
   if (['audio/webm', 'audio/webm;codecs=opus', 'audio/webm;codecs=pcm'].includes(normalized)) return 'audio/webm';
   if (normalized === 'audio/mp4') return 'audio/mp4';
   if (normalized === 'audio/ogg') return 'audio/ogg';
@@ -102,7 +120,7 @@ export async function POST(req: NextRequest) {
     // Apply rate limiting
     const rateLimitResult = applyRateLimit(req, RATE_LIMITS.audioUpload);
     if (!rateLimitResult.success) {
-      return NextResponse.json(
+      return privateJson(
         { success: false, error: 'Too many requests. Please try again later.' },
         { status: 429, headers: createRateLimitHeaders(rateLimitResult) }
       );
@@ -111,7 +129,25 @@ export async function POST(req: NextRequest) {
     // Resolve identity and check access
     const identity = await resolveCurrentIdentity();
     if (!identity) {
-      return NextResponse.json({ success: false, error: 'Not authenticated' }, { status: 401 });
+      return privateJson({ success: false, error: 'Not authenticated' }, { status: 401 });
+    }
+
+    // This upload endpoint is cookie-bound (including the confirmation action).
+    // Never let an explicit Bearer of a different identity piggyback on
+    // browser cookies and create private recording objects.
+    if (req.headers.has('authorization')) {
+      const bearer = await actorFromBearer(req);
+      if (!bearer) {
+        return privateJson({ success: false, error: 'Not authenticated' }, { status: 401 });
+      }
+      if (
+        bearer.userId !== identity.userId ||
+        bearer.role !== identity.role ||
+        (identity.role === 'candidate' && bearer.candidateId !== identity.candidateId) ||
+        (identity.role === 'interpreter' && bearer.interpreterId !== identity.interpreterId)
+      ) {
+        return privateJson({ success: false, error: 'Access denied' }, { status: 403 });
+      }
     }
 
     const formData = await req.formData();
@@ -120,14 +156,14 @@ export async function POST(req: NextRequest) {
     const scenarioId = formData.get('scenarioId');
 
     if (!(file instanceof File) || typeof sessionId !== 'string' || typeof scenarioId !== 'string' || !sessionId || !scenarioId) {
-      return NextResponse.json({ success: false, error: 'Missing required fields' }, { status: 400 });
+      return privateJson({ success: false, error: 'Missing required fields' }, { status: 400 });
     }
 
     // Check upload access
     const sessionCookie = req.cookies.get('roleplay_session')?.value ?? null;
     const accessCheck = await checkUploadAccess(identity, sessionId, sessionCookie);
     if (!accessCheck.hasAccess) {
-      return NextResponse.json({ success: false, error: accessCheck.error }, { status: 403 });
+      return privateJson({ success: false, error: accessCheck.error }, { status: 403 });
     }
 
     // The session cookie proves access to the session, not to an arbitrary
@@ -138,7 +174,7 @@ export async function POST(req: NextRequest) {
       select: { id: true },
     });
     if (!scenario) {
-      return NextResponse.json(
+      return privateJson(
         { success: false, error: 'Scenario does not belong to this Roleplay session' },
         { status: 404 }
       );
@@ -152,7 +188,7 @@ export async function POST(req: NextRequest) {
       select: { id: true },
     });
     if (confirmedResponse) {
-      return NextResponse.json(
+      return privateJson(
         { success: false, error: 'Audio already confirmed for this scenario' },
         { status: 409 }
       );
@@ -160,7 +196,7 @@ export async function POST(req: NextRequest) {
 
     const validation = validateAudioFile(file);
     if (!validation.valid) {
-      return NextResponse.json({ success: false, error: validation.error }, { status: 400 });
+      return privateJson({ success: false, error: validation.error }, { status: 400 });
     }
 
     // Keep the storage suffix aligned with the normalized MIME type.
@@ -174,7 +210,7 @@ export async function POST(req: NextRequest) {
     };
     const ext = extensionByMime[normalizedMime];
     if (!ext) {
-      return NextResponse.json({ success: false, error: 'Unsupported audio format' }, { status: 400 });
+      return privateJson({ success: false, error: 'Unsupported audio format' }, { status: 400 });
     }
 
     // Each upload attempt receives its own immutable object path. Concurrent or
@@ -188,38 +224,46 @@ export async function POST(req: NextRequest) {
       .upload(sourcePath, file, { contentType: file.type, upsert: false });
 
     if (uploadError) {
-      return NextResponse.json({ success: false, error: 'Failed to upload original audio' }, { status: 500 });
+      return privateJson({ success: false, error: 'Failed to upload original audio' }, { status: 500 });
     }
 
     // Confirm through the canonical transactional path. This verifies the
     // stored object, persists the response, and enqueues WebM conversion in
     // the same transaction. Previously this endpoint returned a URL/path only,
     // leaving an uploaded object with no response row and no worker job.
-    const confirmation = await confirmRoleplayResponse({
-      sessionId,
-      scenarioId,
-      recordedAudioUrl: sourcePath,
-      sourceAudioPath: sourcePath,
-    });
+    let confirmation: Awaited<ReturnType<typeof confirmRoleplayResponse>>;
+    try {
+      confirmation = await confirmRoleplayResponse({
+        sessionId,
+        scenarioId,
+        recordedAudioUrl: sourcePath,
+        sourceAudioPath: sourcePath,
+      });
+    } catch {
+      // Transaction outcome may be unknown (for example, commit succeeded
+      // but a post-commit revalidation failed). Never synchronously remove an
+      // immutable source recording on an ambiguous confirmation result.
+      // Reconcile older, unreferenced objects only through a separate
+      // reviewed audit with an in-flight grace period (issue #408).
+      return privateJson({ success: false, error: 'Unable to process audio upload' }, { status: 500 });
+    }
 
     if (!confirmation.success || !confirmation.data) {
-      const { error: cleanupError } = await getSupabaseAdmin().storage
-        .from(BUCKET)
-        .remove([sourcePath]);
-      if (cleanupError) {
-        console.error('Failed to clean up unconfirmed Roleplay audio:', cleanupError.message);
-      }
+      // An immediate read of roleplayResponse is not sufficient proof that
+      // no concurrent transaction is about to commit this exact source path.
+      // Preserve the object for safe, age-gated orphan reconciliation.
+
       const status = confirmation.code === 'CONFLICT' ? 409
         : confirmation.code === 'FORBIDDEN' || confirmation.code === 'UNAUTHORIZED' ? 403
         : 400;
-      return NextResponse.json(
+      return privateJson(
         { success: false, error: confirmation.error || 'Unable to confirm uploaded audio' },
         { status }
       );
     }
 
     const needsMp3 = normalizedMime === 'audio/webm';
-    return NextResponse.json({
+    return privateJson({
       success: true,
       data: {
         sourceUrl: confirmation.data.recordedAudioUrl,
@@ -230,8 +274,8 @@ export async function POST(req: NextRequest) {
       },
     });
   } catch (error) {
-    console.error('Audio upload error:', error);
-    return NextResponse.json({ 
+    console.error('Audio upload error:', error instanceof Error ? 'Error' : 'UnknownError');
+    return privateJson({ 
       success: false, 
       error: 'Unable to process audio upload' 
     }, { status: 500 });

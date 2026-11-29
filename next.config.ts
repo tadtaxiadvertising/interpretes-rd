@@ -12,19 +12,61 @@ import type { NextConfig } from "next";
  * ============================================================
  */
 
-const FRONTEND_ORIGIN = process.env.FRONTEND_ORIGIN || "https://app.freeinterpreters.com";
-const CUSTOM_DOMAIN = process.env.CUSTOM_DOMAIN || "https://freeinterpreters.com";
-const CUSTOM_DOMAIN_API = process.env.CUSTOM_DOMAIN_API || "https://freeinterpreters.com";
+// API responses include credentials: never reflect an arbitrary environment
+// string into Access-Control-Allow-Origin. Normalize a single exact origin.
+const DEFAULT_FRONTEND_ORIGIN = "https://interpretes.rd.ibusiness.com.do";
+function safeFrontendCorsOrigin(raw: string | undefined): string {
+  if (!raw) return DEFAULT_FRONTEND_ORIGIN;
+  // Reject whitespace/control characters BEFORE URL parsing. URL() may strip
+  // newlines or tabs, which must never become an accepted security policy.
+  if (/[\s\u0000-\u001f\u007f]/u.test(raw)) return DEFAULT_FRONTEND_ORIGIN;
+  try {
+    const url = new URL(raw);
+    const loopback = ['localhost', '127.0.0.1', '[::1]'].includes(url.hostname);
+    if (url.username || url.password || url.pathname !== '/' ||
+        url.search || url.hash ||
+        (url.protocol !== 'https:' &&
+          !(process.env.NODE_ENV !== 'production' && loopback && url.protocol === 'http:'))) {
+      return DEFAULT_FRONTEND_ORIGIN;
+    }
+    return url.origin;
+  } catch {
+    return DEFAULT_FRONTEND_ORIGIN;
+  }
+}
+const FRONTEND_ORIGIN = safeFrontendCorsOrigin(process.env.FRONTEND_ORIGIN);
+// Only complete HTTPS origins may enter CSP. Never interpolate raw env values.
+function safeCspHttpsOrigin(raw: string | undefined, fallback: string): string {
+  if (!raw) return fallback;
+  const candidate = raw.trim();
+  if (/[\u0000-\u001f\u007f]/.test(candidate)) return fallback;
+  try {
+    const url = new URL(candidate);
+    if (url.protocol !== 'https:' || url.username || url.password ||
+        url.pathname !== '/' || url.search || url.hash) return fallback;
+    return url.origin;
+  } catch {
+    return fallback;
+  }
+}
+const DEFAULT_CSP_ORIGIN = 'https://interpretes.rd.ibusiness.com.do';
+const CUSTOM_DOMAIN = safeCspHttpsOrigin(process.env.CUSTOM_DOMAIN, DEFAULT_CSP_ORIGIN);
+const CUSTOM_DOMAIN_API = safeCspHttpsOrigin(process.env.CUSTOM_DOMAIN_API, DEFAULT_CSP_ORIGIN);
 
 const nextConfig: NextConfig = {
   output: 'standalone',
 
   // Prisma debe ser external para evitar bundling en el serverless edge
-  serverExternalPackages: ['@prisma/client', '@prisma/adapter-pg', 'prisma', 'pg', 'bcryptjs'],
+  serverExternalPackages: ['@prisma/client', '@prisma/adapter-pg', 'prisma', 'pg', 'bcryptjs', 'ffmpeg-static'],
 
   // Asegurar que los archivos del engine de Prisma se copien en el build standalone
   outputFileTracingIncludes: {
     '/': ['./prisma/**/*'],
+    // ffmpeg-static resolves its executable from a runtime filesystem path.
+    // Next standalone tracing may omit that binary without an explicit include.
+    '/api/admin/roleplays/library/topics/readiness': ['./scripts/ci/roleplay-library-topics-readiness.sql'],
+    '/api/admin/roleplays/studio/export': ['./node_modules/ffmpeg-static/ffmpeg'],
+    '/api/admin/roleplays/studio/silences': ['./node_modules/ffmpeg-static/ffmpeg'],
   },
 
   /**
@@ -35,6 +77,19 @@ const nextConfig: NextConfig = {
    * maneja el preflight OPTIONS explícitamente.
    */
   async headers() {
+    const baseCsp = [
+              "default-src 'self'",
+              "script-src 'self' 'unsafe-eval' 'unsafe-inline'",
+              "style-src 'self' 'unsafe-inline'",
+              "img-src 'self' data: blob:",
+              "font-src 'self'",
+              `connect-src 'self' https://kzbkygppplknynrwmtmf.supabase.co wss://kzbkygppplknynrwmtmf.supabase.co https://interpretes.rd.ibusiness.com.do https://interpretes.rd.ibusiness.com.do ${CUSTOM_DOMAIN} ${CUSTOM_DOMAIN_API}`,
+              "media-src 'self' https://kzbkygppplknynrwmtmf.supabase.co blob:",
+              "frame-ancestors 'none'",
+              "base-uri 'self'",
+              `form-action 'self' https://interpretes.rd.ibusiness.com.do https://interpretes.rd.ibusiness.com.do ${CUSTOM_DOMAIN} ${CUSTOM_DOMAIN_API}`,
+            ].join('; ');
+
     return [
       {
         // CORS headers para assets estáticos (fuentes, imágenes)
@@ -74,18 +129,7 @@ const nextConfig: NextConfig = {
           },
           {
             key: 'Content-Security-Policy',
-            value: [
-              "default-src 'self'",
-              "script-src 'self' 'unsafe-eval' 'unsafe-inline'",
-              "style-src 'self' 'unsafe-inline'",
-              "img-src 'self' data: blob:",
-              "font-src 'self'",
-              "connect-src 'self' https://kzbkygppplknynrwmtmf.supabase.co wss://kzbkygppplknynrwmtmf.supabase.co https://freeinterpreters.com https://app.freeinterpreters.com ${CUSTOM_DOMAIN} ${CUSTOM_DOMAIN_API}",
-              "media-src 'self' https://kzbkygppplknynrwmtmf.supabase.co blob:",
-              "frame-ancestors 'none'",
-              "base-uri 'self'",
-              "form-action 'self' https://app.freeinterpreters.com https://freeinterpreters.com ${CUSTOM_DOMAIN} ${CUSTOM_DOMAIN_API}",
-            ].join('; '),
+            value: baseCsp,
           },
         ],
       },

@@ -1,8 +1,14 @@
+import { readDirectUploadPilotConfig } from '@/lib/roleplay/direct-upload-pilot-config';
+import { readCreationPilotConfig } from '@/lib/roleplay/creation-pilot-config';
 import React from 'react';
 import { ArrowLeft } from 'lucide-react';
 import Link from 'next/link';
 import prisma from '@/lib/prisma';
 import NewRoleplayForm from './NewRoleplayForm';
+import { getReusableRoleplayAudio, getRoleplaySnapshotHash } from '@/lib/roleplay-library';
+import { roleplayLibraryReturnHref, type RoleplayLibraryContext } from '@/lib/roleplay-library-topics';
+import { ROLEPLAY_MAX_SCENARIOS } from '@/lib/roleplay-limits';
+import { openingAssignmentEnabled, readOpeningRequirement } from '@/lib/roleplay/bilingual-opening-assignment';
 
 // Data is read straight from Prisma instead of self-fetching the REST API:
 // server components must not rely on internal HTTP calls (no cookie
@@ -23,14 +29,35 @@ async function getInterpreters() {
 
 async function getCandidates(candidateId?: number) {
   try {
-    return await prisma.recruitmentCandidate.findMany({
+    const candidates = await prisma.recruitmentCandidate.findMany({
       where: candidateId
         ? { OR: [{ applications: { some: { status: 'APPLIED' } } }, { id: candidateId }] }
         : { applications: { some: { status: 'APPLIED' } } },
-      select: { id: true, name: true, email: true },
+      select: { id: true, name: true, email: true, applications: { orderBy: { createdAt: 'desc' }, take: 1, select: { status: true } } },
       orderBy: { fechaPostulacion: 'desc' },
       take: 500,
     });
+    // Two bounded local lookups, not a per-candidate Auth Admin call. These
+    // records are indicators only; they cannot prove a working login.
+    let accountEmails: Set<string> | null = null;
+    if (candidates.length) {
+      try {
+        const emails = [...new Set(candidates.map(candidate => candidate.email.toLowerCase().trim()))];
+        const [profiles, localUsers] = await Promise.all([
+          prisma.userProfile.findMany({ where: { email: { in: emails } }, select: { email: true } }),
+          prisma.rbacUser.findMany({ where: { email: { in: emails } }, select: { email: true } }),
+        ]);
+        accountEmails = new Set([...profiles, ...localUsers].map(record => record.email));
+      } catch {
+        // An unavailable account lookup must not hide candidates or imply readiness.
+      }
+    }
+    return candidates.map(({ applications, ...candidate }) => ({
+      ...candidate,
+      applicationStatus: applications[0]?.status ?? null,
+      localAccountRecord: accountEmails === null ? 'unknown' as const
+        : accountEmails.has(candidate.email.toLowerCase().trim()) ? 'present' as const : 'missing' as const,
+    }));
   } catch {
     return [];
   }
@@ -39,9 +66,12 @@ async function getCandidates(candidateId?: number) {
 export default async function NewRoleplayPage({
   searchParams,
 }: {
-  searchParams: Promise<{ candidateId?: string }>;
+  searchParams: Promise<RoleplayLibraryContext & { candidateId?: string; sourceSessionId?: string; studioTransfer?: string }>;
 }) {
-  const { candidateId } = await searchParams;
+  const context = await searchParams;
+  const { candidateId, sourceSessionId, studioTransfer } = context;
+  const libraryReturnHref = roleplayLibraryReturnHref(context);
+  const storageUrl = process.env.NEXT_PUBLIC_SUPABASE_URL || process.env.SUPABASE_URL;
   const parsedCandidateId = candidateId && /^\d+$/.test(candidateId) ? Number(candidateId) : undefined;
   const [interpreters, candidates] = await Promise.all([
     getInterpreters(),
@@ -50,23 +80,88 @@ export default async function NewRoleplayPage({
   const initialCandidateId = parsedCandidateId && candidates.some((candidate) => candidate.id === parsedCandidateId)
     ? parsedCandidateId
     : undefined;
+
+  let librarySource: {
+    id: string;
+    fingerprint: string;
+    requiresOpening?: boolean;
+    audioKind?: 'private' | 'legacy';
+    scenarios: Array<{ title: string; durationLimitSec: number | null; scriptPrompt: string | null; studioTurn: number | null; studioSpeaker: string | null; studioLanguage: string | null; sourceStartSec: number | null; sourceEndSec: number | null }>;
+  } | undefined;
+
+  if (sourceSessionId && /^[a-zA-Z0-9_-]{5,120}$/.test(sourceSessionId) && storageUrl) {
+    const source = await prisma.roleplaySession.findUnique({
+      where: { id: sourceSessionId },
+      select: {
+        status: true,
+        scenarios: {
+          orderBy: { order: 'asc' },
+          select: { order: true, title: true, baseAudioUrl: true, durationLimitSec: true, scriptPrompt: true, studioTurn: true, studioSpeaker: true, studioLanguage: true, sourceStartSec: true, sourceEndSec: true, expectedKeys: true },
+        },
+      },
+    });
+    const reusable = source ? getReusableRoleplayAudio(source.scenarios, storageUrl) : null;
+    if (source && source.status !== 'DRAFT' && source.status !== 'CANCELLED' &&
+        source.scenarios.length > 0 && source.scenarios.length <= ROLEPLAY_MAX_SCENARIOS &&
+        reusable) {
+      const fingerprint = getRoleplaySnapshotHash(source.scenarios);
+      const visibility = await prisma.roleplayLibraryArchive.findUnique({
+        where: { fingerprint },
+        select: { archivedAt: true },
+      });
+      if (!visibility?.archivedAt) librarySource = {
+        id: sourceSessionId,
+        fingerprint: getRoleplaySnapshotHash(source.scenarios),
+        audioKind: reusable.kind,
+        requiresOpening: reusable.kind === 'private' || (process.env.ROLEPLAY_BILINGUAL_OPENING_API_ENABLED === 'true'
+          ? await readOpeningRequirement(prisma, sourceSessionId) : false),
+        scenarios: source.scenarios.map(({ title, durationLimitSec, scriptPrompt, studioTurn, studioSpeaker, studioLanguage, sourceStartSec, sourceEndSec }) => ({ title, durationLimitSec, scriptPrompt, studioTurn, studioSpeaker, studioLanguage, sourceStartSec, sourceEndSec })),
+      };
+    }
+  }
   return (
-    <div className="min-h-screen bg-slate-950 py-12 px-4">
+    <div className="min-h-screen bg-[var(--background)] py-12 px-4">
       <div className="max-w-3xl mx-auto">
         <div className="flex items-center gap-4 mb-8">
           <Link 
             href="/admin/roleplays"
-            className="p-2 hover:bg-white/10 rounded-xl transition-colors text-gray-400 hover:text-white"
+            className="p-2 hover:bg-[var(--theme-hover)] rounded-xl transition-colors text-[var(--text-secondary)] hover:text-[var(--foreground)]"
           >
             <ArrowLeft size={20} />
           </Link>
           <div>
-            <h1 className="text-3xl font-bold text-white">Create Roleplay Session</h1>
-            <p className="text-gray-400">Assign a base audio and select a participant</p>
+            <h1 className="text-3xl font-bold text-[var(--foreground)]">{librarySource ? 'Asignar ejercicio de la biblioteca' : 'Crear sesión de práctica'}</h1>
+            <p className="text-[var(--text-secondary)]">{librarySource ? 'Reutiliza un ejercicio sin volver a cargar el audio' : 'Asigna ejercicios y audios a los participantes'}</p>
           </div>
         </div>
 
-        <NewRoleplayForm interpreters={interpreters} candidates={candidates} initialCandidateId={initialCandidateId} />
+        <nav aria-label="Herramientas de creación" className="mb-4 flex flex-wrap gap-x-4 gap-y-1 text-sm font-semibold text-[var(--theme-link)]">
+          {librarySource && <Link href={libraryReturnHref} prefetch={false} target="_blank" rel="noopener noreferrer" className="inline-flex min-h-11 items-center underline">Biblioteca (nueva pestaña)</Link>}
+          <Link href="/admin/roleplays/studio" prefetch={false} target="_blank" rel="noopener noreferrer" className="inline-flex min-h-11 items-center underline">Audio Studio (nueva pestaña)</Link>
+          <Link href="/admin/roleplays/creation-readiness" prefetch={false} target="_blank" rel="noopener noreferrer" className="inline-flex min-h-11 items-center underline">Diagnóstico y recuperación (nueva pestaña)</Link>
+        </nav>
+        {librarySource?.requiresOpening && !openingAssignmentEnabled() ? (
+          <div role="alert" className="rounded-2xl border border-[var(--border)] bg-[var(--theme-surface-muted)] p-6">
+            <p className="font-semibold text-[var(--foreground)]">La asignación privada todavía no está habilitada</p>
+            <p className="mt-2 text-sm text-[var(--text-secondary)]">Puedes revisar la plantilla en la biblioteca. No se permite omitir su protocolo de apertura.</p>
+            <Link href={libraryReturnHref} prefetch={false} className="mt-4 inline-block text-[var(--theme-link)] underline">Volver a la biblioteca</Link>
+          </div>
+        ) : sourceSessionId && !librarySource ? (
+          <div role="alert" className="rounded-2xl border border-amber-500/30 bg-amber-500/10 p-6">
+            <p className="font-semibold text-[var(--theme-warning)]">La plantilla solicitada no está disponible</p>
+            <p className="mt-2 text-sm text-[var(--theme-warning)]">Puede haber cambiado, no tener audios reutilizables o haber sido retirada.</p>
+            <Link href={libraryReturnHref} prefetch={false} className="mt-4 inline-block text-[var(--theme-link)] underline">Volver a la biblioteca</Link>
+          </div>
+        ) : (
+          <NewRoleplayForm interpreters={interpreters} candidates={candidates}
+            initialCandidateId={initialCandidateId} librarySource={librarySource} libraryReturnHref={libraryReturnHref}
+            studioTransfer={!sourceSessionId && typeof studioTransfer === 'string' && /^[a-zA-Z0-9-]{1,80}$/.test(studioTransfer) ? studioTransfer : undefined}
+            editorialTopicsEnabled={process.env.ROLEPLAY_LIBRARY_EDITORIAL_TOPICS_ENABLED === 'true'}
+            openingAssignmentEnabled={openingAssignmentEnabled()}
+            creationRecoveryEnabled={readCreationPilotConfig(process.env).keyedCreationEnabled}
+            receiptRecoveryEnabled={readCreationPilotConfig(process.env).receiptsEnabled}
+            directUploadEnabled={openingAssignmentEnabled() && readDirectUploadPilotConfig(process.env).directStagesConfigured} />
+        )}
       </div>
     </div>
   );

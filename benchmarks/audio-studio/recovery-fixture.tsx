@@ -1,0 +1,82 @@
+import { useRef, useState } from 'react';
+import { createRoot } from 'react-dom/client';
+import '@/app/globals.css';
+import { useStudioLocalRecovery } from '@/app/admin/roleplays/studio/useStudioLocalRecovery';
+import type { StudioIntervention } from '@/app/admin/roleplays/studio/StudioInterventionCard';
+import { planLocalWavParts, prepareLocalWavAssignment } from '@/lib/roleplay-studio/local-wav-assignment';
+import { stageLocalWavHandoff, peekLocalWavHandoff, clearStudioHandoff } from '@/lib/roleplay-studio/assignment-handoff';
+import { prepareRoleplayManifestImport } from '@/lib/roleplay-manifest-import';
+import { STUDIO_RECOVERY_KEY } from '@/lib/roleplay-studio/recovery';
+
+// Deterministic mono PCM16, 8 kHz, 10 seconds. No uploaded or real speech.
+function syntheticWav() {
+  const data = new ArrayBuffer(44 + 160000), v = new DataView(data);
+  for (const [offset, word] of [[0,'RIFF'],[8,'WAVE'],[12,'fmt '],[36,'data']] as const)
+    for (let i=0;i<4;i++) v.setUint8(offset+i,word.charCodeAt(i));
+  v.setUint32(4,data.byteLength-8,true); v.setUint32(16,16,true);
+  v.setUint16(20,1,true); v.setUint16(22,1,true); v.setUint32(24,8000,true);
+  v.setUint32(28,16000,true); v.setUint16(32,2,true); v.setUint16(34,16,true);
+  v.setUint32(40,160000,true);
+  for(let i=0;i<80000;i++) v.setInt16(44+i*2,(i%200)-100,true);
+  return new File([data],'synthetic.wav',{type:'audio/wav'});
+}
+const source=syntheticWav();
+const initial: StudioIntervention[] = [
+  {id:'a',title:'Cliente',start:0,end:2,scriptPrompt:'',responseLimit:60,speakerRole:'doctor',language:'en'},
+  {id:'b',title:'Hispanohablante',start:3,end:5,scriptPrompt:'',responseLimit:60,speakerRole:'patient',language:'es'},
+];
+const token='synthetic-transfer';
+function Fixture() {
+  const [turns,setTurns]=useState(initial);
+  const [confirmed,setConfirmed]=useState<ReadonlySet<string>>(new Set());
+  const [report,setReport]=useState('');
+  const [busy,setBusy]=useState(false);
+  const activeAudioFile=useRef<File|null>(source), editorRevision=useRef(0),player=useRef<HTMLMediaElement|null>(null);
+  const recovery=useStudioLocalRecovery({audio:source,duration:10,segments:turns,
+    excludedTurns:[],confirmedIds:confirmed,workspaceTurnId:'a',activeProductionKeys:null,
+    activeAudioFile,editorRevision,player,disabled:busy,hasActiveEditorWork:false,
+    onRestore:saved=>{
+      const restored=saved.segments.map((turn,index)=>({...turn,id:initial[index].id}));
+      setTurns(restored);setConfirmed(new Set(restored.filter((_,index)=>saved.confirmed.has(index)).map(turn=>turn.id)));
+    }});
+  async function prepare() {
+    setBusy(true);setReport('');
+    const controller=new AbortController();
+    try {
+      const parts=await planLocalWavParts(source,turns,controller.signal);
+      if(parts.length!==1) throw new Error('Unexpected partition');
+      const files=await prepareLocalWavAssignment(source,parts[0].turns,controller.signal);
+      stageLocalWavHandoff(token,files);
+      const incoming=peekLocalWavHandoff(token);
+      if(!incoming) throw new Error('Missing transfer');
+      const scenarios=await prepareRoleplayManifestImport(incoming,{localWav:true});
+      const bytes=files.reduce((n,f)=>n+f.size,0);
+      // Prove the manifest rejects a same-size modified clip.
+      const altered=await incoming[1].arrayBuffer();
+      new Uint8Array(altered)[44]^=1;
+      let rejected=false;
+      try {await prepareRoleplayManifestImport([incoming[0],new File([altered],incoming[1].name,{type:'audio/wav'}),...incoming.slice(2)],{localWav:true});}
+      catch(cause){rejected=cause instanceof Error && /SHA-256/.test(cause.message);}
+      clearStudioHandoff(token);
+      setReport(JSON.stringify({titles:scenarios.map(s=>s.title),languages:scenarios.map(s=>s.studioLanguage),
+        sizes:scenarios.map(s=>s.baseAudioFile.size),bytes,planned:parts[0].bytes,rejected,consumed:peekLocalWavHandoff(token)===null,
+        hashes:scenarios.every(s=>/^[a-f0-9]{64}$/.test(s.sha256))}));
+    } catch(cause) {setReport('Error: '+String(cause));}
+    finally {clearStudioHandoff(token);setBusy(false);}
+  }
+  return <main className="space-y-3 p-3">
+    <h1>Prueba aislada de recuperación</h1>
+    <label>Título<input value={turns[0].title} onChange={e=>{editorRevision.current++;setTurns(prev=>prev.map((t,i)=>i===0?{...t,title:e.target.value}:t));}}/></label>
+    <button onClick={()=>setConfirmed(new Set(turns.map(t=>t.id)))}>Confirmar cortes sintéticos</button>
+    <p role="status" aria-label="Confirmaciones">{confirmed.size}/{turns.length}</p>
+    <p role="status" aria-label="Respaldo">{recovery.recoveryStatus}</p>
+    {!recovery.recoveryEnabled&&!recovery.recoveryAvailable&&<button onClick={()=>void recovery.startRecovery(false)}>Activar respaldo</button>}
+    {!recovery.recoveryEnabled&&recovery.recoveryAvailable&&<button onClick={()=>void recovery.startRecovery(true)}>Recuperar respaldo</button>}
+    {recovery.recoveryEnabled&&<><button onClick={recovery.pauseRecovery}>Pausar respaldo</button><button onClick={()=>recovery.flushRecovery.current?.()}>Actualizar respaldo</button></>}
+    {recovery.canResumeRecovery&&<button onClick={recovery.resumeRecovery}>Reanudar respaldo</button>}
+    <button disabled={busy||confirmed.size!==turns.length} onClick={()=>void prepare()}>Preparar y verificar WAV</button>
+    <output aria-label="Informe">{report}</output>
+    <span hidden>{STUDIO_RECOVERY_KEY}</span>
+  </main>;
+}
+createRoot(document.getElementById('root')!).render(<Fixture/>);

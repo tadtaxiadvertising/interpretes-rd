@@ -1,5 +1,5 @@
 {
-  "name": "free-interpreters-os",
+  "name": "interpretes-rd",
   "version": "0.1.0",
   "private": true,
   "type": "module",
@@ -12,7 +12,10 @@
     "test:ui": "vitest --ui",
     "test:watch": "vitest",
     "test:e2e": "playwright test",
-    "roleplay:audio-worker": "tsx scripts/roleplay-audio-worker.ts",
+    "roleplay:opening-cleanup": "tsx --tsconfig tsconfig.scripts.json scripts/cleanup-roleplay-opening-storage.ts",
+    "roleplay:topics-readiness": "tsx --tsconfig tsconfig.scripts.json scripts/roleplay-library-topics-readiness.ts",
+    "roleplay:opening-storage": "tsx --tsconfig tsconfig.scripts.json scripts/prepare-roleplay-opening-storage.ts",
+    "roleplay:audio-worker": "tsx --tsconfig tsconfig.scripts.json scripts/roleplay-audio-worker.ts",
     "migrate": "tsx scripts/run-migration.ts",
     "seed": "tsx prisma/seed.ts",
     "anomaly:detect": "tsx scripts/detect-anomalies.ts",

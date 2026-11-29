@@ -1,84 +1,86 @@
 /**
- * Audits (and optionally removes) orphaned MP3 objects in the
- * `roleplay-audio` bucket: files under `responses/` whose path is not
- * referenced by any response or audio job.
+ * Read-only Roleplay response and base audio inventory (WebM, MP4, OGG, MP3, WAV).
  *
- * Dry-run by default. `--delete` alone is NOT enough: deletion also requires
- * ORPHAN_AUDIO_CONFIRM_DELETE=DELETE and an orphan count within
- * ORPHAN_AUDIO_MAX_DELETE (default 200). A malformed limit fails closed.
+ * Do NOT delete objects from this audit: live uploads/conversions make
+ * storage listing and database reads non-atomic. This script is intentionally
+ * not a source-recording cleanup mechanism (see issue #408).
  *
- * Both `processed_audio_path` and `source_audio_path` are authoritative.
- * Candidates may upload audio/mpeg, which is stored as an MP3 source with
- * `audioStatus = READY` and no processed path. In-flight uploads are held by
- * `roleplay_audio_jobs.source_audio_path`. Deleting those objects would break
- * QA playback, so they are never considered orphans.
+ * Paths and private audio identifiers must never be printed to CI logs.
  */
 import 'dotenv/config';
 import { createClient } from '@supabase/supabase-js';
 import prisma from '../src/lib/prisma';
+import { summarizeRoleplayBaseAudioInventory } from '../src/lib/roleplay/base-audio-inventory';
 import {
-  evaluateDeletionGuard,
-  findOrphanMp3Paths,
-  listMp3StoragePaths,
-  type StorageLister,
-} from '../src/lib/roleplay-audio-orphans';
-
-const BUCKET = 'roleplay-audio';
-const deleteMode = process.argv.includes('--delete');
+  listRoleplayAudioObjects,
+  summarizeRoleplayMp3Inventory,
+  summarizeRoleplayAudioInventory,
+} from '../src/lib/roleplay/orphan-mp3-inventory';
 
 async function main() {
   const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
   const key = process.env.SUPABASE_SERVICE_ROLE_KEY;
-  if (!url || !key) throw new Error('Supabase env vars missing');
-  const storage = createClient(url, key, { auth: { persistSession: false } });
+  if (!url || !key) throw new Error('Missing Storage configuration');
 
-  const [responses, jobs] = await Promise.all([
+  const storage = createClient(url, key, { auth: { persistSession: false } });
+  const [responses, jobs, sessions, scenarios] = await Promise.all([
     prisma.roleplayResponse.findMany({
-      select: { processedAudioPath: true, sourceAudioPath: true },
+      select: { sourceAudioPath: true, processedAudioPath: true },
     }),
     prisma.roleplayAudioJob.findMany({
       select: { sourceAudioPath: true },
     }),
+    prisma.roleplaySession.findMany({
+      select: { baseAudioPath: true, baseAudioUrl: true },
+    }),
+    prisma.roleplayScenario.findMany({
+      select: { baseAudioUrl: true },
+    }),
   ]);
+  const objects = await listRoleplayAudioObjects(storage);
+  // The admin importer stores base recordings outside responses/. Reusing the
+  // response inventory alone would silently omit these objects.
+  const baseObjects = await listRoleplayAudioObjects(storage, 'roleplay-audio', 'base');
+  const mp3Paths = objects
+    .filter((object) => object.path.toLowerCase().endsWith('.mp3'))
+    .map((object) => object.path);
 
-  const referencedPaths = [
-    ...responses.map((r) => r.processedAudioPath),
-    ...responses.map((r) => r.sourceAudioPath),
-    ...jobs.map((j) => j.sourceAudioPath),
-  ];
+  const mp3Counts = summarizeRoleplayMp3Inventory(mp3Paths, responses, jobs);
+  const audioCounts = summarizeRoleplayAudioInventory(objects, responses, jobs);
+  const baseCounts = summarizeRoleplayBaseAudioInventory(baseObjects, sessions, scenarios, url);
 
-  const list: StorageLister = (prefix, options) => storage.storage.from(BUCKET).list(prefix, options);
-  const all = await listMp3StoragePaths(list);
-  const orphans = findOrphanMp3Paths(all, referencedPaths);
-  const guard = evaluateDeletionGuard({
-    deleteMode,
-    confirmation: process.env.ORPHAN_AUDIO_CONFIRM_DELETE,
-    orphanCount: orphans.length,
-    maxDeleteRaw: process.env.ORPHAN_AUDIO_MAX_DELETE,
-  });
-
+  // Aged entries are candidates to investigate, NEVER safe-to-delete items.
+  // No paths, session IDs, patient information, signed URLs, or provider
+  // error messages may be written to GitHub Actions logs.
   console.log(JSON.stringify({
-    mode: deleteMode ? 'delete' : 'dry-run',
-    totalMp3Objects: all.length,
-    referenced: referencedPaths.filter((p): p is string => !!p).length,
-    orphans: orphans.length,
-    sample: orphans.slice(0, 20),
-    deletion: { allowed: guard.allowed, limit: guard.limit, reason: guard.reason },
+    mode: 'read-only',
+    ...mp3Counts,
+    ...audioCounts,
+    ...baseCounts,
+    objectsDeleted: 0,
   }, null, 2));
-
-  if (deleteMode && !guard.allowed) {
-    console.error(`Cleanup aborted: ${guard.reason}`);
-    process.exitCode = 1;
-    await prisma.$disconnect();
-    return;
-  }
-
-  if (deleteMode && orphans.length > 0) {
-    const { error } = await storage.storage.from(BUCKET).remove(orphans);
-    console.log(JSON.stringify({ deleted: orphans.length, error: error?.message ?? null }));
-  }
-
-  await prisma.$disconnect();
 }
 
-main().catch((e) => { console.error(e); process.exitCode = 1; });
+async function run() {
+  try {
+    await main();
+  } catch {
+    console.error('Roleplay audio audit failed; no objects were modified.');
+    process.exitCode = 1;
+  } finally {
+    try {
+      await prisma.$disconnect();
+    } catch {
+      process.exitCode = 1;
+    }
+  }
+}
+
+// An old workflow may still invoke --delete. Fail rather than silently
+// accepting a destructive mode or implying that any cleanup ran.
+if (process.argv.slice(2).length > 0) {
+  console.error('Unsupported options: Roleplay audio audit is read-only.');
+  process.exitCode = 1;
+} else {
+  void run();
+}

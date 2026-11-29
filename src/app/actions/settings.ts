@@ -1,6 +1,7 @@
 'use server';
 
-import { revalidatePath, unstable_cache } from 'next/cache';
+import { revalidatePath, revalidateTag } from 'next/cache';
+import { safeServerErrorCategory } from '@/lib/security/safe-server-error';
 import prisma from '@/lib/prisma';
 import { ActionResult } from '@/lib/types';
 import { validateAction } from '@/lib/auth/actions';
@@ -14,7 +15,8 @@ export async function updateSystemConfig(key: string, value: string): Promise<Ac
   const auth = await validateAction('admin');
   if ('error' in auth) return { success: false, error: auth.error, code: auth.code };
 
-  if (!key || typeof key !== 'string' || key.length > 100) {
+  // Secrets must only be changed through the encrypted Audio Studio settings action.
+  if (!key || typeof key !== 'string' || key.length > 100 || key.startsWith('audio_studio_')) {
     return { success: false, error: 'Invalid config key', code: 'VALIDATION_ERROR' };
   }
 
@@ -26,39 +28,15 @@ export async function updateSystemConfig(key: string, value: string): Promise<Ac
       select: { key: true }
     });
 
+    // These paths render values supplied by an unstable_cache-tagged reader.
+    // Path invalidation alone does not immediately invalidate that data cache.
+    revalidateTag('system-config');
     revalidatePath('/admin');
     revalidatePath('/dashboard');
     return { success: true };
   } catch (error) {
-    console.error(`Error updating system config ${key}:`, error);
+    console.error('Error updating system config:', safeServerErrorCategory(error));
     return { success: false, error: 'Failed to update configuration', code: 'INTERNAL_ERROR' };
   }
 }
 
-/**
- * CACHED FETCH: Get system config value
- * Optimized with unstable_cache for high-performance reads.
- */
-const getSystemConfigCached = unstable_cache(
-  async (key: string, defaultValue: string = '') => {
-    try {
-      const config = await db.systemConfig.findUnique({
-        where: { key },
-        select: { value: true }
-      });
-      return config ? config.value : defaultValue;
-    } catch (error) {
-      console.error(`Error fetching system config ${key}:`, error);
-      return defaultValue;
-    }
-  },
-  ['system-config'],
-  { tags: ['system-config'], revalidate: 3600 }
-);
-
-/**
- * Legacy wrapper for compatibility
- */
-export async function getSystemConfig(key: string, defaultValue: string = ''): Promise<string> {
-  return getSystemConfigCached(key, defaultValue);
-}

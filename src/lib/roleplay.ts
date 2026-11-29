@@ -1,6 +1,10 @@
 import { createClient } from '@supabase/supabase-js';
 import { randomUUID } from 'crypto';
 import { ROLEPLAY_RESPONSE_MAX_DURATION_SEC } from '@/lib/roleplay-limits';
+import { BILINGUAL_OPENING_BUCKET, isCanonicalBilingualOpeningPath } from '@/lib/roleplay/bilingual-opening';
+import { requireBilingualOpeningBucket } from '@/lib/roleplay/bilingual-opening-bucket';
+import { isPrivateClinicalReference, privateClinicalObjectPath } from '@/lib/roleplay/private-clinical-reference';
+import { requirePrivateRoleplayAudioBucket } from '@/lib/roleplay/private-audio-bucket-readiness';
 
 // The Supabase admin client is created lazily on first use. Creating it (and
 // validating env) at module load time made the module crash during the
@@ -119,7 +123,7 @@ export async function createSignedUploadUrl(
     .createSignedUploadUrl(path);
 
   if (error) {
-    throw new Error(`Failed to create signed upload URL: ${error.message}`);
+    throw new Error('Failed to create signed upload URL');
   }
 
   return {
@@ -153,6 +157,49 @@ export async function createSignedResponseUploadUrl(
   return { token: data.token, path: data.path, expiresIn: 60 * 60 };
 }
 
+/**
+ * Staged opening upload capability. Caller must first authenticate the owner,
+ * verify the required/pending opening and apply admission limits.
+ * No route calls this yet.
+ */
+export async function createSignedBilingualOpeningUploadUrl(
+  sessionId: string, mimeType: string, size: number,
+  reservePath?: (path: string) => Promise<void>,
+): Promise<{ token: string; path: string }> {
+  assertStoragePathSegment(sessionId, 'session ID');
+  const validation = validateAudioMetadata(mimeType, size);
+  if (!validation.valid || !validation.extension) throw new Error('Invalid opening audio metadata');
+  const path = `openings/${sessionId}/${randomUUID()}.${validation.extension}`;
+  // Reject an unsafe or unavailable bucket before reserving a path.
+  const storage = getSupabaseAdmin().storage;
+  await requireBilingualOpeningBucket(storage);
+  // Persist the reservation BEFORE issuing a capability in the staged service.
+  if (reservePath) await reservePath(path);
+  try {
+    const { data, error } = await storage.from(BILINGUAL_OPENING_BUCKET)
+      .createSignedUploadUrl(path, { upsert: false });
+    if (error || !data?.token || data.path !== path) throw new Error('Invalid upload capability');
+    return { token: data.token, path };
+  } catch {
+    throw new Error('Unable to authorize opening audio upload');
+  }
+}
+
+/** Server-only opening playback. Never fall back to the historical bucket. */
+export async function getSignedBilingualOpeningAudioUrl(path: string, expiresIn = 60 * 60): Promise<string> {
+  if (!isCanonicalBilingualOpeningPath(path, path.split('/')[1] ?? '') ||
+      !Number.isInteger(expiresIn) || expiresIn < 1 || expiresIn > 3600) throw new Error('Invalid opening playback request');
+  try {
+    const storage = getSupabaseAdmin().storage;
+    await requireBilingualOpeningBucket(storage);
+    const { data, error } = await storage.from(BILINGUAL_OPENING_BUCKET).createSignedUrl(path, expiresIn);
+    if (error || !data?.signedUrl) throw new Error();
+    return data.signedUrl;
+  } catch {
+    throw new Error('Unable to authorize opening audio playback');
+  }
+}
+
 export async function confirmUpload(path: string, maxSizeBytes?: number): Promise<string> {
   // Signing a URL alone does not prove that the upload exists. Verify the
   // stored object before marking a session as ready for playback.
@@ -174,7 +221,7 @@ export async function confirmUpload(path: string, maxSizeBytes?: number): Promis
         .from(BUCKET)
         .remove([path]);
       if (cleanupError) {
-        console.error('Failed to remove rejected Roleplay audio object:', cleanupError.message);
+        console.error('Failed to remove rejected Roleplay audio object:', 'StorageError');
       }
       throw new Error('Uploaded audio size is invalid or exceeds the allowed limit');
     }
@@ -184,7 +231,7 @@ export async function confirmUpload(path: string, maxSizeBytes?: number): Promis
     .createSignedUrl(path, 60 * 60 * 24 * 7); // 7 days - for base audio / admin review
 
   if (error) {
-    throw new Error(`Failed to create signed URL: ${error.message}`);
+    throw new Error('Failed to create signed URL');
   }
 
   return data.signedUrl;
@@ -196,7 +243,7 @@ export async function getPlaybackUrl(path: string): Promise<string> {
     .createSignedUrl(path, 60 * 60); // 1 hour - for candidate playback during roleplay
 
   if (error) {
-    throw new Error(`Failed to create signed URL: ${error.message}`);
+    throw new Error('Failed to create signed URL');
   }
 
   return data.signedUrl;
@@ -208,19 +255,20 @@ export async function getValidationUrl(path: string): Promise<string> {
     .createSignedUrl(path, 15 * 60); // 15 minutes - for invite validation
 
   if (error) {
-    throw new Error(`Failed to create signed URL: ${error.message}`);
+    throw new Error('Failed to create signed URL');
   }
 
   return data.signedUrl;
 }
 
 export async function getAdminReviewUrl(path: string): Promise<string> {
+  if (isPrivateClinicalReference(path)) return getSignedPrivateClinicalUrl(path, 3600);
   const { data, error } = await getSupabaseAdmin().storage
     .from(BUCKET)
     .createSignedUrl(path, 60 * 60 * 24); // 24 hours - for QA review
 
   if (error) {
-    throw new Error(`Failed to create signed URL: ${error.message}`);
+    throw new Error('Failed to create signed URL');
   }
 
   return data.signedUrl;
@@ -230,9 +278,26 @@ export async function deleteAudio(path: string): Promise<void> {
   await getSupabaseAdmin().storage.from(BUCKET).remove([path]);
 }
 
+async function getSignedPrivateClinicalUrl(reference: string, expiresIn: number): Promise<string> {
+  const path = privateClinicalObjectPath(reference);
+  if (!path || !Number.isInteger(expiresIn) || expiresIn < 1 || expiresIn > 3600) {
+    throw new Error('Invalid private clinical playback request');
+  }
+  try {
+    const storage = getSupabaseAdmin().storage;
+    const bucket = await requirePrivateRoleplayAudioBucket(storage);
+    const { data, error } = await storage.from(bucket).createSignedUrl(path, expiresIn);
+    if (error || !data?.signedUrl) throw new Error();
+    return data.signedUrl;
+  } catch {
+    throw new Error('Unable to authorize private clinical playback');
+  }
+}
+
 export async function getSignedAudioUrl(path: string, expiresIn: number = 60 * 60): Promise<string> {
+  if (isPrivateClinicalReference(path)) return getSignedPrivateClinicalUrl(path, expiresIn);
   const { data, error } = await getSupabaseAdmin().storage.from(BUCKET).createSignedUrl(path, expiresIn);
-  if (error) throw new Error(`Failed to create signed URL: ${error.message}`);
+  if (error) throw new Error('Failed to create signed URL');
   return data.signedUrl;
 }
 

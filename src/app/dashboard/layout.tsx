@@ -1,10 +1,13 @@
+import { notificationPreferenceScope } from '@/lib/notifications/notification-preference-scope';
 import { DashboardShell } from "@/components/DashboardShell";
 import { redirect } from 'next/navigation';
 import { auth } from '@/lib/auth';
 import { getResolvedIdentity } from '@/lib/auth/actions';
 import { resolveDestination } from '@/lib/identity/resolve-user';
 import { getCurrentProfile } from '@/app/actions/auth';
-import prisma from "@/lib/prisma";
+import { loadNavbarUnreadCount } from '@/lib/notifications/load-navbar-unread-count';
+import { loadNavbarNotifications } from '@/lib/notifications/load-navbar-notifications';
+import { authorizedNotificationRecipientIds } from '@/lib/notifications/authorized-recipient-ids';
 import HeartbeatProvider from "@/components/HeartbeatProvider";
 import ActivityTrackerClient from "@/components/ActivityTrackerClient";
 
@@ -39,28 +42,12 @@ export default async function DashboardLayout({ children }: { children: React.Re
     return null;
   }
 
-  const notificationUserIds = [userId];
-  if (profile?.id && profile.id !== userId) {
-    notificationUserIds.push(profile.id);
-  }
-
-  // ROBUSTNESS GUARD - Filter to real UUIDs only
-  const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-  const uuidUserIds = notificationUserIds.filter((id) => id && UUID_RE.test(id));
-
-  const db = prisma as any;
-  const notifications = uuidUserIds.length > 0
-    ? await db.notification
-        .findMany({
-          where: { userId: { in: uuidUserIds } },
-          orderBy: { createdAt: 'desc' },
-          take: 10,
-        })
-        .catch((err: unknown) => {
-          console.error('❌ LAYOUT: Notification fetch failed (non-fatal):', err);
-          return [];
-        })
-    : [];
+  // Match the trusted recipient IDs used by markNotificationAsRead.
+  // Auth.js account UUIDs may differ from their linked profile UUIDs.
+  const recipientIds = authorizedNotificationRecipientIds(userId, profile?.id);
+  const [notifications, notificationUnreadCount] = await Promise.all([
+    loadNavbarNotifications(recipientIds, { role: 'interpreter' }), loadNavbarUnreadCount(recipientIds),
+  ]);
 
   // Ranking removed from layout - will be fetched client-side or via API
   // This eliminates the N+1 query problem that caused build timeouts
@@ -71,10 +58,12 @@ export default async function DashboardLayout({ children }: { children: React.Re
       <ActivityTrackerClient interpreterId={profile?.interpreter_id} />
       <DashboardShell
         role="interpreter"
-        userName={profile?.display_name || "Interpreter"}
+        userName={profile?.display_name || "Intérprete"}
         interpreterId={profile?.interpreter_id}
         userEmail={profile?.email || ''}
         notifications={notifications}
+        notificationUnreadCount={notificationUnreadCount}
+        notificationPreferenceScope={notificationPreferenceScope(userId, 'interpreter')}
         ranking={ranking}
       >
         {children}

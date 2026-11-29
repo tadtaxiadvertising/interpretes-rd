@@ -1,0 +1,60 @@
+import { expect, test } from '@playwright/test';
+
+const key='interpretes-rd:audio-studio:recovery:v1';
+test('preserves paused edits on resume, restores after reload and validates local WAV handoff', async ({page,context},testInfo)=>{
+  const blocked:string[]=[];
+  await context.route('**/*',route=>{
+    if(new URL(route.request().url()).origin==='http://127.0.0.1:4178') return route.continue();
+    blocked.push(new URL(route.request().url()).origin);
+    return route.abort();
+  });
+  await page.goto('/recovery.html');
+  const backup=page.getByRole('status',{name:'Respaldo'});
+  const title=page.getByRole('textbox',{name:'Título'});
+  const read=()=>page.evaluate(k=>localStorage.getItem(k),key);
+  expect(await read()).toBeNull();
+  await page.getByRole('button',{name:'Activar respaldo'}).click();
+  await expect(backup).toContainText('Respaldo local actualizado');
+  await page.getByRole('button',{name:'Pausar respaldo'}).click();
+  const paused=await read();
+  await title.fill('Cliente revisado');
+  await page.getByRole('button',{name:'Confirmar cortes sintéticos'}).click();
+  expect(await read()).toBe(paused);
+  await page.getByRole('button',{name:'Reanudar respaldo'}).click();
+  await page.getByRole('button',{name:'Actualizar respaldo'}).click();
+  await expect(backup).toContainText('Respaldo local actualizado');
+  expect(await read()).toContain('Cliente revisado');
+  await page.reload();
+  await expect(title).toHaveValue('Cliente');
+  await page.getByRole('button',{name:'Recuperar respaldo'}).click();
+  await expect(title).toHaveValue('Cliente revisado');
+  await expect(page.getByRole('status',{name:'Confirmaciones'})).toHaveText('2/2');
+  await page.getByRole('button',{name:'Preparar y verificar WAV'}).click();
+  const output=page.getByLabel('Informe');
+  await expect(output).toContainText('"consumed":true');
+  const report=JSON.parse((await output.textContent())!);
+  expect(report.titles).toEqual(['Cliente revisado','Hispanohablante']);
+  expect(report.languages).toEqual(['en','es']);
+  expect(report.sizes).toEqual([32044,32044]);
+  expect(report.bytes).toBe(report.planned);
+  expect(report.hashes).toBe(true);
+  expect(report.rejected).toBe(true);
+  expect(blocked).toHaveLength(0);
+  await testInfo.attach('studio-recovery-handoff.json',{body:JSON.stringify({...report,blockedExternalRequests:blocked.length},null,2),contentType:'application/json'});
+});
+
+test('refuses resuming a paused backup changed in another real browser tab',async({page,context})=>{
+  await page.goto('/recovery.html');
+  await page.getByRole('button',{name:'Activar respaldo'}).click();
+  await expect(page.getByRole('status',{name:'Respaldo'})).toContainText('Respaldo local actualizado');
+  await page.getByRole('button',{name:'Pausar respaldo'}).click();
+  await page.getByRole('textbox',{name:'Título'}).fill('Edición actual');
+  const other=await context.newPage();
+  await other.goto('/recovery.html');
+  await other.evaluate(k=>localStorage.setItem(k,'other-tab-snapshot'),key);
+  await page.getByRole('button',{name:'Reanudar respaldo'}).click();
+  await expect(page.getByRole('status',{name:'Respaldo'})).toContainText('el respaldo cambió');
+  await expect(page.getByRole('textbox',{name:'Título'})).toHaveValue('Edición actual');
+  expect(await page.evaluate(k=>localStorage.getItem(k),key)).toBe('other-tab-snapshot');
+  await other.close();
+});

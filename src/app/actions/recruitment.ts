@@ -5,7 +5,7 @@ import { revalidatePath } from 'next/cache';
 import { cookies } from 'next/headers';
 import { ActionResult } from '@/lib/types';
 import { validateAction } from '@/lib/auth/actions';
-import { ApplicantSchema, ApplicantData } from '@/lib/validators/recruitment';
+import { ApplicantSchema, ApplicantData, DOMINICAN_PROVINCES } from '@/lib/validators/recruitment';
 import type { Prisma } from '@prisma/client';
 import { z } from 'zod';
 import {
@@ -14,6 +14,8 @@ import {
   createApplicationRef,
   verifyApplicationRef,
 } from '@/lib/recruitment/application-ref';
+import { notifyCandidateMilestone } from '@/lib/notifications/notify-candidate';
+import { notifyRecruitmentAdmins } from '@/lib/notifications/notify-recruitment';
 import { advanceApplication } from '@/services/recruitment/transitions';
 import {
   deriveFunnelStep as deriveCanonicalFunnelStep,
@@ -22,6 +24,7 @@ import {
 } from '@/services/recruitment/funnel';
 import type { RecruitmentApplicationStatus } from '@/lib/prisma-types';
 import { inviteCandidateAuthUser } from '@/lib/supabase/auth-users';
+import { safeServerErrorCategory } from '@/lib/security/safe-server-error';
 
 const db = prisma;
 
@@ -217,7 +220,7 @@ async function provisionCandidateAccess(params: {
   } catch (error) {
     // The application is already durably saved. Missing Supabase admin
     // configuration must not erase or roll back the candidate's application.
-    console.error('[recruitment] Candidate account provisioning deferred:', error);
+    console.warn('[recruitment] Candidate account provisioning deferred:', safeServerErrorCategory(error));
     return 'manual';
   }
 }
@@ -226,6 +229,7 @@ type SubmitOutcome = {
   candidateId: number;
   applicationId: string;
   created: boolean;
+  applicationCreated: boolean;
   owned: boolean;
   funnelStep: number;
 };
@@ -295,6 +299,7 @@ export async function submitApplicationAction(data: ApplicantData) {
           }
 
           let application = existing.applications[0];
+          const applicationCreated = !application;
           if (application) {
             await tx.recruitmentApplication.update({
               where: { id: application.id },
@@ -330,6 +335,7 @@ export async function submitApplicationAction(data: ApplicantData) {
             candidateId: existing.id,
             applicationId: application.id,
             created: false,
+            applicationCreated,
             owned,
             funnelStep,
           };
@@ -371,6 +377,7 @@ export async function submitApplicationAction(data: ApplicantData) {
           candidateId: created.id,
           applicationId: application.id,
           created: true,
+          applicationCreated: true,
           owned: true,
           funnelStep,
         };
@@ -387,6 +394,10 @@ export async function submitApplicationAction(data: ApplicantData) {
       outcome = await runSubmit();
     }
 
+    if (outcome.applicationCreated) {
+      await notifyRecruitmentAdmins({ kind: 'application-created', applicationId: outcome.applicationId });
+    }
+
     // The browser that owns the application keeps (or receives) the reference.
     if (outcome.owned) {
       issueApplicationRef(cookieStore, outcome.candidateId, outcome.applicationId);
@@ -401,6 +412,10 @@ export async function submitApplicationAction(data: ApplicantData) {
           name: parsed.name,
         })
       : undefined;
+
+    if (outcome.applicationCreated && outcome.owned && accountAccess !== 'manual') {
+      await notifyCandidateMilestone({ applicationId: outcome.applicationId, status: 'APPLIED', version: 0 });
+    }
 
     revalidatePath('/recruitment');
 
@@ -423,7 +438,7 @@ export async function submitApplicationAction(data: ApplicantData) {
     }
     return response;
   } catch (error) {
-    console.error('[Recruitment Action Error]:', error);
+    console.error('[Recruitment Action Error]:', safeServerErrorCategory(error));
     // Never expose database/provider details to anonymous applicants.
     return {
       success: false,
@@ -780,6 +795,13 @@ export async function hireCandidate(id: number): Promise<ActionResult> {
         select: { id: true, status: true },
       });
 
+      // The recruitment location field retains its legacy name, but new
+      // applications store a Dominican province there. Do not copy a province
+      // into the operational Interpreter country column.
+      const province = DOMINICAN_PROVINCES.find((value) => value === candidate.pais);
+      const interpreterCountry = province ? 'República Dominicana' : candidate.pais;
+      const provinceMetadata = province ? { province } : {};
+
       let interpreterId: number;
       if (existing) {
         await tx.interpreter.update({
@@ -788,11 +810,12 @@ export async function hireCandidate(id: number): Promise<ActionResult> {
             name: candidate.name,
             status: 'Activo',
             telefono: candidate.telefono,
-            pais: candidate.pais,
+            pais: interpreterCountry,
             tariffPerMinute: tariff,
             documentosCompleto: true,
             notas: JSON.stringify({
               recruitmentCandidateId: candidate.id,
+              ...provinceMetadata,
               englishLevel: candidate.englishLevel,
               speedtestMbps: candidate.speedtestMbps,
               source: 'recruitment',
@@ -809,11 +832,12 @@ export async function hireCandidate(id: number): Promise<ActionResult> {
             status: 'Activo',
             emailCorporativo: candidate.email,
             telefono: candidate.telefono,
-            pais: candidate.pais,
+            pais: interpreterCountry,
             tariffPerMinute: tariff,
             documentosCompleto: true,
             notas: JSON.stringify({
               recruitmentCandidateId: candidate.id,
+              ...provinceMetadata,
               englishLevel: candidate.englishLevel,
               speedtestMbps: candidate.speedtestMbps,
               source: 'recruitment',

@@ -4,6 +4,8 @@ import { PayrollRecordPatchSchema } from '@/lib/api-schemas';
 import { apiError, parseJsonBody, stringIdParamSchema } from '@/lib/api-responses';
 import { guardApiAuth } from '@/lib/api-auth';
 import { corsHeaders } from '@/lib/cors';
+import { privateAdminJson, privateAdminResponse } from '@/lib/security/private-admin-response';
+import { safeServerErrorCategory } from '@/lib/security/safe-server-error';
 
 const METHODS = 'GET, PATCH, DELETE, OPTIONS';
 
@@ -17,7 +19,7 @@ export async function GET(
 ) {
   try {
     const denied = await guardApiAuth(request, 'admin');
-    if (denied) return denied;
+    if (denied) return privateAdminResponse(denied);
 
     const { id } = stringIdParamSchema.parse(await params);
 
@@ -27,16 +29,15 @@ export async function GET(
     });
 
     if (!record) {
-      return NextResponse.json({ success: false, error: 'Payroll record not found' }, { status: 404 });
+      return privateAdminJson({ success: false, error: 'Payroll record not found' }, { status: 404 });
     }
 
-    return NextResponse.json(record, {
+    return privateAdminJson(record, {
       headers: corsHeaders(request, METHODS),
     });
   } catch (error) {
-    console.error('Error fetching payroll record:', error);
-    const message = error instanceof Error ? error.message : 'Error fetching payroll record';
-    return apiError({ error, fallback: message });
+    console.error('Error fetching payroll record:', safeServerErrorCategory(error));
+    return privateAdminResponse(apiError({ error, fallback: 'Unable to fetch payroll record', exposeMessage: false }));
   }
 }
 
@@ -46,37 +47,31 @@ export async function PATCH(
 ) {
   try {
     const denied = await guardApiAuth(request, 'admin');
-    if (denied) return denied;
+    if (denied) return privateAdminResponse(denied);
 
     const { id } = stringIdParamSchema.parse(await params);
 
-    const body = await parseJsonBody(request, PayrollRecordPatchSchema);
+    const body = await parseJsonBody(request, PayrollRecordPatchSchema.strict());
     
-    // Partial validation
-    const validationResult = { success: true as const, data: body };
-    if (!validationResult.success) {
-      return NextResponse.json(
-        { success: false, error: 'Validation failed', details: [] },
-        { status: 400 }
-      );
+    // Generic edits bypass the calculation, approval and payment guards.
+    // Retain the route for old clients, but never silently mutate financial data.
+    if (Object.keys(body).length > 0) {
+      return privateAdminJson({
+        success: false,
+        code: 'PAYROLL_WORKFLOW_REQUIRED',
+        error: 'Utiliza las operaciones específicas de ajustes, verificación o pago del módulo Nómina.',
+      }, { status: 409, headers: corsHeaders(request, METHODS) });
     }
-
-    const updatedRecord = await prisma.payrollRecord.update({
-      where: { id },
-      data: validationResult.data,
-    });
-
-    return NextResponse.json(updatedRecord, {
-      headers: corsHeaders(request, METHODS),
-    });
+    const record = await prisma.payrollRecord.findUnique({ where: { id } });
+    if (!record) return privateAdminJson({ success: false, error: 'Payroll record not found' }, { status: 404 });
+    return privateAdminJson(record, { headers: corsHeaders(request, METHODS) });
   } catch (error) {
-    console.error('Error updating payroll record:', error);
+    console.error('Error updating payroll record:', safeServerErrorCategory(error));
     const isPrismaError = error && typeof error === 'object' && 'code' in error;
     if (isPrismaError && error.code === 'P2025') {
-      return NextResponse.json({ success: false, error: 'Payroll record not found' }, { status: 404 });
+      return privateAdminJson({ success: false, error: 'Payroll record not found' }, { status: 404 });
     }
-    const message = error instanceof Error ? error.message : 'Error updating payroll record';
-    return apiError({ error, fallback: message });
+    return privateAdminResponse(apiError({ error, fallback: 'Unable to update payroll record', exposeMessage: false }));
   }
 }
 
@@ -86,24 +81,36 @@ export async function DELETE(
 ) {
   try {
     const denied = await guardApiAuth(request, 'admin');
-    if (denied) return denied;
+    if (denied) return privateAdminResponse(denied);
 
     const { id } = stringIdParamSchema.parse(await params);
 
-    await prisma.payrollRecord.delete({
-      where: { id },
-    });
+    const result = await prisma.$transaction(async tx => {
+      const deleted = await tx.payrollRecord.deleteMany({
+        where: {
+          id, status: 'Draft', paidAt: null, paymentDate: null,
+          transactionReference: null, reconciliationHash: null,
+          productionLogs: { none: {} }, callSessions: { none: {} },
+        },
+      });
+      if (deleted.count === 1) return 'DELETED';
+      const existing = await tx.payrollRecord.findUnique({ where: { id }, select: { id: true } });
+      return existing ? 'PROTECTED' : 'NOT_FOUND';
+    }, { isolationLevel: 'Serializable' });
+    if (result === 'NOT_FOUND') return privateAdminJson({ success: false, error: 'Payroll record not found' }, { status: 404 });
+    if (result !== 'DELETED') return privateAdminJson({
+      success: false, code: 'PAYROLL_PROTECTED',
+      error: 'Solo se pueden eliminar borradores sin pagos, referencias ni registros de producción asociados.',
+    }, { status: 409, headers: corsHeaders(request, METHODS) });
 
-    return NextResponse.json({ success: true, message: 'Payroll record deleted successfully' }, {
+    return privateAdminJson({ success: true, message: 'Payroll record deleted successfully' }, {
       headers: corsHeaders(request, METHODS),
     });
   } catch (error) {
-    console.error('Error deleting payroll record:', error);
-    const isPrismaError = error && typeof error === 'object' && 'code' in error;
-    if (isPrismaError && error.code === 'P2025') {
-      return NextResponse.json({ success: false, error: 'Payroll record not found' }, { status: 404 });
+    console.error('Error deleting payroll record:', safeServerErrorCategory(error));
+    if (error && typeof error === 'object' && 'code' in error && error.code === 'P2034') {
+      return privateAdminJson({ success: false, code: 'CONFLICT', error: 'La nómina cambió durante la operación. Revisa su estado.' }, { status: 409 });
     }
-    const message = error instanceof Error ? error.message : 'Error deleting payroll record';
-    return apiError({ error, fallback: message });
+    return privateAdminResponse(apiError({ error, fallback: 'Unable to delete payroll record', exposeMessage: false }));
   }
 }

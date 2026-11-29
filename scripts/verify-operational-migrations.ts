@@ -16,9 +16,11 @@ const migrations = [
   '20261103224000_company_production_reports/migration.sql',
   '20261103232000_company_report_reviews/migration.sql',
   '20261103235000_account_platforms/migration.sql',
+  '20261117130000_account_platform_vpn_config/migration.sql',
   '20261105140000_client_directory/migration.sql',
   ownershipMigration,
   '20261105180000_client_directory/migration.sql',
+  '20261108120000_operational_account_holder_details/migration.sql',
 ] as const;
 
 async function ownershipFixtureSnapshot(client: Client) {
@@ -93,6 +95,10 @@ async function main() {
     await client.query('DROP TABLE IF EXISTS public.companies CASCADE');
     await client.query('DROP TABLE IF EXISTS public.clients CASCADE');
 
+    // Simulate the production schema before the holder-details migration:
+    // Prisma db push has created these fields in CI, so remove them before replay.
+    await client.query('ALTER TABLE public.accounts DROP COLUMN IF EXISTS holder_name, DROP COLUMN IF EXISTS email');
+
     // Legacy accounts and their financial/history rows exist before either
     // ownership column. Negative IDs avoid advancing the CI database sequences.
     await client.query(`
@@ -155,9 +161,73 @@ async function main() {
 
       await client.query(sql);
       console.log(`Applied in rollback-only CI transaction: ${migration}`);
+
+      // Compare immediately after the ownership migration. Later migrations
+      // legitimately add columns (for example holder_name/email), so comparing
+      // whole-row JSON after the entire migration sequence would mistake those
+      // additive schema changes for mutations to legacy operational data.
+      if (migration === ownershipMigration) {
+        if (!ownershipSnapshot || await ownershipFixtureSnapshot(client) !== ownershipSnapshot) {
+          throw new Error('Account ownership migration changed legacy IDs, ownership, rates, assignments or history.');
+        }
+      }
     }
-    if (!ownershipSnapshot || await ownershipFixtureSnapshot(client) !== ownershipSnapshot) {
-      throw new Error('Account ownership migration changed legacy IDs, ownership, rates, assignments or history.');
+
+    const accountHolderColumns = await client.query(
+      `SELECT column_name FROM information_schema.columns
+       WHERE table_schema = 'public' AND table_name = 'accounts'
+         AND column_name IN ('holder_name', 'email')`,
+    );
+    const accountHolderColumnNames = new Set(accountHolderColumns.rows.map((row: { column_name: string }) => row.column_name));
+    for (const column of ['holder_name', 'email']) {
+      if (!accountHolderColumnNames.has(column)) {
+        throw new Error(`Operational account holder migration did not create accounts.${column}`);
+      }
+    }
+
+    const vpnColumns = await client.query(
+      `SELECT column_name, data_type, is_nullable
+       FROM information_schema.columns
+       WHERE table_schema = 'public' AND table_name = 'account_platforms'
+         AND column_name = ANY($1::text[])`,
+      [[
+        'vpn_provider', 'vpn_app', 'vpn_username_hint', 'vpn_secret_ref',
+        'vpn_country', 'vpn_region', 'vpn_server', 'vpn_exit_ip',
+        'vpn_profile', 'vpn_protocol', 'vpn_port',
+      ]],
+    );
+    const expectedVpnTypes: Record<string, string> = {
+      vpn_provider: 'text',
+      vpn_app: 'text',
+      vpn_username_hint: 'text',
+      vpn_secret_ref: 'text',
+      vpn_country: 'text',
+      vpn_region: 'text',
+      vpn_server: 'text',
+      vpn_exit_ip: 'text',
+      vpn_profile: 'text',
+      vpn_protocol: 'text',
+      vpn_port: 'integer',
+    };
+    const actualVpnColumns = new Map<string, { data_type: string; is_nullable: string }>(
+      vpnColumns.rows.map((row: { column_name: string; data_type: string; is_nullable: string }) =>
+        [row.column_name, row] as const,
+      ),
+    );
+    for (const [column, dataType] of Object.entries(expectedVpnTypes)) {
+      const actual = actualVpnColumns.get(column);
+      if (!actual || actual.data_type !== dataType || actual.is_nullable !== 'YES') {
+        throw new Error(`VPN migration did not create nullable account_platforms.${column} with type ${dataType}.`);
+      }
+    }
+    const vpnPortConstraint = await client.query(
+      `SELECT 1 FROM pg_constraint
+       WHERE conrelid = 'public.account_platforms'::regclass
+         AND conname = 'account_platforms_vpn_port_range'
+         AND contype = 'c' AND convalidated`,
+    );
+    if (!vpnPortConstraint.rowCount) {
+      throw new Error('VPN port range constraint is missing or not validated.');
     }
 
     const expectedTables = [

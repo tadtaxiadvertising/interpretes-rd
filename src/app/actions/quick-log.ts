@@ -6,6 +6,7 @@ import type { ActionResult } from '@/lib/types';
 import { revalidatePath } from 'next/cache';
 import { revalidateInterpreterProfileRecords } from '@/lib/cache/revalidate-interpreter';
 import { z } from 'zod';
+import { safeServerErrorCategory } from '@/lib/security/safe-server-error';
 
 const db = prisma;
 const MAX_DURATION_MINUTES = 100_000;
@@ -48,18 +49,23 @@ export async function quickLog(formData: FormData): Promise<ActionResult<{ id: n
     }
 
     const now = new Date();
+    const startedAt = new Date(now.getTime() - durationSeconds * 1000);
+    // Use the call's *start day* for all accounting. API Quick Log and
+    // endCall already use startedAt, not the submission/end timestamp.
+    // Otherwise a call logged at 00:01 that began at 23:59 can silently
+    // increment the next day's ProductionLog or evade yesterday's payroll lock.
     const dayStr = new Intl.DateTimeFormat('en-CA', {
       timeZone: 'America/Santo_Domingo',
       year: 'numeric',
       month: '2-digit',
       day: '2-digit',
-    }).format(now);
+    }).format(startedAt);
     const logDate = new Date(`${dayStr}T12:00:00Z`);
-    const startedAt = new Date(now.getTime() - durationSeconds * 1000);
     const tariffSnapshot = Number(interpreter.tariffPerMinute);
     const callCost = Math.round((durationSeconds / 60) * tariffSnapshot * 100) / 100;
 
     if (
+      interpreter.tariffPerMinute == null ||
       !Number.isFinite(tariffSnapshot) || tariffSnapshot < 0 ||
       !Number.isFinite(callCost) || callCost < 0 || callCost > MAX_DB_AMOUNT
     ) {
@@ -67,21 +73,37 @@ export async function quickLog(formData: FormData): Promise<ActionResult<{ id: n
     }
 
     const result = await db.$transaction(async (tx) => {
-      const paidPayroll = await tx.payrollRecord.findFirst({
-        where: {
-          interpreterId,
-          status: { in: ['PAID', 'Paid'] },
-          periodStart: { lte: logDate },
-          periodEnd: { gte: logDate },
-        },
-        select: { id: true },
-      });
-      if (paidPayroll) return { kind: 'PAID' as const };
-
       const existingLog = await tx.productionLog.findFirst({
         where: { interpreterId, date: logDate },
       });
       if (existingLog?.isSettled) return { kind: 'SETTLED' as const };
+
+      // A period can be financially immutable before payment occurs.
+      // Match the reconciler's allow-list: only PENDING/Pendiente with no
+      // paidAt can be changed. Check any explicit log/payroll link too.
+      const lockedPayroll = await tx.payrollRecord.findFirst({
+        where: {
+          OR: [
+            {
+              interpreterId,
+              periodStart: { lte: logDate },
+              periodEnd: { gte: logDate },
+            },
+            ...(existingLog?.payrollRecordId
+              ? [{ id: existingLog.payrollRecordId }]
+              : []),
+          ],
+          AND: [{
+            OR: [
+              { paidAt: { not: null } },
+              { status: { notIn: ['PENDING', 'Pendiente'] } },
+              { status: null },
+            ],
+          }],
+        },
+        select: { id: true },
+      });
+      if (lockedPayroll) return { kind: 'LOCKED_PAYROLL' as const };
 
       const session = await tx.callSession.create({
         data: {
@@ -96,49 +118,85 @@ export async function quickLog(formData: FormData): Promise<ActionResult<{ id: n
         select: { id: true },
       });
 
+      let productionLogId: number;
+      const minutes = Math.floor(durationSeconds / 60);
       if (existingLog) {
         await tx.productionLog.update({
           where: { id: existingLog.id, isSettled: false },
           data: {
-            interpretedMinutes: (existingLog.interpretedMinutes || 0) + Math.floor(durationSeconds / 60),
+            interpretedMinutes: (existingLog.interpretedMinutes || 0) + minutes,
             callsAttended: (existingLog.callsAttended || 0) + 1,
           },
         });
+        productionLogId = existingLog.id;
       } else {
-        await tx.productionLog.create({
+        const createdLog = await tx.productionLog.create({
           data: {
             interpreterId,
             date: logDate,
-            interpretedMinutes: Math.floor(durationSeconds / 60),
+            interpretedMinutes: minutes,
             callsAttended: 1,
             status: 'Completed',
             observaciones: 'Quick log sync',
             adherence: 100,
           },
+          select: { id: true },
         });
+        productionLogId = createdLog.id;
       }
+
+      // Persist provenance for every Quick Log within the same transaction.
+      // Keep the existing business behavior: even a sub-minute Quick Log
+      // increments callsAttended by 1, but contributes zero whole minutes.
+      // A failed ledger insert rolls back the session and production write.
+      await tx.callProductionEntry.create({
+        data: {
+          callSessionId: session.id,
+          interpreterId,
+          productionDate: logDate,
+          interpretedMinutes: minutes,
+          callsAttended: 1,
+          productionLogId,
+        },
+      });
 
       return { kind: 'CREATED' as const, id: session.id };
     }, { isolationLevel: 'Serializable' });
 
-    if (result.kind === 'PAID') {
-      return { success: false, error: 'This production period has already been paid and cannot be changed.', code: 'CONFLICT' };
+    if (result.kind === 'LOCKED_PAYROLL') {
+      return { success: false, error: 'This payroll period is approved, paid or otherwise locked and cannot be changed.', code: 'CONFLICT' };
     }
     if (result.kind === 'SETTLED') {
       return { success: false, error: 'This production log is already settled and cannot be changed.', code: 'CONFLICT' };
     }
 
-    revalidatePath('/dashboard');
-    revalidateInterpreterProfileRecords(interpreterId);
+    // The transaction already committed. Cache failures must never report a
+    // completed call as unsaved, which can prompt a duplicate submission.
+    try {
+      revalidatePath('/dashboard');
+      revalidateInterpreterProfileRecords(interpreterId);
+    } catch (error) {
+      console.warn('Quick Log saved; cache revalidation failed:', safeServerErrorCategory(error));
+    }
     return { success: true, data: { id: result.id } };
   } catch (error) {
     if (error instanceof z.ZodError) {
       return { success: false, error: 'Invalid input data', code: 'VALIDATION_ERROR' };
     }
-    if (typeof error === 'object' && error !== null && 'code' in error && error.code === 'P2034') {
-      return { success: false, error: 'The production period changed concurrently. Please retry.', code: 'CONFLICT' };
+    // P2025: the conditional productionLog.update({ id, isSettled:false })
+    // no longer matched, typically because the day settled/deleted after the
+    // initial read. P2034: the serializable transaction was aborted by a race.
+    // Neither is an unspecified server error and neither should invite a
+    // blind retry of an accounting operation without checking the day.
+    if (error && typeof error === 'object' && 'code' in error &&
+        (error.code === 'P2025' || error.code === 'P2034')) {
+      return {
+        success: false,
+        error: 'The production period changed or is locked. Review the call history before submitting again.',
+        code: 'CONFLICT',
+      };
     }
-    console.error('quickLog failed:', error instanceof Error ? error.message : 'Unknown error');
+    console.error('quickLog failed:', safeServerErrorCategory(error));
     return { success: false, error: 'Failed to save quick log', code: 'INTERNAL_ERROR' };
   }
 }

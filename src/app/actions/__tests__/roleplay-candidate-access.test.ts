@@ -7,6 +7,7 @@ const m = vi.hoisted(() => ({
   session: null as any,
   findUnique: vi.fn(),
   update: vi.fn(),
+  sessionUpdateMany: vi.fn(),
   scenarioCount: vi.fn(),
   scenarioFindFirst: vi.fn(),
   responseCount: vi.fn(),
@@ -49,7 +50,7 @@ vi.mock('@/lib/prisma', () => ({
     recruitmentEvent: { create: m.eventCreate },
     $transaction: async (cb: any) =>
       cb({
-        roleplaySession: { findUnique: m.findUnique, update: m.update },
+        roleplaySession: { findUnique: m.findUnique, update: m.update, updateMany: m.sessionUpdateMany },
         roleplayScenario: { count: m.scenarioCount, findFirst: m.scenarioFindFirst },
         roleplayResponse: {
           findFirst: m.responseFindFirst,
@@ -85,6 +86,7 @@ const CANDIDATE_SESSION = {
   recordedAudioUrl: null,
   interpreterId: null,
   recruitmentCandidateId: 5,
+  access: { validatedAt: new Date('2026-11-14T07:00:00.000Z'), usedAt: null },
   status: 'STARTED',
   currentScenarioIndex: 0,
 };
@@ -101,8 +103,12 @@ const INTERPRETER_SESSION = {
 describe('confirmRoleplayResponse candidate-access gate', () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    // Clear queued mockResolvedValueOnce responses from authorization-denial
+    // tests where the response query is intentionally never reached.
+    m.responseFindFirst.mockReset();
     m.findUnique.mockImplementation(async () => m.session);
     m.update.mockResolvedValue({ id: 'sess-cand' });
+    m.sessionUpdateMany.mockResolvedValue({ count: 1 });
     m.scenarioCount.mockResolvedValue(0);
     m.scenarioFindFirst.mockResolvedValue({ id: 'scn-1', order: 0 });
     m.responseCount.mockResolvedValue(0);
@@ -132,6 +138,7 @@ describe('confirmRoleplayResponse candidate-access gate', () => {
 
     expect(res.success).toBe(false);
     expect(res.error).toContain('Unauthorized');
+    expect(res.code).toBe('FORBIDDEN');
     expect(m.update).not.toHaveBeenCalled();
   });
 
@@ -143,6 +150,30 @@ describe('confirmRoleplayResponse candidate-access gate', () => {
 
     expect(res.success).toBe(false);
     expect(m.update).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    { validatedAt: null, usedAt: null, reason: 'never validated' },
+    { validatedAt: new Date(), usedAt: new Date(), reason: 'already consumed' },
+    { validatedAt: null, usedAt: new Date(), reason: 'revoked' },
+  ])('rejects a new confirmed recording when candidate invitation is $reason', async ({ validatedAt, usedAt }) => {
+    m.session = {
+      ...CANDIDATE_SESSION,
+      access: { validatedAt, usedAt },
+    };
+    m.cookie = 'sess-cand';
+
+    const result = await confirmRoleplayResponse({
+      sessionId: 'sess-cand',
+      scenarioId: 'scn-1',
+      sourceAudioPath: 'responses/sess-cand/scn-1/00000000-0000-4000-8000-000000000001.webm',
+      recordedAudioUrl: 'https://untrusted.example/response.webm',
+    });
+
+    expect(result.success).toBe(false);
+    expect(m.confirmUpload).not.toHaveBeenCalled();
+    expect(m.responseCreate).not.toHaveBeenCalled();
+    expect(m.audioJobCreate).not.toHaveBeenCalled();
   });
 
   it('allows a candidate session when the cookie and scenario ownership match', async () => {
@@ -190,6 +221,56 @@ describe('confirmRoleplayResponse candidate-access gate', () => {
     expect(res.code).toBe('VALIDATION_ERROR');
     expect(m.responseCreate).not.toHaveBeenCalled();
   });
+  it('redacts internal storage exceptions while preserving the failed confirmation', async () => {
+    const secret = 'postgresql://private:password@db.internal.invalid/roleplay';
+    m.session = CANDIDATE_SESSION;
+    m.cookie = 'sess-cand';
+    m.confirmUpload.mockRejectedValueOnce(new Error(secret));
+    const log = vi.spyOn(console, 'error').mockImplementation(() => {});
+    try {
+      const res = await confirmRoleplayResponse({
+        sessionId: 'sess-cand',
+        scenarioId: 'scn-1',
+        sourceAudioPath: 'responses/sess-cand/scn-1/00000000-0000-4000-8000-000000000001.webm',
+        recordedAudioUrl: 'https://example.test/audio.webm',
+      });
+      expect(res.success).toBe(false);
+      expect(res.code).toBe('INTERNAL_ERROR');
+      expect(res.error).toContain('No fue posible confirmar');
+      expect(JSON.stringify(res)).not.toContain(secret);
+      expect(JSON.stringify(log.mock.calls)).not.toContain('db.internal.invalid');
+      expect(JSON.stringify(log.mock.calls)).not.toContain('private-user');
+      expect(JSON.stringify(log.mock.calls)).not.toContain('password');
+      expect(m.responseCreate).not.toHaveBeenCalled();
+    } finally {
+      log.mockRestore();
+    }
+  });
+
+  it('never trusts a storage exception whose message looks like an authorization failure', async () => {
+    m.session = CANDIDATE_SESSION;
+    m.cookie = 'sess-cand';
+    m.confirmUpload.mockRejectedValueOnce(new Error('Unauthorized'));
+    const log = vi.spyOn(console, 'error').mockImplementation(() => {});
+    try {
+      const result = await confirmRoleplayResponse({
+        sessionId: 'sess-cand',
+        scenarioId: 'scn-1',
+        sourceAudioPath: 'responses/sess-cand/scn-1/00000000-0000-4000-8000-000000000001.webm',
+        recordedAudioUrl: 'https://example.test/ignored-client-audio.webm',
+      });
+      expect(result).toMatchObject({
+        success: false,
+        code: 'INTERNAL_ERROR',
+        error: 'No fue posible confirmar la grabación. Inténtalo nuevamente.',
+      });
+      expect(log).toHaveBeenCalledWith('Confirm Response Error:', 'Error');
+      expect(m.responseCreate).not.toHaveBeenCalled();
+    } finally {
+      log.mockRestore();
+    }
+  });
+
   it('does not confirm a client-supplied URL when the uploaded object cannot be signed', async () => {
     m.session = CANDIDATE_SESSION;
     m.cookie = 'sess-cand';
@@ -362,6 +443,148 @@ describe('confirmRoleplayResponse candidate-access gate', () => {
     expect(m.update).not.toHaveBeenCalled();
   });
 
+  it('rejects a confirmation when cancellation or QA changes the session before the atomic claim', async () => {
+    m.session = CANDIDATE_SESSION;
+    m.cookie = 'sess-cand';
+    m.sessionUpdateMany.mockResolvedValueOnce({ count: 0 });
+
+    const res = await confirmRoleplayResponse({
+      sessionId: 'sess-cand',
+      scenarioId: 'scn-1',
+      sourceAudioPath: 'responses/sess-cand/scn-1/00000000-0000-4000-8000-000000000001.webm',
+      recordedAudioUrl: 'https://untrusted.test/client-url',
+    });
+
+    expect(res.success).toBe(false);
+    expect(res.error).toContain('Session not available');
+    expect(m.sessionUpdateMany).toHaveBeenCalledWith({
+      where: {
+        id: 'sess-cand',
+        currentScenarioIndex: 0,
+        status: { in: ['INVITED', 'STARTED', 'IN_PROGRESS'] },
+      },
+      data: { updatedAt: expect.any(Date) },
+    });
+    expect(m.responseCreate).not.toHaveBeenCalled();
+    expect(m.audioJobCreate).not.toHaveBeenCalled();
+    expect(m.update).not.toHaveBeenCalled();
+  });
+
+  it('returns an idempotent success when the same recording was committed while awaiting the row lock', async () => {
+    const path = 'responses/sess-cand/scn-1/00000000-0000-4000-8000-000000000001.webm';
+    m.session = CANDIDATE_SESSION;
+    m.cookie = 'sess-cand';
+    m.responseFindFirst
+      .mockResolvedValueOnce(null)
+      .mockResolvedValueOnce({
+        id: 'resp-previous',
+        sourceAudioUrl: 'https://signed.example/existing.webm',
+        sourceAudioPath: path,
+        processedAudioPath: null,
+      });
+
+    const res = await confirmRoleplayResponse({
+      sessionId: 'sess-cand',
+      scenarioId: 'scn-1',
+      sourceAudioPath: path,
+      recordedAudioUrl: 'https://untrusted.test/client-url',
+    });
+
+    expect(res.success).toBe(true);
+    if (res.success) {
+      expect(res.data).toMatchObject({
+        newlyCreated: false,
+        sourceAudioPath: path,
+        recordedAudioUrl: 'https://signed.example/existing.webm',
+      });
+    }
+    expect(m.responseFindFirst).toHaveBeenCalledTimes(2);
+    expect(m.sessionUpdateMany).toHaveBeenCalledTimes(1);
+    expect(m.responseCreate).not.toHaveBeenCalled();
+    expect(m.audioJobCreate).not.toHaveBeenCalled();
+    expect(m.update).not.toHaveBeenCalled();
+  });
+
+  it('does not overwrite another recording committed during the claim', async () => {
+    m.session = CANDIDATE_SESSION;
+    m.cookie = 'sess-cand';
+    m.responseFindFirst
+      .mockResolvedValueOnce(null)
+      .mockResolvedValueOnce({
+        id: 'resp-other',
+        sourceAudioUrl: 'https://signed.example/other.webm',
+        sourceAudioPath: 'responses/sess-cand/scn-1/11111111-1111-4111-8111-111111111111.webm',
+        processedAudioPath: null,
+      });
+
+    const res = await confirmRoleplayResponse({
+      sessionId: 'sess-cand',
+      scenarioId: 'scn-1',
+      sourceAudioPath: 'responses/sess-cand/scn-1/00000000-0000-4000-8000-000000000001.webm',
+      recordedAudioUrl: 'https://untrusted.test/client-url',
+    });
+
+    expect(res.success).toBe(false);
+    expect(res.error).toContain('Response already recorded');
+    expect(m.responseCreate).not.toHaveBeenCalled();
+    expect(m.audioJobCreate).not.toHaveBeenCalled();
+    expect(m.update).not.toHaveBeenCalled();
+  });
+
+  it('never echoes a caller-supplied URL when an earlier recording lacks a stored URL', async () => {
+    const path = 'responses/sess-cand/scn-1/00000000-0000-4000-8000-000000000001.webm';
+    m.session = { ...CANDIDATE_SESSION, status: 'SUBMITTED' };
+    m.cookie = 'sess-cand';
+    m.responseFindFirst.mockResolvedValueOnce({
+      id: 'resp-legacy',
+      sourceAudioUrl: null,
+      sourceAudioPath: path,
+      processedAudioPath: null,
+    });
+
+    const res = await confirmRoleplayResponse({
+      sessionId: 'sess-cand',
+      scenarioId: 'scn-1',
+      sourceAudioPath: path,
+      recordedAudioUrl: 'https://untrusted.test/client-url',
+    });
+
+    expect(res.success).toBe(true);
+    if (res.success) expect(res.data.recordedAudioUrl).toBeNull();
+    expect(JSON.stringify(res)).not.toContain('untrusted.test');
+    expect(m.sessionUpdateMany).not.toHaveBeenCalled();
+    expect(m.responseCreate).not.toHaveBeenCalled();
+  });
+
+  it.each(['DRAFT', 'CANCELLED', 'EXPIRED'])(
+    'does not disclose stored audio on a %s session even for an exact replay',
+    async (status) => {
+      const path = 'responses/sess-cand/scn-1/00000000-0000-4000-8000-000000000001.webm';
+      m.session = { ...CANDIDATE_SESSION, status };
+      m.cookie = 'sess-cand';
+      m.responseFindFirst.mockResolvedValueOnce({
+        id: 'resp-revoked',
+        sourceAudioUrl: 'https://signed.example/revoked.webm',
+        sourceAudioPath: path,
+        processedAudioPath: null,
+      });
+
+      const res = await confirmRoleplayResponse({
+        sessionId: 'sess-cand',
+        scenarioId: 'scn-1',
+        sourceAudioPath: path,
+        recordedAudioUrl: 'https://untrusted.test/client-url',
+      });
+
+      expect(res.success).toBe(false);
+      expect(res.error).toContain('Session not available');
+      expect(JSON.stringify(res)).not.toContain('revoked.webm');
+      expect(m.responseFindFirst).not.toHaveBeenCalled();
+      expect(m.sessionUpdateMany).not.toHaveBeenCalled();
+      expect(m.responseCreate).not.toHaveBeenCalled();
+    },
+  );
+
   it('rejects legacy confirms without a scenario id', async () => {
     m.session = { ...CANDIDATE_SESSION, recordedAudioUrl: 'https://x/already.webm' };
     m.cookie = 'sess-cand';
@@ -428,7 +651,12 @@ describe('confirmRoleplayResponse candidate-access gate', () => {
   });
 
   it('does not consume again when an already-submitted confirm is replayed', async () => {
-    m.session = { ...CANDIDATE_SESSION, status: 'SUBMITTED', recordedAudioUrl: 'https://x/first.webm' };
+    m.session = {
+      ...CANDIDATE_SESSION,
+      status: 'SUBMITTED',
+      recordedAudioUrl: 'https://x/first.webm',
+      access: { validatedAt: new Date(), usedAt: new Date() },
+    };
     m.cookie = 'sess-cand';
     m.responseFindFirst.mockResolvedValue({ id: 'resp-recorded', sourceAudioUrl: 'https://x/first.webm', sourceAudioPath: 'responses/sess-cand/scn-1/00000000-0000-4000-8000-000000000001.webm' });
 
@@ -540,12 +768,38 @@ describe('saveSelfAssessment gate', () => {
     vi.clearAllMocks();
     m.findUnique.mockImplementation(async () => m.session);
     m.update.mockResolvedValue({ id: 'sess-cand' });
+    m.sessionUpdateMany.mockResolvedValue({ count: 1 });
     m.scenarioFindFirst.mockResolvedValue({ id: 'scn-1', order: 0 });
     m.responseFindFirst.mockResolvedValue({ id: 'resp-1', sourceAudioUrl: 'https://x/response.webm' });
     m.responseUpdate.mockResolvedValue({ id: 'resp-1' });
     m.cookie = null;
     m.actor = { interpreterId: null };
     m.session = CANDIDATE_SESSION;
+  });
+
+  it('does not send internal database failures to the candidate during self-assessment', async () => {
+    const secret = 'postgresql://private:password@db.internal.invalid/assessments';
+    m.cookie = 'sess-cand';
+    m.responseFindFirst.mockRejectedValueOnce(new Error(secret));
+    const log = vi.spyOn(console, 'error').mockImplementation(() => {});
+    try {
+      const res = await saveSelfAssessment({
+        sessionId: 'sess-cand',
+        scenarioId: 'scn-1',
+        scores: { protocol: 8, interpretation: 8, language: 8, service: 8, technical: 8 },
+        criticalError: false,
+      });
+      expect(res.success).toBe(false);
+      expect(res.code).toBe('INTERNAL_ERROR');
+      expect(res.error).toContain('No fue posible guardar la autoevaluación');
+      expect(JSON.stringify(res)).not.toContain(secret);
+      expect(JSON.stringify(log.mock.calls)).not.toContain('db.internal.invalid');
+      expect(JSON.stringify(log.mock.calls)).not.toContain('private-user');
+      expect(JSON.stringify(log.mock.calls)).not.toContain('password');
+      expect(m.responseUpdate).not.toHaveBeenCalled();
+    } finally {
+      log.mockRestore();
+    }
   });
 
   it('rejects a candidate session when the session cookie is missing', async () => {

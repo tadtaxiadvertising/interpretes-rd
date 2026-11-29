@@ -2,10 +2,11 @@
 
 import prisma from '@/lib/prisma';
 import { createPayrollRecord } from '@/lib/payroll';
-import { refreshPayrollRecord } from '@/services/PayrollService';
+import { reconcileProductionMinutes } from '@/lib/payroll/reconcile-production-minutes';
 import { revalidatePath } from 'next/cache';
 import type { ActionResult } from '@/lib/types';
 import { validateAction } from '@/lib/auth/actions';
+import { safeServerErrorCategory } from '@/lib/security/safe-server-error';
 import { z } from 'zod';
 
 const db = prisma;
@@ -48,15 +49,17 @@ export async function generatePayrollPeriod(
     }
 
     let successCount = 0;
+    let failureCount = 0;
     
     for (const interpreter of interpreters) {
       try {
-        // Check if payroll already generated for this period via Prisma
+        // The unique database constraint is the final idempotency guard.
+        // The lookup avoids unnecessary calculations on normal repeated runs.
         const existing = await db.payrollRecord.findFirst({
           where: {
             interpreterId: interpreter.id,
-            periodStart: periodStart,
-            periodEnd: periodEnd
+            periodStart,
+            periodEnd,
           },
           select: { id: true }
         });
@@ -66,20 +69,36 @@ export async function generatePayrollPeriod(
           successCount++;
         }
       } catch (err: unknown) {
-        const errorMsg = err instanceof Error ? err.message : 'Unknown error';
-        console.error(`Error generating payroll for interpreter ${interpreter.id}:`, errorMsg);
+        // A concurrent request may have inserted the unique period record
+        // after our lookup. Treat that race as an idempotent no-op.
+        if (err && typeof err === 'object' && 'code' in err && err.code === 'P2002') {
+          continue;
+        }
+        failureCount++;
+        // Prisma errors can contain connection strings and payroll details.
+        // Log only a safe fixed category, never the exception or identifier.
+        console.error('[PAYROLL] Generation failed:', safeServerErrorCategory(err));
       }
     }
 
     revalidatePath('/payroll');
-    return { 
-      success: true, 
-      data: { message: `Successfully generated ${successCount} payroll records.` }
+    if (failureCount > 0) {
+      return {
+        success: false,
+        error: `Nómina parcialmente procesada: ${successCount} registros creados y ${failureCount} fallidos. Revisa los registros del servidor antes de reintentar.`,
+        code: 'INTERNAL_ERROR',
+      };
+    }
+    return {
+      success: true,
+      data: { message: `Se generaron ${successCount} registros de nómina nuevos; los registros existentes se conservaron.` }
     };
   } catch (error: unknown) {
-    const message = error instanceof Error ? error.message : 'Unknown error';
-    console.error('Failed to generate payroll:', message);
-    return { success: false, error: message };
+    if (error instanceof z.ZodError) {
+      return { success: false, error: 'Invalid payroll period input', code: 'VALIDATION_ERROR' };
+    }
+    console.error('Failed to generate payroll:', safeServerErrorCategory(error));
+    return { success: false, error: 'Failed to generate payroll', code: 'INTERNAL_ERROR' };
   }
 }
 
@@ -93,50 +112,21 @@ export async function reconcileMinutes(
   try {
     const validated = ReconcileSchema.parse({ logId, verifiedMinutes });
 
-    const reconciliation = await db.$transaction(async (tx) => {
-      const log = await tx.productionLog.findUnique({
-        where: { id: validated.logId },
-        select: { id: true, interpreterId: true, date: true, isSettled: true },
-      });
-
-      if (!log) return { kind: 'NOT_FOUND' as const };
-      if (!log.interpreterId) return { kind: 'INVALID_LOG' as const };
-      if (log.isSettled) return { kind: 'SETTLED' as const };
-
-      const linkedPaidPayroll = await tx.payrollRecord.findFirst({
-        where: {
-          interpreterId: log.interpreterId,
-          status: { in: ['PAID', 'Paid'] },
-          periodStart: { lte: log.date },
-          periodEnd: { gte: log.date },
-        },
-        select: { id: true },
-      });
-
-      if (linkedPaidPayroll) return { kind: 'PAID_PAYROLL' as const };
-
-      const updated = await tx.productionLog.updateMany({
-        where: { id: validated.logId, isSettled: false },
-        data: { verifiedMinutes: validated.verifiedMinutes },
-      });
-
-      if (updated.count !== 1) return { kind: 'CONFLICT' as const };
-      return { kind: 'UPDATED' as const, interpreterId: log.interpreterId, date: log.date };
-    }, { isolationLevel: 'Serializable' });
+    const reconciliation = await reconcileProductionMinutes(validated.logId, validated.verifiedMinutes);
 
     if (reconciliation.kind !== 'UPDATED') {
       const errors = {
         NOT_FOUND: ['Production log not found', 'NOT_FOUND'],
         INVALID_LOG: ['Production log is not linked to an interpreter', 'VALIDATION_ERROR'],
         SETTLED: ['Cannot modify: Log is already settled', 'CONFLICT'],
-        PAID_PAYROLL: ['Cannot modify: Log is linked to a paid payroll record', 'CONFLICT'],
+        LOCKED_PAYROLL: ['Cannot modify: Log is linked to a payroll record that is no longer pending', 'CONFLICT'],
         CONFLICT: ['The production log changed during reconciliation; reload and retry', 'CONFLICT'],
+        OVERLAPPING_PAYROLLS: ['Overlapping payroll periods require administrative review', 'CONFLICT'],
+        PAYROLL_LINK_MISMATCH: ['The production log payroll link requires administrative review', 'CONFLICT'],
       } as const;
       const [error, code] = errors[reconciliation.kind];
       return { success: false, error, code };
     }
-
-    await refreshPayrollRecord(reconciliation.interpreterId, reconciliation.date);
 
     revalidatePath('/payroll');
     revalidatePath('/dashboard');

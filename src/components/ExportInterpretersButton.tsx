@@ -2,6 +2,8 @@
 
 import React from 'react';
 import { Download } from 'lucide-react';
+import { downloadCsv } from '@/lib/download-csv';
+import { csvTextCell, csvNumberCell } from '@/lib/legacy-csv-cells';
 
 interface Interpreter {
   id: number;
@@ -35,37 +37,29 @@ export function ExportInterpretersButton({ data }: ExportInterpretersButtonProps
     ];
 
     const csvRows = data.map(interpreter => [
-      interpreter.id,
-      interpreter.externalId,
-      `"${interpreter.name}"`,
-      interpreter.emailCorporativo || 'N/A',
-      interpreter.status,
-      `"${interpreter.campaign || 'N/A'}"`,
-      interpreter.tariffPerMinute,
-      (parseFloat(interpreter.tariffPerMinute.toString()) * 60).toFixed(2),
-      new Date(interpreter.createdAt).toLocaleDateString()
+      csvNumberCell(interpreter.id),
+      csvTextCell(interpreter.externalId),
+      csvTextCell(interpreter.name, true),
+      csvTextCell(interpreter.emailCorporativo || 'N/A'),
+      csvTextCell(interpreter.status),
+      csvTextCell(interpreter.campaign || 'N/A', true),
+      csvNumberCell(interpreter.tariffPerMinute),
+      csvNumberCell((parseFloat(interpreter.tariffPerMinute.toString()) * 60).toFixed(2)),
+      csvTextCell(new Date(interpreter.createdAt).toLocaleDateString())
     ].join(','));
 
     const csvContent = [headers.join(','), ...csvRows].join('\n');
-    const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
-    const url = URL.createObjectURL(blob);
-    const link = document.createElement('a');
-    
-    link.setAttribute('href', url);
-    link.setAttribute('download', `interpreters_export_${new Date().toISOString().split('T')[0]}.csv`);
-    link.style.visibility = 'hidden';
-    document.body.appendChild(link);
-    link.click();
-    document.body.removeChild(link);
+    downloadCsv(csvContent, `interpreters_export_${new Date().toISOString().split('T')[0]}.csv`);
   };
 
   return (
-    <button 
+    <button
+      type="button"
       onClick={exportToCSV}
       disabled={!data.length}
-      className="flex items-center gap-2 px-6 py-3 bg-white/5 border border-white/10 rounded-2xl text-gray-300 hover:bg-white/10 transition-all font-bold disabled:opacity-50 disabled:cursor-not-allowed active:scale-95"
+      className="theme-action-secondary flex items-center justify-center gap-2 px-6 py-3 rounded-2xl font-bold transition-colors"
     >
-      <Download size={20} />
+      <Download size={20} aria-hidden="true" />
       Export CSV
     </button>
   );

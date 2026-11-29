@@ -1,0 +1,269 @@
+import { expect, test } from '@playwright/test';
+import { createHash } from 'node:crypto';
+
+function wav() {
+  const rate=8000, frames=rate*10;
+  const bytes=Buffer.alloc(44+frames*2);
+  bytes.write('RIFF',0); bytes.writeUInt32LE(bytes.length-8,4); bytes.write('WAVEfmt ',8);
+  bytes.writeUInt32LE(16,16);bytes.writeUInt16LE(1,20);bytes.writeUInt16LE(1,22);
+  bytes.writeUInt32LE(rate,24);bytes.writeUInt32LE(rate*2,28);bytes.writeUInt16LE(2,32);
+  bytes.writeUInt16LE(16,34);bytes.write('data',36);bytes.writeUInt32LE(frames*2,40);
+  return bytes;
+}
+const srt=Buffer.from([
+  '1','00:00:00,000 --> 00:00:02,000','Speaker 1: PRIVATE_FIXTURE hello','',
+  '2','00:00:03,000 --> 00:00:05,000','Speaker 2: PRIVATE_FIXTURE hola','',
+  '3','00:00:06,000 --> 00:00:08,000','Speaker 3: PRIVATE_FIXTURE interpreting','',
+].join('\n'));
+test.describe('complete isolated editor',()=>{
+  test.use({hasTouch:true,isMobile:true});
+  const journeys=[
+    {width:320,mode:'normal'},
+    {width:390,mode:'normal'},
+    {width:390,mode:'expired'},
+    {width:390,mode:'reload'},
+    {width:390,mode:'keyed'},
+    {width:390,mode:'keyed-reload'},
+  ] as const;
+  for(const {width,mode} of journeys){
+    test(`classifies and transfers reviewed cuts at ${width}px (${mode})`,async({page,context},testInfo)=>{
+      const keyedMode=mode==='keyed'||mode==='keyed-reload';
+      const requests:string[]=[];
+      const publicationKeys:string[]=[];
+      const receiptKeys:string[]=[];
+      await context.route('**/*',async route=>{
+        const request=route.request();
+        const url=new URL(request.url());
+        if(keyedMode&&url.origin==='http://127.0.0.1:4178'&&request.method()==='POST'){
+          if(url.pathname==='/api/admin/roleplays'){
+            publicationKeys.push(request.headers()['idempotency-key']??'');
+            await route.fulfill({status:503,contentType:'application/json',body:JSON.stringify({success:false})});
+            return;
+          }
+          if(url.pathname==='/api/admin/roleplays/creation-receipt'){
+            receiptKeys.push(request.postDataJSON().requestKey);
+            if(mode==='keyed-reload'&&receiptKeys.length===1){
+              await route.fulfill({status:403,contentType:'application/json',body:JSON.stringify({success:false})});
+              return;
+            }
+            const data=receiptKeys.length===1?{status:'NOT_FOUND'}:{
+              status:'COMPLETED',createdCount:1,skippedCount:0,
+              scenarioCount:receiptKeys.length===2?1:2,sessionIds:['synthetic-session-101'],
+            };
+            await route.fulfill({status:200,contentType:'application/json',body:JSON.stringify({success:true,data})});
+            return;
+          }
+        }
+        if(url.origin==='http://127.0.0.1:4178'&&!url.pathname.startsWith('/api/')) return route.continue();
+        requests.push(url.pathname);return route.abort();
+      });
+      await page.setViewportSize({width,height:844});
+      await page.goto('/editor.html');
+      await page.locator('#studio-audio').setInputFiles({name:'synthetic.wav',mimeType:'audio/wav',buffer:wav()});
+      await expect(page.locator('#studio-transcript')).toBeVisible();
+      await expect.poll(()=>page.locator('audio[controls]').first().evaluate(el=>(el as HTMLAudioElement).duration)).toBe(10);
+      await page.locator('#studio-transcript').setInputFiles({name:'synthetic.srt',mimeType:'application/x-subrip',buffer:srt});
+      await expect(page.getByRole('group',{name:/Perfil de intervención /})).toHaveCount(3);
+      await page.getByRole('button',{name:'Modo enfoque',exact:true}).tap();
+      const profile=page.getByRole('group',{name:/Perfil de intervención /});
+      await expect(profile).toHaveCount(1);
+      const selector=page.getByRole('combobox',{name:'Ir a intervención'});
+      const first=await selector.locator('option').first().getAttribute('value');
+      await selector.selectOption(first!);
+      for(const theme of ['light','dark']){
+        await page.evaluate(value=>{document.documentElement.dataset.theme=value;},theme);
+        const buttons=profile.getByRole('button');
+        await expect(buttons).toHaveCount(3);
+        for(const button of await buttons.all()){
+          const bounds=await button.boundingBox();
+          expect(bounds).not.toBeNull();
+          expect(bounds!.width).toBeGreaterThanOrEqual(44);
+          expect(bounds!.height).toBeGreaterThanOrEqual(44);
+          expect(bounds!.x).toBeGreaterThanOrEqual(0);
+          expect(bounds!.x+bounds!.width).toBeLessThanOrEqual(width+1);
+        }
+      }
+      await profile.getByRole('button',{name:'Cliente · EN',exact:true}).tap();
+      await expect(profile.getByRole('button',{name:'Cliente · EN',exact:true})).toHaveAttribute('aria-pressed','true');
+      await page.getByRole('button',{name:'Confirmar y avanzar'}).tap();
+      await profile.getByRole('button',{name:'Hispanohablante · ES',exact:true}).tap();
+      await page.getByRole('button',{name:'Confirmar y avanzar'}).tap();
+      await profile.getByRole('button',{name:'Intérprete original — excluir · EN',exact:true}).tap();
+      await expect(page.getByRole('button',{name:'Confirmar y avanzar'})).toBeDisabled();
+      await page.getByRole('button',{name:'Excluir y avanzar'}).tap();
+      await expect(page.getByRole('status',{name:'Confirmaciones editoriales'})).toContainText('2/2');
+      await expect(page.getByRole('button',{name:'Papelera editorial (1)'})).toBeVisible();
+      await page.getByRole('button',{name:'Revisión completa · Ir a finalizar'}).tap();
+      await expect(page.getByRole('button',{name:'Preparar WAV local para asignación'})).toBeEnabled();
+      await page.getByRole('button',{name:'Preparar WAV local para asignación'}).tap();
+      const link=page.getByRole('link',{name:'Continuar a asignación'});
+      await expect(link).toBeVisible();
+      const token=new URL((await link.getAttribute('href'))!,'http://127.0.0.1:4178').searchParams.get('studioTransfer')!;
+      expect(await page.evaluate(t=>window.inspectEditorTransfer(t),token)).toBeNull();
+      // Cancelling the leave-editor warning must not stage the package or lose edits.
+      const cancelledDialog=page.waitForEvent('dialog');
+      const cancelTap=link.tap();
+      const warning=await cancelledDialog;
+      const warningMessage=warning.message();
+      await warning.dismiss();
+      await cancelTap;
+      expect(warning.type()).toBe('confirm');
+      expect(warningMessage).toContain('Salir de Audio Studio');
+      expect(await page.evaluate(t=>window.inspectEditorTransfer(t),token)).toBeNull();
+      await expect(link).toBeVisible();
+      await expect(link).toHaveAttribute('href',new RegExp('studioTransfer='+token+'(?:&|$)'));
+      await expect(page.getByRole('status',{name:'Confirmaciones editoriales'})).toContainText('2/2');
+
+      // Explicitly accepting the same prepared package still works after cancellation.
+      page.once('dialog',dialog=>dialog.accept());
+      await link.tap();
+      const result=await page.evaluate(t=>window.inspectEditorTransfer(t),token);
+      expect(result).toEqual({count:2,languages:['en','es'],sizes:[32044,32044],privateTextInManifest:false});
+      if(mode==='expired'||mode==='reload'){
+        if(mode==='expired'){
+          // Advance the browser's wall clock beyond the actual five-minute TTL.
+          // Do not modify the handoff module or clear its state manually.
+          const now=await page.evaluate(()=>Date.now());
+          await page.clock.setFixedTime(now+5*60*1000+1000);
+        }else{
+          // A real document reload must discard the in-memory package.
+          page.once('dialog',dialog=>dialog.accept());
+          await page.reload();
+          await page.waitForFunction(()=>typeof window.mountEditorAssignment==='function');
+        }
+        expect(await page.evaluate(t=>window.inspectEditorTransfer(t),token)).toBeNull();
+        await page.evaluate(t=>window.mountEditorAssignment(t),token);
+        const recovery=page.getByRole('region',{name:'Recuperación de transferencia de Audio Studio'});
+        await expect(recovery).toBeVisible();
+        await expect(recovery).toContainText('Transferencia no recuperable en esta pestaña');
+        await expect(recovery).toContainText('no sobrevive a una recarga');
+        await expect(recovery).toContainText('Consulta las sesiones existentes antes de repetir una asignación');
+        const restore=recovery.getByRole('link',{name:'Recuperar proyecto en Audio Studio (nueva pestaña)'});
+        await expect(restore).toHaveAttribute('href','/admin/roleplays/studio');
+        await expect(restore).toHaveAttribute('target','_blank');
+        const sessions=recovery.getByRole('link',{name:'Consultar sesiones existentes (nueva pestaña)'});
+        await expect(sessions).toHaveAttribute('href','/admin/roleplays');
+        await expect(sessions).toHaveAttribute('target','_blank');
+        await expect(page.locator('#manifest-roleplay-upload')).toBeEnabled();
+        const emptySummary=page.getByRole('region',{name:'Resumen de asignación'});
+        await expect(emptySummary).toContainText('Sin seleccionar');
+        await expect(emptySummary).toContainText('0 de 1');
+        await expect(page.getByRole('button',{name:'Elegir destinatario',exact:true})).toHaveCount(0);
+        await expect(page.getByText('Paquete de Audio Studio verificado.',{exact:false})).toHaveCount(0);
+        // A separate saved MP3 package is not proof of the original WAV transfer.
+        // Synthetic 0.25-second mono silence generated by FFmpeg/libmp3lame.
+        const audio=Buffer.from('/+MYxAAAAANIAAAAAExBTUUzLjEwMFVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVMQU1FMy4xMDBVVVVVVVVVVVVV/+MYxDsAAANIAAAAAFVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVMQU1FMy4xMDBVVVVVVVVVVVVV/+MYxHYAAANIAAAAAFVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVV/+MYxLEAAANIAAAAAFVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVV/+MYxMQAAANIAAAAAFVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVV/+MYxMQAAANIAAAAAFVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVV','base64');
+        const manifest={name:'manifest.json',mimeType:'application/json',buffer:Buffer.from(JSON.stringify({
+          segments:[{order:0,title:'Recuperación sintética',file:'saved.mp3',size_bytes:audio.length,sha256:createHash('sha256').update(audio).digest('hex')}]
+        }))};
+        const saved={name:'saved.mp3',mimeType:'audio/mpeg',buffer:audio};
+        const damaged=Buffer.from(audio);
+        damaged[damaged.length-1]^=1;
+        const upload=page.locator('#manifest-roleplay-upload');
+        await upload.setInputFiles([manifest,{...saved,buffer:damaged}]);
+        await expect(page.getByText('SHA-256 no coincide: saved.mp3. No publiques el archivo.',{exact:true})).toBeVisible();
+        await expect(emptySummary).toContainText('0 de 1');
+        await expect(recovery).toBeVisible();
+        await upload.setInputFiles([manifest,saved]);
+        await expect(page.getByText('Paquete importado y verificado manualmente.',{exact:false})).toBeVisible();
+        await expect(emptySummary).toContainText('1 de 1');
+        await expect(recovery).toHaveCount(0);
+        const manualWarning=page.getByRole('region',{name:'Seguimiento de recuperación manual'});
+        await expect(manualWarning).toContainText('Seguimiento anterior no recuperado');
+        // The safety warning survives a later failed import, unlike a success toast.
+        await upload.setInputFiles([manifest,{...saved,buffer:damaged}]);
+        await expect(page.getByText('SHA-256 no coincide: saved.mp3. No publiques el archivo.',{exact:true})).toBeVisible();
+        await expect(emptySummary).toContainText('1 de 1');
+        await expect(manualWarning).toBeVisible();
+        await page.getByLabel('Buscar intérprete').fill('interprete de prueba');
+        await page.getByRole('button',{name:'Seleccionar a Intérprete de prueba'}).tap();
+        await expect(emptySummary).toContainText('Intérprete de prueba · Intérprete');
+        const confirmation=page.waitForEvent('dialog');
+        const attempt=page.getByRole('button',{name:'Crear roleplay',exact:true}).tap();
+        const dialog=await confirmation;
+        const message=dialog.message();
+        await dialog.dismiss();
+        await attempt;
+        expect(message).toContain('El seguimiento de la transferencia anterior no se recuperó');
+        await expect(manualWarning).toBeVisible();
+        await expect(emptySummary).toContainText('1 de 1');
+        expect(requests).toHaveLength(0);
+        await testInfo.attach('editor-recovery.json',{body:JSON.stringify({width,mode,missingTransfer:true,recoveryGuidanceVisible:true,initialReadyScenarios:0,manualReadyScenarios:1,tamperRejected:true,manualWarningPreserved:true,creationCancelled:true,blockedRequests:requests.length},null,2),contentType:'application/json'});
+        return;
+      }
+      // Mount the real receiving form within the same browser document.
+      await page.evaluate(({token,keyed})=>window.mountEditorAssignment(token,keyed),{token,keyed:keyedMode});
+      await expect(page.getByText('Paquete de Audio Studio verificado. Selecciona el destinatario y revisa los escenarios antes de crear.')).toBeVisible();
+      const summary=page.getByRole('region',{name:'Resumen de asignación'});
+      await expect(summary).toContainText('Sin seleccionar');
+      await expect(summary).toContainText('2 de 2');
+      expect(await page.evaluate(t=>window.inspectEditorTransfer(t),token)).toBeNull();
+      await expect(page.getByText('Todavía no se ha creado ninguna sesión.',{exact:false})).toBeVisible();
+      await page.getByRole('button',{name:'Elegir destinatario',exact:true}).tap();
+      await expect(page.getByRole('heading',{name:'¿A quién se asignará?'})).toBeFocused();
+      await page.getByLabel('Buscar intérprete').fill('interprete de prueba');
+      await page.getByRole('button',{name:'Seleccionar a Intérprete de prueba'}).tap();
+      await expect(summary).toContainText('Intérprete de prueba · Intérprete');
+      await expect(summary).toContainText('2 de 2');
+      await expect(page.getByRole('button',{name:'Revisar destinatario',exact:true})).toBeVisible();
+      if(keyedMode){
+        // All publication and receipt requests are intercepted locally above.
+        await page.getByRole('button',{name:'Crear roleplay',exact:true}).tap();
+        const recovery=page.getByRole('region',{name:'Recuperación de creación'});
+        await expect(recovery).toContainText('La creación está pendiente de confirmación');
+        await expect(page.getByRole('button',{name:'Crear roleplay',exact:true})).toBeDisabled();
+        const reference=await recovery.getByLabel('Referencia del intento').inputValue();
+        expect(publicationKeys).toHaveLength(1);
+        expect(publicationKeys[0]).toMatch(/^[a-f0-9-]{36}$/);
+        expect(reference).toBe('rp1:'+publicationKeys[0]+':2');
+        const check=recovery.getByRole('button',{name:'Consultar resultado sin reenviar audios'});
+        if(mode==='keyed-reload'){
+          // Keep only the explicitly saved reference outside the document.
+          // Reload and mount a fresh form with creation paused but receipts enabled.
+          page.once('dialog',dialog=>dialog.accept());
+          await page.reload();
+          await page.waitForFunction(()=>typeof window.mountEditorAssignment==='function');
+          await page.evaluate(()=>window.mountEditorAssignment('',false,true));
+          await expect(summary).toContainText('0 de 1');
+          await expect(summary).toContainText('Sin seleccionar');
+          await expect(recovery).toHaveCount(0);
+          expect(await page.evaluate(t=>window.inspectEditorTransfer(t),token)).toBeNull();
+          await page.getByText('Recuperar una creación anterior',{exact:true}).tap();
+          await expect(page.getByText('La creación con clave está pausada.',{exact:false})).toBeVisible();
+          const input=page.getByLabel('Referencia de recuperación',{exact:true});
+          await input.fill('rp1:invalid:2');
+          await page.getByRole('button',{name:'Recuperar intento anterior'}).tap();
+          await expect(page.getByText('Introduce una referencia de recuperación válida.')).toBeVisible();
+          expect(receiptKeys).toHaveLength(0);
+          await input.fill(reference);
+          await page.getByRole('button',{name:'Recuperar intento anterior'}).tap();
+          await expect(recovery).toContainText('No tienes acceso a la consulta del recibo.');
+          await expect(page.getByRole('button',{name:'Crear roleplay',exact:true})).toBeDisabled();
+          await expect(page.getByLabel('Buscar intérprete')).toBeDisabled();
+          await expect(summary).toContainText('0 de 1');
+          await expect(summary).toContainText('Sin seleccionar');
+        }else{
+          await check.tap();
+          await expect(recovery).toContainText('Esto no demuestra que la creación haya fallado.');
+        }
+        await expect(recovery.getByLabel('Referencia del intento')).toHaveValue(reference);
+        await check.tap();
+        await expect(recovery).toContainText('El recibo requiere revisión.');
+        await expect(recovery.getByLabel('Referencia del intento')).toHaveValue(reference);
+        await expect(recovery.getByRole('link',{name:'Ver roleplay recuperado'})).toHaveCount(0);
+        await check.tap();
+        await expect(recovery).toContainText('Creación confirmada mediante el recibo.');
+        await expect(recovery.getByRole('link',{name:'Ver roleplay recuperado'})).toHaveAttribute('href','/admin/roleplays/synthetic-session-101');
+        await expect(page.getByRole('button',{name:'Crear roleplay',exact:true})).toBeDisabled();
+        expect(publicationKeys).toHaveLength(1);
+        expect(receiptKeys).toEqual([publicationKeys[0],publicationKeys[0],publicationKeys[0]]);
+        expect(requests).toHaveLength(0);
+        await testInfo.attach('editor-receipt.json',{body:JSON.stringify({publicationAttempts:publicationKeys.length,receiptQueries:receiptKeys.length,sameReference:true,reloaded:mode==='keyed-reload',mismatchedReceiptRejected:true,simulatedRecoveryConfirmed:true,unexpectedRequests:requests.length},null,2),contentType:'application/json'});
+        return;
+      }
+      // The normal journey stops before publication.
+      expect(requests).toHaveLength(0);
+      await testInfo.attach('editor-transfer.json',{body:JSON.stringify({width,...result,cancelledTransferPreserved:true,assignmentImportVerified:true,recipientSelected:true,blockedRequests:requests.length},null,2),contentType:'application/json'});
+    });
+  }
+});

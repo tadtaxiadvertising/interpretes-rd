@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { newBcryptPasswordSchema } from '../../lib/password-policy.js';
 
 /**
  * AUTH MODULE — Zod Schemas
@@ -16,16 +17,18 @@ export const loginSchema = z.object({
   }),
 });
 
+// Self-registration is never permitted to mint an elevated RBAC identity.
+export const PUBLIC_REGISTRATION_ROLE = 'INTERPRETER' as const;
+
 // ── REGISTER ──────────────────────────────────────────────
 export const registerSchema = z.object({
   body: z.object({
     email: z.string().email('Invalid email format').max(255),
-    password: z
-      .string()
-      .min(8, 'Password must be at least 8 characters')
-      .max(128, 'Password must be at most 128 characters'),
+    password: newBcryptPasswordSchema,
     name: z.string().min(1, 'Name is required').max(100, 'Name too long'),
-    role: z.enum(['ADMIN', 'INTERPRETER', 'HOLDER']).default('INTERPRETER'),
+    // Compatibility: clients may explicitly send INTERPRETER, but ADMIN and
+    // HOLDER must be provisioned through an authenticated administrative path.
+    role: z.literal(PUBLIC_REGISTRATION_ROLE).optional(),
   }),
 });
 

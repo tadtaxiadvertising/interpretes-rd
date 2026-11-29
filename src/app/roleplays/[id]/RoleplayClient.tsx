@@ -4,9 +4,11 @@ import { useState, useEffect, useCallback } from 'react';
 import { useRouter } from 'next/navigation';
 import { Loader2, AlertCircle, ChevronLeft, ChevronRight, X } from 'lucide-react';
 import { cn } from '@/lib/utils';
+import { ThemeSwitcher } from '@/components/ThemeSwitcher';
 import { confirmRoleplayResponse, createRoleplayResponseUpload, saveSelfAssessment, submitRoleplaySession } from '@/app/actions/roleplay';
 import { createClient as createSupabaseBrowserClient } from '@/lib/supabase/client';
 import { RoleplayIntro } from '@/components/roleplay/RoleplayIntro';
+import { RoleplayOpeningFlow } from '@/components/roleplay/RoleplayOpeningFlow';
 import { RoleplayScenario } from '@/components/roleplay/RoleplayScenario';
 import { Recorder } from '@/components/roleplay/Recorder';
 import { SelfAssessment } from '@/components/roleplay/SelfAssessment';
@@ -14,7 +16,7 @@ import { RoleplayProgress } from '@/components/roleplay/RoleplayProgress';
 import { RoleplayCompletion } from '@/components/roleplay/RoleplayCompletion';
 import { hasCompleteRoleplaySelfAssessment } from '@/lib/roleplay/self-assessment';
 
-type PageState = 'loading' | 'intro' | 'scenario' | 'recording' | 'review' | 'self-assessment' | 'completion' | 'error';
+type PageState = 'loading' | 'intro' | 'opening' | 'scenario' | 'recording' | 'review' | 'self-assessment' | 'completion' | 'error';
 
 interface Scenario {
   id: string;
@@ -23,7 +25,12 @@ interface Scenario {
   baseAudioUrl: string;
   scriptPrompt?: string;
   durationLimitSec?: number;
-  expectedKeys?: string[];
+  studioTurn?: number | null;
+  studioSpeaker?: string | null;
+  studioLanguage?: string | null;
+  interpretationDirection?: 'en-es' | 'es-en';
+  sourceStartSec?: number | null;
+  sourceEndSec?: number | null;
   responses?: Array<{
     sourceAudioUrl: string | null;
     durationSec: number | null;
@@ -35,7 +42,8 @@ interface Scenario {
 interface SessionData {
   id: string;
   status: string;
-  baseAudioUrl: string;
+  baseAudioUrl: string | null;
+  openingPlaybackLocked?: boolean;
   currentScenarioIndex: number;
   canCompleteSelfAssessment?: boolean;
   scenarios: Scenario[];
@@ -66,16 +74,19 @@ interface ResolvedIdentity {
 interface RoleplayClientProps {
   sessionId: string;
   initialIdentity: ResolvedIdentity | null;
+  openingEnabled?: boolean;
 }
 
-export function RoleplayClient({ sessionId, initialIdentity }: RoleplayClientProps) {
+export function RoleplayClient({ sessionId, initialIdentity, openingEnabled = false }: RoleplayClientProps) {
   const router = useRouter();
 
   const [pageState, setPageState] = useState<PageState>('loading');
+  const [openingReturnState, setOpeningReturnState] = useState<'scenario' | 'self-assessment' | 'completion'>('scenario');
   const [session, setSession] = useState<SessionData | null>(null);
   const [currentScenarioIndex, setCurrentScenarioIndex] = useState(0);
   const [baseAudioVolume, setBaseAudioVolume] = useState(1);
   const [error, setError] = useState<string | null>(null);
+  const [accessErrorStatus, setAccessErrorStatus] = useState<number | null>(null);
   const [isLoading, setIsLoading] = useState(false);
   const [completedScenarios, setCompletedScenarios] = useState<number[]>([]);
   const [scenarioResponses, setScenarioResponses] = useState<Record<string, {
@@ -86,7 +97,23 @@ export function RoleplayClient({ sessionId, initialIdentity }: RoleplayClientPro
     notes: string;
   }>>({});
 
-  const stepLabels = ['Intro', 'Escuchar', 'Grabar', 'Autoeval', 'Enviar'];
+  // Refresh authorized playback links after opening, including after a
+  // recovered confirmation. Never continue using the pre-opening snapshot.
+  const handleOpeningContinue = useCallback(async () => {
+    const res = await fetch(`/api/roleplay/session/${sessionId}`, { cache: 'no-store' });
+    const result = await res.json();
+    const fresh = result.data as SessionData | undefined;
+    if (!res.ok || !result.success || !fresh || fresh.id !== sessionId ||
+        fresh.openingPlaybackLocked || !['STARTED', 'IN_PROGRESS'].includes(fresh.status) ||
+        fresh.currentScenarioIndex !== currentScenarioIndex ||
+        (openingReturnState === 'scenario' && !fresh.scenarios[currentScenarioIndex]?.baseAudioUrl)) {
+      throw new Error('No se pudo actualizar el audio de la conversación. Consulta el estado nuevamente.');
+    }
+    setSession(fresh);
+    setPageState(openingReturnState);
+  }, [sessionId, currentScenarioIndex, openingReturnState]);
+
+  const stepLabels = openingEnabled ? ['Intro', 'Apertura', 'Escuchar', 'Grabar', 'Autoeval', 'Enviar'] : ['Intro', 'Escuchar', 'Grabar', 'Autoeval', 'Enviar'];
 
   // Fetch session data on mount
   useEffect(() => {
@@ -134,6 +161,11 @@ export function RoleplayClient({ sessionId, initialIdentity }: RoleplayClientPro
             setPageState('self-assessment');
           } else if (terminalStates.includes(data.data.status)) {
             setPageState('completion');
+          } else if (openingEnabled && ['STARTED', 'IN_PROGRESS'].includes(data.data.status)) {
+            const response = data.data.scenarios[currentIndex]?.responses?.[0];
+            setOpeningReturnState(currentIndex >= data.data.scenarios.length ? 'completion' :
+              response?.sourceAudioUrl && !response.selfScore ? 'self-assessment' : 'scenario');
+            setPageState('opening');
           } else if (currentIndex >= data.data.scenarios.length) {
             setPageState('completion');
           } else {
@@ -147,16 +179,18 @@ export function RoleplayClient({ sessionId, initialIdentity }: RoleplayClientPro
             }
           }
         } else {
-          setError(data.error || 'Failed to load session');
+          setAccessErrorStatus(res.status);
+          setError(data.error || 'No se pudo cargar la sesión. Inténtalo de nuevo.');
           setPageState('error');
         }
       } catch {
-        setError('Failed to load session');
+        setAccessErrorStatus(null);
+        setError('No se pudo cargar la sesión. Inténtalo de nuevo.');
         setPageState('error');
       }
     }
     fetchSession();
-  }, [sessionId]);
+  }, [sessionId, openingEnabled]);
 
   const handleVolumeChange = useCallback((vol: number) => {
     setBaseAudioVolume(vol);
@@ -169,13 +203,14 @@ export function RoleplayClient({ sessionId, initialIdentity }: RoleplayClientPro
       const res = await fetch(`/api/roleplay/session/${sessionId}/start`, { method: 'POST' });
       const data = await res.json();
       if (!data.success) throw new Error(data.error || 'Failed to start roleplay');
-      setPageState('scenario');
+      setOpeningReturnState('scenario');
+      setPageState(openingEnabled ? 'opening' : 'scenario');
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to start roleplay');
     } finally {
       setIsLoading(false);
     }
-  }, [sessionId]);
+  }, [sessionId, openingEnabled]);
 
   const handleStartRecording = useCallback(() => {
     // Listening/review and recording are separate required stages for every scenario.
@@ -231,6 +266,12 @@ export function RoleplayClient({ sessionId, initialIdentity }: RoleplayClientPro
       }
 
       const recordedUrl = confirmResult.data.recordedAudioUrl;
+      if (!recordedUrl) {
+        // An older response may have no stored signed URL. Never substitute
+        // the browser-supplied Storage path as a playback URL; a fresh page
+        // load resolves the canonical sourceAudioPath server-side.
+        throw new Error('La grabación ya está registrada, pero no hay enlace de reproducción disponible. Recarga la página para recuperarla.');
+      }
       setScenarioResponses(prev => ({
         ...prev,
         [scenario.id]: {
@@ -358,13 +399,27 @@ export function RoleplayClient({ sessionId, initialIdentity }: RoleplayClientPro
     }
   }, [pageState, currentScenarioIndex]);
 
+  const recoveryDestination = accessErrorStatus === 401
+    ? `/login?next=${encodeURIComponent(`/roleplays/${sessionId}`)}`
+    : initialIdentity?.role === 'candidate'
+      ? '/candidate'
+      : initialIdentity?.role === 'admin'
+        ? '/admin/roleplays'
+        : '/dashboard/roleplays';
+  const recoveryLabel = accessErrorStatus === 401
+    ? 'Iniciar sesión para continuar'
+    : initialIdentity?.role === 'candidate'
+      ? 'Volver a mi candidatura'
+      : 'Volver a mis Roleplays';
+
   const currentScenario = session?.scenarios[currentScenarioIndex];
 
-  const totalSteps = 5;
-  const currentStep = pageState === 'intro' ? 0 :
-    pageState === 'scenario' ? 1 :
-    pageState === 'recording' ? 2 :
-    pageState === 'self-assessment' ? 3 : 4;
+  const totalSteps = stepLabels.length;
+  const offset = openingEnabled ? 1 : 0;
+  const currentStep = pageState === 'intro' ? 0 : pageState === 'opening' ? 1 :
+    pageState === 'scenario' ? 1 + offset :
+    pageState === 'recording' ? 2 + offset :
+    pageState === 'self-assessment' ? 3 + offset : 4 + offset;
 
   if (pageState === 'loading') {
     return (
@@ -373,7 +428,7 @@ export function RoleplayClient({ sessionId, initialIdentity }: RoleplayClientPro
           <div className="w-20 h-20 bg-blue-500/10 rounded-2xl flex items-center justify-center mx-auto mb-6">
             <Loader2 size={40} className="animate-spin text-blue-400" />
           </div>
-          <h2 className="text-2xl font-bold text-white mb-2">Cargando Sesión</h2>
+          <h2 className="text-2xl font-bold text-white mb-2">Cargando sesión</h2>
           <p className="text-gray-400">Preparando tu evaluación de roleplay...</p>
         </div>
       </div>
@@ -387,14 +442,24 @@ export function RoleplayClient({ sessionId, initialIdentity }: RoleplayClientPro
           <div className="w-20 h-20 bg-red-500/10 rounded-2xl flex items-center justify-center mx-auto mb-6">
             <AlertCircle size={40} className="text-red-400" />
           </div>
-          <h2 className="text-2xl font-bold text-white mb-2">Error al Cargar</h2>
+          <h2 className="text-2xl font-bold text-white mb-2">No se pudo cargar</h2>
           <p className="text-gray-400 mb-6">{error}</p>
+          {accessErrorStatus === 401 && (
+            <p className="text-gray-400 mb-6">
+              Tu sesión de inicio de sesión ha expirado. Accede nuevamente con tu cuenta para continuar.
+            </p>
+          )}
+          {accessErrorStatus === 403 && initialIdentity?.role === 'candidate' && (
+            <p className="text-gray-400 mb-6">
+              Si este ejercicio te pertenece, vuelve a tu candidatura y selecciona «Continuar Roleplay» para renovar el acceso. Las sesiones ajenas siguen protegidas.
+            </p>
+          )}
           <button
-            onClick={() => router.push('/dashboard/roleplays')}
+            onClick={() => router.push(recoveryDestination)}
             className="w-full py-4 rounded-xl font-bold bg-blue-600 hover:bg-blue-500 text-white transition-colors flex items-center justify-center gap-2"
           >
             <ChevronLeft size={18} />
-            Volver al Dashboard
+            {recoveryLabel}
           </button>
         </div>
       </div>
@@ -407,14 +472,16 @@ export function RoleplayClient({ sessionId, initialIdentity }: RoleplayClientPro
 
   return (
     <div className="min-h-screen bg-slate-950">
-      <div className="fixed top-4 left-4 right-4 z-40 flex justify-between items-center px-4 pointer-events-none">
-        <div className="pointer-events-auto">
+      <div className="fixed top-2 left-2 right-2 z-40 flex items-start justify-between gap-2 px-1 pointer-events-none sm:top-4 sm:left-4 sm:right-4 sm:px-4">
+        <div className="pointer-events-auto flex flex-col items-start gap-2">
           <button
-            onClick={() => router.push('/dashboard')}
+            onClick={handleExit}
+            aria-label="Salir del Roleplay"
             className="p-2 rounded-xl bg-white/5 hover:bg-white/10 text-slate-400 hover:text-white transition-colors"
           >
             <X size={20} />
           </button>
+          <ThemeSwitcher />
         </div>
         <RoleplayProgress
           currentStep={currentStep}
@@ -427,16 +494,21 @@ export function RoleplayClient({ sessionId, initialIdentity }: RoleplayClientPro
       </div>
 
       <main className="pb-32 px-4">
-        <div className="max-w-3xl mx-auto pt-20">
+        <div className="max-w-3xl mx-auto pt-32 md:pt-20">
           {pageState === 'intro' && (
             <RoleplayIntro
               sessionId={session.id}
-              baseAudioUrl={session.baseAudioUrl}
+              baseAudioUrl={session.baseAudioUrl ?? ''}
+              openingPlaybackLocked={session.openingPlaybackLocked === true}
               scenarioCount={session.scenarios.length}
               onStart={handleStartRoleplay}
               onBack={handleBack}
               isLoading={isLoading}
             />
+          )}
+
+          {pageState === 'opening' && openingEnabled && (
+            <RoleplayOpeningFlow key={session.id} sessionId={session.id} onContinue={handleOpeningContinue} />
           )}
 
           {pageState === 'scenario' && currentScenario && (

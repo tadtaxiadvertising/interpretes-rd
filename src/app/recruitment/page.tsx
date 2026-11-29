@@ -78,12 +78,12 @@ export default async function RecruitmentPage() {
 
   return (
     <div className="space-y-8 animate-in fade-in slide-in-from-bottom-4 duration-700">
-      <header className="flex justify-between items-center">
+      <header className="flex flex-wrap justify-between items-center gap-4">
         <div>
-          <h2 className="text-3xl font-bold text-white">Recruitment Funnel</h2>
-          <p className="text-gray-400">Track and manage interpreter applications</p>
+          <h2 className="text-2xl sm:text-3xl font-bold text-[var(--foreground)]">Gestión de postulaciones</h2>
+          <p className="text-[var(--text-secondary)]">Consulta y administra las postulaciones y sus etapas de selección.</p>
         </div>
-        <div className="flex gap-4">
+        <div className="flex flex-wrap gap-3">
           <ExportCandidatesButton data={candidates as any} />
           <AddCandidateButton />
         </div>
@@ -93,20 +93,20 @@ export default async function RecruitmentPage() {
       {/* Pipeline Summary */}
       <div className="grid grid-cols-1 md:grid-cols-4 gap-6">
         {[
-          { label: 'Total Applicants', count: candidates.length, icon: Users, color: 'text-blue-400' },
-          { label: 'In Interview', count: inInterviewCount, icon: Calendar, color: 'text-purple-400' },
-          { label: 'Hired this Month', count: hiredCount, icon: CheckCircle2, color: 'text-green-400' },
-          { label: 'Rejection Rate', count: candidates.length > 0 ? `${Math.round((rejectedCount / candidates.length) * 100)}%` : '0%', icon: XCircle, color: 'text-red-400' },
+          { label: 'Postulaciones recibidas', count: candidates.length, icon: Users, color: 'text-[var(--theme-link)]' },
+          { label: 'En evaluación', count: inInterviewCount, icon: Calendar, color: 'text-[var(--theme-purple)]' },
+          { label: 'Incorporaciones del mes', count: hiredCount, icon: CheckCircle2, color: 'text-[var(--theme-success)]' },
+          { label: 'Tasa de no selección', count: candidates.length > 0 ? `${Math.round((rejectedCount / candidates.length) * 100)}%` : '0%', icon: XCircle, color: 'text-[var(--theme-danger)]' },
         ].map((stat: Stat, i: number) => (
-          <div key={i} className="glass p-6 rounded-3xl border border-white/5">
+          <div key={i} className="glass p-6 rounded-3xl border border-[var(--border)]">
             <div className="flex justify-between items-start">
-              <div className={`p-3 rounded-2xl bg-white/5 ${stat.color}`}>
+              <div className={`p-3 rounded-2xl bg-[var(--theme-surface-muted)] ${stat.color}`}>
                 <stat.icon size={20} />
               </div>
             </div>
             <div className="mt-4">
-              <p className="text-sm text-gray-500 font-medium">{stat.label}</p>
-              <h3 className="text-2xl font-bold text-white mt-1">{stat.count}</h3>
+              <p className="text-sm text-[var(--text-tertiary)] font-medium">{stat.label}</p>
+              <h3 className="text-2xl font-bold text-[var(--foreground)] mt-1">{stat.count}</h3>
             </div>
           </div>
         ))}
@@ -114,61 +114,63 @@ export default async function RecruitmentPage() {
 
       {/* Candidates List */}
       <div className="glass rounded-3xl overflow-visible">
-        <div className="p-6 border-b border-white/5 flex flex-wrap gap-4 items-center justify-between">
-          <h3 className="text-xl font-bold text-white">Active Candidates</h3>
-          <div className="flex gap-2">
-             <div className="relative">
-              <Search className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-500" size={16} />
+        <div className="p-6 border-b border-[var(--border)] flex flex-wrap gap-4 items-center justify-between">
+          <h3 className="text-xl font-bold text-[var(--foreground)]">Candidatos en proceso</h3>
+          <div className="flex w-full flex-wrap gap-2 sm:w-auto">
+             <div className="relative min-w-0 flex-1 sm:flex-none">
+              <Search className="absolute left-3 top-1/2 -translate-y-1/2 text-[var(--text-tertiary)]" size={16} />
               <input 
                 type="text" 
-                placeholder="Search candidates..." 
-                className="bg-white/5 border border-white/10 rounded-xl py-2 pl-10 pr-4 text-sm text-white focus:outline-none focus:border-blue-500/50 transition-colors"
+                aria-label="Buscar candidatos"
+                placeholder="Buscar candidatos..." 
+                className="w-full rounded-xl border border-[var(--border)] bg-[var(--theme-panel)] py-2 pl-10 pr-4 text-sm text-[var(--foreground)] placeholder:text-[var(--text-secondary)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600 transition-colors"
               />
             </div>
-            <button className="p-2 bg-white/5 border border-white/10 rounded-xl text-gray-400 hover:text-white transition-colors">
+            <button className="rounded-xl border border-[var(--border)] bg-[var(--theme-panel)] p-2 text-[var(--text-secondary)] hover:bg-[var(--theme-hover)] hover:text-[var(--foreground)] transition-colors">
               <Filter size={18} />
             </button>
           </div>
         </div>
 
-        <table className="w-full text-left">
-          <thead>
-            <tr className="text-gray-500 text-xs uppercase tracking-wider border-b border-white/5">
-              <th className="py-6 px-8">Candidate</th>
-              <th className="py-6 px-4">Contact</th>
-              <th className="py-6 px-4">Status</th>
-              <th className="py-6 px-4">Roleplay</th>
-              <th className="py-6 px-4 text-right">Actions</th>
+        <div role="region" aria-label="Tabla de candidatos" tabIndex={0} className="max-w-full overflow-x-auto">
+          <table className="w-full min-w-[850px] text-left">
+          <thead className="bg-[var(--theme-surface-muted)]">
+            <tr className="text-[var(--text-tertiary)] text-xs uppercase tracking-wider border-b border-[var(--border)]">
+              <th className="py-6 px-8">Candidato</th>
+              <th className="py-6 px-4">Contacto</th>
+              <th className="py-6 px-4">Estado</th>
+              <th className="py-6 px-4">Simulación</th>
+              <th className="py-6 px-4 text-right">Acciones</th>
             </tr>
           </thead>
-          <tbody className="divide-y divide-white/5">
+          <tbody className="divide-y divide-[var(--border)]">
             {candidates.map((candidate: Candidate) => {
               const display = candidateStatusDisplay(candidate.applicationStatus);
               return (
-              <tr key={candidate.id} className="group hover:bg-white/5 transition-colors">
+              <tr key={candidate.id} className="group hover:bg-[var(--theme-hover)] transition-colors">
                 <td className="py-6 px-8">
                   <div className="flex items-center gap-4">
-                    <div className="w-10 h-10 rounded-xl bg-gradient-to-br from-blue-500/10 to-purple-500/10 flex items-center justify-center text-blue-400 font-bold border border-white/5">
+                    <div className="w-10 h-10 rounded-xl bg-gradient-to-br from-blue-500/10 to-purple-500/10 flex items-center justify-center text-[var(--theme-link)] font-bold border border-[var(--border)]">
                       {candidate.name.charAt(0)}
                     </div>
                     <div>
-                      <p className="font-bold text-white group-hover:text-blue-400 transition-colors">
+                      <p className="font-bold text-[var(--foreground)] group-hover:text-[var(--theme-link)] transition-colors">
                         {candidate.name}
                       </p>
-                      <p className="text-xs text-gray-500 flex items-center gap-1 mt-1">
-                        <Globe size={12} /> {candidate.pais || 'Remote'}
+                      <p className="text-xs text-[var(--text-tertiary)] flex items-center gap-1 mt-1">
+                        <Globe size={12} /> {candidate.pais || 'Remoto'}
                       </p>
                     </div>
                   </div>
                 </td>
                 <td className="py-6 px-4">
                   <div className="space-y-1">
-                    <p className="text-sm text-gray-300 flex items-center gap-2">
-                      <Mail size={14} className="text-gray-500" /> {candidate.email}
+                    <p className="text-sm text-[var(--text-secondary)] flex items-center gap-2">
+                      <Mail size={14} className="text-[var(--text-tertiary)]" /> {candidate.email}
                     </p>
                     {candidate.telefono && (
-                      <p className="text-xs text-gray-500 flex items-center gap-2">
-                        <Phone size={14} className="text-gray-500" /> {candidate.telefono}
+                      <p className="text-xs text-[var(--text-tertiary)] flex items-center gap-2">
+                        <Phone size={14} className="text-[var(--text-tertiary)]" /> {candidate.telefono}
                       </p>
                     )}
                   </div>
@@ -184,20 +186,20 @@ export default async function RecruitmentPage() {
                 <td className="py-6 px-4">
                   {candidate.resultRoleplay !== null && candidate.resultRoleplay !== undefined ? (
                     <div className="flex items-center gap-2">
-                      <div className="w-12 bg-white/5 h-1.5 rounded-full overflow-hidden">
+                      <div className="w-12 bg-[var(--theme-track)] h-1.5 rounded-full overflow-hidden">
                         <div 
                           className={cn(
                             "h-full rounded-full",
-                            candidate.resultRoleplay >= 80 ? "bg-green-500" :
-                            candidate.resultRoleplay >= 70 ? "bg-yellow-500" : "bg-red-500"
+                            candidate.resultRoleplay >= 80 ? "bg-[var(--theme-success)]" :
+                            candidate.resultRoleplay >= 70 ? "bg-[var(--theme-warning)]" : "bg-[var(--theme-danger)]"
                           )}
                           style={{ width: `${candidate.resultRoleplay}%` }}
                         />
                       </div>
-                      <span className="text-sm font-bold text-white">{candidate.resultRoleplay}%</span>
+                      <span className="text-sm font-bold text-[var(--foreground)]">{candidate.resultRoleplay}%</span>
                     </div>
                   ) : (
-                    <span className="text-xs text-gray-600">Not Evaluated</span>
+                    <span className="text-xs text-[var(--text-tertiary)]">Pendiente de evaluación</span>
                   )}
                 </td>
                 <td className="py-6 px-4 text-right">
@@ -207,12 +209,13 @@ export default async function RecruitmentPage() {
               );
             })}
           </tbody>
-        </table>
-        
+          </table>
+        </div>
+
         {candidates.length === 0 && (
-          <div className="p-20 text-center">
-            <Clock size={48} className="mx-auto text-gray-700 mb-4" />
-            <p className="text-gray-500">No candidates in the pipeline yet.</p>
+          <div className="p-6 sm:p-20 text-center">
+            <Clock size={48} className="mx-auto text-[var(--text-tertiary)] mb-4" />
+            <p className="text-[var(--text-tertiary)]">Todavía no hay candidatos en el proceso de selección.</p>
           </div>
         )}
       </div>

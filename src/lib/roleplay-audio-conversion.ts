@@ -141,7 +141,9 @@ async function convertToMp3(inputPath: string, outputPath: string): Promise<void
       outputPath,
     ], { stdio: 'pipe' });
 
-    let stderr = '';
+    // Drain FFmpeg diagnostic output without collecting potentially sensitive
+    // filenames, container metadata or transcript-like text in memory.
+    ffmpeg.stderr.resume();
     let settled = false;
     const timeout = setTimeout(() => {
       ffmpeg.kill('SIGKILL');
@@ -159,21 +161,17 @@ async function convertToMp3(inputPath: string, outputPath: string): Promise<void
       else resolve();
     };
 
-    ffmpeg.stderr.on('data', (data: Buffer) => {
-      if (stderr.length < 8_192) {
-        stderr += data.toString().slice(0, 8_192 - stderr.length);
-      }
-    });
-
-    ffmpeg.on('error', (error) => finish(new Error(`FFmpeg process error: ${error.message}`)));
+    ffmpeg.on('error', () => finish(new Error('FFmpeg process error: SpawnError')));
     ffmpeg.on('close', (code) => {
       if (code === 0) finish();
-      else finish(new Error(`FFmpeg exited with code ${code}: ${summarizeFfmpegStderr(stderr) || 'no stderr output'}`));
+      else finish(new Error(`FFmpeg exited with code ${Number.isInteger(code) ? code : 'unknown'}`));
     });
   });
 }
 
-export async function convertAndStoreMp3(sessionId: string, scenarioId: string, sourcePath: string): Promise<string> {
+// Retain positional arguments for existing job callers. These identifiers are
+// private recording metadata and must not be written to shared worker logs.
+export async function convertAndStoreMp3(_sessionId: string, _scenarioId: string, sourcePath: string): Promise<string> {
   const tempDir = tmpdir();
   const attemptId = randomUUID();
   const inputPath = join(tempDir, `${attemptId}_input.webm`);
@@ -187,7 +185,7 @@ export async function convertAndStoreMp3(sessionId: string, scenarioId: string, 
       .download(sourcePath);
 
     if (downloadError || !fileData) {
-      throw new Error(`Failed to download source audio: ${downloadError?.message}`);
+      throw new Error('Failed to download source audio: StorageError');
     }
     if (fileData.size <= 0 || fileData.size > MAX_SOURCE_AUDIO_BYTES) {
       throw new Error('Source audio is empty or exceeds the 15 MB processing limit');
@@ -209,13 +207,15 @@ export async function convertAndStoreMp3(sessionId: string, scenarioId: string, 
       .upload(mp3Path, mp3Buffer, { contentType: 'audio/mpeg', upsert: false });
 
     if (mp3UploadError) {
-      throw new Error(`Failed to upload MP3: ${mp3UploadError.message}`);
+      throw new Error('Failed to upload MP3: StorageError');
     }
 
     // Each attempt has an immutable path: a stale worker cannot overwrite the
     // current owner's object. The worker publishes only its own path after its
     // database lease is verified; orphan cleanup can run independently.
-    console.log(`[ASYNC CONVERSION] Uploaded MP3 for ${sessionId}/${scenarioId}`);
+    // Log only a stable event category, never participant/session/scenario IDs
+    // or storage object paths. Error categories are sanitized by the worker.
+    console.log('[ASYNC CONVERSION] Processed audio upload completed');
     return mp3Path;
   } catch (error) {
     throw error;

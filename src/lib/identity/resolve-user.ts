@@ -1,9 +1,10 @@
 import { createClient } from '@/lib/supabase/server';
 import prisma from '@/lib/prisma';
 import { cache } from 'react';
+import { candidateAssignmentScope, interpreterAssignmentScope } from '@/lib/roleplay-assignment-ownership';
 import { UserRole } from '@/lib/types';
 import { auth } from '@/lib/auth-rbac';
-import { resolveUserRoleByEmail } from '@/lib/admin-identity';
+import { hasAuthoritativeAuthJsRole, resolveUserRoleByEmail } from '@/lib/admin-identity';
 
 export type AuthProvider = 'supabase' | 'authjs';
 
@@ -276,22 +277,23 @@ async function resolveActorFromSupabase(
     }
   }
 
-  // Check for active roleplay session (interpreter first, then candidate)
+  // Route only to sessions owned by the effective role. Legacy dual-linked
+  // recruitment rows must not become operational interpreter assignments.
   let roleplaySession: any = null;
-  if (interpreterId) {
+  if (resolvedRole === 'interpreter' && interpreterId) {
     roleplaySession = await prisma.roleplaySession.findFirst({
       where: { 
-        interpreterId, 
+        ...interpreterAssignmentScope(interpreterId),
         status: { in: ['DRAFT', 'INVITED', 'STARTED', 'IN_PROGRESS', 'SUBMITTED', 'UNDER_REVIEW', 'EVALUATED', 'PASSED', 'FAILED', 'EXPIRED', 'CANCELLED'] } 
       },
       include: { access: true },
       orderBy: { createdAt: 'desc' },
     });
   }
-  if (!roleplaySession && candidateId) {
+  if (resolvedRole === 'candidate' && candidateId) {
     roleplaySession = await prisma.roleplaySession.findFirst({
       where: { 
-        recruitmentCandidateId: candidateId, 
+        ...candidateAssignmentScope(candidateId),
         status: { in: ['DRAFT', 'INVITED', 'STARTED', 'IN_PROGRESS', 'SUBMITTED', 'UNDER_REVIEW', 'EVALUATED', 'PASSED', 'FAILED', 'EXPIRED', 'CANCELLED'] } 
       },
       include: { access: true },
@@ -341,11 +343,13 @@ async function resolveActorFromSupabase(
 async function resolveActorFromAuthJs(): Promise<ResolvedIdentity | null> {
   try {
     const session = await auth();
-    if (!session?.user) return null;
+    if (!session?.user?.id) return null;
+    const authoritativeRole = (session.user as { role?: unknown }).role;
+    if (!hasAuthoritativeAuthJsRole(authoritativeRole)) return null;
 
     const userId = session.user.id;
     const email = session.user.email?.toLowerCase().trim() || null;
-    let role = normalizeRbacRole((session.user as any).role);
+    let role = normalizeRbacRole(authoritativeRole);
     const interpreterId = (session.user as any).interpreterId ?? null;
 
     if (!email) return null;
@@ -406,22 +410,23 @@ async function resolveActorFromAuthJs(): Promise<ResolvedIdentity | null> {
       }
     }
 
-    // Check for active roleplay session (interpreter first, then candidate)
+    // Route only to sessions owned by the effective role. Legacy dual-linked
+    // recruitment rows must not become operational interpreter assignments.
     let roleplaySession: any = null;
-    if (resolvedInterpreterId) {
+    if (role === 'interpreter' && resolvedInterpreterId) {
       roleplaySession = await prisma.roleplaySession.findFirst({
         where: { 
-          interpreterId: resolvedInterpreterId, 
+          ...interpreterAssignmentScope(resolvedInterpreterId),
           status: { in: ['DRAFT', 'INVITED', 'STARTED', 'IN_PROGRESS', 'SUBMITTED', 'UNDER_REVIEW', 'EVALUATED', 'PASSED', 'FAILED', 'EXPIRED', 'CANCELLED'] } 
         },
         include: { access: true },
         orderBy: { createdAt: 'desc' },
       });
     }
-    if (!roleplaySession && candidateId) {
+    if (role === 'candidate' && candidateId) {
       roleplaySession = await prisma.roleplaySession.findFirst({
         where: { 
-          recruitmentCandidateId: candidateId, 
+          ...candidateAssignmentScope(candidateId),
           status: { in: ['DRAFT', 'INVITED', 'STARTED', 'IN_PROGRESS', 'SUBMITTED', 'UNDER_REVIEW', 'EVALUATED', 'PASSED', 'FAILED', 'EXPIRED', 'CANCELLED'] } 
         },
         include: { access: true },
@@ -525,7 +530,19 @@ export function requireOwnership(
   resourceInterpreterId: number | null
 ): ResolvedIdentity {
   const i = requireIdentity(identity);
-  if (i.role !== 'admin' && i.interpreterId !== resourceInterpreterId) {
+  // A missing owner is not proof of ownership (null === null). Keep this
+  // guard aligned with src/lib/auth/current-actor.ts:requireOwnership.
+  if (i.role === 'admin') return i;
+  if (
+    i.role !== 'interpreter' ||
+    !Number.isSafeInteger(i.interpreterId) ||
+    i.interpreterId === null ||
+    i.interpreterId <= 0 ||
+    !Number.isSafeInteger(resourceInterpreterId) ||
+    resourceInterpreterId === null ||
+    resourceInterpreterId <= 0 ||
+    i.interpreterId !== resourceInterpreterId
+  ) {
     throw new Error('Access denied: not your resource');
   }
   return i;
@@ -553,9 +570,10 @@ export function resolveDestination(identity: ResolvedIdentity): string {
   }
 
   if (identity.role === 'candidate') {
-    if (['STARTED', 'IN_PROGRESS'].includes(identity.roleplayState) && identity.roleplaySessionId) {
-      return '/roleplays/' + identity.roleplaySessionId;
-    }
+    // A roleplay ID is not an access credential. The candidate portal uses
+    // startCandidateRoleplay() to revalidate ownership and rebind the
+    // HttpOnly roleplay_session cookie before any session can be opened.
+    // Redirecting directly here caused 403 after a fresh login or browser.
     return '/candidate';
   }
 

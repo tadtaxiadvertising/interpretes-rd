@@ -1,9 +1,9 @@
 # Easypanel Deployment & Environment Configuration
 
-This directory contains the necessary configuration details for deploying the **Free Interpreters OS** on an Easypanel-managed VPS.
+This directory contains the necessary configuration details for deploying the **Intérpretes RD** on an Easypanel-managed VPS.
 
 > **Easypanel instance**: `rewvid.easypanel.host`  
-> **Custom domains** (`freeinterpreters.com`) are not yet configured — services are accessible via Easypanel subdomains.
+> **Dominio principal:** `https://interpretes.rd.ibusiness.com.do/` (frontend). Confirma en Easypanel que el dominio esté asignado al servicio `interpreters` y que el certificado TLS esté activo.
 
 ---
 
@@ -11,7 +11,9 @@ This directory contains the necessary configuration details for deploying the **
 
 Easypanel requires these variables to be configured in the **Environment** tab of your application settings.
 
-> **Important**: Sensitive vars (`SUPABASE_SERVICE_ROLE_KEY`, `DATABASE_URL`, `AUTH_SECRET`, `ENCRYPTION_KEY`) must be set as **runtime env vars** in Easypanel, NOT as build args. The Dockerfile runner stage does not inherit builder build-arg env vars.
+> **Important**: Sensitive vars (`SUPABASE_SERVICE_ROLE_KEY`, `DATABASE_URL`, `AUTH_SECRET`, `ENCRYPTION_KEY`, `AUDIO_STUDIO_ENCRYPTION_KEY` and the optional HappyScribe API token) must be set as **runtime env vars** in Easypanel, NOT as build args. The Dockerfile runner stage does not inherit builder build-arg env vars.
+
+> **Production freeze (November 2026):** All three deployment jobs in `.github/workflows/deploy.yml` are disabled with `if: ${{ false }}` after an Easypanel incident; validation workflows remain active. Instructions below document the service layout and eventual approved recovery, **not** authorization to trigger deploys, migrations, worker rebuilds or webhooks. Easypanel may also have independent Auto Deploy; verify it is disabled before merging or deploying. See `docs/operations/easypanel-incident-freeze.md`.
 
 ### 1. Supabase Client Configuration
 
@@ -36,13 +38,30 @@ Easypanel requires these variables to be configured in the **Environment** tab o
 | :---------------- | :--------------------------------------------- | :-------- | :-------------------------------------------------- |
 | `AUTH_SECRET`     | NextAuth/Auth.js session encryption key.       | Runtime   | `a1b2c3d4e5f6...`                                   |
 | `ENCRYPTION_KEY`  | 32-byte hex key for data encryption.           | Runtime   | `0123456789abcdef0123456789abcdef...`               |
+| `AUDIO_STUDIO_ENCRYPTION_KEY` | **Separate** 32-byte AES-256-GCM key (exactly 64 hexadecimal characters) for HappyScribe tokens saved in Audio Studio. Only the `interpreters` Next.js service needs it. | Runtime only | Store only in Easypanel secret environment |
+
+### 3a. Audio Studio / HappyScribe (Next.js only)
+
+- `AUDIO_STUDIO_ENCRYPTION_KEY` **is not** the HappyScribe API token, and it is not interchangeable with `ENCRYPTION_KEY`. Configure it only on the Next.js `interpreters` service at runtime (never as `NEXT_PUBLIC_*` and never in build arguments).
+- `HAPPY_SCRIBE_API_TOKEN` is an optional **runtime-only** fallback if no encrypted token is stored in the panel. Prefer setting the API token in **Administración → Roleplays → Configuración Audio Studio**, where it is stored encrypted. Do **not** copy the master encryption key into that field.
+- `HAPPY_SCRIBE_ORGANIZATION_ID` is the numeric organization ID, not a token. It can instead be configured through the administrator panel.
+- `HAPPY_SCRIBE_MEDIA_PROXY_ENABLED` should remain `false` by default. SRT transcript import works without the optional MP3 proxy; enabling MP3 proxy can consume significant VPS bandwidth.
+- **Preserve existing data:** if there is an encrypted token saved, recover the **original** `AUDIO_STUDIO_ENCRYPTION_KEY` from the secret manager or deployment backups. Replacing it with a new value will not decrypt the saved token. Do not delete or overwrite the ciphertext to bypass this check.
+- Only for a fresh installation **without previously encrypted credentials**, generate a cryptographically random 32-byte key. On Windows PowerShell 5.1+, use `$b=New-Object byte[] 32; $r=[System.Security.Cryptography.RandomNumberGenerator]::Create(); try { $r.GetBytes($b); [BitConverter]::ToString($b).Replace('-','').ToLower() } finally { $r.Dispose() }`, then store the output privately in the Easypanel runtime environment and clear local shell history or terminal output where appropriate. If you prefer not to print the value at all, pipe the final hexadecimal expression to `Set-Clipboard` and paste directly into Easypanel; clear the clipboard afterwards. Never paste the key into a chat, issue, log or source file.
+- After a **controlled** application of runtime settings to `interpreters`, verify without printing secrets:
+
+  ```bash
+  node -e 'const v=process.env.AUDIO_STUDIO_ENCRYPTION_KEY||"";console.log(!v?"AUSENTE":v.length!==64?"LONGITUD_INVALIDA":!/^[a-f0-9]{64}$/i.test(v)?"CARACTERES_INVALIDOS":"CIFRADO_OK")'
+  ```
+
+  In Audio Studio use **Recomprobar cifrado en servidor**. A valid 64-character format alone does not prove an existing token can be decrypted. Never restart all three services or rotate a functioning key solely to address an SRT import error. See `docs/operations/happyscribe-encryption-key-recovery.md`.
 
 ### 4. Application Configuration
 
 | Variable              | Description                                             | Scope     | Example                                  |
 | :-------------------- | :------------------------------------------------------ | :-------- | :--------------------------------------- |
 | `NODE_ENV`            | Sets application environment (production/development).  | Runtime   | `production`                             |
-| `NEXT_PUBLIC_API_URL` | **SYNC**: Public URL of the backend API service.        | Build+RT  | `https://database-interpreters.rewvid.easypanel.host/` |
+| `NEXT_PUBLIC_API_URL` | **SYNC**: Public URL of the backend API service (keep separate from the frontend domain unless API routing is explicitly configured there). | Build+RT | `https://database-interpreters.rewvid.easypanel.host/` |
 
 ---
 
@@ -56,7 +75,7 @@ The project currently documents two public-facing services and adds an optional,
 | `interpreters-api`       | Backend API                                  | `Dockerfile.api`              |
 | `roleplay-audio-worker`  | Private, serial FFmpeg conversion worker     | `Dockerfile.worker`           |
 
-The Roleplay worker is not a public HTTP service and does not need a domain. It uses the existing Supabase Storage bucket and PostgreSQL database; it does not require Redis or a paid queue service. The image is built by CI on every main push, but production deployment is opt-in and only runs when the **repository-scoped** GitHub Actions variable `ENABLE_ROLEPLAY_AUDIO_WORKER` is set to `true` (**Settings → Secrets and variables → Actions → Variables**) and the `EASYPANEL_WEBHOOK_ROLEPLAY_WORKER` secret is configured. The variable must be repository-scoped: environment-scoped variables are not visible to a job-level `if:` expression, so an environment variable alone leaves the job silently skipped. Until enabled, the worker is not automatically deployed.
+The Roleplay worker is not a public HTTP service and does not need a domain. It uses the existing Supabase Storage bucket and PostgreSQL database; it does not require Redis or a paid queue service. The worker image may be validated in CI, but **production deployment is currently disabled in the workflow source with `if: ${{ false }}`**. `ENABLE_ROLEPLAY_AUDIO_WORKER` and the worker webhook cannot override this incident freeze. Any future worker deployment requires a separate, reviewed release plan, verified migration readiness and approval; merely merging to `main` is not authorization.
 
 ### Roleplay worker configuration
 
@@ -73,10 +92,10 @@ Each service has its own **webhook URL** for triggering deployments via GitHub A
 ## EasyPanel Deployment Steps
 
 1. **Create Services:** Create the frontend and API services. Add `roleplay-audio-worker` as a private worker service when the Roleplay queue migration is deployed.
-2. **Source:** Connect the `free-interpreters-os` GitHub repository to each service.
-3. **Build:** Use `Dockerfile` at root with context `.`.
+2. **Source:** Connect the `interpretes-rd` GitHub repository to each service.
+3. **Build:** For `interpreters` use root `Dockerfile` with context `.`; for `interpreters-api` use root `Dockerfile.api` with context `.`. Do not use `interpreters-api/Dockerfile` or set `interpreters-api/` as the build context: that is not the validated production layout.
 4. **Env:** Copy variables from the tables above to the **Environment** tab. Mark sensitive vars as runtime-only.
-5. **Domains:** Map your public domain (e.g., `interpreters.rewvid.easypanel.host`) or configure custom domains later.
+5. **Domains:** Map `interpretes.rd.ibusiness.com.do` to the frontend service `interpreters`; keep the API service on its configured internal/Easypanel endpoint unless a separate API subdomain is provisioned.
 6. **Webhooks:** Copy webhook URLs from each service's Settings → Webhook section. Store them as GitHub Secrets (see below).
 7. **Deploy:** Execute initial deployment. For the worker, set its build file to `Dockerfile.worker` (context `.`), configure runtime `DATABASE_URL`, `NEXT_PUBLIC_SUPABASE_URL`, and `SUPABASE_SERVICE_ROLE_KEY`, set one replica, and keep it private with no domain.
 8. Enable automatic worker deployment only after the service has started successfully once and the production migrations are confirmed applied.
@@ -124,6 +143,17 @@ gh secret list -R tadtaxiadvertising/interpretes-rd
 ## Monitoring & Logs
 
 - **Resource Usage:** Run `docker stats` in the Easypanel terminal.
-- **App Health:** Check the "Logs" tab for real-time output.
+- **App Health:** Frontend liveness: `GET /api/health`. Express backend liveness: `GET /health` (must not depend on PostgreSQL). Express backend database readiness: `GET /ready` (read-only probe; may return 503 on DB outage). If Easypanel has a service-level healthcheck override, confirm it uses the intended route before deploying. A healthy `/health` is not proof that the database is ready.
+- **Runtime Verification:** Compare the deployed image revision with the intended Git commit, check actual build file/context and confirm no Swarm restart loop. Do not treat a successful webhook HTTP request as deployment confirmation. The public read-only `GET https://interpretes.rd.ibusiness.com.do/api/version` reports `buildId` only when the running Next.js instance has a validated full 40-character `GIT_SHA`; `buildId: null` means provenance is unknown, **not** that the live app matches `main`. For reliable comparisons, provide the commit SHA as immutable build metadata when creating an approved image, not a manually chosen value used to make a running service appear current. Do not trigger a rebuild merely to obtain version metadata. The manual `Verify live Easypanel runtime SHA (read only)` GitHub workflow can compare against the selected `main` SHA with one GET after `EASYPANEL_RELEASE_VERIFY_URL` is configured.
 - **Network:** App listens on internal port `3000`.
 - **Deploy Logs:** GitHub Actions → workflow runs → check "Deploy interpreters" and "Deploy interpreters-api" jobs.
+
+
+### Retired Express financial writers
+
+The legacy Express `POST /api/v1/calls/manual` is retired (HTTP 410, `LEGACY_MANUAL_CALL_DISABLED`) for all callers. It does not inspect a shared API key, write records or forward requests. The separate Next.js Quick Log route and administrative call workflow retain their existing contracts; callers must not assume they can replay the same payload or authenticate with the same credential. Express `POST /api/v1/production/manual-entry` is also retired (410 for a verified administrator, otherwise 401/403). Before a future deployment, inventory any external clients using either old Express path, migrate only through the approved actor-scoped accounting workflow, and reconcile any ambiguous historical submissions read-only. Never automatically replay a failed legacy submission or adjust finalized payroll. See #634 and #643. No production rollout is authorized by this documentation.
+
+
+### Express JWT configuration (before the next approved deployment)
+
+For the dedicated Express API, set a stable, independently generated `JWT_SECRET` of at least 32 UTF-8 bytes without whitespace in Easypanel; use a cryptographically random secret (length alone cannot prove entropy). Do not publish it or reuse example/CI values. `JWT_EXPIRES_IN` accepts positive whole numbers with explicit lowercase units `s`, `m`, `h`, or `d` (for example `8h` or `480m`), at most seven days; the default remains `8h`. Bare numeric strings and other formats are rejected during startup. Verify actual settings privately before rollout; invalid settings stop the API process and can cause restart attempts. Changing a JWT secret invalidates all previous Express tokens, so coordinate re-login in the approved release window. No secret rotation or production configuration is authorized by this change.

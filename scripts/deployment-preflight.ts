@@ -172,12 +172,19 @@ export async function runDeploymentPreflight(
     // The schema verification mode runs after the additive migrations have completed.
     await client.query('SELECT 1');
     if (verifySchema) {
-      await client.query('SELECT id, client_id, name FROM public.accounts LIMIT 0');
+      // The admin operational-accounts page selects both holder identity fields.
+      // Fail deployment before the app is released if the additive migration is missing.
+      await client.query('SELECT id, client_id, name, holder_name, email FROM public.accounts LIMIT 0');
       await client.query('SELECT id FROM public.clients LIMIT 0');
+      await client.query('SELECT vpn_provider, vpn_app, vpn_username_hint, vpn_secret_ref, vpn_country, vpn_region, vpn_server, vpn_exit_ip, vpn_profile, vpn_protocol, vpn_port FROM public.account_platforms LIMIT 0');
       // Roleplay application code now writes queue rows for WebM recordings and
       // reads the canonical base-audio path. Validate both before deployment.
       await client.query('SELECT id, session_id, scenario_id, source_audio_path, status FROM public.roleplay_audio_jobs LIMIT 0');
       await client.query('SELECT base_audio_path FROM public.roleplay_sessions LIMIT 0');
+      await client.query('SELECT fingerprint, archived_at, archived_by FROM public.roleplay_library_archives LIMIT 0');
+      // Read-only schema gate for the five fields selected by the new
+      // Roleplay Studio Prisma model.
+      await client.query('SELECT studio_turn, studio_speaker, studio_language, source_start_sec, source_end_sec FROM public.roleplay_scenarios LIMIT 0');
       // A table/column-only check can pass after a partial schema change.
       // Confirm the client-scoped uniqueness, FK, RLS, and removal of the
       // old global uniqueness before the deployment webhooks can run.
@@ -237,13 +244,76 @@ export async function runDeploymentPreflight(
             WHERE table_schema = 'public'
               AND table_name = 'roleplay_sessions'
               AND column_name = 'base_audio_path'
-          ) AS roleplay_base_audio_path
+          ) AS roleplay_base_audio_path,
+          EXISTS (
+            SELECT 1 FROM pg_class
+            WHERE oid = to_regclass('public.roleplay_library_archives')
+              AND relrowsecurity
+          ) AS library_archive_rls,
+          (
+            SELECT COUNT(*) = 4
+            FROM pg_constraint
+            WHERE conrelid = 'public.roleplay_scenarios'::regclass
+              AND contype = 'c' AND convalidated
+              AND conname IN (
+                'roleplay_scenarios_studio_turn_positive',
+                'roleplay_scenarios_studio_speaker_valid',
+                'roleplay_scenarios_studio_language_valid',
+                'roleplay_scenarios_source_time_pair_valid'
+              )
+          ) AS roleplay_studio_constraints,
+          (
+            SELECT COUNT(*) = 5
+            FROM (VALUES
+              ('studio_turn', 'integer'),
+              ('studio_speaker', 'text'),
+              ('studio_language', 'text'),
+              ('source_start_sec', 'double precision'),
+              ('source_end_sec', 'double precision')
+            ) AS expected(column_name, column_type)
+            JOIN information_schema.columns AS actual
+              ON actual.table_schema = 'public'
+             AND actual.table_name = 'roleplay_scenarios'
+             AND actual.column_name = expected.column_name
+             AND actual.data_type = expected.column_type
+             AND actual.is_nullable = 'YES'
+          ) AS roleplay_studio_column_types,
+          (
+            SELECT COUNT(*) = 11
+            FROM (VALUES
+              ('vpn_provider', 'text'),
+              ('vpn_app', 'text'),
+              ('vpn_username_hint', 'text'),
+              ('vpn_secret_ref', 'text'),
+              ('vpn_country', 'text'),
+              ('vpn_region', 'text'),
+              ('vpn_server', 'text'),
+              ('vpn_exit_ip', 'text'),
+              ('vpn_profile', 'text'),
+              ('vpn_protocol', 'text'),
+              ('vpn_port', 'integer')
+            ) AS expected(column_name, column_type)
+            JOIN information_schema.columns AS actual
+              ON actual.table_schema = 'public'
+             AND actual.table_name = 'account_platforms'
+             AND actual.column_name = expected.column_name
+             AND actual.data_type = expected.column_type
+             AND actual.is_nullable = 'YES'
+          ) AS account_platform_vpn_columns,
+          EXISTS (
+            SELECT 1 FROM pg_constraint
+            WHERE conrelid = 'public.account_platforms'::regclass
+              AND conname = 'account_platforms_vpn_port_range'
+              AND contype = 'c' AND convalidated
+          ) AS account_platform_vpn_port_constraint
       `);
       const status = integrity.rows[0];
       if (!status || ![
         'account_unique', 'legacy_unique_absent', 'client_fk', 'client_rls',
         'roleplay_queue_table', 'roleplay_queue_enum', 'roleplay_queue_unique',
-        'roleplay_queue_foreign_keys', 'roleplay_base_audio_path',
+        'roleplay_queue_foreign_keys', 'roleplay_base_audio_path', 'library_archive_rls',
+        'roleplay_studio_constraints', 'roleplay_studio_column_types',
+        'account_platform_vpn_columns', 'account_platform_vpn_port_constraint',
       ].every((key) => status[key] === true)) {
         throw new Error('Client-directory or Roleplay audio database constraints are incomplete.');
       }

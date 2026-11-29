@@ -7,6 +7,7 @@ import { cn } from '@/lib/utils';
 interface RoleplayIntroProps {
   sessionId: string;
   baseAudioUrl: string;
+  openingPlaybackLocked?: boolean;
   scenarioCount: number;
   onStart: () => void;
   onBack: () => void;
@@ -15,7 +16,8 @@ interface RoleplayIntroProps {
 
 export function RoleplayIntro({ 
   sessionId, 
-  baseAudioUrl, 
+  baseAudioUrl,
+  openingPlaybackLocked = false,
   scenarioCount, 
   onStart, 
   onBack,
@@ -68,7 +70,7 @@ export function RoleplayIntro({
   const steps = [
     { id: 'microphone', label: 'Micrófono', icon: Mic2, description: 'Permite acceso al micrófono para grabar tus respuestas' },
     { id: 'headphones', label: 'Auriculares', icon: Headphones, description: 'Usa auriculares para mejor calidad y evitar eco' },
-    { id: 'audioPlayback', label: 'Reproducción', icon: ShieldCheck, description: 'Verifica que puedes escuchar el audio base claramente' },
+    { id: 'audioPlayback', label: 'Reproducción', icon: ShieldCheck, description: openingPlaybackLocked ? 'La conversación se habilita después de grabar tu apertura' : 'Verifica que puedes escuchar el audio base claramente' },
   ];
 
   return (
@@ -80,7 +82,7 @@ export function RoleplayIntro({
               <Mic2 size={40} className="text-blue-400" />
             </div>
             <h1 className="text-3xl font-bold text-white mb-2">Evaluación de Roleplay</h1>
-            <p className="text-gray-400">Sesión ID: <code className="font-mono text-xs bg-white/5 px-2 py-1 rounded">{sessionId.slice(0, 12)}...</code></p>
+            <p className="text-gray-400">Código de sesión: <code className="font-mono text-xs bg-white/5 px-2 py-1 rounded">{sessionId.slice(0, 12)}...</code></p>
           </div>
 
           <div className="space-y-6 mb-8">
@@ -90,6 +92,7 @@ export function RoleplayIntro({
                 Cómo funciona
               </h3>
               <div className="space-y-3 text-sm text-slate-300">
+                {openingPlaybackLocked && <p>• Primero grabarás tu <strong>protocolo de apertura bilingüe</strong></p>}
                 <p>• Escucharás <strong>{scenarioCount} escenarios</strong> de audio base</p>
                 <p>• Después de cada uno, <strong>grabarás tu interpretación</strong></p>
                 <p>• Podrás <strong>revisar y regrabar</strong> antes de continuar</p>
@@ -108,13 +111,13 @@ export function RoleplayIntro({
                 <p>• <strong>Conexión estable</strong> a internet</p>
                 <p>• <strong>No recargar la página</strong> durante la grabación</p>
                 <p>• <strong>Tiempo límite:</strong> 5 minutos por respuesta</p>
-                <p>• Puedes <strong>salir y volver</strong> - tu progreso se guarda</p>
+                <p>• Puedes <strong>salir y regresar</strong>: tu progreso se guarda</p>
               </div>
             </div>
           </div>
 
           <div className="mb-8">
-            <h3 className="text-lg font-bold text-white mb-4">Verificación de equipo</h3>
+            <h3 className="text-lg font-bold text-white mb-4">Comprobación del equipo</h3>
             <div className="space-y-3">
               {steps.map((step, index) => {
                 const isPassed = equipmentChecks[step.id as keyof typeof equipmentChecks];
@@ -149,7 +152,7 @@ export function RoleplayIntro({
                         <span className={cn("font-medium", isPassed ? "text-emerald-400" : "text-white")}>
                           {step.label}
                         </span>
-                        {isChecking && <span className="text-xs text-blue-400">Verificando...</span>}
+                        {isChecking && <span className="text-xs text-blue-400">Comprobando...</span>}
                         {isPassed && <span className="text-xs text-emerald-400">✓ Listo</span>}
                       </div>
                       <p className="text-xs text-slate-400 mt-1">{step.description}</p>
@@ -160,7 +163,7 @@ export function RoleplayIntro({
             </div>
           </div>
 
-          <audio ref={baseAudioRef} src={baseAudioUrl} preload="metadata" />
+          {!openingPlaybackLocked && baseAudioUrl && <audio ref={baseAudioRef} src={baseAudioUrl} preload="metadata" />}
 
           <p className="text-xs text-slate-400 mb-4">La comprobación del micrófono se realizará al comenzar la grabación. Si el navegador solicita permiso, selecciona «Permitir».</p>
 

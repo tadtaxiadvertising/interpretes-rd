@@ -1,7 +1,8 @@
 import { createClient, isSupabaseConfigError } from './supabase/server';
 import prisma from './prisma';
 import { auth as nextAuth } from './auth-rbac';
-import { resolveUserRoleByEmail } from './admin-identity';
+import { hasAuthoritativeAuthJsRole, resolveUserRoleByEmail } from './admin-identity';
+import { safeServerErrorCategory } from './security/safe-server-error';
 
 /**
  * AUTH BRIDGE
@@ -34,7 +35,7 @@ export async function auth() {
     } else {
       console.warn(
         '⚠️ [AUTH_BRIDGE] Unable to resolve Supabase session; checking NextAuth session:',
-        error instanceof Error ? error.message : error
+        safeServerErrorCategory(error)
       );
     }
   }
@@ -43,7 +44,10 @@ export async function auth() {
   if (!user) {
     try {
       const session = await nextAuth();
-      if (session?.user) {
+      // No local RBAC identity means auth-rbac deliberately strips the role.
+      // Never reclassify a revoked or stale NextAuth session as interpreter.
+      if (session?.user?.id && session.user.email &&
+          hasAuthoritativeAuthJsRole((session.user as { role?: unknown }).role)) {
         user = {
           id: session.user.id,
           email: session.user.email,
@@ -52,7 +56,7 @@ export async function auth() {
         };
       }
     } catch (authError) {
-      console.warn('⚠️ [AUTH_BRIDGE] NextAuth session check failed:', authError);
+      console.warn('⚠️ [AUTH_BRIDGE] NextAuth session check failed:', safeServerErrorCategory(authError));
     }
   }
   

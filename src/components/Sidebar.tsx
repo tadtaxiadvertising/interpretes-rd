@@ -2,6 +2,7 @@
 
 import React from 'react';
 import Link from 'next/link';
+import Image from 'next/image';
 import { usePathname } from 'next/navigation';
 import {
   LayoutDashboard,
@@ -21,6 +22,8 @@ import {
   Building2,
   Key,
   Mic2,
+  AudioLines,
+  Library,
   FileText,
   CalendarDays,
   SlidersHorizontal
@@ -43,10 +46,12 @@ interface MenuItem {
 }
 
 export const adminMenu: MenuItem[] = [
-  { icon: LayoutDashboard, label: 'Command Center', href: '/admin', exact: true, section: 'Resumen' },
+  { icon: LayoutDashboard, label: 'Centro de control', href: '/admin', exact: true, section: 'Resumen' },
   { icon: Users, label: 'Intérpretes', href: '/interpreters', section: 'Personas' },
   { icon: UserPlus, label: 'Reclutamiento', href: '/recruitment', section: 'Personas' },
   { icon: Mic2, label: 'Roleplays', href: '/admin/roleplays', section: 'Operaciones' },
+  { icon: AudioLines, label: 'Estudio de audio', href: '/admin/roleplays/studio', section: 'Operaciones' },
+  { icon: Library, label: 'Biblioteca roleplays', href: '/admin/roleplays/library', section: 'Operaciones' },
   { icon: Clock, label: 'Producción', href: '/production', section: 'Operaciones' },
   { icon: Users, label: 'Clientes', href: '/admin/clients', section: 'Operaciones' },
   { icon: Building2, label: 'Cuentas operativas', href: '/admin/accounts', section: 'Operaciones' },
@@ -65,9 +70,9 @@ export const adminMenu: MenuItem[] = [
 ];
 
 export const interpreterMenu: MenuItem[] = [
-  { icon: LayoutDashboard, label: 'Mi Dashboard', href: '/dashboard', exact: true },
+  { icon: LayoutDashboard, label: 'Mi panel', href: '/dashboard', exact: true },
   { icon: Mic2, label: 'Mis Roleplays', href: '/dashboard/roleplays' },
-  { icon: Clock, label: 'Calendario de Metas', href: '/dashboard/calendar' },
+  { icon: Clock, label: 'Calendario de metas', href: '/dashboard/calendar' },
   { icon: Trophy, label: 'Mi Ranking', href: '/dashboard/ranking' },
   { icon: DollarSign, label: 'Mis Ganancias', href: '/dashboard/earnings' },
   { icon: MessageSquare, label: 'Mensajería', href: '/dashboard/messages' },
@@ -144,24 +149,30 @@ export function Sidebar({ role, isCollapsed, onToggle, ranking, customMenu, appN
 
   return (
     <aside className={cn(
-      "sticky top-0 h-screen glass border-r border-white/10 z-50 hidden md:flex flex-col transition-all duration-500 ease-in-out",
+      "sticky top-0 h-dvh glass border-r border-[var(--border)] z-50 hidden md:flex flex-col transition-all duration-500 ease-in-out",
       isCollapsed ? "w-20" : "w-64"
     )}>
-      <div className={cn("px-4 py-5 flex items-center border-b border-white/[0.06]", isCollapsed ? "justify-center" : "justify-between")}>
+      <div className={cn("px-4 py-5 flex items-center border-b border-[var(--border)]", isCollapsed ? "justify-center" : "justify-between")}>
+        {isCollapsed && <Image src="/interpretes-rd-logo.webp" alt="Intérpretes RD" width={38} height={38} className="rounded-lg bg-white p-1" />}
         {!isCollapsed && (
-          <div className="animate-in fade-in duration-500">
-            <h1 className="text-xl font-bold bg-gradient-to-r from-blue-400 to-blue-600 bg-clip-text text-transparent truncate">
-              {appName || 'Interpretes RD'}
+          <div className="animate-in fade-in duration-500 flex items-center gap-3">
+            <Image src="/interpretes-rd-logo.webp" alt="Intérpretes RD" width={44} height={44} className="shrink-0 rounded-xl bg-white p-1" />
+            <div className="min-w-0">
+            <h1 className="brand-heading text-xl font-bold truncate">
+              {appName || 'Intérpretes RD'}
             </h1>
-            <p className="text-[10px] text-slate-500 mt-1 uppercase tracking-[0.18em] font-semibold">
-              {appSubtitle || (role === 'admin' ? 'Admin OS' : 'Portal Intérpretes')}
+            <p className="text-[10px] text-[var(--text-secondary)] mt-1 uppercase tracking-[0.18em] font-semibold">
+              {appSubtitle || (role === 'admin' ? 'Administración' : 'Portal Intérpretes')}
             </p>
+            </div>
           </div>
         )}
         <button 
           onClick={onToggle}
+          aria-label={isCollapsed ? "Expandir menú lateral" : "Contraer menú lateral"}
+          aria-expanded={!isCollapsed}
           className={cn(
-            "p-2 hover:bg-white/5 rounded-xl text-slate-400 hover:text-white transition-all",
+            "p-2 hover:bg-[var(--theme-hover)] rounded-xl text-[var(--text-secondary)] hover:text-[var(--foreground)] transition-all focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--theme-focus)]",
             isCollapsed && "hover:scale-110"
           )}
         >
@@ -178,7 +189,7 @@ export function Sidebar({ role, isCollapsed, onToggle, ranking, customMenu, appN
               return (
                 <div key={section} className="mb-5 last:mb-0">
                   {!isCollapsed && (
-                    <p className="px-3 mb-2 text-[10px] font-bold uppercase tracking-[0.16em] text-slate-500">
+                    <p className="px-3 mb-2 text-[10px] font-bold uppercase tracking-[0.16em] text-[var(--text-secondary)]">
                       {section}
                     </p>
                   )}
@@ -195,14 +206,14 @@ export function Sidebar({ role, isCollapsed, onToggle, ranking, customMenu, appN
                           className={cn(
                             "flex items-center min-h-11 px-3 rounded-xl transition-all duration-200 group relative",
                             isActive
-                              ? "bg-blue-500/15 text-blue-300 ring-1 ring-inset ring-blue-400/20 shadow-[inset_3px_0_0_0_rgba(96,165,250,0.95)]"
-                              : "text-slate-400 hover:bg-white/[0.06] hover:text-slate-100",
+                              ? "bg-blue-500/15 text-[var(--theme-active)] ring-1 ring-inset ring-blue-400/20 shadow-[inset_3px_0_0_0_rgba(96,165,250,0.95)]"
+                              : "text-[var(--text-secondary)] hover:bg-[var(--theme-hover)] hover:text-[var(--foreground)]",
                             isCollapsed ? "justify-center" : "gap-3"
                           )}
                         >
                           <Icon size={18} strokeWidth={isActive ? 2.3 : 1.8} className="shrink-0" />
                           {!isCollapsed && <span className="text-[13px] font-medium truncate">{item.label}</span>}
-                          {!isCollapsed && isActive && <ChevronRight size={15} className="ml-auto shrink-0 text-blue-300" />}
+                          {!isCollapsed && isActive && <ChevronRight size={15} className="ml-auto shrink-0 text-[var(--theme-active)]" />}
                         </Link>
                       );
                     })}
@@ -224,7 +235,7 @@ export function Sidebar({ role, isCollapsed, onToggle, ranking, customMenu, appN
                   aria-current={isActive ? 'page' : undefined}
                   className={cn(
                     "flex items-center min-h-11 px-3 rounded-xl transition-all duration-200 group relative",
-                    isActive ? "bg-blue-600/20 text-blue-300 ring-1 ring-inset ring-blue-400/20" : "text-slate-400 hover:bg-white/[0.06] hover:text-white",
+                    isActive ? "bg-blue-500/15 text-[var(--theme-active)] ring-1 ring-inset ring-blue-400/20" : "text-[var(--text-secondary)] hover:bg-[var(--theme-hover)] hover:text-[var(--foreground)]",
                     isCollapsed ? "justify-center" : "gap-3"
                   )}
                 >
@@ -243,26 +254,26 @@ export function Sidebar({ role, isCollapsed, onToggle, ranking, customMenu, appN
         <div className="px-4 mb-4 animate-in fade-in slide-in-from-bottom-2 duration-500">
           <div className="rounded-2xl bg-gradient-to-br from-amber-500/10 to-transparent border border-amber-500/10 p-4">
             <div className="flex items-center gap-2 mb-3">
-              <Award size={16} className="text-amber-400" />
-              <span className="text-xs font-bold text-amber-400 uppercase tracking-wide">Mi Ranking</span>
+              <Award size={16} className="text-[var(--theme-warning)]" />
+              <span className="text-xs font-bold text-[var(--theme-warning)] uppercase tracking-wide">Mi Ranking</span>
             </div>
             <div className="flex items-baseline gap-1 mb-2">
-              <span className="text-2xl font-bold text-white">#{ranking.position}</span>
-              <span className="text-xs text-slate-400">de {ranking.totalInterpreters}</span>
+              <span className="text-2xl font-bold text-[var(--foreground)]">#{ranking.position}</span>
+              <span className="text-xs text-[var(--text-secondary)]">de {ranking.totalInterpreters}</span>
             </div>
             <div className="space-y-1">
               <div className="flex justify-between text-xs">
-                <span className="text-slate-400">Tú</span>
-                <span className="text-emerald-400 font-medium">{ranking.myMinutes} min</span>
+                <span className="text-[var(--text-secondary)]">Tú</span>
+                <span className="text-[var(--theme-success)] font-medium">{ranking.myMinutes} min</span>
               </div>
               <div className="flex justify-between text-xs">
-                <span className="text-slate-400">Promedio</span>
-                <span className="text-slate-300 font-medium">{ranking.avgMinutes} min</span>
+                <span className="text-[var(--text-secondary)]">Promedio</span>
+                <span className="text-[var(--text-secondary)] font-medium">{ranking.avgMinutes} min</span>
               </div>
               {/* Visual bar */}
-              <div className="mt-2 h-1.5 bg-slate-800 rounded-full overflow-hidden">
+              <div className="mt-2 h-1.5 bg-[var(--theme-track)] rounded-full overflow-hidden">
                 <div
-                  className="h-full bg-gradient-to-r from-amber-500 to-amber-400 rounded-full"
+                  className="h-full bg-[var(--theme-warning)] rounded-full"
                   style={{ width: `${Math.round(Math.min((ranking.myMinutes / Math.max(ranking.avgMinutes, 1)) * 50, 100))}%` }}
                 />
               </div>
@@ -271,17 +282,17 @@ export function Sidebar({ role, isCollapsed, onToggle, ranking, customMenu, appN
         </div>
       )}
 
-      {/* Bottom section — System Status */}
+      {/* Bottom section — Estado del sistema */}
       <div className={cn("p-4 transition-all duration-500", isCollapsed ? "px-2" : "px-4")}>
         <div className={cn(
           "rounded-2xl bg-gradient-to-br from-blue-600/10 to-transparent border border-blue-500/10 transition-all duration-500",
           isCollapsed ? "p-2 flex flex-col items-center" : "p-4"
         )}>
-          {!isCollapsed && <p className="text-xs text-slate-500 animate-in fade-in duration-500">System Status</p>}
+          {!isCollapsed && <p className="text-xs text-[var(--text-secondary)] animate-in fade-in duration-500">Estado del sistema</p>}
           <div className={cn("flex items-center gap-2", !isCollapsed && "mt-2")}>
             <div className="w-2 h-2 rounded-full bg-green-500 animate-pulse shadow-[0_0_8px_rgba(34,197,94,0.5)]" />
             {!isCollapsed && (
-              <span className="text-sm font-medium text-slate-300 animate-in fade-in duration-500 truncate">
+              <span className="text-sm font-medium text-[var(--text-secondary)] animate-in fade-in duration-500 truncate">
                 Edge API Online
               </span>
             )}

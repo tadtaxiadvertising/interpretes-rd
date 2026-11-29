@@ -4,6 +4,10 @@ import { QAScorePatchSchema } from '@/lib/api-schemas';
 import { apiError, numericIdParamSchema, parseJsonBody } from '@/lib/api-responses';
 import { guardApiAuth } from '@/lib/api-auth';
 import { corsHeaders } from '@/lib/cors';
+import { privateAdminResponse, privateAdminJson } from '@/lib/security/private-admin-response';
+import { safeServerErrorCategory } from '@/lib/security/safe-server-error';
+import { qaV1StoredTotalMatches } from '@/lib/qa-v1-score-contract';
+import { calculateCanonicalQaTotal } from '@/lib/qa-canonical-score';
 
 const METHODS = 'GET, PATCH, DELETE, OPTIONS';
 
@@ -17,31 +21,51 @@ export async function GET(
 ) {
   try {
     const denied = await guardApiAuth(request, 'admin');
-    if (denied) return denied;
+    if (denied) return privateAdminResponse(denied);
 
     const { id } = numericIdParamSchema.parse(await params);
 
     const score = await prisma.qAScore.findUnique({
       where: { id },
+      // QA detail should not serialize the full interpreter (banking data,
+      // national ID, IP, pay rate) or production log (payroll linkage, notes).
+      // Select only the relation context needed to review the evaluation.
       include: {
-        interpreter: true,
-        productionLog: true,
+        interpreter: { select: { id: true, externalId: true, name: true } },
+        productionLog: {
+          select: {
+            id: true,
+            interpreterId: true,
+            date: true,
+            campaign: true,
+            interpretedMinutes: true,
+            callsAttended: true,
+            status: true,
+          },
+        },
       }
     });
 
     if (!score) {
-      return NextResponse.json({ success: false, error: 'Scorecard not found' }, { status: 404 });
+      return privateAdminJson({ success: false, error: 'Scorecard not found' }, { status: 404 });
     }
 
-    return NextResponse.json(score, {
+    return privateAdminJson(score, {
       headers: corsHeaders(request, METHODS),
     });
   } catch (error) {
-    console.error('Error fetching scorecard:', error);
-    const message = error instanceof Error ? error.message : 'Error fetching scorecard';
-    return apiError({ error, fallback: message });
+    console.error('Error fetching scorecard:', safeServerErrorCategory(error));
+    return privateAdminResponse(apiError({ error, fallback: 'Error fetching scorecard', exposeMessage: false }));
   }
 }
+
+const QA_SCORE_FIELDS = [
+  'protocolScore',
+  'interpretationScore',
+  'languageScore',
+  'serviceScore',
+  'technicalScore',
+] as const;
 
 export async function PATCH(
   request: Request,
@@ -49,67 +73,90 @@ export async function PATCH(
 ) {
   try {
     const denied = await guardApiAuth(request, 'admin');
-    if (denied) return denied;
+    if (denied) return privateAdminResponse(denied);
 
     const { id } = numericIdParamSchema.parse(await params);
-
-    const body = await parseJsonBody(request, QAScorePatchSchema);
-    
-    // Rule D: Partial validation
-    const validationResult = { success: true as const, data: body };
-    if (!validationResult.success) {
-      return NextResponse.json(
-        { success: false, error: 'Validation failed', details: [] },
-        { status: 400 }
+    // Only explicit editable fields are accepted. Changes to interpreterId,
+    // productionLogId and totalScore must not silently rewrite audit history.
+    const updateData: Record<string, unknown> = { ...(await parseJsonBody(request, QAScorePatchSchema)) };
+    if (Object.keys(updateData).length === 0) {
+      return privateAdminJson(
+        { success: false, error: 'At least one editable field must be provided' },
+        { status: 400 },
       );
     }
 
-    const existingScore = await prisma.qAScore.findUnique({ where: { id } });
-    if (!existingScore) {
-      return NextResponse.json({ success: false, error: 'Scorecard not found' }, { status: 404 });
-    }
+    const scoreChanged = updateData.criticalError !== undefined ||
+      QA_SCORE_FIELDS.some(field => updateData[field] !== undefined);
 
-    const updateData = { ...validationResult.data };
+    const updatedScore = await prisma.$transaction(async tx => {
+      const existing = await tx.qAScore.findUnique({ where: { id } });
+      if (!existing) return null;
 
-    // FÓRMULA DE CALIDAD (QA Scorecard) - Re-calculate if components changed
-    // Rule C: Safely cast Prisma Decimals to number
-    const protocol = Number(updateData.protocolScore ?? existingScore.protocolScore ?? 0);
-    const interpretation = Number(updateData.interpretationScore ?? existingScore.interpretationScore ?? 0);
-    const language = Number(updateData.languageScore ?? existingScore.languageScore ?? 0);
-    const service = Number(updateData.serviceScore ?? existingScore.serviceScore ?? 0);
-    const technical = Number(updateData.technicalScore ?? existingScore.technicalScore ?? 0);
+      let expectedTotal: number | null = null;
+      if (scoreChanged) {
+        const [protocol, interpretation, language, service, technical] =
+          QA_SCORE_FIELDS.map(field =>
+            // Distinguish omitted (keep prior value) from explicit null (clear to zero).
+            Number(updateData[field] === undefined
+              ? (existing[field] ?? 0)
+              : (updateData[field] ?? 0)));
 
-    let totalScore = (protocol * 0.20) + 
-                     (interpretation * 0.40) + 
-                     (language * 0.20) + 
-                     (service * 0.10) + 
-                     (technical * 0.10);
+        const isCritical = Boolean(updateData.criticalError ?? existing.criticalError ?? false);
+        expectedTotal = calculateCanonicalQaTotal({
+          protocolScore: protocol,
+          interpretationScore: interpretation,
+          languageScore: language,
+          serviceScore: service,
+          technicalScore: technical,
+        }, isCritical);
+        updateData.totalScore = expectedTotal;
+        if (isCritical) updateData.accionRequerida = 'Advertencia';
+      }
 
+      // Do not recompute historical scores when editing a comment, date,
+      // auditor, or other non-scoring metadata.
+      const updated = await tx.qAScore.update({
+        where: { id },
+        data: updateData as any,
+      });
 
-    // REGLA CRÍTICA DE AUTO-FAIL
-    const isCritical = updateData.criticalError ?? existingScore.criticalError;
-    if (isCritical === true) {
-      totalScore = 0.00;
-      updateData.accionRequerida = 'Advertencia';
-    }
+      // AFTER UPDATE triggers may change the stored total after the update
+      // response snapshot. Verify an explicit re-read before committing.
+      const stored = await tx.qAScore.findUnique({
+        where: { id },
+        select: { totalScore: true },
+      });
+      if (!stored) throw new Error('QA PATCH row missing after update');
 
-    updateData.totalScore = Math.round(totalScore * 100) / 100;
+      if (scoreChanged) {
+        if (!qaV1StoredTotalMatches(stored.totalScore, expectedTotal!)) {
+          throw new Error('QA PATCH stored score mismatch');
+        }
+      } else {
+        // A metadata-only edit must not rewrite any historical score.
+        const before = existing.totalScore;
+        const after = stored.totalScore;
+        const unchanged = before == null
+          ? after == null
+          : after != null && Number(before) === Number(after);
+        if (!unchanged) throw new Error('QA PATCH changed historical score');
+      }
 
-    const updatedScore = await prisma.qAScore.update({
-      where: { id },
-      data: updateData as any,
+      return { ...updated, totalScore: stored.totalScore };
     });
 
-    return NextResponse.json(updatedScore, {
-      headers: corsHeaders(request, METHODS),
-    });
+    if (!updatedScore) {
+      return privateAdminJson({ success: false, error: 'Scorecard not found' }, { status: 404 });
+    }
+    return privateAdminJson(updatedScore, { headers: corsHeaders(request, METHODS) });
   } catch (error) {
-    console.error('🔴 QA PATCH ERROR:', error);
-    const message = error instanceof Error ? error.message : 'Error updating scorecard';
-    return apiError({ error, fallback: message });
+    console.error('QA PATCH ERROR:', safeServerErrorCategory(error));
+    return privateAdminResponse(apiError({
+      error, fallback: 'Error updating scorecard', exposeMessage: false,
+    }));
   }
 }
-
 
 export async function DELETE(
   request: Request,
@@ -117,7 +164,7 @@ export async function DELETE(
 ) {
   try {
     const denied = await guardApiAuth(request, 'admin');
-    if (denied) return denied;
+    if (denied) return privateAdminResponse(denied);
 
     const { id } = numericIdParamSchema.parse(await params);
 
@@ -125,16 +172,15 @@ export async function DELETE(
       where: { id },
     });
 
-    return NextResponse.json({ success: true, message: 'Scorecard deleted successfully' }, {
+    return privateAdminJson({ success: true, message: 'Scorecard deleted successfully' }, {
       headers: corsHeaders(request, METHODS),
     });
   } catch (error) {
-    console.error('Error deleting scorecard:', error);
+    console.error('Error deleting scorecard:', safeServerErrorCategory(error));
     const isPrismaError = error && typeof error === 'object' && 'code' in error;
     if (isPrismaError && error.code === 'P2025') {
-      return NextResponse.json({ success: false, error: 'Scorecard not found' }, { status: 404 });
+      return privateAdminJson({ success: false, error: 'Scorecard not found' }, { status: 404 });
     }
-    const message = error instanceof Error ? error.message : 'Error deleting scorecard';
-    return apiError({ error, fallback: message });
+    return privateAdminResponse(apiError({ error, fallback: 'Error deleting scorecard', exposeMessage: false }));
   }
 }

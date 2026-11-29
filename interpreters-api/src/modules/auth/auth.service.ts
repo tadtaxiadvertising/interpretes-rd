@@ -4,6 +4,10 @@ import { prisma } from '../../lib/prisma.js';
 import { ENV } from '../../config/env.js';
 import { AppError } from '../../lib/AppError.js';
 import type { LoginInput, RegisterInput } from './auth.schemas.js';
+import { PUBLIC_REGISTRATION_ROLE } from './auth.schemas.js';
+import { newBcryptPasswordSchema } from '../../lib/password-policy.js';
+import { sessionRevision } from '../../lib/session-revision.js';
+import { withPasswordWork } from '../../lib/password-work-gate.js';
 
 /**
  * AUTH SERVICE — Business Logic
@@ -21,6 +25,7 @@ const LOGIN_SELECT = {
   id: true,
   email: true,
   password: true,
+  updatedAt: true,
   name: true,
   role: true,
 } as const;
@@ -45,11 +50,11 @@ export class AuthService {
     });
 
     if (!user) {
-      // Constant-time: don't reveal whether email exists
+      // Same response as an incorrect password; timing is not equalized.
       throw AppError.unauthorized('Invalid credentials');
     }
 
-    const isPasswordValid = await bcrypt.compare(password, user.password);
+    const isPasswordValid = await withPasswordWork(() => bcrypt.compare(password, user.password));
     if (!isPasswordValid) {
       throw AppError.unauthorized('Invalid credentials');
     }
@@ -59,9 +64,10 @@ export class AuthService {
         id: user.id,
         email: user.email,
         role: user.role,
+        revision: sessionRevision(user, ENV.JWT_SECRET),
       },
       ENV.JWT_SECRET,
-      { expiresIn: ENV.JWT_EXPIRES_IN as any }
+      { algorithm: 'HS256', expiresIn: ENV.JWT_EXPIRES_IN }
     );
 
     return {
@@ -76,7 +82,9 @@ export class AuthService {
   }
 
   static async register(data: RegisterInput) {
-    const { email, password, name, role } = data;
+    const { email, password, name } = data;
+    // Keep the invariant even if a future caller bypasses HTTP validation.
+    const validatedPassword = newBcryptPasswordSchema.parse(password);
 
     // Check for existing user before hashing (save CPU on duplicate)
     const existing = await prisma.rbacUser.findUnique({
@@ -88,14 +96,14 @@ export class AuthService {
       throw AppError.conflict('Email already registered');
     }
 
-    const hashedPassword = await bcrypt.hash(password, 10);
+    const hashedPassword = await withPasswordWork(() => bcrypt.hash(validatedPassword, 10));
 
     return prisma.rbacUser.create({
       data: {
         email: email.toLowerCase().trim(),
         password: hashedPassword,
         name: name.trim(),
-        role: role as any,
+        role: PUBLIC_REGISTRATION_ROLE,
       },
       select: USER_SAFE_SELECT,
     });

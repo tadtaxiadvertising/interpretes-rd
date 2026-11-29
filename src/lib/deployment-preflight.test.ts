@@ -18,7 +18,7 @@ const SPAWN_TEST_TIMEOUT = 20_000;
 function fakeConnection() {
   const client = {
     connect: vi.fn().mockResolvedValue(undefined),
-    query: vi.fn().mockResolvedValue({ rows: [{ account_unique: true, legacy_unique_absent: true, client_fk: true, client_rls: true, roleplay_queue_table: true, roleplay_queue_enum: true, roleplay_queue_unique: true, roleplay_queue_foreign_keys: true, roleplay_base_audio_path: true }] }),
+    query: vi.fn().mockResolvedValue({ rows: [{ account_unique: true, legacy_unique_absent: true, client_fk: true, client_rls: true, roleplay_queue_table: true, roleplay_queue_enum: true, roleplay_queue_unique: true, roleplay_queue_foreign_keys: true, roleplay_base_audio_path: true, library_archive_rls: true, roleplay_studio_constraints: true, roleplay_studio_column_types: true, account_platform_vpn_columns: true, account_platform_vpn_port_constraint: true }] }),
     end: vi.fn().mockResolvedValue(undefined),
   };
   return { client, createClient: vi.fn().mockReturnValue(client) };
@@ -148,28 +148,56 @@ describe('deployment credential boundary', () => {
       query_timeout: 10_000,
     }));
     const checks = client.query.mock.calls.map(([sql]) => sql);
-    expect(checks.slice(0, 6)).toEqual([
+    expect(checks.slice(0, 8)).toEqual([
       'BEGIN READ ONLY',
       'SELECT 1',
-      'SELECT id, client_id, name FROM public.accounts LIMIT 0',
+      'SELECT id, client_id, name, holder_name, email FROM public.accounts LIMIT 0',
       'SELECT id FROM public.clients LIMIT 0',
+      'SELECT vpn_provider, vpn_app, vpn_username_hint, vpn_secret_ref, vpn_country, vpn_region, vpn_server, vpn_exit_ip, vpn_profile, vpn_protocol, vpn_port FROM public.account_platforms LIMIT 0',
       'SELECT id, session_id, scenario_id, source_audio_path, status FROM public.roleplay_audio_jobs LIMIT 0',
       'SELECT base_audio_path FROM public.roleplay_sessions LIMIT 0',
+      'SELECT fingerprint, archived_at, archived_by FROM public.roleplay_library_archives LIMIT 0',
     ]);
-    expect(checks[6]).toContain('AS account_unique');
-    expect(checks[6]).toContain('AS client_fk');
-    expect(checks[6]).toContain('AS client_rls');
-    expect(checks[6]).toContain('AS roleplay_queue_table');
-    expect(checks[6]).toContain('AS roleplay_queue_foreign_keys');
-    expect(checks[7]).toBe('ROLLBACK');
+    expect(checks[8]).toBe('SELECT studio_turn, studio_speaker, studio_language, source_start_sec, source_end_sec FROM public.roleplay_scenarios LIMIT 0');
+    expect(checks[9]).toContain('AS account_unique');
+    expect(checks[9]).toContain('AS client_fk');
+    expect(checks[9]).toContain('AS client_rls');
+    expect(checks[9]).toContain('AS roleplay_queue_table');
+    expect(checks[9]).toContain('AS roleplay_queue_foreign_keys');
+    expect(checks[9]).toContain('AS library_archive_rls');
+    expect(checks[9]).toContain('AS roleplay_studio_constraints');
+    expect(checks[9]).toContain('AS roleplay_studio_column_types');
+    expect(checks[9]).toContain('AS account_platform_vpn_columns');
+    expect(checks[9]).toContain('AS account_platform_vpn_port_constraint');
+    expect(checks[10]).toBe('ROLLBACK');
     expect(client.end).toHaveBeenCalledOnce();
   });
+
+  it.each(['roleplay_studio_constraints', 'roleplay_studio_column_types', 'account_platform_vpn_columns', 'account_platform_vpn_port_constraint'])(
+    'blocks deployment if %s is missing even with all other prerequisites satisfied',
+    async (missing) => {
+      const { client, createClient } = fakeConnection();
+      const valid = {
+        account_unique: true, legacy_unique_absent: true, client_fk: true,
+        client_rls: true, roleplay_queue_table: true, roleplay_queue_enum: true,
+        roleplay_queue_unique: true, roleplay_queue_foreign_keys: true,
+        roleplay_base_audio_path: true, library_archive_rls: true,
+        roleplay_studio_constraints: true, roleplay_studio_column_types: true, account_platform_vpn_columns: true, account_platform_vpn_port_constraint: true,
+      };
+      client.query.mockImplementation(async (sql: string) => ({
+        rows: sql.includes('AS account_unique') ? [{ ...valid, [missing]: false }] : [],
+      }));
+      await expect(runDeploymentPreflight(validEnv, createClient, true))
+        .rejects.toThrow('Production preflight: DIRECT_URL connection or schema prerequisite check failed.');
+      expect(client.end).toHaveBeenCalledOnce();
+    },
+  );
 
   it('blocks deployment if required account constraints, FK or RLS are absent', async () => {
     const { client, createClient } = fakeConnection();
     client.query.mockImplementation(async (sql: string) => ({
       rows: sql.includes('AS account_unique')
-        ? [{ account_unique: false, legacy_unique_absent: true, client_fk: true, client_rls: true, roleplay_queue_table: true, roleplay_queue_enum: true, roleplay_queue_unique: true, roleplay_queue_foreign_keys: true, roleplay_base_audio_path: true }]
+        ? [{ account_unique: false, legacy_unique_absent: true, client_fk: true, client_rls: true, roleplay_queue_table: true, roleplay_queue_enum: true, roleplay_queue_unique: true, roleplay_queue_foreign_keys: true, roleplay_base_audio_path: true, library_archive_rls: true, roleplay_studio_constraints: true, roleplay_studio_column_types: true, account_platform_vpn_columns: true, account_platform_vpn_port_constraint: true }]
         : [],
     }));
     await expect(runDeploymentPreflight(validEnv, createClient, true)).rejects.toThrow(
@@ -276,18 +304,46 @@ describe('production deployment workflow', () => {
     expect(schemaCheck).toBeGreaterThan(canonicalMigration);
   });
 
+  it('applies operational account holder details before schema verification and deployment webhooks', () => {
+    const workflow = readFileSync('.github/workflows/deploy.yml', 'utf8');
+    const deploy = workflow.split('  deploy-interpreters:')[1].split('  deploy-interpreters-api:')[0];
+    const holderMigration = deploy.indexOf('20261108120000_operational_account_holder_details/migration.sql');
+    const schemaCheck = deploy.indexOf('scripts/deployment-preflight.ts --verify-schema');
+    const frontendWebhook = deploy.indexOf('Call Easypanel Webhook — interpreters');
+
+    expect(holderMigration).toBeGreaterThan(-1);
+    expect(schemaCheck).toBeGreaterThan(holderMigration);
+    expect(frontendWebhook).toBeGreaterThan(schemaCheck);
+  });
+
   it('applies both Roleplay audio migrations before schema verification and deployment webhooks', () => {
     const workflow = readFileSync('.github/workflows/deploy.yml', 'utf8');
     const deploy = workflow.split('  deploy-interpreters:')[1].split('  deploy-interpreters-api:')[0];
     const queueMigration = deploy.indexOf('20261108143000_roleplay_audio_job_queue/migration.sql');
     const basePathMigration = deploy.indexOf('20261108170000_roleplay_base_audio_path/migration.sql');
+    const archiveMigration = deploy.indexOf('20261112220000_roleplay_library_archives/migration.sql');
     const schemaCheck = deploy.indexOf('scripts/deployment-preflight.ts --verify-schema');
     const frontendWebhook = deploy.indexOf('Call Easypanel Webhook — interpreters');
 
     expect(queueMigration).toBeGreaterThan(-1);
     expect(basePathMigration).toBeGreaterThan(queueMigration);
-    expect(schemaCheck).toBeGreaterThan(basePathMigration);
+    expect(archiveMigration).toBeGreaterThan(basePathMigration);
+    expect(schemaCheck).toBeGreaterThan(archiveMigration);
     expect(frontendWebhook).toBeGreaterThan(schemaCheck);
+  });
+
+  it('runs Studio metadata migration after library setup and before the schema gate and webhook', () => {
+    const workflow = readFileSync('.github/workflows/deploy.yml', 'utf8');
+    const validate = workflow.split('  validate:')[1].split('  deploy-interpreters:')[0];
+    expect(validate).toContain('scripts/verify-roleplay-studio-metadata-migration.ts');
+    const deploy = workflow.split('  deploy-interpreters:')[1].split('  deploy-roleplay-audio-worker:')[0];
+    const library = deploy.indexOf('20261112220000_roleplay_library_archives/migration.sql');
+    const studio = deploy.indexOf('20261114233000_roleplay_studio_turn_metadata/migration.sql');
+    const preflight = deploy.indexOf('scripts/deployment-preflight.ts --verify-schema');
+    const webhook = deploy.indexOf('Call Easypanel Webhook — interpreters');
+    expect(studio).toBeGreaterThan(library);
+    expect(preflight).toBeGreaterThan(studio);
+    expect(webhook).toBeGreaterThan(preflight);
   });
 
   it('normalizes DIRECT_URL in the migration runner without DATABASE_URL fallback', () => {
@@ -347,12 +403,16 @@ describe('production deployment workflow', () => {
     expect(() => normalizeDirectDatabaseUrl(`${validEnv.DIRECT_URL}?pool_mode=transaction`)).toThrow('pooler');
   });
 
-  it('serializes the whole pipeline without cancelling an active migration', () => {
+  it('serializes production migrations while cancelling superseded PR checks only', () => {
     const workflow = readFileSync('.github/workflows/deploy.yml', 'utf8');
     const beforeJobs = workflow.split('\njobs:')[0];
     expect(beforeJobs).toContain('concurrency:');
-    expect(beforeJobs).toContain('github.ref');
-    expect(beforeJobs).toContain('cancel-in-progress: false');
+    expect(beforeJobs).toContain('group: interpreters-cicd-${{ github.ref }}');
+    // A conditional evaluated false for push/main and workflow_dispatch.
+    // Production migration runs are therefore never interrupted by new pushes.
+    expect(beforeJobs).toContain(
+      "cancel-in-progress: ${{ github.event_name == 'pull_request' }}",
+    );
   });
 });
 

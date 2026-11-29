@@ -1,9 +1,11 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 
 const m = vi.hoisted(() => ({
   actor: null as any,
   session: null as any,
   sessionFindUnique: vi.fn(),
+  openingQuery: vi.fn(),
+  openingWrite: vi.fn(),
   sessionUpdate: vi.fn(),
   sessionUpdateMany: vi.fn(),
   qaCreate: vi.fn(),
@@ -12,6 +14,7 @@ const m = vi.hoisted(() => ({
   appUpdateMany: vi.fn(),
   eventCreate: vi.fn(),
   rateLimit: vi.fn(),
+  notifyRoleplayEvaluation: vi.fn(),
 }));
 
 vi.mock('next/cache', () => ({ revalidatePath: () => {} }));
@@ -34,6 +37,8 @@ vi.mock('@/lib/prisma', () => ({
     userProfile: { findUnique: async () => null },
     $transaction: async (cb: any) =>
       cb({
+        $queryRaw: m.openingQuery,
+        $executeRaw: m.openingWrite,
         roleplaySession: {
           findUnique: m.sessionFindUnique,
           update: m.sessionUpdate,
@@ -58,7 +63,7 @@ vi.mock('@/lib/roleplay', () => ({
   validateAudioFile: vi.fn(),
 }));
 
-vi.mock('@/app/actions/notifications', () => ({ createNotification: vi.fn() }));
+vi.mock('@/lib/notifications/notify-roleplay', () => ({ notifyRoleplayEvaluation: m.notifyRoleplayEvaluation }));
 
 import { evaluateRoleplay } from '@/app/actions/roleplay';
 
@@ -88,6 +93,7 @@ describe('evaluateRoleplay (claim, scoring, application pipeline advancement)', 
     vi.clearAllMocks();
     m.rateLimit.mockReturnValue({ success: true, remaining: 2, resetAt: Date.now() + 60_000 });
     m.actor = ADMIN;
+    m.notifyRoleplayEvaluation.mockResolvedValue(undefined);
     m.session = {
       id: 'sess-1',
       qaScoreId: null,
@@ -95,6 +101,12 @@ describe('evaluateRoleplay (claim, scoring, application pipeline advancement)', 
       recruitmentCandidateId: 5,
       interpreterId: null,
       status: 'SUBMITTED',
+      scenarios: [{
+        responses: [{
+          sourceAudioUrl: 'https://x/response.webm',
+          selfScore: { protocol: 8, interpretation: 8, language: 8, service: 8, technical: 8 },
+        }],
+      }],
     };
     m.sessionFindUnique.mockImplementation(async () => m.session);
     m.sessionUpdate.mockResolvedValue({ id: 'sess-1' });
@@ -104,6 +116,96 @@ describe('evaluateRoleplay (claim, scoring, application pipeline advancement)', 
     m.appFindUnique.mockResolvedValue({ id: 'app-5', status: 'ROLEPLAY_REVIEW', version: 6 });
     m.appUpdateMany.mockResolvedValue({ count: 1 });
     m.eventCreate.mockResolvedValue({ id: 'evt-1' });
+  });
+
+  afterEach(() => vi.unstubAllEnvs());
+
+  const openingEvidence = { required: true, sourceAudioPath: 'openings/sess-1/123e4567-e89b-42d3-a456-426614174000.webm',
+    durationSec: 42, confirmedAt: new Date() };
+  const openingFields = { opening_englishIntro: 'yes', opening_spanishIntro: 'no', opening_professionalRole: 'yes',
+    opening_consecutiveGuidance: 'yes', opening_clarity: 'yes', opening_notes: 'Review note' };
+
+  it('requires explicit results for all opening criteria before claiming QA', async () => {
+    vi.stubEnv('ROLEPLAY_BILINGUAL_OPENING_API_ENABLED', 'true');
+    m.openingQuery.mockResolvedValue([openingEvidence]);
+    expect(await evaluateRoleplay(null, makeForm())).toMatchObject({ success: false, code: 'INVALID_STATE' });
+    expect(m.sessionUpdateMany).not.toHaveBeenCalled();
+    expect(m.openingWrite).not.toHaveBeenCalled();
+  });
+
+  it('persists the opening rubric separately without altering the overall score', async () => {
+    vi.stubEnv('ROLEPLAY_BILINGUAL_OPENING_API_ENABLED', 'true');
+    m.openingQuery.mockResolvedValue([openingEvidence]);
+    m.openingWrite.mockResolvedValue(1);
+    expect(await evaluateRoleplay(null, makeForm(openingFields))).toMatchObject({ success: true });
+    expect(m.openingWrite.mock.calls[0].slice(1)).toEqual(['sess-1', 'admin-1', true, false, true, true, true, 'Review note']);
+    expect(m.qaCreate).toHaveBeenCalledWith(expect.objectContaining({ data: expect.objectContaining({ totalScore: 83.75 }) }));
+  });
+
+  it('does not persist the opening rubric if another evaluator wins the claim', async () => {
+    vi.stubEnv('ROLEPLAY_BILINGUAL_OPENING_API_ENABLED', 'true');
+    m.openingQuery.mockResolvedValue([openingEvidence]);
+    m.sessionUpdateMany.mockResolvedValueOnce({ count: 0 });
+    expect(await evaluateRoleplay(null, makeForm(openingFields))).toMatchObject({ success: false, code: 'CONFLICT' });
+    expect(m.openingWrite).not.toHaveBeenCalled();
+    expect(m.qaCreate).not.toHaveBeenCalled();
+  });
+
+  it('does not let QA claim a legacy submitted session until all assessments are completed', async () => {
+    m.session = {
+      ...m.session,
+      scenarios: [{
+        responses: [{
+          sourceAudioUrl: 'https://x/response.webm',
+          selfScore: { fluency: 8 },
+        }],
+      }],
+    };
+
+    const result = await evaluateRoleplay(null, makeForm());
+
+    expect(result.success).toBe(false);
+    expect(result.error).toBe('Complete every recording and self-assessment before evaluating');
+    expect(m.sessionUpdateMany).not.toHaveBeenCalled();
+    expect(m.qaCreate).not.toHaveBeenCalled();
+    expect(m.candidateUpdate).not.toHaveBeenCalled();
+  });
+
+  it('rejects QA claim if any scenario is missing its recording', async () => {
+    m.session = {
+      ...m.session,
+      scenarios: [{
+        responses: [{ sourceAudioUrl: null, selfScore: { protocol: 8, interpretation: 8, language: 8, service: 8, technical: 8 } }],
+      }],
+    };
+    const result = await evaluateRoleplay(null, makeForm());
+
+    expect(result.success).toBe(false);
+    expect(result.error).toBe('No response submitted yet');
+    expect(m.sessionUpdateMany).not.toHaveBeenCalled();
+    expect(m.qaCreate).not.toHaveBeenCalled();
+  });
+
+  it('allows QA to claim a complete confirmed path-only recording without a legacy session URL', async () => {
+    m.session = {
+      ...m.session,
+      recordedAudioUrl: null,
+      scenarios: [{
+        responses: [{
+          sourceAudioUrl: null,
+          sourceAudioPath: 'responses/sess-1/scenario-1/recording.webm',
+          processedAudioPath: null,
+          selfScore: { protocol: 8, interpretation: 8, language: 8, service: 8, technical: 8 },
+        }],
+      }],
+    };
+
+    const result = await evaluateRoleplay(null, makeForm());
+    expect(result.success).toBe(true);
+    expect(m.sessionUpdateMany).toHaveBeenCalledWith(expect.objectContaining({
+      where: { id: 'sess-1', status: 'SUBMITTED', evaluatorId: null },
+    }));
+    expect(m.qaCreate).toHaveBeenCalled();
   });
 
   it('claims the session atomically (SUBMITTED + evaluatorId NULL -> UNDER_REVIEW)', async () => {
@@ -160,6 +262,8 @@ describe('evaluateRoleplay (claim, scoring, application pipeline advancement)', 
     const res = await evaluateRoleplay(null, makeForm());
 
     expect(res.success).toBe(false);
+    expect(res.error).toBe('Session already evaluated');
+    expect(res.code).toBe('CONFLICT');
     expect(m.sessionUpdateMany).not.toHaveBeenCalled();
     expect(m.appFindUnique).not.toHaveBeenCalled();
   });
@@ -272,6 +376,42 @@ describe('evaluateRoleplay (claim, scoring, application pipeline advancement)', 
     expect(m.qaCreate).not.toHaveBeenCalled();
   });
 
+  it('does not expose database exceptions to an administrator through the action payload', async () => {
+    const secret = 'postgresql://private:password@db.internal.invalid/evaluation';
+    m.sessionFindUnique.mockRejectedValueOnce(new Error(secret));
+    const log = vi.spyOn(console, 'error').mockImplementation(() => {});
+    try {
+      const result = await evaluateRoleplay(null, makeForm());
+      expect(result.success).toBe(false);
+      expect(result.code).toBe('INTERNAL_ERROR');
+      expect(result.error).toContain('No fue posible evaluar el roleplay');
+      expect(JSON.stringify(result)).not.toContain(secret);
+      expect(JSON.stringify(log.mock.calls)).not.toContain('db.internal.invalid');
+      expect(JSON.stringify(log.mock.calls)).not.toContain('private-user');
+      expect(JSON.stringify(log.mock.calls)).not.toContain('password');
+      expect(m.qaCreate).not.toHaveBeenCalled();
+    } finally {
+      log.mockRestore();
+    }
+  });
+
+  it('does not treat a Prisma error containing a known QA message as a business conflict', async () => {
+    m.sessionFindUnique.mockRejectedValueOnce(new Error('Session already evaluated'));
+    const log = vi.spyOn(console, 'error').mockImplementation(() => {});
+    try {
+      const result = await evaluateRoleplay(null, makeForm());
+      expect(result).toEqual({
+        success: false,
+        code: 'INTERNAL_ERROR',
+        error: 'No fue posible evaluar el roleplay. Inténtalo nuevamente.',
+      });
+      expect(log).toHaveBeenCalledWith('Evaluate Roleplay Error:', 'Error');
+      expect(m.qaCreate).not.toHaveBeenCalled();
+    } finally {
+      log.mockRestore();
+    }
+  });
+
   it('requires admin authorization', async () => {
     m.actor = null;
 
@@ -279,5 +419,21 @@ describe('evaluateRoleplay (claim, scoring, application pipeline advancement)', 
 
     expect(res.success).toBe(false);
     expect(m.sessionFindUnique).not.toHaveBeenCalled();
+  });
+  it('passes committed session ownership and results to the notification service', async () => {
+    m.session = { ...m.session, interpreterId: 7, recruitmentCandidateId: null };
+    const result = await evaluateRoleplay(null, makeForm());
+    expect(result.success).toBe(true);
+    expect(m.notifyRoleplayEvaluation).toHaveBeenCalledWith(expect.objectContaining({
+      sessionId: 'sess-1', interpreterId: 7, recruitmentCandidateId: null,
+      totalScore: expect.any(Number), passed: expect.any(Boolean),
+    }));
+    expect(m.sessionUpdate.mock.invocationCallOrder[0]).toBeLessThan(m.notifyRoleplayEvaluation.mock.invocationCallOrder[0]);
+  });
+
+  it('never publishes an evaluation notification when the claim fails', async () => {
+    m.sessionUpdateMany.mockResolvedValueOnce({ count: 0 });
+    expect((await evaluateRoleplay(null, makeForm())).success).toBe(false);
+    expect(m.notifyRoleplayEvaluation).not.toHaveBeenCalled();
   });
 });

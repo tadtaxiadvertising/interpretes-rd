@@ -2,6 +2,8 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import type { ApplicantData } from '@/lib/validators/recruitment';
 
 const m = vi.hoisted(() => ({
+  notifyRecruitmentAdmins: vi.fn(),
+  notifyCandidateMilestone: vi.fn(),
   cookieGet: vi.fn(),
   cookieSet: vi.fn(),
   actor: null as any,
@@ -10,6 +12,9 @@ const m = vi.hoisted(() => ({
   sessionFindFirst: vi.fn(),
   inviteCandidateAuthUser: vi.fn(),
 }));
+
+vi.mock('@/lib/notifications/notify-candidate', () => ({ notifyCandidateMilestone: m.notifyCandidateMilestone }));
+vi.mock('@/lib/notifications/notify-recruitment', () => ({ notifyRecruitmentAdmins: m.notifyRecruitmentAdmins }));
 
 vi.mock('next/headers', () => ({
   cookies: async () => ({ get: m.cookieGet, set: m.cookieSet }),
@@ -62,7 +67,7 @@ const validApplicant: ApplicantData = {
   name: 'Ana Perez',
   email: 'ANA@Example.com ',
   phone: '+18095551234',
-  country: 'República Dominicana',
+  country: 'Santiago',
   englishLevel: 'C1',
   speedtestMbps: 50,
   efsetLink: 'https://www.efset.org/cert/abc123',
@@ -137,6 +142,8 @@ describe('submitApplicationAction (create-or-resume with ownership)', () => {
     expect('candidateId' in result && result.candidateId).toBe(1);
     expect('applicationId' in result && result.applicationId).toBe('app-1');
     expect('alreadyApplied' in result && result.alreadyApplied).toBe(false);
+    expect(m.notifyRecruitmentAdmins).toHaveBeenCalledExactlyOnceWith({ kind: 'application-created', applicationId: 'app-1' });
+    expect(m.notifyCandidateMilestone).toHaveBeenCalledExactlyOnceWith({ applicationId: 'app-1', status: 'APPLIED', version: 0 });
     expect('funnelStep' in result && result.funnelStep).toBe(2);
     expect(m.inviteCandidateAuthUser).toHaveBeenCalledWith(expect.objectContaining({
       email: 'ana@example.com',
@@ -152,6 +159,7 @@ describe('submitApplicationAction (create-or-resume with ownership)', () => {
       expect.objectContaining({
         data: expect.objectContaining({
           email: 'ana@example.com',
+          pais: 'Santiago',
           fuente: 'Web Portal',
         }),
       })
@@ -162,6 +170,25 @@ describe('submitApplicationAction (create-or-resume with ownership)', () => {
     expect(m.cookieSet).toHaveBeenCalledTimes(1);
     expect(m.cookieSet.mock.calls[0][0]).toBe(APPLICATION_REF_COOKIE);
     expect(m.cookieSet.mock.calls[0][1]).toContain('1.');
+  });
+
+  it('preserves a saved application and returns manual recovery when account provisioning fails', async () => {
+    const tx = makeTx();
+    mockPrisma.$transaction.mockImplementation(async (cb: any) => cb(tx));
+    m.inviteCandidateAuthUser.mockRejectedValueOnce(new Error('PRIVATE_INVITATION_PROVIDER_DETAIL'));
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      const result = await submitApplicationAction(validApplicant);
+      expect(result).toMatchObject({ success: true, candidateId: 1, applicationId: 'app-1', accountAccess: 'manual' });
+      expect(tx.recruitmentApplication.create).toHaveBeenCalledOnce();
+      expect(m.cookieSet).toHaveBeenCalledOnce();
+      expect(mockPrisma.userProfile.upsert).not.toHaveBeenCalled();
+      expect(m.notifyCandidateMilestone).not.toHaveBeenCalled();
+      expect(warn).toHaveBeenCalledWith('[recruitment] Candidate account provisioning deferred:', 'Error');
+      expect(JSON.stringify(warn.mock.calls)).not.toContain('PRIVATE_INVITATION_PROVIDER_DETAIL');
+    } finally {
+      warn.mockRestore();
+    }
   });
 
   it('resumes an existing candidate with the ownership cookie: full update, ids returned, cookie re-issued', async () => {
@@ -181,6 +208,7 @@ describe('submitApplicationAction (create-or-resume with ownership)', () => {
     expect('candidateId' in result && result.candidateId).toBe(7);
     expect('applicationId' in result && result.applicationId).toBe('app-existing');
     expect('alreadyApplied' in result && result.alreadyApplied).toBe(true);
+    expect(m.notifyRecruitmentAdmins).not.toHaveBeenCalled();
     expect(tx.recruitmentCandidate.create).not.toHaveBeenCalled();
     expect(tx.recruitmentCandidate.update).toHaveBeenCalledWith(
       expect.objectContaining({
@@ -250,6 +278,7 @@ describe('submitApplicationAction (create-or-resume with ownership)', () => {
     expect('candidateId' in result).toBe(false);
     expect('applicationId' in result).toBe(false);
     expect('alreadyApplied' in result && result.alreadyApplied).toBe(true);
+    expect(m.notifyRecruitmentAdmins).not.toHaveBeenCalled();
     expect(m.cookieSet).not.toHaveBeenCalled();
     // The unverified submission must not create or mutate the linked interpreter.
     expect(tx.interpreter.findFirst).not.toHaveBeenCalled();
@@ -260,7 +289,7 @@ describe('submitApplicationAction (create-or-resume with ownership)', () => {
     expect(updateData.name).toBeUndefined();
     expect(updateData.telefono).toBeUndefined();
     expect(updateData.englishLevel).toBeUndefined();
-    expect(updateData.pais).toBe('República Dominicana');
+    expect(updateData.pais).toBe('Santiago');
     expect(updateData.speedtestMbps).toBe(50);
     expect(updateData.notas).toContain('efsetLink');
     // No duplicate candidate/application is created.
@@ -659,6 +688,39 @@ describe('admin activation actions (transactional state machine)', () => {
     expect(tx.recruitmentCandidate.update).toHaveBeenCalledWith(
       expect.objectContaining({ data: expect.objectContaining({ fechaInicio: expect.any(Date) }) })
     );
+  });
+
+  it.each(['Santiago', 'Distrito Nacional', 'República Dominicana', 'Haití', null])('maps the candidate location %s without corrupting the interpreter country', async (location) => {
+    const tx = activationTx({ id: 'app-1', status: 'READY_FOR_ACTIVATION', version: 5, hiredInterpreterId: null });
+    const candidate = await tx.recruitmentCandidate.findUnique();
+    tx.recruitmentCandidate.findUnique.mockResolvedValue({ ...candidate, pais: location });
+    mockPrisma.$transaction.mockImplementation(async (cb: any) => cb(tx));
+
+    expect(await hireCandidate(7)).toEqual({ success: true });
+    const profile = tx.interpreter.create.mock.calls[0][0].data;
+    const isProvince = location === 'Santiago' || location === 'Distrito Nacional';
+    expect(profile.pais).toBe(isProvince ? 'República Dominicana' : location);
+    const metadata = JSON.parse(profile.notas);
+    expect(metadata.province).toBe(isProvince ? location : undefined);
+    expect(metadata.recruitmentCandidateId).toBe(7);
+  });
+
+  it('preserves the province when reusing an existing interpreter', async () => {
+    const tx = activationTx(
+      { id: 'app-1', status: 'READY_FOR_ACTIVATION', version: 5, hiredInterpreterId: null },
+      { interpreter: { findFirst: vi.fn().mockResolvedValue({ id: 42, status: 'Inactivo' }), create: vi.fn(), update: vi.fn().mockResolvedValue({ id: 42 }) } }
+    );
+    const candidate = await tx.recruitmentCandidate.findUnique();
+    tx.recruitmentCandidate.findUnique.mockResolvedValue({ ...candidate, pais: 'La Vega' });
+    mockPrisma.$transaction.mockImplementation(async (cb: any) => cb(tx));
+
+    expect(await hireCandidate(7)).toEqual({ success: true });
+    expect(tx.interpreter.create).not.toHaveBeenCalled();
+    expect(tx.interpreter.update).toHaveBeenCalledWith(expect.objectContaining({
+      where: { id: 42 },
+      data: expect.objectContaining({ pais: 'República Dominicana' }),
+    }));
+    expect(JSON.parse(tx.interpreter.update.mock.calls[0][0].data.notas).province).toBe('La Vega');
   });
 
   it('hireCandidate refuses an application that is not ready for activation', async () => {

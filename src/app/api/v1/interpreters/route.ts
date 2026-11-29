@@ -6,6 +6,8 @@ import { guardApiAuth } from '@/lib/api-auth';
 import { parseJsonBody } from '@/lib/api-responses';
 import { corsHeaders } from '@/lib/cors';
 import { z } from 'zod';
+import { privateAdminJson, privateAdminResponse } from '@/lib/security/private-admin-response';
+import { safeServerErrorCategory } from '@/lib/security/safe-server-error';
 
 export async function OPTIONS(request: Request) {
   return NextResponse.json(
@@ -16,7 +18,7 @@ export async function OPTIONS(request: Request) {
 
 export const GET = withSecurity(async (request: NextRequest) => {
   const denied = await guardApiAuth(request, 'admin');
-  if (denied) return denied;
+  if (denied) return privateAdminResponse(denied);
 
   const { searchParams } = new URL(request.url);
   const status = searchParams.get('status');
@@ -37,7 +39,7 @@ export const GET = withSecurity(async (request: NextRequest) => {
     offset: offsetRaw ?? undefined,
   });
   if (!parsed.success) {
-    return NextResponse.json({ success: false, error: 'Invalid query parameters' }, { status: 400 });
+    return privateAdminJson({ success: false, error: 'Invalid query parameters' }, { status: 400 });
   }
 
   const whereClause: Record<string, unknown> = {};
@@ -59,7 +61,7 @@ export const GET = withSecurity(async (request: NextRequest) => {
     skip: parsed.data.offset,
   });
 
-  return NextResponse.json(interpreters);
+  return privateAdminJson(interpreters);
 }, {
   query: z.object({
     status: z.string().optional(),
@@ -71,27 +73,134 @@ export const GET = withSecurity(async (request: NextRequest) => {
 
 export const POST = withSecurity(async (request: NextRequest) => {
   const denied = await guardApiAuth(request, 'admin');
-  if (denied) return denied;
+  if (denied) return privateAdminResponse(denied);
 
   const body = await parseJsonBody(request, InterpreterSchema);
   const { password, ...interpreterData } = body;
 
   if (password && !interpreterData.emailCorporativo) {
-    return NextResponse.json(
+    return privateAdminJson(
       { success: false, error: 'Email corporativo is required when creating an account with a password.' },
       { status: 400 }
     );
   }
 
-  console.log(`[API_INTERPRETERS_POST] Step 1: Creating interpreter record for ${interpreterData.emailCorporativo}`);
-  const newInterpreter = await prisma.interpreter.create({
-    data: interpreterData as never,
+  // A retry after a partial Auth provisioning failure must not silently
+  // create another interpreter. Check natural identifiers without returning
+  // matched PII or assuming an existing record is safe to overwrite.
+  // This is best-effort: the database's unique constraints still protect
+  // exact-key races; case-variant concurrent inserts need a future schema
+  // rollout with an audited case-insensitive uniqueness constraint.
+  const existingInterpreter = await prisma.interpreter.findFirst({
+    where: {
+      OR: [
+        { externalId: { equals: interpreterData.externalId, mode: 'insensitive' } },
+        ...(interpreterData.emailCorporativo
+          ? [{ emailCorporativo: {
+              equals: interpreterData.emailCorporativo, mode: 'insensitive' as const,
+            } }]
+          : []),
+      ],
+    },
+    select: { id: true },
   });
-  console.log(`[API_INTERPRETERS_POST] Interpreter created with ID: ${newInterpreter.id}`);
+  if (existingInterpreter) {
+    return privateAdminJson({
+      success: false,
+      code: 'INTERPRETER_ALREADY_EXISTS',
+      error: 'An interpreter with this identifier or corporate email already exists. Review the existing record before retrying.',
+    }, { status: 409 });
+  }
+
+  // The legacy Auth.js credentials provider still accepts rbac_users.
+  // A matching email is not proof that two provider identities are the same
+  // person. An administrator must review that ambiguity before provisioning
+  // a second, independent Supabase login. Never link or delete by email.
+  if (password) {
+    try {
+      const legacyIdentity = await prisma.rbacUser.findFirst({
+        where: {
+          email: {
+            equals: interpreterData.emailCorporativo!.trim().toLowerCase(),
+            mode: 'insensitive',
+          },
+        },
+        select: { id: true },
+      });
+      if (legacyIdentity) {
+        return privateAdminJson({
+          success: false,
+          code: 'LEGACY_IDENTITY_REVIEW_REQUIRED',
+          error: 'An existing legacy login requires identity review before creating a new authentication account.',
+        }, { status: 409 });
+      }
+    } catch (legacyError) {
+      // A failed identity lookup cannot be treated as proof of absence.
+      console.warn('[API_INTERPRETERS_POST] Legacy identity preflight failed:', safeServerErrorCategory(legacyError));
+      return privateAdminJson({
+        success: false,
+        code: 'LEGACY_IDENTITY_CHECK_UNAVAILABLE',
+        error: 'Legacy identity verification is unavailable. No interpreter was created.',
+      }, { status: 503 });
+    }
+  }
+
+  // Probe Auth BEFORE creating a local interpreter. The existing user
+  // lookup inside upsertConfirmedAuthUser otherwise rejects an already-used
+  // email only AFTER the local record has been committed. A matching email
+  // must never be used to link, reset or overwrite an existing Auth identity.
+  // This read-only preflight is not a cross-provider transaction: a concurrent
+  // Auth registration can still happen after it; such failures remain partial.
+  if (password) {
+    try {
+      const { supabaseAdmin } = await import('@/lib/supabase/admin');
+      const { findAuthUserByEmail } = await import('@/lib/supabase/auth-users');
+      void supabaseAdmin.auth;
+      const existingAuthUser = await findAuthUserByEmail(
+        supabaseAdmin,
+        interpreterData.emailCorporativo!,
+      );
+      if (existingAuthUser) {
+        return privateAdminJson({
+          success: false,
+          code: 'AUTH_ACCOUNT_ALREADY_EXISTS',
+          error: 'An authentication account already uses this corporate email. Review the existing identity before creating an interpreter.',
+        }, { status: 409 });
+      }
+    } catch (adminError) {
+      // Failure to inspect the Auth directory must not cause a local orphan.
+      // Report a generic response without logging provider error details.
+      console.warn('[API_INTERPRETERS_POST] Auth admin preflight failed:', safeServerErrorCategory(adminError));
+      return privateAdminJson(
+        { success: false, error: 'Authentication administration is unavailable. No interpreter was created.' },
+        { status: 503 }
+      );
+    }
+  }
+
+  console.info('[API_INTERPRETERS_POST] Creating interpreter record');
+  let newInterpreter: Awaited<ReturnType<typeof prisma.interpreter.create>>;
+  try {
+    newInterpreter = await prisma.interpreter.create({
+      data: interpreterData as never,
+    });
+  } catch (error) {
+    // The DB remains authoritative for concurrent submissions with exact
+    // unique keys. Never resume or redo external Auth provisioning on P2002.
+    if (error && typeof error === 'object' && 'code' in error && error.code === 'P2002') {
+      return privateAdminJson({
+        success: false,
+        code: 'INTERPRETER_ALREADY_EXISTS',
+        error: 'An interpreter with this identifier or corporate email already exists. Review the existing record before retrying.',
+      }, { status: 409 });
+    }
+    throw error;
+  }
+  console.info('[API_INTERPRETERS_POST] Interpreter record created');
 
   // 2. If password provided, create Auth user and UserProfile
   if (password) {
-    console.log(`[API_INTERPRETERS_POST] Step 2: Creating Auth user for ${interpreterData.emailCorporativo}`);
+    console.info('[API_INTERPRETERS_POST] Provisioning Auth user');
     const { upsertConfirmedAuthUser } = await import('@/lib/supabase/auth-users');
     let authUser = null;
 
@@ -102,24 +211,24 @@ export const POST = withSecurity(async (request: NextRequest) => {
         displayName: interpreterData.name,
       });
     } catch (authError) {
-      const message = authError instanceof Error ? authError.message : 'Unknown auth error';
-      console.error(`[API_INTERPRETERS_POST] ❌ Auth creation failed: ${message}`);
-      return NextResponse.json(
-        { success: false, error: `Interpreter record created (ID: ${newInterpreter.id}), but Auth creation failed: ${message}` },
+      console.error('[API_INTERPRETERS_POST] Auth creation failed:', safeServerErrorCategory(authError));
+      return privateAdminJson(
+        { success: false, error: 'Interpreter record created, but account provisioning failed. Contact support.', interpreterId: newInterpreter.id },
         { status: 400 }
       );
     }
 
     if (!authUser) {
       console.error('[API_INTERPRETERS_POST] ❌ Auth creation failed: no user returned');
-      return NextResponse.json(
-        { success: false, error: `Interpreter record created (ID: ${newInterpreter.id}), but Auth creation failed.` },
+      return privateAdminJson(
+        { success: false, error: 'Interpreter record created, but account provisioning failed. Contact support.', interpreterId: newInterpreter.id },
         { status: 400 }
       );
     }
 
-    console.log(`[API_INTERPRETERS_POST] Step 3: Upserting UserProfile for Auth ID: ${authUser.id}`);
-    await prisma.userProfile.upsert({
+    console.info('[API_INTERPRETERS_POST] Linking Auth profile');
+    try {
+      await prisma.userProfile.upsert({
       where: { id: authUser.id },
       update: {
         email: interpreterData.emailCorporativo!,
@@ -133,11 +242,22 @@ export const POST = withSecurity(async (request: NextRequest) => {
         role: 'interpreter',
         interpreterId: newInterpreter.id
       }
-    });
-    console.log('[API_INTERPRETERS_POST] ✅ UserProfile upserted successfully');
+      });
+    } catch (profileError) {
+      console.error('[API_INTERPRETERS_POST] Auth profile linking failed:', safeServerErrorCategory(profileError));
+      return privateAdminJson(
+        {
+          success: false,
+          error: 'Interpreter and Auth records created, but profile linking failed. Contact support before retrying.',
+          interpreterId: newInterpreter.id,
+        },
+        { status: 500 }
+      );
+    }
+    console.info('[API_INTERPRETERS_POST] UserProfile upserted successfully');
   }
 
-  return NextResponse.json({ success: true, data: newInterpreter }, { status: 201 });
+  return privateAdminJson({ success: true, data: newInterpreter }, { status: 201 });
 }, {
   body: InterpreterSchema
 });

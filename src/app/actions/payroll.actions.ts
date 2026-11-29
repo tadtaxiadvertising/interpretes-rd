@@ -3,6 +3,8 @@
 import prismaClient from '@/lib/prisma';
 import { revalidatePath } from 'next/cache';
 import { validateAction } from '@/lib/auth/actions';
+import { notifyPayrollMilestone } from '@/lib/notifications/notify-payroll';
+import { safeServerErrorCategory } from '@/lib/security/safe-server-error';
 import { isApprovedPayrollStatus, isEditablePayrollStatus, isPaidPayrollStatus, isValidPayrollAmount, parsePayrollMoney, parseVerifiedPayrollMinutes } from '@/lib/payroll-validation';
 
 const prisma = prismaClient;
@@ -69,7 +71,7 @@ export async function updatePayrollAdjustments(_prevState: unknown, formData: Fo
     revalidatePath('/payroll');
     return { success: true, message: 'Ajustes aplicados correctamente' };
   } catch (error) {
-    console.error('updatePayrollAdjustments failed:', error instanceof Error ? error.message : 'Unknown error');
+    console.error('updatePayrollAdjustments failed:', safeServerErrorCategory(error));
     return { success: false, error: 'No fue posible actualizar los ajustes', code: 'INTERNAL_ERROR' };
   }
 }
@@ -131,10 +133,11 @@ export async function verifyPayrollMinutes(_prevState: unknown, formData: FormDa
       return { success: false, error, code };
     }
 
-    revalidatePath('/payroll');
+    await notifyPayrollMilestone(id, 'approved');
+    try { revalidatePath('/payroll'); } catch (error) { console.warn('[PAYROLL] Saved but cache refresh failed:', safeServerErrorCategory(error)); }
     return { success: true, message: 'Minutos verificados y nómina aprobada' };
   } catch (error) {
-    console.error('verifyPayrollMinutes failed:', error instanceof Error ? error.message : 'Unknown error');
+    console.error('verifyPayrollMinutes failed:', safeServerErrorCategory(error));
     return { success: false, error: 'No fue posible verificar los minutos', code: 'INTERNAL_ERROR' };
   }
 }
@@ -197,10 +200,11 @@ export async function markPayrollAsPaid(_prevState: unknown, formData: FormData)
       return { success: false, error, code };
     }
 
-    revalidatePath('/payroll');
+    await notifyPayrollMilestone(id, 'paid');
+    try { revalidatePath('/payroll'); } catch (error) { console.warn('[PAYROLL] Saved but cache refresh failed:', safeServerErrorCategory(error)); }
     return { success: true, message: 'Nómina marcada como pagada' };
   } catch (error) {
-    console.error('markPayrollAsPaid failed:', error instanceof Error ? error.message : 'Unknown error');
+    console.error('markPayrollAsPaid failed:', safeServerErrorCategory(error));
     return { success: false, error: 'No fue posible registrar el pago', code: 'INTERNAL_ERROR' };
   }
 }

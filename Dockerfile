@@ -1,5 +1,5 @@
 # ============================================================
-# FREE INTERPRETERS OS — STABLE MULTI-STAGE DOCKERFILE
+# INTÉRPRETES RD — STABLE MULTI-STAGE DOCKERFILE
 # Target: Easypanel (Docker/VPS ~457MB RAM) — STANDALONE BUILD
 # ============================================================
 
@@ -8,6 +8,9 @@ RUN apk add --no-cache libc6-compat openssl
 WORKDIR /app
 
 COPY package.json package-lock.json ./
+# Reject an undersized VPS before npm/prisma/Next.js can exhaust the host.
+COPY scripts/ci/assert-build-memory.mjs ./scripts/ci/assert-build-memory.mjs
+RUN node scripts/ci/assert-build-memory.mjs
 COPY prisma ./prisma/
 RUN npm ci --legacy-peer-deps
 
@@ -34,6 +37,7 @@ ENV NEXT_TELEMETRY_DISABLED=1
 ENV NODE_ENV=production
 ENV NODE_OPTIONS="--max-old-space-size=2048"
 
+RUN node scripts/ci/assert-build-memory.mjs
 RUN npm run build
 
 FROM node:22-alpine AS runner
@@ -44,6 +48,13 @@ ENV NODE_ENV=production
 ENV NEXT_TELEMETRY_DISABLED=1
 ENV NODE_OPTIONS="--max-old-space-size=340"
 
+# Optional build provenance supplied as Docker build arguments by Easypanel.
+# When not configured, /api/version reports null rather than a fabricated ID.
+ARG GIT_SHA=""
+ARG BUILD_TIMESTAMP=""
+ENV GIT_SHA=${GIT_SHA}
+ENV BUILD_TIMESTAMP=${BUILD_TIMESTAMP}
+
 RUN addgroup --system --gid 1001 nodejs && \
     adduser --system --uid 1001 nextjs
 
@@ -52,6 +63,12 @@ COPY --from=builder --chown=nextjs:nodejs /app/.next/standalone ./
 COPY --from=builder --chown=nextjs:nodejs /app/.next/static ./.next/static
 COPY --from=builder --chown=nextjs:nodejs /app/prisma ./prisma
 COPY --from=builder --chown=nextjs:nodejs /app/certs ./certs
+
+# The admin Audio Studio spawns ffmpeg at runtime. Prove it was traced into
+# the production standalone image and can execute under Alpine + libc6-compat.
+# Fail the image build, not the first administrator export request.
+RUN test -x ./node_modules/ffmpeg-static/ffmpeg && \
+    ./node_modules/ffmpeg-static/ffmpeg -hide_banner -version >/dev/null
 
 USER nextjs
 

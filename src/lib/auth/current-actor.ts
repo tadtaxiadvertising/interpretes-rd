@@ -3,7 +3,7 @@ import prisma from '@/lib/prisma';
 import { cache } from 'react';
 import { UserRole } from '@/lib/types';
 import { auth } from '@/lib/auth-rbac';
-import { resolveUserRoleByEmail } from '@/lib/admin-identity';
+import { hasAuthoritativeAuthJsRole, resolveUserRoleByEmail } from '@/lib/admin-identity';
 
 export type AuthProvider = 'supabase' | 'authjs';
 
@@ -90,6 +90,8 @@ async function resolveActorFromAuthJs(): Promise<CurrentActor | null> {
   try {
     const session = await auth();
     if (!session?.user?.id) return null;
+    const authoritativeRole = (session.user as { role?: unknown }).role;
+    if (!hasAuthoritativeAuthJsRole(authoritativeRole)) return null;
     const userId = session.user.id;
     const email = session.user.email?.toLowerCase().trim() || null;
     if (!email) return null;
@@ -98,7 +100,7 @@ async function resolveActorFromAuthJs(): Promise<CurrentActor | null> {
       where: { email },
       select: { id: true, interpreterId: true, role: true },
     });
-    const fallbackRole = normalizeRbacRole((session.user as any).role ?? profile?.role);
+    const fallbackRole = normalizeRbacRole(authoritativeRole);
     const sessionInterpreterId = (session.user as any).interpreterId;
     let interpreterId = profile?.interpreterId ?? (typeof sessionInterpreterId === 'number' ? sessionInterpreterId : null);
     if (fallbackRole !== 'admin' && fallbackRole !== 'candidate' && !interpreterId) {
@@ -151,7 +153,20 @@ export function requireRole(actor: CurrentActor | null, requiredRoles: UserRole[
 
 export function requireOwnership(actor: CurrentActor | null, resourceInterpreterId: number | null): CurrentActor {
   const a = requireActor(actor);
-  if (a.role !== 'admin' && a.interpreterId !== resourceInterpreterId) {
+  // An unassigned record has no interpreter owner. Never consider null ===
+  // null to be proof of ownership. Candidates also cannot own interpreter
+  // resources, even when a stale profile still contains an interpreterId.
+  if (a.role === 'admin') return a;
+  if (
+    a.role !== 'interpreter' ||
+    !Number.isSafeInteger(a.interpreterId) ||
+    a.interpreterId === null ||
+    a.interpreterId <= 0 ||
+    !Number.isSafeInteger(resourceInterpreterId) ||
+    resourceInterpreterId === null ||
+    resourceInterpreterId <= 0 ||
+    a.interpreterId !== resourceInterpreterId
+  ) {
     throw new Error('Access denied: not your resource');
   }
   return a;

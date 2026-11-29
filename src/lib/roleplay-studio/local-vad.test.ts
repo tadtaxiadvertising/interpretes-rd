@@ -1,0 +1,83 @@
+import { describe, expect, it } from 'vitest';
+import { detectLocalSpeech } from './local-vad';
+
+function signal(sampleRate:number, seconds:number, active:Array<[number,number]>):Float32Array {
+  const data=new Float32Array(Math.floor(sampleRate*seconds));
+  for(const [start,end] of active) for(let i=Math.floor(start*sampleRate);i<Math.min(data.length,Math.floor(end*sampleRate));i++) {
+    data[i]=0.18*Math.sin(2*Math.PI*220*i/sampleRate);
+  }
+  return data;
+}
+describe('local VAD',()=>{
+  it('detects speech-like energy and applies bounded padding',()=>{
+    const sr=16000, data=signal(sr,5,[[1,2],[3,4]]);
+    const result=detectLocalSpeech([data],sr);
+    expect(result).toHaveLength(2);
+    expect(result[0].start).toBeLessThanOrEqual(1);
+    expect(result[0].end).toBeGreaterThanOrEqual(2);
+    expect(result[1].start).toBeGreaterThanOrEqual(2.8);
+  });
+  it('returns no false segments for silence or invalid channels',()=>{
+    expect(detectLocalSpeech([new Float32Array(16000*3)],16000)).toEqual([]);
+    expect(detectLocalSpeech([],16000)).toEqual([]);
+    expect(detectLocalSpeech([new Float32Array(100),new Float32Array(99)],16000)).toEqual([]);
+  });
+  it('combines stereo acoustic activity when the inter-channel pause is below the silence threshold',()=>{
+    const left=signal(16000,3,[[0.5,1.5]]);
+    const right=signal(16000,3,[[1.7,2.6]]);
+    // The default minimum silence is 0.4 s, so a 0.2 s pause must
+    // not split the detected turn. Channels do not imply speakers.
+    const result=detectLocalSpeech([left,right],16000);
+    expect(result).toHaveLength(1);
+    expect(result[0].start).toBeLessThanOrEqual(0.5);
+    expect(result[0].end).toBeGreaterThanOrEqual(2.6);
+  });
+  it('splits stereo acoustic activity after a silence longer than the configured threshold',()=>{
+    const left=signal(16000,4,[[0.4,1.3]]);
+    const right=signal(16000,4,[[2,3]]);
+    const result=detectLocalSpeech([left,right],16000);
+    expect(result).toHaveLength(2);
+    expect(result[0].start).toBeLessThanOrEqual(0.4);
+    expect(result[1].start).toBeGreaterThanOrEqual(1.8);
+  });
+  it('can split shorter pauses when the silence threshold is explicitly lowered',()=>{
+    const left=signal(16000,3,[[0.5,1.5]]);
+    const right=signal(16000,3,[[1.7,2.6]]);
+    const result=detectLocalSpeech([left,right],16000,{ minSilenceDurationSec: 0.1 });
+    expect(result).toHaveLength(2);
+  });
+
+  it('honors an explicit RMS threshold and minimum speech duration',()=>{
+    const short=signal(16000,2,[[0.5,0.8]]);
+    expect(detectLocalSpeech([short],16000,{ thresholdRms: 0.05, minSpeechDurationSec: 0.5 })).toEqual([]);
+    const result=detectLocalSpeech([short],16000,{ thresholdRms: 0.05, minSpeechDurationSec: 0.1 });
+    expect(result).toHaveLength(1);
+  });
+  it('rejects sample rates outside the supported range',()=>{
+    const data=new Float32Array(16000);
+    expect(detectLocalSpeech([data],7999)).toEqual([]);
+    expect(detectLocalSpeech([data],192001)).toEqual([]);
+  });
+  it('never pads a segment beyond the source duration',()=>{
+    const data=signal(16000,1,[[0.7,1]]);
+    const result=detectLocalSpeech([data],16000,{ postRollSec: 1, minSpeechDurationSec: 0.1 });
+    expect(result).toHaveLength(1);
+    expect(result[0].end).toBeLessThanOrEqual(1);
+    expect(result[0].end).toBe(1);
+  });
+  it.each([16000,44100,48000])('preserves final activity at fractional-millisecond source ends (%s Hz)',sr=>{
+    const data=new Float32Array(sr+Math.floor(sr*0.00075));
+    data.fill(0.18, Math.floor(sr*0.3));
+    const result=detectLocalSpeech([data],sr,{ thresholdRms:0.05, postRollSec:1 });
+    expect(result).toHaveLength(1);
+    expect(result[0].start).toBeLessThanOrEqual(0.3);
+    expect(result[0].end).toBe(data.length/sr);
+    expect(result[0].end-result[0].start).toBeGreaterThan(0.7);
+  });
+  it('does not count pre/post-roll as detected speech duration',()=>{
+    const data=signal(16000,1,[[0.7,1]]);
+    // Padding must not make a sub-threshold acoustic interval eligible.
+    expect(detectLocalSpeech([data],16000,{ preRollSec: 1, postRollSec: 1 }))
+      .toEqual([]);
+  });
+});

@@ -13,6 +13,7 @@ const m = vi.hoisted(() => ({
   scenarioCount: vi.fn(),
   scenarioCreate: vi.fn(),
   accessUpsert: vi.fn(),
+  accessFindFirst: vi.fn(),
   appFindUnique: vi.fn(),
   applicationFindFirst: vi.fn(),
   appUpdateMany: vi.fn(),
@@ -46,10 +47,11 @@ vi.mock('@/lib/prisma', () => ({
       findUnique: m.sessionFindUnique,
     },
     roleplayScenario: { count: m.scenarioCount, create: m.scenarioCreate },
-    roleplayAccess: { upsert: m.accessUpsert },
+    roleplayAccess: { upsert: m.accessUpsert, findFirst: m.accessFindFirst },
     recruitmentApplication: { findUnique: m.appFindUnique, findFirst: m.applicationFindFirst },
     $transaction: async (cb: any) =>
       cb({
+        roleplaySession: { create: m.sessionCreate },
         recruitmentApplication: {
           findUnique: m.appFindUnique,
           updateMany: m.appUpdateMany,
@@ -85,7 +87,7 @@ vi.mock('@/services/recruitment/transitions', async (importOriginal) => {
 
 vi.mock('@/app/actions/notifications', () => ({ createNotification: vi.fn() }));
 
-import { startCandidateRoleplay } from '@/app/actions/roleplay';
+import { startCandidateRoleplay, validateInviteToken } from '@/app/actions/roleplay';
 
 const CANDIDATE_ACTOR = {
   provider: 'supabase',
@@ -122,7 +124,7 @@ describe('startCandidateRoleplay', () => {
       eligibility: { needsOnboarding: false },
     };
     m.candidateFindUnique.mockResolvedValue({ id: 5 });
-    m.advanceApplication.mockResolvedValue({ success: true });
+    m.advanceApplication.mockResolvedValue({ success: true, data: { advanced: true } });
     m.applicationFindFirst.mockResolvedValue({ id: 'app-1', status: 'ROLEPLAY_PENDING' });
     m.sessionFindFirst.mockResolvedValue(null);
     m.sessionCreate.mockResolvedValue({ id: 'sess-new', status: 'STARTED' });
@@ -148,15 +150,35 @@ describe('startCandidateRoleplay', () => {
     expect(m.accessUpsert).not.toHaveBeenCalled();
   });
 
-  it('rejects when the account has no matching application (normalized email)', async () => {
+  it('looks up the authorized candidate by resolved ID, never mutable email', async () => {
+    m.sessionFindFirst.mockResolvedValue(ASSIGNED_SESSION);
+
+    const res = await startCandidateRoleplay();
+
+    expect(res.success).toBe(true);
+    expect(m.candidateFindUnique).toHaveBeenCalledWith({
+      where: { id: 5 },
+      select: { id: true },
+    });
+    expect(m.candidateFindUnique).not.toHaveBeenCalledWith(
+      expect.objectContaining({ where: { email: 'candidate@example.com' } })
+    );
+  });
+
+  it('rejects when the resolved candidate ID no longer has an expediente', async () => {
+    m.identity.candidateId = 99;
     m.candidateFindUnique.mockResolvedValue(null);
 
     const res = await startCandidateRoleplay();
 
     expect(res.success).toBe(false);
-    expect(m.candidateFindUnique).toHaveBeenCalledWith(
-      expect.objectContaining({ where: { email: 'candidate@example.com' } })
-    );
+    expect(res.code).toBe('NOT_FOUND');
+    expect(m.candidateFindUnique).toHaveBeenCalledWith({
+      where: { id: 99 },
+      select: { id: true },
+    });
+    expect(m.applicationFindFirst).not.toHaveBeenCalled();
+    expect(m.accessUpsert).not.toHaveBeenCalled();
     expect(m.cookieSet).not.toHaveBeenCalled();
   });
 
@@ -197,6 +219,233 @@ describe('startCandidateRoleplay', () => {
     expect(m.advanceApplication).not.toHaveBeenCalled();
     expect(m.sessionCreate).not.toHaveBeenCalled();
     expect(m.cookieSet).not.toHaveBeenCalled();
+  });
+
+  it.each(['SUBMITTED', 'STARTED', 'IN_PROGRESS', 'INVITED', 'PASSED'])(
+    'never reopens a %s session while the application is in QA review',
+    async (status) => {
+      m.applicationFindFirst.mockResolvedValue({ id: 'app-1', status: 'ROLEPLAY_REVIEW' });
+      m.sessionFindFirst.mockResolvedValue({ ...ASSIGNED_SESSION, status });
+
+      const res = await startCandidateRoleplay();
+
+      expect(res.success).toBe(false);
+      expect(res.code).toBe('CONFLICT');
+      expect(m.advanceApplication).not.toHaveBeenCalled();
+      expect(m.sessionCreate).not.toHaveBeenCalled();
+      expect(m.accessUpsert).not.toHaveBeenCalled();
+      expect(m.cookieSet).not.toHaveBeenCalled();
+    },
+  );
+
+  it('resumes a legacy submitted recording with missing assessment without starting a new attempt', async () => {
+    m.applicationFindFirst.mockResolvedValue({ id: 'app-1', status: 'ROLEPLAY_REVIEW' });
+    m.sessionFindFirst.mockResolvedValue({
+      ...ASSIGNED_SESSION,
+      status: 'SUBMITTED',
+      evaluatorId: null,
+      qaScoreId: null,
+      scenarios: [{
+        ...ASSIGNED_SESSION.scenarios[0],
+        responses: [{ sourceAudioUrl: 'https://audio.example/recorded.webm', selfScore: { fluency: 8 } }],
+      }],
+    });
+
+    const res = await startCandidateRoleplay();
+
+    expect(res.success).toBe(true);
+    if (res.success) expect(res.data.sessionId).toBe('sess-assigned');
+    expect(m.sessionCreate).not.toHaveBeenCalled();
+    expect(m.sessionUpdateMany).not.toHaveBeenCalled();
+    expect(m.advanceApplication).not.toHaveBeenCalled();
+    expect(m.accessUpsert).toHaveBeenCalledWith(expect.objectContaining({
+      where: { sessionId: 'sess-assigned' },
+    }));
+    expect(m.cookieSet).toHaveBeenCalledWith('roleplay_session', 'sess-assigned', expect.any(Object));
+  });
+
+  it('recovers a submitted candidate whose confirmed audio has a Storage path but no legacy URL', async () => {
+    m.applicationFindFirst.mockResolvedValue({ id: 'app-1', status: 'ROLEPLAY_REVIEW' });
+    m.sessionFindFirst.mockResolvedValue({
+      ...ASSIGNED_SESSION,
+      status: 'SUBMITTED',
+      evaluatorId: null,
+      qaScoreId: null,
+      scenarios: [{
+        ...ASSIGNED_SESSION.scenarios[0],
+        responses: [{
+          sourceAudioUrl: null,
+          sourceAudioPath: 'responses/sess-assigned/scenario-1/source.webm',
+          processedAudioPath: null,
+          selfScore: { fluency: 8 },
+        }],
+      }],
+    });
+
+    const res = await startCandidateRoleplay();
+    expect(res.success).toBe(true);
+    if (res.success) expect(res.data.sessionId).toBe('sess-assigned');
+    expect(m.sessionCreate).not.toHaveBeenCalled();
+    expect(m.sessionUpdateMany).not.toHaveBeenCalled();
+    expect(m.advanceApplication).not.toHaveBeenCalled();
+    expect(m.cookieSet).toHaveBeenCalledWith('roleplay_session', 'sess-assigned', expect.any(Object));
+  });
+
+  it('does not resume a submitted legacy attempt if any scenario lacks a recording', async () => {
+    m.applicationFindFirst.mockResolvedValue({ id: 'app-1', status: 'ROLEPLAY_REVIEW' });
+    m.sessionFindFirst.mockResolvedValue({
+      ...ASSIGNED_SESSION,
+      status: 'SUBMITTED',
+      evaluatorId: null,
+      qaScoreId: null,
+      scenarios: [{
+        ...ASSIGNED_SESSION.scenarios[0],
+        responses: [{ sourceAudioUrl: 'https://audio.example/recorded.webm', selfScore: { fluency: 8 } }],
+      }, {
+        ...ASSIGNED_SESSION.scenarios[0],
+        order: 1,
+        responses: [],
+      }],
+    });
+
+    const res = await startCandidateRoleplay();
+    expect(res.success).toBe(false);
+    expect(res.code).toBe('CONFLICT');
+    expect(m.cookieSet).not.toHaveBeenCalled();
+    expect(m.accessUpsert).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['QA already claimed the attempt', 'admin-1', null, { fluency: 8 }],
+    ['an evaluation has already been saved', null, 8, { fluency: 8 }],
+    ['the rubric is complete', null, null, { protocol: 8, interpretation: 8, language: 8, service: 8, technical: 8 }],
+  ])('does not resume legacy assessment when %s', async (_reason, evaluatorId, qaScoreId, selfScore) => {
+    m.applicationFindFirst.mockResolvedValue({ id: 'app-1', status: 'ROLEPLAY_REVIEW' });
+    m.sessionFindFirst.mockResolvedValue({
+      ...ASSIGNED_SESSION,
+      status: 'SUBMITTED',
+      evaluatorId,
+      qaScoreId,
+      scenarios: [{
+        ...ASSIGNED_SESSION.scenarios[0],
+        responses: [{ sourceAudioUrl: 'https://audio.example/recorded.webm', selfScore }],
+      }],
+    });
+
+    const res = await startCandidateRoleplay();
+
+    expect(res.success).toBe(false);
+    expect(res.code).toBe('CONFLICT');
+    expect(m.accessUpsert).not.toHaveBeenCalled();
+    expect(m.cookieSet).not.toHaveBeenCalled();
+    expect(m.sessionCreate).not.toHaveBeenCalled();
+  });
+
+  it('does not permit a retry if QA has not saved a score for an evaluated session', async () => {
+    m.applicationFindFirst.mockResolvedValue({ id: 'app-1', status: 'ROLEPLAY_REVIEW' });
+    m.sessionFindFirst.mockResolvedValue({ ...ASSIGNED_SESSION, status: 'EVALUATED', qaScore: null });
+
+    const res = await startCandidateRoleplay();
+
+    expect(res.success).toBe(false);
+    expect(m.advanceApplication).not.toHaveBeenCalled();
+    expect(m.sessionCreate).not.toHaveBeenCalled();
+  });
+
+  it('does not allow a passed QA evaluation to be retried because pipeline bookkeeping lagged', async () => {
+    m.applicationFindFirst.mockResolvedValue({ id: 'app-1', status: 'ROLEPLAY_REVIEW' });
+    m.sessionFindFirst.mockResolvedValue({
+      ...ASSIGNED_SESSION,
+      status: 'EVALUATED',
+      qaScore: { totalScore: 88, criticalError: false },
+    });
+
+    const res = await startCandidateRoleplay();
+
+    expect(res.success).toBe(false);
+    expect(res.code).toBe('CONFLICT');
+    expect(m.advanceApplication).not.toHaveBeenCalled();
+    expect(m.sessionCreate).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['a failed QA score', { totalScore: 62.5, criticalError: false }],
+    ['a critical QA error', { totalScore: 88, criticalError: true }],
+  ])('creates a fresh attempt only after %s', async (_reason, qaScore) => {
+    m.applicationFindFirst.mockResolvedValue({ id: 'app-1', status: 'ROLEPLAY_REVIEW' });
+    m.sessionFindFirst.mockResolvedValue({ ...ASSIGNED_SESSION, status: 'EVALUATED', qaScore });
+    m.sessionCreate.mockResolvedValue({ id: 'sess-retry', status: 'STARTED' });
+
+    const res = await startCandidateRoleplay();
+
+    expect(res.success).toBe(true);
+    expect(m.sessionCreate).toHaveBeenCalledTimes(1);
+    expect(m.advanceApplication).toHaveBeenCalledWith(expect.objectContaining({
+      fromStatuses: ['ROLEPLAY_REVIEW'],
+      toStatus: 'ROLEPLAY_PENDING',
+    }));
+    expect(m.cookieSet).toHaveBeenCalledWith('roleplay_session', 'sess-retry', expect.any(Object));
+  });
+
+  it('creates the replacement session through the same transaction as the QA retry transition', async () => {
+    m.applicationFindFirst.mockResolvedValue({ id: 'app-1', status: 'ROLEPLAY_REVIEW' });
+    m.sessionFindFirst.mockResolvedValue({
+      ...ASSIGNED_SESSION,
+      status: 'EVALUATED',
+      qaScore: { totalScore: 60, criticalError: false },
+    });
+
+    const res = await startCandidateRoleplay();
+
+    expect(res.success).toBe(true);
+    expect(m.advanceApplication).toHaveBeenCalledWith(expect.objectContaining({
+      fromStatuses: ['ROLEPLAY_REVIEW'],
+      db: expect.objectContaining({
+        recruitmentApplication: expect.objectContaining({ updateMany: m.appUpdateMany }),
+        roleplaySession: expect.objectContaining({ create: m.sessionCreate }),
+      }),
+    }));
+    expect(m.sessionCreate).toHaveBeenCalledTimes(1);
+  });
+
+  it('does not create duplicate retries when another request has already claimed the transition', async () => {
+    m.applicationFindFirst.mockResolvedValue({ id: 'app-1', status: 'ROLEPLAY_REVIEW' });
+    m.sessionFindFirst.mockResolvedValue({
+      ...ASSIGNED_SESSION,
+      status: 'EVALUATED',
+      qaScore: { totalScore: 60, criticalError: false },
+    });
+    m.advanceApplication.mockResolvedValueOnce({ success: true, data: { advanced: false } });
+
+    const res = await startCandidateRoleplay();
+
+    expect(res.success).toBe(false);
+    expect(res.code).toBe('CONFLICT');
+    expect(m.sessionCreate).not.toHaveBeenCalled();
+    expect(m.accessUpsert).not.toHaveBeenCalled();
+    expect(m.cookieSet).not.toHaveBeenCalled();
+  });
+
+  it('does not bind a cookie if session creation fails after the retry transition', async () => {
+    m.applicationFindFirst.mockResolvedValue({ id: 'app-1', status: 'ROLEPLAY_REVIEW' });
+    m.sessionFindFirst.mockResolvedValue({
+      ...ASSIGNED_SESSION,
+      status: 'EVALUATED',
+      qaScore: { totalScore: 60, criticalError: false },
+    });
+    m.sessionCreate.mockRejectedValueOnce(new Error('test-only database unavailable'));
+    const log = vi.spyOn(console, 'error').mockImplementation(() => {});
+    try {
+      const res = await startCandidateRoleplay();
+      expect(res.success).toBe(false);
+      expect(res.code).toBe('INTERNAL_ERROR');
+      expect(m.advanceApplication).toHaveBeenCalledWith(expect.objectContaining({ db: expect.any(Object) }));
+      expect(m.cookieSet).not.toHaveBeenCalled();
+      expect(m.accessUpsert).not.toHaveBeenCalled();
+      expect(JSON.stringify(res)).not.toContain('database unavailable');
+    } finally {
+      log.mockRestore();
+    }
   });
 
   it('creates a fresh session when retrying a reviewed attempt', async () => {
@@ -380,4 +629,117 @@ describe('startCandidateRoleplay', () => {
     expect(m.sessionCreate).not.toHaveBeenCalled();
     expect(m.cookieSet).not.toHaveBeenCalled();
   });
+
+  it('does not log a secret injected into a custom error name', async () => {
+    const secret = 'Bearer PRIVATE_ROLEPLAY_UPLOAD_TOKEN';
+    const injected = new Error('Connection failed');
+    injected.name = secret;
+    m.candidateFindUnique.mockRejectedValueOnce(injected);
+    const log = vi.spyOn(console, 'error').mockImplementation(() => {});
+    try {
+      const result = await startCandidateRoleplay();
+      expect(result.success).toBe(false);
+      expect(result.code).toBe('INTERNAL_ERROR');
+      expect(JSON.stringify(result)).not.toContain(secret);
+      expect(JSON.stringify(log.mock.calls)).not.toContain(secret);
+      expect(log).toHaveBeenCalledWith('Start Candidate Roleplay Error:', 'Error');
+    } finally {
+      log.mockRestore();
+    }
+  });
+
+  it('never returns database exception details when restoring a candidate session', async () => {
+    const secret = 'postgresql://private-user:secret@db.internal.invalid/roleplay';
+    m.candidateFindUnique.mockRejectedValueOnce(new Error(secret));
+    const log = vi.spyOn(console, 'error').mockImplementation(() => {});
+    try {
+      const result = await startCandidateRoleplay();
+      expect(result.success).toBe(false);
+      expect(result.code).toBe('INTERNAL_ERROR');
+      expect(result.error).toBe('No fue posible preparar tu roleplay. Inténtalo nuevamente.');
+      expect(JSON.stringify(result)).not.toContain(secret);
+      expect(JSON.stringify(log.mock.calls)).not.toContain('db.internal.invalid');
+      expect(JSON.stringify(log.mock.calls)).not.toContain('private-user');
+      expect(JSON.stringify(log.mock.calls)).not.toContain('password');
+      expect(m.cookieSet).not.toHaveBeenCalled();
+    } finally {
+      log.mockRestore();
+    }
+  });
+});
+
+describe('validateInviteToken protects candidate responses from database details', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    m.identity = { role: 'candidate', candidateId: 5, interpreterId: null };
+  });
+
+  it('refuses an anonymous invitation before looking up its token', async () => {
+    m.identity = null;
+    const result = await validateInviteToken({ token: 'some-private-token' });
+    expect(result.success).toBe(false);
+    expect(result.code).toBe('UNAUTHORIZED');
+    expect(m.accessFindFirst).not.toHaveBeenCalled();
+    expect(m.cookieSet).not.toHaveBeenCalled();
+  });
+
+  it('does not bind a valid token when the authenticated candidate is not its owner', async () => {
+    m.identity = { role: 'candidate', candidateId: 99, interpreterId: null };
+    m.accessFindFirst.mockResolvedValueOnce({
+      sessionId: 'session-1',
+      expiresAt: new Date(Date.now() + 60_000),
+      usedAt: null,
+      session: { id: 'session-1', status: 'INVITED', recruitmentCandidateId: 5, interpreterId: null },
+    });
+    const result = await validateInviteToken({ token: 'token-held-by-other-candidate' });
+    expect(result.success).toBe(false);
+    expect(result.code).toBe('FORBIDDEN');
+    expect(m.cookieSet).not.toHaveBeenCalled();
+  });
+
+  it('binds a valid invitation only for its authenticated candidate owner', async () => {
+    m.accessFindFirst.mockResolvedValueOnce({
+      sessionId: 'session-1',
+      expiresAt: new Date(Date.now() + 60_000),
+      usedAt: null,
+      session: {
+        id: 'session-1',
+        status: 'INVITED',
+        recruitmentCandidateId: 5,
+        interpreterId: 7, // legacy provisional link does not supersede candidate ownership
+        baseAudioUrl: 'https://example.test/audio.mp3',
+      },
+    });
+    const result = await validateInviteToken({ token: 'candidate-own-token' });
+    expect(result.success).toBe(true);
+    expect(m.cookieSet).toHaveBeenCalledWith('roleplay_session', 'session-1', expect.any(Object));
+  });
+
+  it('returns a generic action error and never reflects internal connection strings', async () => {
+    const secret = 'postgresql://private-user:secret@db.internal.invalid/roleplay';
+    m.accessFindFirst.mockRejectedValueOnce(new Error(secret));
+    const log = vi.spyOn(console, 'error').mockImplementation(() => {});
+    try {
+      const result = await validateInviteToken({ token: 'fictional-private-token' });
+      expect(result.success).toBe(false);
+      expect(result.code).toBe('INTERNAL_ERROR');
+      expect(result.error).toContain('No fue posible validar la invitación');
+      expect(JSON.stringify(result)).not.toContain(secret);
+      expect(JSON.stringify(log.mock.calls)).not.toContain('db.internal.invalid');
+      expect(JSON.stringify(log.mock.calls)).not.toContain('private-user');
+      expect(JSON.stringify(log.mock.calls)).not.toContain('password');
+      expect(JSON.stringify(result)).not.toContain('fictional-private-token');
+      expect(m.cookieSet).not.toHaveBeenCalled();
+    } finally {
+      log.mockRestore();
+    }
+  });
+  it('rejects oversized invite token strings before database access', async () => {
+    const result = await validateInviteToken({ token: 'x'.repeat(513) });
+    expect(result.success).toBe(false);
+    expect(result.code).toBe('VALIDATION_ERROR');
+    expect(m.accessFindFirst).not.toHaveBeenCalled();
+    expect(m.cookieSet).not.toHaveBeenCalled();
+  });
+
 });

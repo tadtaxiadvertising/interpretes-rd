@@ -1,7 +1,7 @@
 'use client';
 
 import React, { useRef, useState, useEffect } from 'react';
-import { Play, Pause, Volume2, VolumeX, Headphones, ChevronRight, AlertCircle, Info } from 'lucide-react';
+import { Play, Pause, Volume2, VolumeX, Headphones, ChevronRight, Info, RotateCcw } from 'lucide-react';
 import { cn } from '@/lib/utils';
 
 interface RoleplayScenarioProps {
@@ -12,7 +12,12 @@ interface RoleplayScenarioProps {
     baseAudioUrl: string;
     scriptPrompt?: string;
     durationLimitSec?: number;
-    expectedKeys?: string[];
+    studioTurn?: number | null;
+    studioSpeaker?: string | null;
+    studioLanguage?: string | null;
+    interpretationDirection?: 'en-es' | 'es-en';
+    sourceStartSec?: number | null;
+    sourceEndSec?: number | null;
   };
   currentIndex: number;
   totalScenarios: number;
@@ -32,11 +37,13 @@ export function RoleplayScenario({
   isLoading
 }: RoleplayScenarioProps) {
   const [showPrompt, setShowPrompt] = useState(false);
-  const [showExpectedKeys, setShowExpectedKeys] = useState(false);
   const [isBasePlaying, setIsBasePlaying] = useState(false);
   const [hasListened, setHasListened] = useState(false);
   const [audioError, setAudioError] = useState<string | null>(null);
   const audioRef = useRef<HTMLAudioElement>(null);
+  const repeatTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const [playbackRate, setPlaybackRate] = useState(1);
+  const [repeatPending, setRepeatPending] = useState(false);
   const [duration, setDuration] = useState(0);
   const [currentTime, setCurrentTime] = useState(0);
 
@@ -65,16 +72,33 @@ export function RoleplayScenario({
 
   useEffect(() => {
     const audio = audioRef.current;
+    if (repeatTimerRef.current) clearTimeout(repeatTimerRef.current);
+    repeatTimerRef.current = null;
+    setRepeatPending(false);
     if (!audio) return;
     audio.pause();
     audio.currentTime = 0;
     setCurrentTime(0);
+    // Do not display the previous clip's duration while metadata for the
+    // new audio is still loading.
+    setDuration(0);
     setIsBasePlaying(false);
     setHasListened(false);
     setAudioError(null);
-  }, [scenario.id]);
+  }, [scenario.id, scenario.baseAudioUrl]);
+
+  useEffect(() => {
+    if (audioRef.current) audioRef.current.playbackRate = playbackRate;
+  }, [playbackRate]);
+
+  useEffect(() => () => {
+    if (repeatTimerRef.current) clearTimeout(repeatTimerRef.current);
+  }, []);
 
   const handleTogglePlayback = async () => {
+    if (repeatTimerRef.current) clearTimeout(repeatTimerRef.current);
+    repeatTimerRef.current = null;
+    setRepeatPending(false);
     const audio = audioRef.current;
     if (!audio || !scenario.baseAudioUrl) {
       setAudioError('El audio base de este escenario no está disponible.');
@@ -93,6 +117,31 @@ export function RoleplayScenario({
     }
   };
 
+  const handleRequestRepetition = () => {
+    const audio = audioRef.current;
+    if (!audio || !scenario.baseAudioUrl || !hasListened || repeatPending || isLoading) return;
+    if (repeatTimerRef.current) clearTimeout(repeatTimerRef.current);
+    audio.pause();
+    setAudioError(null);
+    setRepeatPending(true);
+    repeatTimerRef.current = setTimeout(() => {
+      repeatTimerRef.current = null;
+      const currentAudio = audioRef.current;
+      if (!currentAudio) {
+        setRepeatPending(false);
+        return;
+      }
+      currentAudio.currentTime = 0;
+      void currentAudio.play().then(() => {
+        setRepeatPending(false);
+      }).catch(() => {
+        setRepeatPending(false);
+        setIsBasePlaying(false);
+        setAudioError('No se pudo reproducir la repetición. Intenta nuevamente.');
+      });
+    }, 4500);
+  };
+
   // Sync volume with parent control
   useEffect(() => {
     if (audioRef.current) {
@@ -107,12 +156,23 @@ export function RoleplayScenario({
   };
 
   const handleSeek = (e: React.ChangeEvent<HTMLInputElement>) => {
+    // The full-listen gate must not be bypassed by dragging the timeline.
+    // Rewinding/fast-forwarding becomes available after the first complete listen.
+    if (!hasListened || isLoading) return;
+    if (repeatTimerRef.current) clearTimeout(repeatTimerRef.current);
+    repeatTimerRef.current = null;
+    setRepeatPending(false);
     if (audioRef.current) {
       audioRef.current.currentTime = parseFloat(e.target.value);
     }
   };
 
   const progress = duration > 0 ? (currentTime / duration) * 100 : 0;
+  // Use only the participant-facing direction explicitly supplied by the API.
+  const sourceLanguage = scenario.interpretationDirection === 'en-es' ? 'Inglés'
+    : scenario.interpretationDirection === 'es-en' ? 'Español' : null;
+  const responseLanguage = scenario.interpretationDirection === 'en-es' ? 'Español'
+    : scenario.interpretationDirection === 'es-en' ? 'Inglés' : null;
 
   return (
     <div className="space-y-6 animate-in fade-in slide-in-from-bottom-4 duration-500">
@@ -124,6 +184,14 @@ export function RoleplayScenario({
           <div>
             <h2 className="text-xl font-bold text-white">{scenario.title}</h2>
             <p className="text-slate-400 text-sm">Escenario {currentIndex + 1} de {totalScenarios}</p>
+            {(scenario.studioTurn || scenario.studioSpeaker || scenario.studioLanguage || scenario.sourceStartSec !== null && scenario.sourceStartSec !== undefined) && (
+              <p className="mt-1 text-xs text-slate-500">
+                {scenario.studioTurn ? 'Intervención original #' + scenario.studioTurn : 'Intervención'}
+                {scenario.studioSpeaker ? ' · ' + scenario.studioSpeaker.replace('_', ' ') : ''}
+                {scenario.studioLanguage ? ' · ' + scenario.studioLanguage.toUpperCase() : ''}
+                {scenario.sourceStartSec !== null && scenario.sourceStartSec !== undefined && scenario.sourceEndSec !== null && scenario.sourceEndSec !== undefined ? ' · ' + scenario.sourceStartSec.toFixed(2) + 's–' + scenario.sourceEndSec.toFixed(2) + 's' : ''}
+              </p>
+            )}
           </div>
         </div>
         {scenario.durationLimitSec && (
@@ -135,6 +203,14 @@ export function RoleplayScenario({
           </div>
         )}
       </div>
+
+      {sourceLanguage && responseLanguage && (
+        <div aria-label="Dirección de interpretación" className="rounded-xl border border-[var(--border)] bg-[var(--theme-panel)] p-4">
+          <p className="text-xs font-medium text-[var(--text-secondary)]">Dirección de interpretación</p>
+          <p className="mt-1 text-base font-semibold text-[var(--foreground)]">Escucha en {sourceLanguage} · Responde en {responseLanguage}</p>
+          <p className="mt-1 text-sm text-[var(--text-secondary)]">Interpreta el mensaje completo en primera persona, sin añadir ni omitir información.</p>
+        </div>
+      )}
 
       <div className="glass p-6 rounded-2xl border border-white/5 bg-slate-900/40">
         <div className="flex items-center justify-between mb-4">
@@ -161,6 +237,8 @@ export function RoleplayScenario({
         <div className="space-y-3">
           <div className="flex items-center gap-3">
             <button
+              type="button"
+              aria-label={isBasePlaying ? 'Pausar audio base' : 'Reproducir audio base'}
               onClick={handleTogglePlayback}
               disabled={isLoading || !scenario.baseAudioUrl}
               className={cn(
@@ -174,6 +252,9 @@ export function RoleplayScenario({
             <div className="flex-1">
               <input
                 type="range"
+                aria-label="Posición del audio base"
+                title={!hasListened ? 'Escucha el audio completo antes de mover la posición' : 'Mover la posición del audio'}
+                disabled={!hasListened || isLoading}
                 min={0}
                 max={duration || 100}
                 value={currentTime}
@@ -187,7 +268,25 @@ export function RoleplayScenario({
             </div>
 
             <div className="flex items-center gap-2">
+              <label className="flex items-center gap-2 text-xs text-slate-400">
+                Velocidad
+                <select
+                  aria-label="Velocidad de reproducción"
+                  value={playbackRate}
+                  onChange={(event) => setPlaybackRate(Number(event.target.value))}
+                  className="rounded-lg border border-white/10 bg-slate-900 px-2 py-2 text-sm text-white"
+                  disabled={isLoading}
+                >
+                  <option value={0.75}>0.75×</option>
+                  <option value={0.85}>0.85×</option>
+                  <option value={1}>1×</option>
+                  <option value={1.15}>1.15×</option>
+                  <option value={1.25}>1.25×</option>
+                </select>
+              </label>
               <button
+                type="button"
+                aria-label={baseVolume > 0 ? 'Silenciar audio base' : 'Activar audio base'}
                 onClick={() => {
                   if (audioRef.current) {
                     audioRef.current.volume = baseVolume > 0 ? 0 : 1;
@@ -210,6 +309,25 @@ export function RoleplayScenario({
             </div>
           </div>
 
+          {hasListened && scenario.baseAudioUrl && (
+            <div className="flex flex-wrap items-center gap-3">
+              <button
+                type="button"
+                onClick={handleRequestRepetition}
+                disabled={isLoading || repeatPending}
+                className="inline-flex items-center gap-2 rounded-lg border border-amber-400/30 bg-amber-400/5 px-3 py-2 text-sm font-medium text-amber-200 hover:bg-amber-400/10 disabled:cursor-not-allowed disabled:opacity-50"
+              >
+                <RotateCcw size={16} />
+                {repeatPending ? 'Repetición en espera…' : 'Solicitar repetición (4,5 s)'}
+              </button>
+              {repeatPending && (
+                <span role="status" aria-live="polite" className="text-xs text-amber-200">
+                  La intervención se reproducirá nuevamente después de la pausa de 4,5 segundos.
+                </span>
+              )}
+            </div>
+          )}
+
           {audioError && (
             <p role="alert" className="mt-3 text-sm text-red-400">{audioError}</p>
           )}
@@ -221,23 +339,6 @@ export function RoleplayScenario({
                 Guión / Contexto
               </h4>
               <p className="text-slate-300 text-sm whitespace-pre-wrap">{scenario.scriptPrompt}</p>
-            </div>
-          )}
-
-          {showExpectedKeys && scenario.expectedKeys && scenario.expectedKeys.length > 0 && (
-            <div className="mt-4 p-4 bg-amber-500/10 rounded-xl border border-amber-500/20 animate-in fade-in">
-              <h4 className="text-sm font-bold text-amber-400 mb-2 flex items-center gap-2">
-                <AlertCircle className="text-amber-400" size={16} />
-                Puntos clave esperados (para tu referencia)
-              </h4>
-              <ul className="text-sm text-slate-300 space-y-1">
-                {scenario.expectedKeys.map((key, i) => (
-                  <li key={i} className="flex items-center gap-2">
-                    <span className="w-1.5 h-1.5 bg-amber-500 rounded-full" />
-                    {key}
-                  </li>
-                ))}
-              </ul>
             </div>
           )}
 
@@ -253,19 +354,6 @@ export function RoleplayScenario({
             >
               {showPrompt ? 'Ocultar guión' : 'Ver guión'}
             </button>
-            {scenario.expectedKeys && scenario.expectedKeys.length > 0 && (
-              <button
-                onClick={() => setShowExpectedKeys(!showExpectedKeys)}
-                className={cn(
-                  "px-4 py-2 rounded-lg text-sm font-medium transition-colors flex items-center gap-2",
-                  showExpectedKeys
-                    ? "bg-amber-600 text-white"
-                    : "bg-white/5 text-slate-400 hover:bg-white/10 hover:text-white"
-                )}
-              >
-                {showExpectedKeys ? 'Ocultar claves' : 'Ver claves esperadas'}
-              </button>
-            )}
           </div>
         </div>
       </div>
@@ -277,7 +365,18 @@ export function RoleplayScenario({
       )}
 
       <button
-        onClick={onNext}
+        onClick={() => {
+          // Stop any scheduled replay before the parent starts the recording
+          // workflow, even when navigation awaits an asynchronous response.
+          if (repeatTimerRef.current) clearTimeout(repeatTimerRef.current);
+          repeatTimerRef.current = null;
+          setRepeatPending(false);
+          // The original clip must not bleed into the microphone recording
+          // while the parent transitions asynchronously to the response UI.
+          audioRef.current?.pause();
+          setIsBasePlaying(false);
+          onNext();
+        }}
         disabled={isLoading || !scenario.baseAudioUrl || !hasListened}
         className={cn(
           "w-full py-4 rounded-xl font-bold transition-all flex items-center justify-center gap-2",

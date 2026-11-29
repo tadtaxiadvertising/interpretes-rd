@@ -2,6 +2,8 @@
 
 import React from 'react';
 import { Download } from 'lucide-react';
+import { downloadCsv } from '@/lib/download-csv';
+import { csvTextCell, csvNumberCell } from '@/lib/legacy-csv-cells';
 
 interface PayrollRecord {
   id: string;
@@ -45,40 +47,32 @@ export function ExportPayrollButton({ data }: ExportPayrollButtonProps) {
     ];
 
     const csvRows = data.map(record => [
-      `"${record.interpreter.name}"`,
-      record.interpreter.emailCorporativo || 'N/A',
-      new Date(record.periodStart).toLocaleDateString(),
-      new Date(record.periodEnd).toLocaleDateString(),
-      record.totalMinutes,
-      record.grossTotal,
-      record.qualityBonus,
-      record.penalidades,
-      record.transferDeduction,
-      record.netTotal,
-      record.status,
-      record.interpreter.metodoPago || 'N/A'
+      csvTextCell(record.interpreter.name, true),
+      csvTextCell(record.interpreter.emailCorporativo || 'N/A'),
+      csvTextCell(new Date(record.periodStart).toLocaleDateString()),
+      csvTextCell(new Date(record.periodEnd).toLocaleDateString()),
+      csvNumberCell(record.totalMinutes),
+      csvNumberCell(record.grossTotal),
+      csvNumberCell(record.qualityBonus),
+      csvNumberCell(record.penalidades),
+      csvNumberCell(record.transferDeduction),
+      csvNumberCell(record.netTotal),
+      csvTextCell(record.status),
+      csvTextCell(record.interpreter.metodoPago || 'N/A')
     ].join(','));
 
     const csvContent = [headers.join(','), ...csvRows].join('\n');
-    const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
-    const url = URL.createObjectURL(blob);
-    const link = document.createElement('a');
-    
-    link.setAttribute('href', url);
-    link.setAttribute('download', `payroll_export_${new Date().toISOString().split('T')[0]}.csv`);
-    link.style.visibility = 'hidden';
-    document.body.appendChild(link);
-    link.click();
-    document.body.removeChild(link);
+    downloadCsv(csvContent, `payroll_export_${new Date().toISOString().split('T')[0]}.csv`);
   };
 
   return (
-    <button 
+    <button
+      type="button"
       onClick={exportToCSV}
       disabled={!data.length}
-      className="flex items-center gap-2 bg-white/5 hover:bg-white/10 text-white px-6 py-3 rounded-2xl font-bold border border-white/10 transition-all active:scale-95 disabled:opacity-50"
+      className="theme-action-secondary flex items-center justify-center gap-2 px-6 py-3 rounded-2xl font-bold transition-colors"
     >
-      <Download size={20} />
+      <Download size={20} aria-hidden="true" />
       Export CSV
     </button>
   );

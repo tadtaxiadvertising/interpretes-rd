@@ -2,6 +2,8 @@
 
 import React from 'react';
 import { Download } from 'lucide-react';
+import { downloadCsv } from '@/lib/download-csv';
+import { csvTextCell } from '@/lib/legacy-csv-cells';
 import { candidateStatusDisplay } from '@/lib/recruitment/status-display';
 
 interface Candidate {
@@ -30,7 +32,7 @@ export function ExportCandidatesButton({ data }: ExportCandidatesButtonProps) {
       'Name',
       'Email',
       'Phone',
-      'Country',
+      'Province / legacy location',
       'Source',
       'English Level',
       'Internet Speed',
@@ -40,38 +42,30 @@ export function ExportCandidatesButton({ data }: ExportCandidatesButtonProps) {
     ];
 
     const csvRows = data.map(candidate => [
-      `"${candidate.name}"`,
-      candidate.email,
-      candidate.telefono || 'N/A',
-      candidate.pais || 'N/A',
-      candidate.fuente || 'N/A',
-      candidate.englishLevel || 'N/A',
-      candidate.speedtestMbps ? `${candidate.speedtestMbps} Mbps` : 'N/A',
-      candidateStatusDisplay(candidate.applicationStatus).label,
-      candidate.resultRoleplay ? `${candidate.resultRoleplay}%` : 'N/A',
-      new Date(candidate.fechaPostulacion).toLocaleDateString()
+      csvTextCell(candidate.name, true),
+      csvTextCell(candidate.email),
+      csvTextCell(candidate.telefono || 'N/A'),
+      csvTextCell(candidate.pais || 'N/A'),
+      csvTextCell(candidate.fuente || 'N/A'),
+      csvTextCell(candidate.englishLevel || 'N/A'),
+      csvTextCell(candidate.speedtestMbps ? `${candidate.speedtestMbps} Mbps` : 'N/A'),
+      csvTextCell(candidateStatusDisplay(candidate.applicationStatus).label),
+      csvTextCell(candidate.resultRoleplay ? `${candidate.resultRoleplay}%` : 'N/A'),
+      csvTextCell(new Date(candidate.fechaPostulacion).toLocaleDateString())
     ].join(','));
 
     const csvContent = [headers.join(','), ...csvRows].join('\n');
-    const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
-    const url = URL.createObjectURL(blob);
-    const link = document.createElement('a');
-    
-    link.setAttribute('href', url);
-    link.setAttribute('download', `candidates_export_${new Date().toISOString().split('T')[0]}.csv`);
-    link.style.visibility = 'hidden';
-    document.body.appendChild(link);
-    link.click();
-    document.body.removeChild(link);
+    downloadCsv(csvContent, `candidates_export_${new Date().toISOString().split('T')[0]}.csv`);
   };
 
   return (
-    <button 
+    <button
+      type="button"
       onClick={exportToCSV}
       disabled={!data.length}
-      className="flex items-center gap-2 px-6 py-3 bg-white/5 border border-white/10 rounded-2xl text-gray-300 hover:bg-white/10 transition-all font-bold disabled:opacity-50 active:scale-95"
+      className="theme-action-secondary flex items-center justify-center gap-2 px-6 py-3 rounded-2xl font-bold transition-colors"
     >
-      <Download size={20} />
+      <Download size={20} aria-hidden="true" />
       Export CSV
     </button>
   );

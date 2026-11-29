@@ -163,17 +163,28 @@ model Account {
 }
 
 model AccountPlatform {
-  id           Int       @id @default(autoincrement())
-  accountId    Int       @map("account_id")
-  name         String
-  loginUrl     String?   @map("login_url")
-  usernameHint String?   @map("username_hint")
-  secretRef    String?   @map("secret_ref")
-  notes        String?
-  active       Boolean   @default(true)
-  createdAt    DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
-  updatedAt    DateTime  @updatedAt @map("updated_at") @db.Timestamptz(6)
-  account      Account   @relation(fields: [accountId], references: [id], onDelete: Restrict)
+  id              Int       @id @default(autoincrement())
+  accountId       Int       @map("account_id")
+  name            String
+  loginUrl        String?   @map("login_url")
+  usernameHint    String?   @map("username_hint")
+  secretRef       String?   @map("secret_ref")
+  vpnProvider     String?   @map("vpn_provider")
+  vpnApp          String?   @map("vpn_app")
+  vpnUsernameHint String?   @map("vpn_username_hint")
+  vpnSecretRef    String?   @map("vpn_secret_ref")
+  vpnCountry      String?   @map("vpn_country")
+  vpnRegion       String?   @map("vpn_region")
+  vpnServer       String?   @map("vpn_server")
+  vpnExitIp       String?   @map("vpn_exit_ip")
+  vpnProfile      String?   @map("vpn_profile")
+  vpnProtocol     String?   @map("vpn_protocol")
+  vpnPort         Int?      @map("vpn_port")
+  notes           String?
+  active          Boolean   @default(true)
+  createdAt       DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt       DateTime  @updatedAt @map("updated_at") @db.Timestamptz(6)
+  account         Account   @relation(fields: [accountId], references: [id], onDelete: Restrict)
 
   @@unique([accountId, name])
   @@map("account_platforms")
@@ -819,6 +830,21 @@ model CallSession {
   @@schema("public")
 }
 
+model CallProductionEntry {
+  callSessionId      Int      @id @map("call_session_id")
+  interpreterId      Int      @map("interpreter_id")
+  productionDate     DateTime @map("production_date") @db.Date
+  interpretedMinutes Int      @default(0) @map("interpreted_minutes")
+  callsAttended      Int      @default(0) @map("calls_attended")
+  productionLogId    Int?     @map("production_log_id")
+  createdAt          DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  @@index([interpreterId, productionDate], map: "idx_call_production_entries_interpreter_date")
+  @@index([productionLogId], map: "idx_call_production_entries_production_log")
+  @@map("call_production_entries")
+  @@schema("public")
+}
+
 model RbacUser {
   id               String         @id @default(cuid())
   email            String         @unique
@@ -956,6 +982,49 @@ model RoleplaySession {
   @@schema("public")
 }
 
+// Server-only, durable request ledger for future idempotent Roleplay creation.
+// This model is intentionally NOT connected to the live POST path until the
+// corresponding migration and safe replay/reconciliation flow are verified.
+model RoleplayCreationRequest {
+  id            String    @id @default(cuid())
+  actorUserId   String    @map("actor_user_id")
+  requestKey    String    @map("request_key") @db.Uuid
+  payloadHash   String    @map("payload_hash") @db.VarChar(64)
+  status        String    @default("IN_PROGRESS") @db.VarChar(20)
+  sessionIds    String[]  @default([]) @map("session_ids")
+  createdCount  Int?      @map("created_count")
+  skippedCount  Int?      @map("skipped_count")
+  scenarioCount Int?      @map("scenario_count")
+  createdAt     DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  completedAt   DateTime? @map("completed_at") @db.Timestamptz(6)
+
+  @@unique([actorUserId, requestKey], map: "roleplay_creation_requests_actor_key")
+  @@index([status, createdAt], map: "idx_roleplay_creation_requests_status_created")
+  @@map("roleplay_creation_requests")
+  @@schema("public")
+}
+
+// Future server-only upload reservation ledger. Not wired to any HTTP route.
+// Its staged SQL is OUTSIDE prisma/migrations pending an approved rollout.
+model RoleplayUploadReservation {
+  id               String   @id @db.Uuid
+  actorUserId      String   @map("actor_user_id")
+  requestKey       String   @map("request_key") @db.Uuid
+  declarationHash  String   @map("declaration_hash") @db.VarChar(64)
+  status           String   @default("RESERVED") @db.VarChar(20)
+  items            Json     @db.JsonB
+  verifiedObjects  Json     @default("[]") @map("verified_objects") @db.JsonB
+  // Publication receipt for ALL assigned sessions; written in the SAME
+  // transaction that creates sessions and transitions VERIFIED -> PUBLISHED.
+  publishedSessionIds String[] @default([]) @map("published_session_ids")
+  createdAt        DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  expiresAt        DateTime @map("expires_at") @db.Timestamptz(6)
+
+  @@unique([actorUserId, requestKey], map: "roleplay_upload_reservations_actor_key")
+  @@map("roleplay_upload_reservations")
+  @@schema("public")
+}
+
 model RoleplayAccess {
   id            String   @id @default(cuid())
   sessionId     String   @map("session_id")
@@ -978,6 +1047,18 @@ model RoleplayAccess {
 }
 
 
+// A library entry is an immutable scenario snapshot derived from historic sessions.
+// Archiving removes it from the administrative catalog only. Sessions, recordings,
+// QA evaluations and shared base-audio objects must never be deleted here.
+model RoleplayLibraryArchive {
+  fingerprint String   @id @db.VarChar(64)
+  archivedAt  DateTime? @map("archived_at")
+  archivedBy  String?  @map("archived_by")
+
+  @@map("roleplay_library_archives")
+  @@schema("public")
+}
+
 model RoleplayScenario {
   id                String   @id @default(cuid())
   sessionId         String   @map("session_id")
@@ -986,6 +1067,11 @@ model RoleplayScenario {
   baseAudioUrl      String   @map("base_audio_url")
   durationLimitSec  Int?     @map("duration_limit_sec")
   scriptPrompt      String?  @map("script_prompt")
+  studioTurn        Int?     @map("studio_turn")
+  studioSpeaker     String?  @map("studio_speaker")
+  studioLanguage    String?  @map("studio_language")
+  sourceStartSec    Float?   @map("source_start_sec")
+  sourceEndSec      Float?   @map("source_end_sec")
   expectedKeys      String[] @map("expected_keys")
   createdAt         DateTime @default(now()) @map("created_at")
 

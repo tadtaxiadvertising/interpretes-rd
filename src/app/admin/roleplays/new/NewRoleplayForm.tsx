@@ -1,10 +1,26 @@
 'use client';
 
-import React, { useState, useCallback } from 'react';
+import React, { useState, useCallback, useEffect, useRef } from 'react';
 import Link from 'next/link';
 import { Mic2, Loader2, User, UserPlus, AlertCircle, Plus } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { ScenarioCard } from './ScenarioCard';
+import { ROLEPLAY_MAX_SCENARIOS, ROLEPLAY_RESPONSE_MAX_DURATION_SEC } from '@/lib/roleplay-limits';
+import { prepareRoleplayManifestImport } from '@/lib/roleplay-manifest-import';
+import { inspectRoleplayAdminAudioDraft } from '@/lib/roleplay/browser-audio-preflight';
+import { extractStudioZip } from '@/lib/roleplay-studio/zip';
+import { advanceProductionTransfer, productionStatusForTransfer } from '@/lib/roleplay-studio/production-tracking';
+import { confirmRoleplayCreationRetry } from '@/lib/roleplay/creation-retry-guard';
+import { formatCreationRecoveryReference, isConfirmedRoleplaySessionId, parseCreationRecoveryReference, recoverSingleRoleplayCreation, type SingleCreationRecovery } from '@/lib/roleplay/creation-receipt-browser';
+import { peekStudioHandoff, peekLocalWavHandoff, clearStudioHandoff, peekStudioHandoffTopic, type StudioTopicSelection } from '@/lib/roleplay-studio/assignment-handoff';
+import PublishedRoleplayTopic from './PublishedRoleplayTopic';
+import { ROLEPLAY_TOPICS } from '@/lib/roleplay-library-topics';
+import { extractExternalStudioZip } from '@/lib/roleplay-studio/external-zip';
+import DirectReservationObservationSummary from '@/components/admin/DirectReservationObservationSummary';
+import { observeDirectReservation, parseDirectReservationReference, type DirectReservationObservationResult } from '@/lib/roleplay/direct-reservation-status-browser';
+import { DirectUploadReviewRequired, type DirectUploadReviewReason } from '@/lib/roleplay/direct-upload-browser-resume';
+import { createDirectRoleplayFormController, type FormProgress } from '@/lib/roleplay/direct-upload-form-controller';
+import { createConfiguredRoleplayUploadController, consolidatePreparedRoleplaySlot, publishConsolidatedRoleplay } from '@/lib/roleplay/direct-upload-browser-http';
 
 interface Participant {
   id: number;
@@ -13,6 +29,8 @@ interface Participant {
   externalId?: string | null;
   emailCorporativo?: string | null;
   status?: string | null;
+  applicationStatus?: string | null;
+  localAccountRecord?: 'present' | 'missing' | 'unknown';
 }
 
 interface Scenario {
@@ -22,35 +40,276 @@ interface Scenario {
   baseAudioPreview: string;
   durationLimitSec: number;
   scriptPrompt: string;
+  studioTurn?: number;
+  studioSpeaker?: 'speaker_1' | 'speaker_2' | 'speaker_3';
+  studioLanguage?: 'en' | 'es' | 'mixed';
+  sourceStartSec?: number | null;
+  sourceEndSec?: number | null;
+  sha256?: string;
 }
 
 interface NewRoleplayFormProps {
   interpreters: Participant[];
   candidates: Participant[];
   initialCandidateId?: number;
+  openingAssignmentEnabled?: boolean;
+  directUploadEnabled?: boolean;
+  creationRecoveryEnabled?: boolean;
+  receiptRecoveryEnabled?: boolean;
+  studioTransfer?: string;
+  editorialTopicsEnabled?: boolean;
+  libraryReturnHref?: string;
+  librarySource?: {
+    id: string;
+    fingerprint: string;
+    requiresOpening?: boolean;
+    audioKind?: 'private' | 'legacy';
+    scenarios: Array<{ title: string; durationLimitSec: number | null; scriptPrompt: string | null; studioTurn?: number | null; studioSpeaker?: string | null; studioLanguage?: string | null; sourceStartSec?: number | null; sourceEndSec?: number | null }>;
+  };
 }
+
+// The first card is rendered by both Next.js SSR and the browser.
+// A random initial ID makes all htmlFor/id attributes disagree at hydration.
+const INITIAL_SCENARIO_ID = 'new-roleplay-initial-scenario';
+// Warning/consent threshold only; not an upload limit or memory guarantee.
+// A direct-to-Storage route is still needed for large batches (issue #290).
+const LARGE_AUDIO_BATCH_CONFIRM_BYTES = 96 * 1024 * 1024;
 
 function generateId() {
   return Math.random().toString(36).substring(2, 10);
 }
 
-export default function NewRoleplayForm({ interpreters, candidates, initialCandidateId }: NewRoleplayFormProps) {
+// Searches are editorial only: normalize accents without changing IDs or
+// stored participant names. This lets "Maria" find "María" in Spanish lists.
+function normalizeParticipantSearch(value: string): string {
+  return value.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLocaleLowerCase('es').trim();
+}
+
+// Stop waiting even if a transport or body reader does not honor abort.
+// This only stops the browser wait; it is not a server-side rollback.
+async function awaitPublication<T>(operation: Promise<T>, signal?: AbortSignal): Promise<T> {
+  if (!signal) return operation;
+  let onAbort = () => {};
+  const stopped = new Promise<never>((_, reject) => {
+    onAbort = () => reject(new Error('Publication wait interrupted'));
+    if (signal.aborted) onAbort();
+    else signal.addEventListener('abort', onAbort, { once: true });
+  });
+  try {
+    const result = await Promise.race([operation, stopped]);
+    signal.throwIfAborted();
+    return result;
+  } finally {
+    signal.removeEventListener('abort', onAbort);
+  }
+}
+
+export default function NewRoleplayForm({ interpreters, candidates, initialCandidateId, librarySource, libraryReturnHref = '/admin/roleplays/library', openingAssignmentEnabled = false, directUploadEnabled = false, creationRecoveryEnabled = false, receiptRecoveryEnabled = creationRecoveryEnabled, studioTransfer, editorialTopicsEnabled = false }: NewRoleplayFormProps) {
   const [participantType, setParticipantType] = useState<'interpreter' | 'candidate' | 'all-active-interpreters'>(initialCandidateId ? 'candidate' : 'interpreter');
   const [selectedParticipantId, setSelectedParticipantId] = useState<string>(initialCandidateId ? String(initialCandidateId) : '');
+  const [participantSearch, setParticipantSearch] = useState('');
+  const [requiresOpening, setRequiresOpening] = useState(openingAssignmentEnabled && !librarySource);
   const [scenarios, setScenarios] = useState<Scenario[]>([
-    { id: generateId(), title: '', baseAudioFile: null, baseAudioPreview: '', durationLimitSec: 0, scriptPrompt: '' }
+    { id: INITIAL_SCENARIO_ID, title: '', baseAudioFile: null, baseAudioPreview: '', durationLimitSec: 0, scriptPrompt: '' }
   ]);
   const [isCreating, setIsCreating] = useState(false);
+  const directAttempt = useRef<ReturnType<typeof createDirectRoleplayFormController> | null>(null);
+  const directAbort = useRef<AbortController | null>(null);
+  const [directLocked,setDirectLocked] = useState(false);
+  const [directProgress,setDirectProgress] = useState<FormProgress | null>(null);
+  const [directReview,setDirectReview] = useState<DirectUploadReviewReason | null>(null);
+  const [directReviewReference,setDirectReviewReference] = useState<string | null>(null);
+  const [directCopyNotice,setDirectCopyNotice] = useState<string | null>(null);
+  const [directObservation,setDirectObservation] = useState<DirectReservationObservationResult | 'CHECKING' | null>(null);
+  const directObservationPending = useRef(false);
+  useEffect(()=>()=>directAbort.current?.abort(),[]);
+  // Transport failures do not tell us whether the server committed the roleplay.
+  const [submissionUncertain, setSubmissionUncertain] = useState(false);
+  // A state-driven disabled button updates on render; the ref also prevents
+  // duplicate POST requests fired before React commits that render.
+  const createPending = useRef(false);
+  // Same-tab only: keep the original attempt identity, not a new upload.
+  // No clinical media, request key or recipient is persisted in browser storage.
+  const keyedAttempt = useRef<{ key: string; scenarioCount: number; trackedToken: string | null } | null>(null);
+  const keyedPublicationAbort = useRef<AbortController | null>(null);
+  useEffect(() => () => keyedPublicationAbort.current?.abort(), []);
+  const [keyedStatus, setKeyedStatus] = useState<SingleCreationRecovery['status'] | 'CHECKING' | null>(null);
+  const [recoveredSessionId, setRecoveredSessionId] = useState<string | null>(null);
+  // Keep the reference in memory; warn about a full-page exit only while
+  // the receipt is unresolved. Browsers may suppress the native prompt.
+  const hasPendingReceipt = keyedStatus !== null && keyedStatus !== 'COMPLETED';
+  useEffect(() => {
+    if (!hasPendingReceipt) return;
+    const warnBeforeUnload = (event: BeforeUnloadEvent) => {
+      event.preventDefault();
+      event.returnValue = '';
+    };
+    window.addEventListener('beforeunload', warnBeforeUnload);
+    return () => window.removeEventListener('beforeunload', warnBeforeUnload);
+  }, [hasPendingReceipt]);
+  const [recoveryInput, setRecoveryInput] = useState('');
+  const [recoveryInputError, setRecoveryInputError] = useState<string | null>(null);
+  const [referenceCopyNotice, setReferenceCopyNotice] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [success, setSuccess] = useState<{ link: string; participantName: string; summary?: string } | null>(null);
+  const [success, setSuccess] = useState<{ link: string; participantName: string; summary?: string; sessionId?: string; topic?: StudioTopicSelection } | null>(null);
+  const hasPendingDirectAttempt = directLocked && !success;
+  useEffect(() => {
+    if (!hasPendingDirectAttempt) return;
+    const warnBeforeUnload = (event: BeforeUnloadEvent) => {
+      event.preventDefault();
+      event.returnValue = '';
+    };
+    window.addEventListener('beforeunload', warnBeforeUnload);
+    return () => window.removeEventListener('beforeunload', warnBeforeUnload);
+  }, [hasPendingDirectAttempt]);
   const [draggingId, setDraggingId] = useState<string | null>(null);
+  const [isImporting, setIsImporting] = useState(false);
+  const [importNotice, setImportNotice] = useState<string | null>(null);
+  const [importedTransfer, setImportedTransfer] = useState<string | null>(null);
+  const [priorStudioProduction, setPriorStudioProduction] = useState<{ token: string; status: 'unconfirmed' | 'created' } | null>(null);
+  const rememberPriorStudioProduction = (token: string) => {
+    const status = productionStatusForTransfer(token);
+    setPriorStudioProduction(status === 'created' || status === 'unconfirmed' ? { token, status } : null);
+  };
+  const [unavailableTransfer, setUnavailableTransfer] = useState<string | null>(null);
+  const [manualRecoveryTransfer, setManualRecoveryTransfer] = useState<string | null>(null);
+  const [transferredTopic, setTransferredTopic] = useState<StudioTopicSelection | null>(null);
+  const trackedImportRevision = useRef<number | null>(null);
+  const [productionBackupWarning, setProductionBackupWarning] = useState(false);
+  const recordProductionAttempt = (token: string | null, status: 'unconfirmed' | 'created') => {
+    if (token && advanceProductionTransfer(token, status) === 'backup-changed') setProductionBackupWarning(true);
+  };
+  const [validationFocus, setValidationFocus] = useState<{
+    scenarioId: string; field: 'title' | 'audio'; requestId: number;
+  } | null>(null);
+  const validationFocusSequence = useRef(0);
+  // Unlike focus requests, this target survives unrelated edits so a
+  // later correction can remove the stale warning without resubmitting.
+  const pendingFieldValidation = useRef<{ scenarioId: string; field: 'title' | 'audio'; message: string } | null>(null);
+  const [lastRemoved, setLastRemoved] = useState<{ scenario: Scenario; index: number } | null>(null);
+  const [bulkResponseLimitSec, setBulkResponseLimitSec] = useState(120);
+  // Keep the import identity independent from React render batching. The user
+  // can edit a draft while a ZIP/SHA-256 validation is still awaiting.
+  const importRevision = useRef(0);
+  const importPending = useRef(false);
+  // Object URLs are browser resources. Track every preview created by this
+  // editor, including previews awaiting React state commits. Releasing only
+  // on replace/remove leaks them when navigating away from the form.
+  const previewUrls = useRef<Set<string>>(new Set());
+
+  // React state updaters must remain pure; StrictMode can invoke them more
+  // than once. Release replaced/removed previews only after a committed render
+  // has stopped referencing them (including stale import previews).
+  useEffect(() => {
+    const active = new Set(scenarios.map(s => s.baseAudioPreview).filter(Boolean));
+    for (const url of previewUrls.current) {
+      if (!active.has(url)) {
+        URL.revokeObjectURL(url);
+        previewUrls.current.delete(url);
+      }
+    }
+  }, [scenarios]);
+
+  useEffect(() => {
+    // Capture the current Set once; cleanup should release the URLs owned by
+    // this mount even if the ref is later reassigned.
+    const ownedPreviewUrls = previewUrls.current;
+    return () => {
+      // Cancel async ZIP/SHA-256 work from committing after unmount.
+      importRevision.current += 1;
+      importPending.current = false;
+      for (const url of ownedPreviewUrls) URL.revokeObjectURL(url);
+      ownedPreviewUrls.clear();
+    };
+  }, []);
+
+  const invalidatePendingImport = useCallback(() => {
+    setImportNotice(null);
+    setValidationFocus(null);
+    // Undo only the most recent deletion; subsequent edits invalidate it.
+    setLastRemoved(null);
+    // Increment on every draft edit, including one React processes after an
+    // import has resolved but before its state update has committed.
+    importRevision.current += 1;
+    if (!importPending.current) return;
+    importPending.current = false;
+    setIsImporting(false);
+    setError('Importación descartada: modificaste el borrador antes de terminar la verificación.');
+  }, []);
+  const stopImportVerification = () => {
+    if (!importPending.current) return;
+    importRevision.current += 1;
+    importPending.current = false;
+    setIsImporting(false);
+    setImportNotice(null);
+    setError('Verificación interrumpida. El borrador se conserva. Puedes volver a cargar el paquete si sigue disponible.');
+  };
+  const [eligibility, setEligibility] = useState<{ activeCount: number; eligibleCount: number; skippedCount: number } | null>(null);
+  const [eligibilityLoading, setEligibilityLoading] = useState(false);
+  const [eligibilityError, setEligibilityError] = useState<string | null>(null);
 
   const participants = participantType === 'candidate' ? candidates : interpreters;
   const isBulk = participantType === 'all-active-interpreters';
+  const useDirectUpload = directUploadEnabled && openingAssignmentEnabled && requiresOpening && participantType === 'interpreter' && !librarySource;
   const activeInterpreterCount = interpreters.filter((participant) => participant.status === 'Activo').length;
+  const selectedParticipant = participants.find((participant) => String(participant.id) === selectedParticipantId);
+  const search = normalizeParticipantSearch(participantSearch);
+  const matchingParticipants = search
+    ? participants.filter((participant) => [
+        participant.name, participant.email, participant.externalId, participant.emailCorporativo,
+      ].some((value) => normalizeParticipantSearch(value ?? '').includes(search)))
+    : participants;
+  // Do not silently drop the selected option when the administrator searches
+  // for someone else: the user should explicitly choose a different target.
+  const visibleParticipants = selectedParticipant &&
+    !matchingParticipants.some((participant) => participant.id === selectedParticipant.id)
+    ? [selectedParticipant, ...matchingParticipants] : matchingParticipants;
+  const singleSearchMatch = search && matchingParticipants.length === 1 ? matchingParticipants[0] : undefined;
+  const selectParticipant = (id: string) => {
+    setSelectedParticipantId(id);
+    setError(null);
+  };
+  const scenarioCount = librarySource?.scenarios.length ?? scenarios.length;
+  const readyScenarioCount = librarySource?.scenarios.length ??
+    scenarios.filter((scenario) => scenario.title.trim() && scenario.baseAudioFile).length;
+  // Preview only; never materialize file bytes and never replace server limits.
+  const selectedAudioBytes = librarySource ? 0 :
+    scenarios.reduce((bytes, scenario) => bytes + (scenario.baseAudioFile?.size ?? 0), 0);
+  const defaultResponseLimitCount = librarySource ? 0 :
+    scenarios.filter(scenario => scenario.durationLimitSec === 0).length;
+
+  const changeParticipantType = (nextType: typeof participantType) => {
+    if (nextType === participantType) return;
+    setParticipantType(nextType);
+    setSelectedParticipantId('');
+    setParticipantSearch('');
+    setEligibility(null);
+    setEligibilityError(null);
+    setError(null);
+  };
+
+  useEffect(() => {
+    if (!isBulk) return;
+    let cancelled = false;
+    setEligibilityLoading(true);
+    setEligibilityError(null);
+    fetch('/api/admin/roleplays/eligibility', { cache: 'no-store', credentials: 'same-origin' })
+      .then(async (response) => {
+        const result = await response.json();
+        if (!response.ok || result?.success !== true || !result?.data) {
+          throw new Error('No fue posible consultar las asignaciones disponibles.');
+        }
+        return result.data as { activeCount: number; eligibleCount: number; skippedCount: number };
+      })
+      .then((data) => { if (!cancelled) setEligibility(data); })
+      .catch(() => { if (!cancelled) { setEligibility(null); setEligibilityError('No se pudo consultar elegibilidad. El servidor verificará nuevamente al crear.'); } })
+      .finally(() => { if (!cancelled) setEligibilityLoading(false); });
+    return () => { cancelled = true; };
+  }, [isBulk]);
 
   const addScenario = useCallback(() => {
-    setScenarios(prev => [...prev, { 
+    invalidatePendingImport();
+    setScenarios(prev => prev.length >= ROLEPLAY_MAX_SCENARIOS ? prev : [...prev, { 
       id: generateId(), 
       title: '', 
       baseAudioFile: null, 
@@ -58,27 +317,78 @@ export default function NewRoleplayForm({ interpreters, candidates, initialCandi
       durationLimitSec: 0, 
       scriptPrompt: '' 
     }]);
-  }, []);
+  }, [invalidatePendingImport]);
+
+  const applyResponseLimitToDefaultScenarios = () => {
+    if (!Number.isSafeInteger(bulkResponseLimitSec) || bulkResponseLimitSec < 1 ||
+        bulkResponseLimitSec > ROLEPLAY_RESPONSE_MAX_DURATION_SEC) return;
+    // The bulk action is opt-in and does not overwrite individual limits or
+    // alter validated audio SHA-256 values, metadata, or prompt content.
+    invalidatePendingImport();
+    setScenarios(previous => previous.map(scenario =>
+      scenario.durationLimitSec === 0
+        ? { ...scenario, durationLimitSec: bulkResponseLimitSec }
+        : scenario,
+    ));
+    setError(null);
+  };
 
   const removeScenario = useCallback((id: string) => {
-    setScenarios(prev => {
-      const removed = prev.find((scenario) => scenario.id === id);
-      if (removed?.baseAudioPreview) URL.revokeObjectURL(removed.baseAudioPreview);
-      return prev.filter((scenario) => scenario.id !== id);
+    const index = scenarios.findIndex(scenario => scenario.id === id);
+    if (index === -1) return;
+    const removed = scenarios[index];
+    invalidatePendingImport();
+    setLastRemoved({ scenario: removed, index });
+    setScenarios(prev => prev.filter(scenario => scenario.id !== id));
+  }, [invalidatePendingImport, scenarios]);
+
+  const restoreRemovedScenario = () => {
+    if (!lastRemoved) return;
+    if (scenarios.length >= ROLEPLAY_MAX_SCENARIOS ||
+        scenarios.some(scenario => scenario.id === lastRemoved.scenario.id)) {
+      setLastRemoved(null);
+      return;
+    }
+    // Removal releases the previous blob URL after the React commit. A new
+    // local object URL is needed for undo; never reuse a revoked resource.
+    const original = lastRemoved.scenario;
+    const restoredPreview = original.baseAudioFile
+      ? URL.createObjectURL(original.baseAudioFile)
+      : '';
+    if (restoredPreview) previewUrls.current.add(restoredPreview);
+    const restored = { ...original, baseAudioPreview: restoredPreview };
+    invalidatePendingImport();
+    setScenarios(previous => {
+      const next = [...previous];
+      next.splice(Math.min(lastRemoved.index, next.length), 0, restored);
+      return next;
     });
-  }, []);
+    setLastRemoved(null);
+    setError(null);
+  };
 
   const updateScenario = useCallback((id: string, updates: Partial<Scenario>) => {
-    setScenarios(prev => prev.map((scenario) => {
-      if (scenario.id !== id) return scenario;
-      if (updates.baseAudioPreview && scenario.baseAudioPreview && updates.baseAudioPreview !== scenario.baseAudioPreview) {
-        URL.revokeObjectURL(scenario.baseAudioPreview);
-      }
-      return { ...scenario, ...updates };
-    }));
-  }, []);
+    const pending = pendingFieldValidation.current;
+    const resolvedValidationField = pending?.scenarioId === id && (
+      (pending.field === 'title' && typeof updates.title === 'string' && updates.title.trim().length > 0) ||
+      (pending.field === 'audio' && Boolean(updates.baseAudioFile))
+    );
+    invalidatePendingImport();
+    // Clear a resolved, local validation warning immediately, but never hide
+    // an upload, import, permission or publication error from the server.
+    if (resolvedValidationField) {
+      pendingFieldValidation.current = null;
+      setError(previous => previous === pending?.message ? null : previous);
+    }
+    // Track new URLs before state commits so unmount can still release them.
+    if (updates.baseAudioPreview?.startsWith('blob:')) previewUrls.current.add(updates.baseAudioPreview);
+    setScenarios(prev => prev.map(scenario =>
+      scenario.id === id ? { ...scenario, ...updates } : scenario
+    ));
+  }, [invalidatePendingImport]);
 
   const moveScenario = useCallback(function(id: string, direction: 'up' | 'down') {
+    invalidatePendingImport();
     setScenarios(prev => {
       const index = prev.findIndex(s => s.id === id);
       if (index === -1) return prev;
@@ -90,115 +400,539 @@ export default function NewRoleplayForm({ interpreters, candidates, initialCandi
       [newScenarios[index], newScenarios[targetIndex]] = [newScenarios[targetIndex], newScenarios[index]];
       return newScenarios;
     });
-  }, []);
+  }, [invalidatePendingImport]);
 
+
+  const handleManifestImport = async (event: React.ChangeEvent<HTMLInputElement>) => {
+    const selected = Array.from(event.currentTarget.files ?? []);
+    event.currentTarget.value = '';
+    await importManifestFiles(selected);
+  };
+
+  const importManifestFiles = async (selected: File[], transferToken?: string, localWav = false) => {
+    if (selected.length === 0) return;
+    if (createPending.current || directAttempt.current) return;
+    const revision = ++importRevision.current;
+    const incomingTopic = transferToken ? peekStudioHandoffTopic(transferToken) : null;
+    importPending.current = true;
+    setIsImporting(true);
+    setLastRemoved(null);
+    setError(null);
+    setImportNotice(null);
+    try {
+      // Preserve the strict native ZIP contract. When it is not a native
+      // package, attempt the bounded external Audio Studio reader; both still
+      // pass through the canonical manifest + SHA-256 validation.
+      let files = selected;
+      if (selected.length === 1 && /\.zip$/i.test(selected[0].name)) {
+        try {
+          files = await extractStudioZip(selected[0]);
+        } catch (nativeError) {
+          if (revision !== importRevision.current) return;
+          if (transferToken) throw nativeError;
+          try {
+            files = await extractExternalStudioZip(selected[0]);
+          } catch (externalError) {
+            // A damaged native ZIP should retain its CRC32 diagnostic.
+            if (nativeError instanceof Error && /CRC32/.test(nativeError.message)) throw nativeError;
+            throw externalError;
+          }
+        }
+      }
+      if (revision !== importRevision.current) return;
+      const prepared = localWav ? await prepareRoleplayManifestImport(files, { localWav: true }) : await prepareRoleplayManifestImport(files);
+      // Never overwrite a newer ZIP import or edits made during validation.
+      if (revision !== importRevision.current) return;
+      // A validated package already loaded with identical editorial metadata
+      // must be a no-op: no replacement prompt, new blob URLs or lost focus.
+      // SHA-256 is required so manually replaced audio can never count as the
+      // same package solely because its filename happens to match.
+      const identicalPackage = scenarios.length === prepared.length &&
+        scenarios.every((current, index) => {
+          const incoming = prepared[index];
+          return Boolean(current.sha256) &&
+            current.sha256 === incoming.sha256 &&
+            current.baseAudioFile?.name === incoming.baseAudioFile.name &&
+            current.title === incoming.title &&
+            current.durationLimitSec === incoming.durationLimitSec &&
+            current.scriptPrompt === incoming.scriptPrompt &&
+            (current.studioTurn ?? null) === (incoming.studioTurn ?? null) &&
+            (current.studioSpeaker ?? null) === (incoming.studioSpeaker ?? null) &&
+            (current.studioLanguage ?? null) === (incoming.studioLanguage ?? null) &&
+            (current.sourceStartSec ?? null) === (incoming.sourceStartSec ?? null) &&
+            (current.sourceEndSec ?? null) === (incoming.sourceEndSec ?? null);
+        });
+      if (identicalPackage) {
+        if (transferToken) { rememberPriorStudioProduction(transferToken); setTransferredTopic(incomingTopic); clearStudioHandoff(transferToken); setImportedTransfer(transferToken); trackedImportRevision.current = revision; advanceProductionTransfer(transferToken, 'verified'); }
+        if (!transferToken && studioTransfer && unavailableTransfer === studioTransfer) setManualRecoveryTransfer(studioTransfer);
+        setImportNotice('Este paquete ya está importado y no tiene cambios. Conservamos los escenarios existentes.');
+        return;
+      }
+      // A first import into the empty form stays one-click. A prepared package
+      // must not silently erase a draft containing manual work; ask only
+      // after all ZIP, manifest and checksum checks have passed.
+      const hasEditedDraft = scenarios.length > 1 || scenarios.some((scenario) =>
+        Boolean(scenario.title.trim()) ||
+        Boolean(scenario.baseAudioFile) ||
+        Boolean(scenario.scriptPrompt.trim()) ||
+        scenario.durationLimitSec > 0,
+      );
+      if (hasEditedDraft && !window.confirm(
+        'El paquete está verificado, pero importarlo reemplazará los escenarios que ya editaste. ' +
+        'Guarda tu trabajo antes de continuar. ¿Reemplazar el borrador?',
+      )) {
+        setError('Importación cancelada. El borrador anterior se conservó.');
+        return;
+      }
+      if (revision !== importRevision.current) return;
+      const next = prepared.map((scenario) => {
+        const baseAudioPreview = URL.createObjectURL(scenario.baseAudioFile);
+        previewUrls.current.add(baseAudioPreview);
+        return { ...scenario, id: generateId(), baseAudioPreview };
+      });
+      // Do not mutate browser resources inside the state updater: it may be
+      // replayed. Even when an import becomes stale while React is batching,
+      // return a new unchanged array to schedule orphan preview cleanup.
+      setScenarios(prev => revision === importRevision.current ? next : [...prev]);
+      setTransferredTopic(incomingTopic);
+      if (transferToken) {
+        rememberPriorStudioProduction(transferToken);
+        clearStudioHandoff(transferToken);
+        setImportedTransfer(transferToken);
+        trackedImportRevision.current = revision;
+        advanceProductionTransfer(transferToken, 'verified');
+        setImportNotice('Paquete de Audio Studio verificado. Selecciona el destinatario y revisa los escenarios antes de crear.');
+      } else if (studioTransfer && unavailableTransfer === studioTransfer) {
+        // A manually chosen package is not proof of the expired transfer identity.
+        setManualRecoveryTransfer(studioTransfer);
+        setImportNotice('Paquete importado y verificado manualmente. Consulta las sesiones existentes antes de asignarlo; no se ha recuperado el seguimiento de la transferencia anterior.');
+      }
+    } catch (cause) {
+      if (revision === importRevision.current) {
+        setError(cause instanceof Error ? cause.message : 'No se pudo importar el manifiesto.');
+      }
+    } finally {
+      if (revision === importRevision.current) {
+        importPending.current = false;
+        setIsImporting(false);
+      }
+    }
+  };
+
+  const importStudioTransfer = () => {
+    if (!studioTransfer || importedTransfer === studioTransfer || manualRecoveryTransfer === studioTransfer || librarySource || importPending.current || createPending.current || directAttempt.current) return;
+    const localFiles = peekLocalWavHandoff(studioTransfer);
+    if (localFiles) { void importManifestFiles(localFiles, studioTransfer, true); return; }
+    const file = peekStudioHandoff(studioTransfer);
+    if (!file) {
+      setUnavailableTransfer(studioTransfer);
+      setError('El paquete temporal ya no está disponible. Vuelve a Audio Studio o importa un ZIP guardado.');
+      return;
+    }
+    void importManifestFiles([file], studioTransfer);
+  };
+  const studioTransferAction = useRef(importStudioTransfer);
+  studioTransferAction.current = importStudioTransfer;
+  useEffect(() => {
+    if (studioTransfer && !librarySource) studioTransferAction.current();
+  }, [studioTransfer, librarySource]);
 
   const validateForm = () => {
     if (!isBulk && !selectedParticipantId) {
-      setError('Please select a participant');
+      pendingFieldValidation.current = null;
+      setError('Selecciona el intérprete o candidato que recibirá el roleplay.');
+      document.getElementById('roleplay-participant-select')?.focus();
       return false;
     }
-    if (scenarios.length === 0) {
-      setError('Please add at least one scenario');
+    if (librarySource) {
+      if (librarySource.scenarios.length === 0) {
+        setError('La plantilla no contiene escenarios. Elige otra plantilla antes de asignar.');
+        return false;
+      }
+      return true;
+    }
+    if (scenarios.length === 0 || scenarios.length > ROLEPLAY_MAX_SCENARIOS) {
+      setError(`Agrega entre 1 y ${ROLEPLAY_MAX_SCENARIOS} escenarios antes de crear el roleplay.`);
       return false;
     }
-    for (const scenario of scenarios) {
+    for (const [index, scenario] of scenarios.entries()) {
       if (!scenario.title.trim()) {
-        setError('All scenarios must have a title');
+        const message = `El escenario ${index + 1} necesita un título.`;
+        pendingFieldValidation.current = { scenarioId: scenario.id, field: 'title', message };
+        setError(message);
+        setValidationFocus({
+          scenarioId: scenario.id, field: 'title', requestId: ++validationFocusSequence.current,
+        });
         return false;
       }
       if (!scenario.baseAudioFile) {
-        setError('All scenarios must have a base audio file');
+        const message = `El escenario ${index + 1} necesita un audio válido.`;
+        pendingFieldValidation.current = { scenarioId: scenario.id, field: 'audio', message };
+        setError(message);
+        setValidationFocus({
+          scenarioId: scenario.id, field: 'audio', requestId: ++validationFocusSequence.current,
+        });
         return false;
       }
     }
+    // A manifest may have changed after import, or another component may
+    // supply an audio that bypasses the card's selection-time validation.
+    // Reject it before constructing or transferring a potentially huge body.
+    const preflight = inspectRoleplayAdminAudioDraft(scenarios);
+    if (preflight.invalid) {
+      const { index, message } = preflight.invalid;
+      const scenario = scenarios[index];
+      pendingFieldValidation.current = scenario ? { scenarioId: scenario.id, field: 'audio', message } : null;
+      setError(message);
+      if (scenario) setValidationFocus({
+        scenarioId: scenario.id, field: 'audio', requestId: ++validationFocusSequence.current,
+      });
+      return false;
+    }
+    pendingFieldValidation.current = null;
     return true;
   };
 
   const handleCreate = async () => {
-    if (!validateForm()) return;
+    if (directReview || directObservationPending.current || keyedAttempt.current || createPending.current || importPending.current || (!directAttempt.current && !validateForm())) return;
+    if (!confirmRoleplayCreationRetry(submissionUncertain, Boolean(directAttempt.current), message => window.confirm(message))) return;
+    const trackedToken = importedTransfer && trackedImportRevision.current === importRevision.current ? importedTransfer : null;
+    // A recovered file is not evidence of the missing transfer's publication status.
+    if (!submissionUncertain && !directAttempt.current && !trackedToken && !librarySource &&
+        manualRecoveryTransfer !== null && manualRecoveryTransfer === studioTransfer &&
+        !window.confirm('El seguimiento de la transferencia anterior no se recuperó. Consulta las sesiones existentes para evitar duplicados. ¿Confirmas iniciar una nueva asignación?')) return;
+    // A fresh form must not bypass the earlier Studio warning. This is advisory
+    // package-level tracking, so explicit reassignment remains possible.
+    if (!submissionUncertain && !directAttempt.current && trackedToken &&
+        priorStudioProduction?.token === trackedToken &&
+        !window.confirm(
+          'Este paquete tiene una creación anterior confirmada o un intento sin confirmar. ' +
+          'El seguimiento no identifica destinatarios. Consulta las sesiones existentes para evitar duplicados. ' +
+          '¿Confirmas iniciar una nueva asignación?',
+        )) return;
+    if (directAttempt.current || useDirectUpload) {
+      setDirectObservation(null);
+      createPending.current = true;
+      setIsCreating(true);
+      setError(null);
+      try {
+        if (!directAttempt.current) {
+          const files = scenarios.map(s=>s.baseAudioFile!);
+          const assignment = {
+            interpreterId: Number(selectedParticipantId),
+            scenarios: scenarios.map(s=>({
+              title:s.title.trim(),durationLimitSec:s.durationLimitSec || null,scriptPrompt:s.scriptPrompt.trim() || null,
+              studioTurn:s.studioTurn ?? null,studioSpeaker:s.studioSpeaker ?? null,studioLanguage:s.studioLanguage ?? null,
+              sourceStartSec:s.sourceStartSec ?? null,sourceEndSec:s.sourceEndSec ?? null,
+            })),
+          };
+          const upload = createConfiguredRoleplayUploadController(files,assignment);
+          directAttempt.current = createDirectRoleplayFormController(assignment,{upload:upload.run,consolidate:consolidatePreparedRoleplaySlot,publish:publishConsolidatedRoleplay});
+          setDirectReviewReference(typeof upload.requestKey === 'string' ? parseDirectReservationReference(upload.requestKey) : null);
+          setDirectLocked(true);
+        }
+        const controller=new AbortController();
+        directAbort.current=controller;
+        recordProductionAttempt(trackedToken, 'unconfirmed');
+        const result=await directAttempt.current.run({signal:controller.signal,onProgress:setDirectProgress});
+        setSubmissionUncertain(false);
+        recordProductionAttempt(trackedToken, 'created');
+        setSuccess({link:result.inviteLink,participantName:selectedParticipant?.name || 'Intérprete',
+          sessionId: isConfirmedRoleplaySessionId(result.sessionId) ? result.sessionId : undefined,
+          topic: !librarySource && transferredTopic ? { ...transferredTopic } : undefined});
+      } catch (error) {
+        if (error instanceof DirectUploadReviewRequired) {
+          setDirectReview(error.reason);
+          setDirectReviewReference(previous => previous ?? error.requestKey);
+          setError(error.reason === 'RESERVATION_EXPIRED'
+            ? 'La reserva de subida ha caducado. Conserva esta pestaña y consulta las sesiones existentes antes de solicitar una revisión de la reserva. No inicies otra creación.'
+            : 'No se pudo confirmar la reserva de subida. Conserva esta pestaña y solicita una revisión de la reserva antes de iniciar otra creación.');
+        } else setError(directAttempt.current
+          ? 'La operación se interrumpió. Conserva esta pestaña y pulsa «Continuar creación» para recuperar el mismo intento. No vuelvas a crear el ejercicio desde otra pestaña.'
+          : 'No fue posible preparar la subida directa. Revisa los datos del ejercicio.');
+      } finally {
+        directAbort.current=null;
+        createPending.current=false;
+        setIsCreating(false);
+      }
+      return;
+    }
+    // A large legacy multipart request may exhaust the small Next.js VPS.
+    // Ask before constructing FormData or posting any bytes. Declining must
+    // preserve all edited clips, their order and the selected participant.
+    if (!librarySource && selectedAudioBytes > LARGE_AUDIO_BATCH_CONFIRM_BYTES &&
+        !window.confirm(
+          `Estás a punto de enviar ${(selectedAudioBytes / (1024 * 1024)).toFixed(1)} MiB de audio al servidor. ` +
+          'En un servidor con memoria limitada, una carga tan grande podría interrumpir el servicio. ' +
+          'Puedes cancelar y reutilizar una plantilla de la biblioteca, si ya existe. ' +
+          '¿Confirmas enviar estos archivos ahora?',
+        )) return;
+    createPending.current = true;
 
     setIsCreating(true);
     setError(null);
+    // Preserve an earlier uncertain result until a successful creation.
+    // A later rejection does not establish that the previous request rolled back.
 
     try {
       const formData = new FormData();
       formData.append('participantType', participantType);
+      if (openingAssignmentEnabled) formData.append('requiresBilingualOpening', String(requiresOpening || librarySource?.requiresOpening === true));
       if (!isBulk) formData.append('participantId', selectedParticipantId);
-      formData.append('scenarios', JSON.stringify(scenarios.map(s => ({
-        title: s.title.trim(),
-        durationLimitSec: s.durationLimitSec || 0,
-        scriptPrompt: s.scriptPrompt,
-      }))));
-      for (const scenario of scenarios) {
-        if (scenario.baseAudioFile) {
-          formData.append('scenarioAudios', scenario.baseAudioFile);
+      if (librarySource) {
+        formData.append('librarySessionId', librarySource.id);
+        formData.append('libraryFingerprint', librarySource.fingerprint);
+      } else {
+        formData.append('scenarios', JSON.stringify(scenarios.map(s => ({
+          title: s.title.trim(),
+          durationLimitSec: s.durationLimitSec || 0,
+          scriptPrompt: s.scriptPrompt,
+          studioTurn: s.studioTurn ?? null,
+          studioSpeaker: s.studioSpeaker ?? null,
+          studioLanguage: s.studioLanguage ?? null,
+          sourceStartSec: s.sourceStartSec ?? null,
+          sourceEndSec: s.sourceEndSec ?? null,
+        }))));
+        for (const scenario of scenarios) {
+          if (scenario.baseAudioFile) formData.append('scenarioAudios', scenario.baseAudioFile);
         }
+        formData.append('scenarioAudioSha256', JSON.stringify(scenarios.map((scenario) => scenario.sha256 ?? null)));
       }
 
-      const res = await fetch('/api/admin/roleplays', {
-        method: 'POST',
-        body: formData,
-      });
+      // A network failure or an unreadable response may happen after the DB
+      // transaction committed. Do not imply the request definitely failed.
+      const unknownResultMessage = 'No se pudo confirmar el resultado de la creación.';
+      const useKeyedCreation = creationRecoveryEnabled && receiptRecoveryEnabled && participantType === 'interpreter';
+      if (useKeyedCreation) {
+        // Local preparation is not a network attempt. Validate the reference
+        // before retaining it or marking the Studio transfer unconfirmed.
+        try {
+          const attempt = {
+            key: crypto.randomUUID(), scenarioCount: librarySource?.scenarios.length ?? scenarios.length, trackedToken,
+          };
+          formatCreationRecoveryReference(attempt);
+          keyedAttempt.current = attempt;
+          setKeyedStatus('IN_PROGRESS');
+        } catch {
+          setError('No se pudo preparar la referencia de recuperación. No se enviaron audios en este intento. Comprueba que el navegador admite una conexión segura y vuelve a intentarlo.');
+          return;
+        }
+      }
+      const publication = keyedAttempt.current ? new AbortController() : null;
+      keyedPublicationAbort.current = publication;
+      let res: Response;
+      try {
+        recordProductionAttempt(trackedToken, 'unconfirmed');
+        res = await awaitPublication(fetch('/api/admin/roleplays', {
+          method: 'POST',
+          body: formData,
+          ...(keyedAttempt.current ? { headers: { 'Idempotency-Key': keyedAttempt.current.key }, signal: publication!.signal } : {}),
+        }), publication?.signal);
+      } catch {
+        setSubmissionUncertain(true);
+        throw new Error(unknownResultMessage);
+      }
 
-      const data = await res.json();
+      // A transport, timeout or proxy response can arrive after commit.
+      // Never echo its body or treat it as proof of rollback.
+      if (typeof res.status === 'number' &&
+          (res.status >= 500 || [408, 425, 429, 499].includes(res.status))) {
+        setSubmissionUncertain(true);
+        throw new Error(unknownResultMessage);
+      }
 
-      if (!data.success) throw new Error(data.error || 'Failed to create roleplay');
+      let raw: unknown;
+      try {
+        raw = await awaitPublication(res.json(), publication?.signal);
+      } catch {
+        setSubmissionUncertain(true);
+        throw new Error(unknownResultMessage);
+      }
+      if (!raw || typeof raw !== 'object' || Array.isArray(raw) ||
+          typeof (raw as { success?: unknown }).success !== 'boolean' ||
+          ((raw as { success: boolean }).success &&
+            (!(raw as { data?: unknown }).data ||
+             typeof (raw as { data?: unknown }).data !== 'object' ||
+             Array.isArray((raw as { data?: unknown }).data)))) {
+        setSubmissionUncertain(true);
+        throw new Error(unknownResultMessage);
+      }
 
-      if (data.data.bulk) {
+      const data = raw as {
+        success: boolean;
+        error?: unknown;
+        data?: {
+          bulk?: boolean;
+          createdCount?: number;
+          skippedCount?: number;
+          scenarioCount?: number;
+          inviteLink?: string;
+          sessionId?: string;
+        };
+      };
+      if (!data.success) {
+        // A successful HTTP status contradicts a failure envelope. The
+        // creation endpoint uses non-2xx for definitive rejections.
+        if (res.ok === true) {
+          setSubmissionUncertain(true);
+          throw new Error(unknownResultMessage);
+        }
+        throw new Error(typeof data.error === 'string' && data.error.trim()
+          ? data.error : 'El servidor rechazó la creación del roleplay.');
+      }
+      // A non-error HTTP status must not manufacture a success view when
+      // the backend's session identity / bulk counters are missing. Keep
+      // compatibility with older single-session responses providing either
+      // an inviteLink or a sessionId.
+      const payload = data.data;
+      const validBulk = payload?.bulk === true &&
+        Number.isSafeInteger(payload.createdCount) && (payload.createdCount ?? 0) > 0 &&
+        Number.isSafeInteger(payload.skippedCount) && (payload.skippedCount ?? -1) >= 0 &&
+        Number.isSafeInteger(payload.scenarioCount) && (payload.scenarioCount ?? 0) > 0 &&
+        (payload.scenarioCount ?? 0) <= ROLEPLAY_MAX_SCENARIOS;
+      const validSingle = (payload?.bulk === undefined || payload?.bulk === false) &&
+        ((typeof payload?.inviteLink === 'string' && payload.inviteLink.trim().length > 0) ||
+          (typeof payload?.sessionId === 'string' && payload.sessionId.trim().length > 0));
+      if (!payload || res.ok === false || (!validBulk && !validSingle)) {
+        setSubmissionUncertain(true);
+        throw new Error(unknownResultMessage);
+      }
+
+      // A keyed publication must identify the same kind of session as its receipt.
+      // A link alone is not sufficient evidence to discard the original key.
+      if (keyedAttempt.current && (!validSingle || !isConfirmedRoleplaySessionId(payload.sessionId) ||
+          payload.scenarioCount !== keyedAttempt.current.scenarioCount)) {
+        setSubmissionUncertain(true);
+        throw new Error(unknownResultMessage);
+      }
+      keyedAttempt.current = null;
+      setKeyedStatus(null);
+      setSubmissionUncertain(false);
+      recordProductionAttempt(trackedToken, 'created');
+      if (payload.bulk) {
         setSuccess({
           link: `${window.location.origin}/admin/roleplays`,
-          participantName: `${data.data.createdCount} active interpreter(s)`,
-          summary: `${data.data.createdCount} sessions created · ${data.data.skippedCount} skipped because they already have a draft or active roleplay. ${data.data.scenarioCount} scenario(s) were uploaded once and reused across sessions.`,
+          participantName: `${payload.createdCount} active interpreter(s)`,
+          summary: `${payload.createdCount} sesiones creadas · ${payload.skippedCount} omitidas. ${payload.scenarioCount} escenarios ${librarySource ? 'reutilizados desde la biblioteca' : 'subidos una vez y compartidos entre sesiones'}.`,
         });
       } else {
         setSuccess({
-          link: data.data.inviteLink || `${window.location.origin}/roleplays/${data.data.sessionId}`,
+          link: payload.inviteLink || `${window.location.origin}/roleplays/${payload.sessionId}`,
+          sessionId: isConfirmedRoleplaySessionId(payload.sessionId) ? payload.sessionId : undefined,
+          topic: !librarySource && transferredTopic ? { ...transferredTopic } : undefined,
           participantName: participantType === 'interpreter'
-            ? interpreters.find(i => i.id === parseInt(selectedParticipantId))?.name || 'Interpreter'
-            : candidates.find(c => c.id === parseInt(selectedParticipantId))?.name || 'Candidate',
+            ? interpreters.find(i => i.id === parseInt(selectedParticipantId))?.name || 'Intérprete'
+            : candidates.find(c => c.id === parseInt(selectedParticipantId))?.name || 'Candidato',
         });
       }
     } catch (err) {
+      if (keyedAttempt.current) setSubmissionUncertain(true);
       setError(err instanceof Error ? err.message : 'Failed to create roleplay');
     } finally {
+      keyedPublicationAbort.current = null;
+      createPending.current = false;
       setIsCreating(false);
     }
   };
 
 
+  const copyRecoveryReference = async () => {
+    const attempt = keyedAttempt.current;
+    if (!attempt) return;
+    try {
+      await navigator.clipboard.writeText(formatCreationRecoveryReference(attempt));
+      setReferenceCopyNotice('Referencia copiada.');
+    } catch {
+      setReferenceCopyNotice('No se pudo copiar automáticamente. Selecciona y copia el campo de referencia.');
+    }
+  };
+
+  const restoreCreationReference = () => {
+    if (!receiptRecoveryEnabled || keyedAttempt.current || createPending.current || importPending.current || directAttempt.current) return;
+    const reference = parseCreationRecoveryReference(recoveryInput);
+    if (!reference) {
+      setRecoveryInputError('Introduce una referencia de recuperación válida.');
+      return;
+    }
+    // A restored reference is not linked to the current editorial draft.
+    // Do not credit an unrelated Studio transfer or infer its destination.
+    keyedAttempt.current = { ...reference, trackedToken: null };
+    setKeyedStatus('IN_PROGRESS');
+    setSubmissionUncertain(true);
+    setRecoveryInputError(null);
+    setRecoveryInput('');
+    setError(null);
+    void checkCreationReceipt();
+  };
+
+  const checkCreationReceipt = async () => {
+    const attempt = keyedAttempt.current;
+    if (!attempt || createPending.current || importPending.current || keyedStatus === 'COMPLETED') return;
+    createPending.current = true;
+    setKeyedStatus('CHECKING');
+    try {
+      const result = await recoverSingleRoleplayCreation(attempt.key, attempt.scenarioCount);
+      if (keyedAttempt.current !== attempt) return;
+      setKeyedStatus(result.status);
+      if (result.status === 'COMPLETED') {
+        setRecoveredSessionId(result.sessionId);
+        setError(null);
+        setSubmissionUncertain(false);
+        recordProductionAttempt(attempt.trackedToken, 'created');
+      }
+    } finally {
+      createPending.current = false;
+    }
+  };
+
   if (success) {
     return (
-      <div className="glass p-8 rounded-3xl border border-white/5 text-center animate-in fade-in">
+      <div className="glass p-8 rounded-3xl border border-[var(--border)] text-center animate-in fade-in">
         <div className="w-20 h-20 bg-green-500/10 rounded-2xl flex items-center justify-center mx-auto mb-6">
-          <Mic2 size={40} className="text-green-400" />
+          <Mic2 size={40} className="text-[var(--theme-success)]" />
         </div>
-        <h2 className="text-2xl font-bold text-white mb-2">{success.summary ? 'Bulk roleplays created' : 'Roleplay Created!'}</h2>
-        <p className="text-gray-400 mb-6">
-          Created for <span className="font-bold text-white">{success.participantName}</span>
+        <h2 className="text-2xl font-bold text-[var(--foreground)] mb-2">{success.summary ? 'Roleplays creados correctamente' : '¡Roleplay creado correctamente!'}</h2>
+        <p className="text-[var(--text-secondary)] mb-6">
+          Creado para <span className="font-bold text-[var(--foreground)]">{success.participantName}</span>
         </p>
-        <p className="text-gray-400 mb-6">{scenarios.length} scenario(s) configured</p>
-        {success.summary && <p className="text-sm text-gray-300 mb-6">{success.summary}</p>}
-        <div className="mb-6 p-4 bg-slate-900/50 rounded-xl">
+        <p className="text-[var(--text-secondary)] mb-6">{librarySource?.scenarios.length ?? scenarios.length} escenarios configurados</p>
+        {participantType === 'candidate' && (
+          <div className="mb-4 rounded-xl border border-[var(--border)] bg-[var(--theme-surface-muted)] p-4 text-left text-sm">
+            <p className="font-semibold text-[var(--foreground)]">Ejercicio preparado; acceso del candidato pendiente de comprobar</p>
+            <p className="mt-1 text-[var(--text-secondary)]">Antes de compartir el enlace, confirma que el candidato pueda iniciar sesión con el correo de su postulación y que su etapa de evaluación esté habilitada. Crear el ejercicio no activa su cuenta ni envía una invitación por correo.</p>
+            <Link href="/recruitment" className="mt-2 inline-flex min-h-11 items-center font-semibold text-[var(--theme-link)] underline">Revisar reclutamiento</Link>
+          </div>
+        )}
+        {success.summary && <p className="text-sm text-[var(--text-secondary)] mb-6">{success.summary}</p>}
+        {editorialTopicsEnabled && success.sessionId && success.topic && <PublishedRoleplayTopic sessionId={success.sessionId} selection={success.topic}/>}
+        {transferredTopic && (!editorialTopicsEnabled || !success.sessionId) && <p className="mb-4 text-sm text-[var(--text-secondary)]">La sesión está creada. La categoría no se guardó automáticamente; puedes clasificarla en la biblioteca cuando esté habilitada la edición temática.</p>}
+        {productionBackupWarning && <p role="status" className="mb-4 text-sm text-[var(--theme-warning)]">La creación está confirmada, pero el respaldo local cambió o no se pudo actualizar. Consulta las sesiones existentes antes de repetirla.</p>}
+        {importedTransfer && <section aria-label="Continuar proyecto de Audio Studio" className="mb-4 space-y-2 rounded-xl border border-[var(--border)] bg-[var(--theme-surface-muted)] p-4 text-left text-sm">
+          <h3 className="font-semibold text-[var(--foreground)]">¿El proyecto tiene más partes?</h3>
+          <p className="text-[var(--text-secondary)]">Si activaste el respaldo local antes de asignar, vuelve a Audio Studio, selecciona la misma grabación y recupera el proyecto. Consulta su seguimiento de producción antes de preparar otra parte.</p>
+          <p className="text-xs text-[var(--text-secondary)]">El paquete temporal no conserva el proyecto maestro ni los archivos de audio al salir del editor. Si guardaste un JSON de proyecto, úsalo junto con la grabación original. Una creación confirmada no implica que todos los destinatarios hayan recibido el ejercicio.</p>
+        </section>}
+        <div className="mb-6 p-4 bg-[var(--theme-surface-muted)] rounded-xl">
           <input 
             type="text" 
             value={success.link} 
             readOnly
-            className="w-full bg-slate-950 border border-white/10 rounded-xl py-3 px-4 text-white text-sm text-center"
+            className="w-full bg-[var(--theme-control-bg)] border border-[var(--theme-control-border)] rounded-xl py-3 px-4 text-[var(--theme-control-text)] text-sm text-center"
           />
         </div>
         <div className="flex gap-4 justify-center">
           <button 
             onClick={() => navigator.clipboard.writeText(success.link)}
-            className="px-6 py-3 bg-blue-600 hover:bg-blue-500 text-white rounded-xl font-bold transition-colors flex items-center gap-2"
+            className="px-6 py-3 theme-action-primary rounded-xl font-bold transition-colors flex items-center gap-2"
           >
-            Copy Link
+            Copiar enlace
           </button>
+          {importedTransfer && <Link href="/admin/roleplays/studio" prefetch={false} className="px-6 py-3 theme-action-secondary rounded-xl font-bold">Volver a Audio Studio</Link>}
           <Link 
             href="/admin/roleplays"
-            className="px-6 py-3 bg-white/10 hover:bg-white/20 text-white rounded-xl font-bold transition-colors"
+            className="px-6 py-3 bg-[var(--theme-surface-muted)] hover:bg-[var(--theme-hover)] text-[var(--foreground)] rounded-xl font-bold transition-colors"
           >
-            View All Roleplays
+            Ver todos los roleplays
           </Link>
         </div>
       </div>
@@ -206,96 +940,351 @@ export default function NewRoleplayForm({ interpreters, candidates, initialCandi
   }
 
   return (
-    <div className="glass p-8 rounded-3xl border border-white/5 space-y-8">
+    <div className="glass rounded-3xl border border-[var(--border)] p-4 sm:p-6 space-y-5">
+      {productionBackupWarning && <p role="status" className="text-sm text-[var(--theme-warning)]">No se pudo actualizar el respaldo local del intento de producción. Conserva esta pestaña y consulta las sesiones existentes antes de repetir.</p>}
+      {receiptRecoveryEnabled && keyedStatus === null && !directLocked && (
+        <details className="rounded-xl border border-[var(--border)] bg-[var(--theme-surface-muted)] p-3">
+          <summary className="cursor-pointer font-semibold text-sm text-[var(--foreground)]">Recuperar una creación anterior</summary>
+          <form className="mt-3 space-y-2" onSubmit={event => { event.preventDefault(); if (recoveryInput.trim()) restoreCreationReference(); }}>
+            {!creationRecoveryEnabled && <p role="status" className="text-sm text-[var(--theme-warning)]">La creación con clave está pausada. Puedes consultar recibos anteriores, pero las nuevas creaciones utilizan el flujo tradicional.</p>}
+            <p className="text-sm text-[var(--text-secondary)]">Si guardaste una referencia, puedes consultar el resultado con la misma cuenta de administrador. No se enviarán audios. El borrador actual quedará bloqueado mientras revisas el intento.</p>
+            <label htmlFor="roleplay-recovery-reference" className="block text-sm font-medium text-[var(--foreground)]">Referencia de recuperación</label>
+            <input id="roleplay-recovery-reference" type="text" value={recoveryInput}
+              onChange={event => { setRecoveryInput(event.target.value); setRecoveryInputError(null); }}
+              maxLength={80} autoComplete="off" autoCapitalize="none" autoCorrect="off" spellCheck={false} enterKeyHint="go" disabled={isCreating || isImporting}
+              aria-invalid={Boolean(recoveryInputError)}
+              aria-describedby={recoveryInputError ? "roleplay-recovery-reference-error" : undefined}
+              className="min-h-11 w-full rounded-xl border border-[var(--theme-control-border)] bg-[var(--theme-control-bg)] px-3 text-sm text-[var(--theme-control-text)]"/>
+            {recoveryInputError && <p id="roleplay-recovery-reference-error" role="alert" className="text-sm text-[var(--theme-danger)]">{recoveryInputError}</p>}
+            <button type="submit" disabled={isCreating || isImporting || !recoveryInput.trim()}
+              className="min-h-11 w-full rounded-xl theme-action-secondary px-3 py-2 text-sm font-semibold disabled:opacity-50 sm:w-auto">Recuperar intento anterior</button>
+          </form>
+        </details>
+      )}
+      <fieldset disabled={directLocked || keyedStatus !== null} className="min-w-0 space-y-5">
       <div>
-        <h3 className="text-lg font-bold text-white mb-4">Participant Type</h3>
-        <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+        <h3 id="roleplay-recipient-heading" tabIndex={-1} className="scroll-mt-6 text-lg font-bold text-[var(--foreground)] mb-2 focus-visible:outline-2 focus-visible:outline-[var(--theme-focus)]">¿A quién se asignará?</h3>
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
           <button
-            onClick={() => { setParticipantType('interpreter'); setSelectedParticipantId(''); setError(null); }}
+            type="button"
+            aria-pressed={participantType === 'interpreter'}
+            onClick={() => changeParticipantType('interpreter')}
             className={cn(
               "p-4 rounded-2xl border-2 transition-all flex items-center justify-center gap-3",
               participantType === 'interpreter'
                 ? "border-blue-500 bg-blue-500/10"
-                : "border-white/10 hover:border-white/20"
+                : "border-[var(--border)] hover:border-[var(--theme-control-border)]"
             )}
           >
-            <User size={24} className={cn(participantType === 'interpreter' ? 'text-blue-400' : 'text-gray-400')} />
-            <span className={cn(participantType === 'interpreter' ? 'text-blue-400' : 'text-gray-300')}>
-              Interpreter
+            <User size={24} className={cn(participantType === 'interpreter' ? 'text-[var(--theme-link)]' : 'text-[var(--text-secondary)]')} />
+            <span className={cn(participantType === 'interpreter' ? 'text-[var(--theme-link)]' : 'text-[var(--text-secondary)]')}>
+              Intérprete
             </span>
           </button>
           <button
-            onClick={() => { setParticipantType('candidate'); setSelectedParticipantId(''); setError(null); }}
+            type="button"
+            aria-pressed={participantType === 'candidate'}
+            onClick={() => changeParticipantType('candidate')}
             className={cn(
               "p-4 rounded-2xl border-2 transition-all flex items-center justify-center gap-3",
               participantType === 'candidate'
                 ? "border-green-500 bg-green-500/10"
-                : "border-white/10 hover:border-white/20"
+                : "border-[var(--border)] hover:border-[var(--theme-control-border)]"
             )}
           >
-            <UserPlus size={24} className={cn(participantType === 'candidate' ? 'text-green-400' : 'text-gray-400')} />
-            <span className={cn(participantType === 'candidate' ? 'text-green-400' : 'text-gray-300')}>
-              Candidate
+            <UserPlus size={24} className={cn(participantType === 'candidate' ? 'text-[var(--theme-success)]' : 'text-[var(--text-secondary)]')} />
+            <span className={cn(participantType === 'candidate' ? 'text-[var(--theme-success)]' : 'text-[var(--text-secondary)]')}>
+              Candidato
             </span>
           </button>
           <button
-            onClick={() => { setParticipantType('all-active-interpreters'); setSelectedParticipantId(''); setError(null); }}
+            type="button"
+            aria-pressed={isBulk}
+            onClick={() => changeParticipantType('all-active-interpreters')}
             className={cn(
               "p-4 rounded-2xl border-2 transition-all flex flex-col items-center justify-center gap-2",
-              isBulk ? "border-blue-500 bg-blue-500/10" : "border-white/10 hover:border-white/20"
+              isBulk ? "border-blue-500 bg-blue-500/10" : "border-[var(--border)] hover:border-[var(--theme-control-border)]"
             )}
           >
-            <UserPlus size={24} className={cn(isBulk ? 'text-blue-400' : 'text-gray-400')} />
-            <span className={cn("text-center", isBulk ? 'text-blue-400' : 'text-gray-300')}>All active interpreters</span>
+            <UserPlus size={24} className={cn(isBulk ? 'text-[var(--theme-link)]' : 'text-[var(--text-secondary)]')} />
+            <span className={cn("text-center", isBulk ? 'text-[var(--theme-link)]' : 'text-[var(--text-secondary)]')}>Todos los intérpretes activos</span>
           </button>
         </div>
       </div>
 
       {isBulk ? (
         <div className="p-4 rounded-xl border border-blue-500/20 bg-blue-500/5">
-          <p className="font-semibold text-white">Bulk assignment</p>
-          <p className="text-sm text-gray-300 mt-1">
-            The roleplay will be created for every interpreter whose status is exactly “Activo”.
-            {activeInterpreterCount > 0 ? ` ${activeInterpreterCount} active interpreter(s) are currently listed.` : ' The server will verify the active count before creating anything.'}
+          <p className="font-semibold text-[var(--foreground)]">Asignación masiva</p>
+          <p className="text-sm text-[var(--text-secondary)] mt-1">
+            Se creará una sesión para los intérpretes elegibles con estado «Activo».
+            {activeInterpreterCount > 0 ? ` Hay ${activeInterpreterCount} activos en la lista.` : ' El servidor verificará el total antes de crear sesiones.'}
           </p>
-          <p className="text-xs text-gray-400 mt-2">Existing drafts and roleplays that are in progress or already evaluated are skipped. Scenario audios are uploaded once and reused.</p>
+          <p className="text-xs text-[var(--text-secondary)] mt-2">Se omiten las sesiones anteriores que impidan una nueva asignación. Los audios se cargan una sola vez y se reutilizan según la elegibilidad verificada en el servidor.</p>
+          {eligibilityLoading && <p role="status" className="mt-3 text-sm text-[var(--theme-link)]">Verificando destinatarios elegibles…</p>}
+          {eligibility && !eligibilityLoading && (
+            <p role="status" className="mt-3 text-sm font-medium text-[var(--theme-link)]">
+              Vista previa (solo lectura): {eligibility.eligibleCount} elegibles de {eligibility.activeCount} activos; {eligibility.skippedCount} omitidos por sesiones previas.
+            </p>
+          )}
+          {eligibilityError && <p role="alert" className="mt-3 text-xs text-[var(--theme-warning)]">{eligibilityError}</p>}
+          <p className="mt-2 text-xs text-[var(--text-secondary)]">Esta vista previa puede cambiar; al crear, el servidor vuelve a comprobar la elegibilidad.</p>
         </div>
       ) : (
-        <div>
-          <h3 className="text-lg font-bold text-white mb-4">Select Participant</h3>
+        <div className="space-y-2">
+          <label htmlFor="roleplay-participant-search" className="block text-sm font-semibold text-[var(--foreground)]">
+            Buscar {participantType === 'candidate' ? 'candidato' : 'intérprete'}
+          </label>
+          <input
+            id="roleplay-participant-search"
+            type="search"
+            autoComplete="off"
+            value={participantSearch}
+            onChange={(event) => setParticipantSearch(event.currentTarget.value)}
+            placeholder="Nombre, correo o identificador…"
+            className="w-full rounded-xl border border-[var(--theme-control-border)] bg-[var(--theme-control-bg)] px-4 py-2.5 text-[var(--theme-control-text)] placeholder:text-[var(--text-tertiary)] focus:border-[var(--theme-focus)]"
+          />
+          <label htmlFor="roleplay-participant-select" className="block text-sm text-[var(--text-secondary)]">
+            Destinatario · {matchingParticipants.length} coincidencia(s)
+          </label>
           <select
+            id="roleplay-participant-select"
             value={selectedParticipantId}
-            onChange={(e) => setSelectedParticipantId(e.target.value)}
-            className="w-full bg-slate-950 border border-white/10 rounded-xl py-3 px-4 text-white focus:border-blue-500 transition-colors"
+            onChange={(event) => selectParticipant(event.currentTarget.value)}
+            className="w-full rounded-xl border border-[var(--theme-control-border)] bg-[var(--theme-control-bg)] px-4 py-3 text-[var(--theme-control-text)] focus:border-[var(--theme-focus)]"
           >
-            <option value="">Choose a {participantType}...</option>
-            {participants.map((p) => (
-              <option key={p.id} value={p.id}>
-                {p.name} ({p.email || p.externalId || p.emailCorporativo})
-              </option>
-            ))}
+            <option value="">Selecciona un {participantType === 'candidate' ? 'candidato' : 'intérprete'}…</option>
+            {visibleParticipants.map((participant) => {
+              const identifier = participant.email || participant.externalId || participant.emailCorporativo;
+              return (
+                <option key={participant.id} value={participant.id}>
+                  {participant.name}{identifier ? ` (${identifier})` : ''}
+                </option>
+              );
+            })}
           </select>
+          {singleSearchMatch && String(singleSearchMatch.id) !== selectedParticipantId && (
+            <button type="button" onClick={() => selectParticipant(String(singleSearchMatch.id))}
+              className="theme-action-secondary inline-flex min-h-11 w-full items-center justify-center rounded-xl px-4 py-2 text-sm font-semibold sm:w-auto">
+              Seleccionar a {singleSearchMatch.name}
+            </button>
+          )}
+          {selectedParticipant && (
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[var(--border)] bg-[var(--theme-surface-muted)] p-3">
+              <div className="min-w-0">
+                <p className="text-xs font-semibold text-[var(--text-secondary)]">Destinatario seleccionado</p>
+                <p className="break-words text-sm font-semibold text-[var(--foreground)]">{selectedParticipant.name}</p>
+                <p className="break-words text-xs text-[var(--text-secondary)]">{selectedParticipant.email || selectedParticipant.externalId || selectedParticipant.emailCorporativo || 'Sin identificador adicional'}{selectedParticipant.status ? ' · ' + selectedParticipant.status : ''}</p>
+              </div>
+              <button type="button" onClick={() => selectParticipant('')} className="theme-action-secondary min-h-11 rounded-lg px-3 py-2 text-sm font-semibold">Quitar selección</button>
+            </div>
+          )}
+          {participantType === 'candidate' && selectedParticipant && (
+            <div role="status" className="rounded-xl border border-[var(--border)] bg-[var(--theme-surface-muted)] p-3 text-sm">
+              <p className="font-semibold text-[var(--foreground)]">Comprobación previa del acceso</p>
+              <p className="mt-1 text-[var(--text-secondary)]">
+                {selectedParticipant.localAccountRecord === 'missing'
+                  ? 'No se encontró un registro local de cuenta. Verifica o prepara el acceso antes de compartir la invitación.'
+                  : selectedParticipant.localAccountRecord === 'present'
+                    ? 'Hay un registro local de cuenta, pero el inicio de sesión no está verificado.'
+                    : 'No se pudo comprobar el registro local de cuenta.'}
+              </p>
+              <p className="mt-1 text-[var(--text-secondary)]">
+                {selectedParticipant.applicationStatus === 'ROLEPLAY_PENDING' || selectedParticipant.applicationStatus === 'ROLEPLAY_IN_PROGRESS'
+                  ? 'La postulación se encuentra en la etapa de Roleplay.'
+                  : 'La etapa de Roleplay aún no está confirmada. Puedes preparar el ejercicio, pero verifica la etapa antes de compartir el enlace.'}
+              </p>
+              <Link href="/recruitment" className="mt-2 inline-flex min-h-11 items-center font-semibold text-[var(--theme-link)] underline">Revisar reclutamiento</Link>
+            </div>
+          )}
+          {search && matchingParticipants.length === 0 && (
+            <p className="text-xs text-[var(--theme-warning)]">
+              Sin coincidencias. Prueba otro nombre, correo o identificador.
+              {selectedParticipant ? ' El destinatario seleccionado se conserva.' : ''}
+            </p>
+          )}
         </div>
       )}
 
+      {openingAssignmentEnabled && (
+        <section className="space-y-2 rounded-xl border border-[var(--border)] bg-[var(--theme-surface-muted)] p-4">
+          <label className="flex items-start gap-3 font-semibold text-[var(--foreground)]">
+            <input type="checkbox" checked={requiresOpening || librarySource?.requiresOpening === true}
+              disabled={isCreating || librarySource?.requiresOpening === true || librarySource?.audioKind === 'legacy'}
+              onChange={event => setRequiresOpening(event.target.checked)} />
+            <span>Requerir protocolo de apertura bilingüe</span>
+          </label>
+          <p className="text-sm text-[var(--text-secondary)]">El participante se presenta en inglés y español antes de interpretar. Desactívalo únicamente para ejercicios que no requieran apertura.</p>
+          {librarySource?.audioKind === 'legacy' && <p className="text-xs text-[var(--text-secondary)]">Esta plantilla histórica utiliza audio público y no admite apertura obligatoria.</p>}
+          {librarySource?.requiresOpening && <p className="text-xs text-[var(--text-secondary)]">Esta plantilla conserva su requisito de apertura.</p>}
+        </section>
+      )}
+      {librarySource ? (
+        <section className="space-y-3 rounded-2xl border border-[var(--border)] bg-[var(--theme-panel)] p-4 sm:p-5">
+          <h3 className="text-lg font-semibold text-[var(--foreground)]">Plantilla seleccionada</h3>
+          <p className="text-sm text-[var(--text-secondary)]">
+            {librarySource.scenarios.length} {librarySource.scenarios.length === 1 ? 'escenario' : 'escenarios'} · Sin nueva carga de audio
+          </p>
+          <p className="text-xs text-[var(--text-secondary)]">Se reutilizarán las referencias de audio existentes. La disponibilidad y los requisitos se comprobarán al asignar.</p>
+          <ol className="space-y-2">
+            {librarySource.scenarios.slice(0, 3).map((scenario, index) => (
+              <li key={index} className="rounded-xl border border-[var(--border)] bg-[var(--theme-surface-muted)] p-3">
+                <p className="break-words font-medium text-[var(--foreground)]">{index + 1}. {scenario.title}</p>
+                <p className="mt-1 text-xs text-[var(--text-secondary)]">
+                  {scenario.durationLimitSec ? `Límite de ${scenario.durationLimitSec} segundos` : 'Duración predeterminada'}
+                </p>
+              </li>
+            ))}
+          </ol>
+          {librarySource.scenarios.length > 3 && (
+            <details className="rounded-xl border border-[var(--border)] p-3">
+              <summary className="min-h-11 cursor-pointer py-2 text-sm font-semibold text-[var(--theme-link)]">Ver {librarySource.scenarios.length - 3} escenarios restantes</summary>
+              <ol start={4} className="mt-2 space-y-2">
+                {librarySource.scenarios.slice(3).map((scenario, index) => (
+                  <li key={index + 3} className="rounded-xl bg-[var(--theme-surface-muted)] p-3">
+                    <p className="break-words font-medium text-[var(--foreground)]">{index + 4}. {scenario.title}</p>
+                    <p className="mt-1 text-xs text-[var(--text-secondary)]">{scenario.durationLimitSec ? `Límite de ${scenario.durationLimitSec} segundos` : 'Duración predeterminada'}</p>
+                  </li>
+                ))}
+              </ol>
+            </details>
+          )}
+          <details className="text-xs text-[var(--text-secondary)]">
+            <summary className="min-h-11 cursor-pointer py-3 text-[var(--theme-link)]">Referencia de la plantilla</summary>
+            <p className="break-all font-mono">{librarySource.fingerprint}</p>
+          </details>
+          <Link href={libraryReturnHref} prefetch={false} target="_blank" rel="noopener noreferrer" className="theme-action-secondary inline-flex min-h-11 items-center rounded-lg px-3 py-2 text-sm font-semibold">
+            Consultar otras plantillas (nueva pestaña)
+          </Link>
+          <p className="text-xs text-[var(--text-secondary)]">Tu selección actual se conserva en esta pestaña.</p>
+        </section>
+      ) : (
       <div>
+        <div className="mb-5 rounded-xl border border-blue-500/20 bg-blue-500/5 p-4">
+          {studioTransfer && importedTransfer !== studioTransfer && manualRecoveryTransfer !== studioTransfer && <div className="mb-3 rounded-lg border border-[var(--border)] p-3 text-sm">
+            {unavailableTransfer === studioTransfer ? (
+              <section aria-label="Recuperación de transferencia de Audio Studio" className="space-y-2">
+                <p className="font-semibold text-[var(--theme-warning)]">Transferencia no recuperable en esta pestaña</p>
+                <p className="text-xs text-[var(--text-secondary)]">El paquete temporal dura hasta cinco minutos y no sobrevive a una recarga. Si tienes un respaldo local, abre Audio Studio, selecciona la misma grabación y recupera el proyecto antes de preparar otro paquete. Si guardaste un ZIP, impórtalo debajo.</p>
+                <p className="text-xs text-[var(--text-secondary)]">Consulta las sesiones existentes antes de repetir una asignación. Importar otro archivo no recupera el seguimiento anterior.</p>
+                <div className="flex flex-wrap gap-2">
+                  <Link href="/admin/roleplays/studio" prefetch={false} target="_blank" rel="noopener noreferrer"
+                    className="inline-flex min-h-11 items-center rounded-lg theme-action-secondary px-3 py-2 font-semibold">Recuperar proyecto en Audio Studio (nueva pestaña)</Link>
+                  <Link href="/admin/roleplays" prefetch={false} target="_blank" rel="noopener noreferrer"
+                    className="inline-flex min-h-11 items-center rounded-lg theme-action-secondary px-3 py-2 font-semibold">Consultar sesiones existentes (nueva pestaña)</Link>
+                </div>
+              </section>
+            ) : <>
+              <p className="text-[var(--text-secondary)]">Transferencia temporal de Audio Studio en esta pestaña. Si la verificación se interrumpe, puedes volver a intentarlo antes de que caduque.</p>
+              <button type="button" disabled={isImporting || isCreating || directLocked || submissionUncertain} onClick={importStudioTransfer}
+                className="mt-2 rounded-lg theme-action-secondary px-3 py-2 font-semibold disabled:opacity-50">Cargar paquete de Audio Studio</button>
+            </>}
+          </div>}
+          <label htmlFor="manifest-roleplay-upload" className="block text-sm font-semibold text-[var(--theme-link)]">
+            Importar roleplay preparado (ZIP de Audio Studio o manifest.json + MP3)
+          </label>
+          <p className="mt-1 text-xs text-[var(--text-secondary)]">
+            Importa un ZIP o manifest.json con sus MP3. Se sustituirá el borrador,
+            pero no se creará ninguna sesión hasta que confirmes la asignación.
+          </p>
+          <p className="mt-2 text-xs text-[var(--theme-link)]">
+            Los .md de HappyScribe son transcripciones; los JSON de proyecto guardan
+            cortes de edición. Ninguno se puede asignar directamente. Abre Audio Studio,
+            importa el SRT desde HappyScribe, revisa los turnos y genera un ZIP con
+            manifest.json y los MP3. Si descargaste un proyecto JSON en modo local,
+            ábrelo junto a la grabación original y genera el ZIP con el exportador local.
+          </p>
+          <Link href="/admin/roleplays/studio"
+            className="mt-2 inline-block text-xs font-semibold text-[var(--theme-link)] underline underline-offset-2">
+            Preparar paquete en Audio Studio
+          </Link>
+          <details className="mt-2 text-xs text-[var(--text-secondary)]">
+            <summary className="cursor-pointer text-[var(--theme-link)]">Formatos admitidos y privacidad</summary>
+            <p className="mt-2 leading-5">
+              Se admiten paquetes ZIP del estudio integrado o externo (STORE/DEFLATE, sin cifrado),
+              o manifest.json con todos los MP3 individuales. En los ZIP externos se omiten
+              pistas por hablante y el audio masterizado. Los nombres, transcripciones y notas
+              internas no se publican como instrucciones. Se verifican las huellas SHA-256
+              antes de crear escenarios; importar no publica automáticamente.
+            </p>
+          </details>
+          <input
+            id="manifest-roleplay-upload"
+            type="file"
+            multiple
+            accept=".zip,.json,.mp3,audio/mpeg,application/json,application/zip"
+            disabled={isImporting || isCreating}
+            onChange={(event) => { void handleManifestImport(event); }}
+            className="mt-3 block w-full text-sm text-[var(--text-secondary)] file:mr-3 file:rounded-md file:border-0 file:bg-blue-600 file:px-4 file:py-2 file:font-semibold file:text-white disabled:opacity-50"
+          />
+          {isImporting && <div className="mt-2 flex flex-wrap items-center gap-2">
+            <p role="status" className="text-sm text-[var(--theme-link)]">Verificando archivos y huellas SHA-256…</p>
+            <button type="button" onClick={stopImportVerification}
+              className="theme-action-secondary min-h-11 rounded-lg px-3 py-2 text-sm font-semibold">Interrumpir verificación</button>
+          </div>}
+          {importNotice && <p role="status" className="mt-2 text-sm text-[var(--theme-success)]">{importNotice}</p>}
+          {studioTransfer && importedTransfer === studioTransfer &&
+            trackedImportRevision.current === importRevision.current && !isImporting && (
+            <div className="mt-3 flex flex-wrap items-center gap-2 rounded-lg border border-[var(--theme-control-border)] bg-[var(--theme-surface-muted)] p-3">
+              <p className="min-w-0 flex-1 text-xs text-[var(--text-secondary)]">{scenarios.length} escenarios verificados. {isBulk || selectedParticipant ? 'Comprueba el destinatario y los escenarios antes de crear.' : 'Elige quién recibirá el roleplay.'} Todavía no se ha creado ninguna sesión.</p>
+              <button type="button" disabled={isCreating || directLocked || keyedStatus !== null || submissionUncertain}
+                onClick={() => {
+                  const heading = document.getElementById('roleplay-recipient-heading');
+                  heading?.focus({ preventScroll: true });
+                  heading?.scrollIntoView?.({ block: 'start' });
+                }}
+                className="theme-action-secondary min-h-11 rounded-lg px-3 py-2 text-sm font-semibold disabled:opacity-50">
+                {isBulk || selectedParticipant ? 'Revisar destinatario' : 'Elegir destinatario'}
+              </button>
+            </div>
+          )}
+        </div>
         <div className="flex items-center justify-between mb-4">
-          <h3 className="text-lg font-bold text-white">Scenarios</h3>
+          <h3 className="text-lg font-bold text-[var(--foreground)]">Escenarios ({scenarios.length}/{ROLEPLAY_MAX_SCENARIOS})</h3>
           <button
             onClick={addScenario}
-            className="px-4 py-2 bg-blue-600 hover:bg-blue-500 text-white rounded-xl font-bold transition-colors flex items-center gap-2"
+            disabled={scenarios.length >= ROLEPLAY_MAX_SCENARIOS}
+            className="px-4 py-2 theme-action-primary rounded-xl font-bold transition-colors flex items-center gap-2"
           >
             <Plus size={18} />
-            Add Scenario
+            Añadir escenario
           </button>
         </div>
 
+        {defaultResponseLimitCount >= 2 && (
+          <div className="mb-4 flex flex-wrap items-end gap-2 rounded-xl border border-[var(--border)] bg-[var(--theme-surface-muted)] p-3">
+            <label htmlFor="roleplay-bulk-response-limit" className="flex-1 min-w-44 text-sm text-[var(--foreground)]">
+              Tiempo de respuesta para {defaultResponseLimitCount} escenarios sin límite personalizado
+              <select id="roleplay-bulk-response-limit" value={bulkResponseLimitSec}
+                onChange={event => setBulkResponseLimitSec(Number(event.target.value))}
+                className="mt-1 block w-full rounded-lg border border-[var(--theme-control-border)] bg-[var(--theme-control-bg)] px-3 py-2 text-sm text-[var(--theme-control-text)]">
+                <option value={60}>1 minuto</option>
+                <option value={90}>1 minuto y medio</option>
+                <option value={120}>2 minutos</option>
+                <option value={180}>3 minutos</option>
+                <option value={300}>5 minutos</option>
+              </select>
+            </label>
+            <button type="button" onClick={applyResponseLimitToDefaultScenarios}
+              className="rounded-lg border border-blue-400/30 px-3 py-2 text-sm font-medium text-[var(--theme-link)] hover:bg-blue-500/10">
+              Aplicar solo a los sin configurar
+            </button>
+          </div>
+        )}
+        {lastRemoved && (
+          <div role="status" className="mb-4 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-400/20 bg-amber-400/5 px-3 py-2">
+            <p className="text-sm text-[var(--theme-warning)]">Escenario eliminado. Puedes recuperar sus datos y audio antes de editar otra cosa.</p>
+            <button type="button" onClick={restoreRemovedScenario}
+              className="rounded-lg border border-amber-300/30 px-3 py-1.5 text-sm font-semibold text-[var(--theme-warning)] hover:bg-amber-400/10">
+              Deshacer eliminación de escenario
+            </button>
+          </div>
+        )}
         <div className="space-y-4">
           {scenarios.map((scenario, index) => (
             <div key={scenario.id} className="group" onDragStart={() => setDraggingId(scenario.id)} onDragEnd={() => setDraggingId(null)}>
               <div className="flex items-center gap-2 mb-2">
-                <span className="text-sm font-medium text-gray-400">Scenario {index + 1}</span>
-                <span className="text-xs text-gray-500">(use arrows to reorder)</span>
+                <span className="text-sm font-medium text-[var(--text-secondary)]">Escenario {index + 1}</span>
+                <span className="text-xs text-[var(--text-tertiary)]">(usa las flechas para cambiar el orden)</span>
               </div>
               <ScenarioCard
                 scenario={scenario}
@@ -306,36 +1295,214 @@ export default function NewRoleplayForm({ interpreters, candidates, initialCandi
                 onMoveUp={() => moveScenario(scenario.id, 'up')}
                 onMoveDown={() => moveScenario(scenario.id, 'down')}
                 isDragging={draggingId === scenario.id}
+                startCollapsed={scenarios.length >= 4 && Boolean(scenario.sha256 && scenario.baseAudioFile)}
+                focusRequest={validationFocus?.scenarioId === scenario.id ? validationFocus : null}
               />
             </div>
           ))}
           
           {scenarios.length === 0 && (
-            <div className="text-center py-8 text-gray-500">
-              No scenarios added yet. Click "Add Scenario" to start.
+            <div className="text-center py-8 text-[var(--text-tertiary)]">
+              No hay escenarios. Pulsa «Añadir escenario» para empezar.
             </div>
           )}
         </div>
       </div>
 
+      )}
+
+      {transferredTopic && !librarySource && (
+        <section aria-label="Tema recibido de Audio Studio" className="rounded-xl border border-[var(--border)] bg-[var(--theme-surface-muted)] p-3">
+          <h3 className="text-sm font-semibold text-[var(--foreground)]">Tema recibido de Audio Studio</h3>
+          <p className="mt-1 text-sm text-[var(--foreground)]">
+            {ROLEPLAY_TOPICS.find(item => item.id === transferredTopic.topic)?.label} / {ROLEPLAY_TOPICS.find(item => item.id === transferredTopic.topic)?.subtopics.find(item => item.id === transferredTopic.subtopic)?.label}
+          </p>
+          <p className="mt-1 text-xs text-[var(--text-secondary)]">{editorialTopicsEnabled && !isBulk ? 'Se intentará guardar esta categoría después de confirmar la creación individual. Si no se confirma, podrás reintentar sin crear otra sesión.' : 'Referencia temporal. Esta modalidad no guarda automáticamente la categoría; clasifica el ejercicio en la biblioteca cuando esté habilitada la edición temática.'}</p>
+          <button type="button" onClick={() => setTransferredTopic(null)} className="theme-action-secondary mt-2 min-h-11 rounded-lg px-3 py-2 text-xs font-semibold">Quitar referencia de tema</button>
+        </section>
+      )}
+
+      <section aria-label="Resumen de asignación" className="rounded-xl border border-[var(--border)] bg-[var(--theme-surface-muted)] p-3 sm:p-4 space-y-2">
+        <h3 className="text-sm font-semibold text-[var(--foreground)]">Revisión antes de crear</h3>
+        <p className="text-sm text-[var(--text-secondary)]">
+          Destinatario: <span className="font-medium text-[var(--foreground)]">
+            {isBulk
+              ? eligibility && !eligibilityLoading
+                ? `${eligibility.eligibleCount} ${eligibility.eligibleCount === 1 ? 'intérprete elegible' : 'intérpretes elegibles'} de ${eligibility.activeCount} activos`
+                : 'Intérpretes activos (elegibilidad pendiente de verificación)'
+              : selectedParticipant
+                ? `${selectedParticipant.name} · ${participantType === 'candidate' ? 'Candidato' : 'Intérprete'}`
+                : 'Sin seleccionar'}
+          </span>
+        </p>
+        <p className="text-sm text-[var(--text-secondary)]">
+          {librarySource ? 'Escenarios de la plantilla:' : 'Escenarios listos:'} <span className="font-medium text-[var(--foreground)]">{librarySource ? scenarioCount : `${readyScenarioCount} de ${scenarioCount}`}</span>
+        </p>
+        {!librarySource && selectedAudioBytes > 0 && (
+          <p className="text-sm text-[var(--text-secondary)]">
+            Audio seleccionado: <span className="font-medium text-[var(--foreground)]">{(selectedAudioBytes / (1024 * 1024)).toFixed(1)} MiB</span>
+          </p>
+        )}
+        {!useDirectUpload && !librarySource && selectedAudioBytes > LARGE_AUDIO_BATCH_CONFIRM_BYTES && (
+          <div className="space-y-1 text-xs text-[var(--theme-warning)]">
+            <p>
+              Este lote es voluminoso. La publicación actual envía los audios al servidor;
+              se solicitará tu confirmación antes de transferirlos. Una carga grande puede
+              agotar la memoria del VPS. Si se interrumpe, comprueba primero la lista de
+              roleplays antes de repetir la operación.
+            </p>
+            <Link href="/admin/roleplays/library"
+              className="inline-block font-semibold underline underline-offset-2">
+              Reutilizar audio desde la biblioteca (sin volver a subirlo)
+            </Link>
+          </div>
+        )}
+        {(!isBulk && !selectedParticipantId) ? (
+          <p className="text-xs text-[var(--theme-warning)]">Elige un destinatario antes de crear. El formulario te llevará al primer dato pendiente.</p>
+        ) : readyScenarioCount !== scenarioCount || scenarioCount === 0 ? (
+          <p className="text-xs text-[var(--theme-warning)]">Completa el título y audio de cada escenario antes de crear.</p>
+        ) : (
+          <p className="text-xs text-[var(--text-secondary)]">
+            Revisa la selección antes de crear. El servidor validará los permisos y la elegibilidad.
+          </p>
+        )}
+      </section>
+
+      </fieldset>
+      {(useDirectUpload || directLocked) && <section aria-label="Progreso de publicación privada" className="space-y-2 rounded-xl border border-[var(--border)] bg-[var(--theme-surface-muted)] p-4">
+        <p className="font-semibold text-[var(--foreground)]">Subida directa privada</p>
+        <p className="text-sm text-[var(--text-secondary)]">Los audios se transfieren de uno en uno. Conserva esta pestaña abierta durante la creación.</p>
+        {directProgress && <>
+          <p role="status" aria-live="polite" className="text-sm text-[var(--foreground)]">
+            {{hashing:'Preparando archivos',reserving:'Reservando subida',uploading:'Subiendo audio',verifying:'Verificando audio',ready:'Subida verificada',consolidating:'Preparando archivos definitivos',publishing:'Confirmando publicación',published:'Publicación confirmada',interrupted:'Operación interrumpida'}[directProgress.phase]}
+          </p>
+          <label className="block text-sm text-[var(--text-secondary)]">Verificados: {directProgress.verified} de {directProgress.total}
+            <progress className="block w-full" max={directProgress.total} value={directProgress.verified}/></label>
+          <label className="block text-sm text-[var(--text-secondary)]">Consolidados: {directProgress.consolidated} de {directProgress.total}
+            <progress className="block w-full" max={directProgress.total} value={directProgress.consolidated}/></label>
+        </>}
+        {directLocked && isCreating && <button type="button" onClick={()=>directAbort.current?.abort()} className="rounded-lg border border-[var(--border)] px-3 py-2 text-sm text-[var(--foreground)]">Pausar operación</button>}
+        {directLocked && directReviewReference && (
+          <div className="space-y-2">
+            <label htmlFor="direct-review-reference" className="block text-sm font-medium text-[var(--foreground)]">Referencia de la reserva directa</label>
+            <input id="direct-review-reference" readOnly value={directReviewReference}
+              onFocus={event => event.currentTarget.select()}
+              className="min-h-11 w-full rounded-xl border border-[var(--theme-control-border)] bg-[var(--theme-control-bg)] px-3 text-sm text-[var(--theme-control-text)]"/>
+            <button type="button" onClick={async () => {
+              try {
+                await navigator.clipboard.writeText(directReviewReference);
+                setDirectCopyNotice('Referencia copiada.');
+              } catch {
+                setDirectCopyNotice('No se pudo copiar automáticamente. Selecciona y copia el campo de referencia.');
+              }
+            }} className="min-h-11 w-full rounded-xl theme-action-secondary px-3 py-2 text-sm font-semibold sm:w-auto">Copiar referencia de la reserva</button>
+            {directCopyNotice && <p role="status" className="text-xs text-[var(--text-secondary)]">{directCopyNotice}</p>}
+            {!isCreating && <button type="button" disabled={directObservation === 'CHECKING'} onClick={async () => {
+              if (directObservationPending.current) return;
+              directObservationPending.current = true;
+              setDirectObservation('CHECKING');
+              try { setDirectObservation(await observeDirectReservation(directReviewReference)); }
+              finally { directObservationPending.current = false; }
+            }} className="min-h-11 w-full rounded-xl theme-action-primary px-4 py-2 font-semibold disabled:opacity-50 sm:w-auto">Consultar estado de la reserva</button>}
+            {directObservation && <DirectReservationObservationSummary result={directObservation}/>}
+            <Link href="/admin/roleplays/creation-readiness" target="_blank" rel="noopener noreferrer" prefetch={false} className="block text-sm font-semibold text-[var(--theme-link)] underline">Consultar reservas guardadas (nueva pestaña)</Link>
+
+            <p className="text-xs text-[var(--text-secondary)]">Guarda esta referencia antes de cerrar o recargar. Identifica el intento original, incluso si la reserva aún no se ha registrado. No es un enlace de acceso ni permite recuperar automáticamente los archivos o iniciar otra reserva.</p>
+          </div>
+        )}
+        {directLocked && !isCreating && <Link href="/admin/roleplays" target="_blank" rel="noopener noreferrer" prefetch={false} className="inline-block text-sm text-[var(--theme-link)] underline">Consultar sesiones existentes</Link>}
+      </section>}
       {error && (
-        <div className="p-4 bg-red-500/10 border border-red-500/20 rounded-xl text-red-400 flex items-center gap-3">
+        <div className="p-4 bg-red-500/10 border border-red-500/20 rounded-xl text-[var(--theme-danger)] flex items-center gap-3">
           <AlertCircle />
           <span>{error}</span>
         </div>
       )}
+      {keyedStatus !== null && (
+        <section aria-label="Recuperación de creación" className="space-y-3 rounded-xl border border-[var(--border)] bg-[var(--theme-surface-muted)] p-4">
+          <p role="status" className="text-sm text-[var(--foreground)]">
+            {isCreating ? 'Creación en curso. Puedes guardar la referencia antes de cerrar esta pestaña.' : {
+              IN_PROGRESS: 'La creación está pendiente de confirmación. Consulta el recibo sin reenviar los audios.',
+              CHECKING: 'Consultando el resultado de la solicitud original…',
+              NOT_FOUND: 'Aún no hay un recibo disponible. Esto no demuestra que la creación haya fallado.',
+              REVIEW_REQUIRED: 'El recibo requiere revisión. Consulta las sesiones existentes.',
+              UNAVAILABLE: 'No se pudo consultar el recibo o se agotó el tiempo de espera. Conserva la referencia y vuelve a consultar; no reenvíes los audios.',
+              ACCESS_REQUIRED: 'No tienes acceso a la consulta del recibo. Guarda la referencia, comprueba que tu sesión administrativa siga activa y vuelve a consultar con la misma cuenta. No reenvíes los audios.',
+              ENDPOINT_UNAVAILABLE: 'La ruta de consulta del recibo no está disponible. Conserva la referencia y verifica la configuración del servicio con el responsable del despliegue. Esto no demuestra que la creación haya fallado.',
+              COMPLETED: 'Creación confirmada mediante el recibo. Consulta la sesión existente antes de realizar otra asignación.',
+            }[keyedStatus]}
+          </p>
+          {isCreating && keyedPublicationAbort.current && (
+            <div className="space-y-1">
+              <button type="button" onClick={() => keyedPublicationAbort.current?.abort()}
+                className="min-h-11 w-full rounded-xl theme-action-secondary px-4 py-2 font-semibold sm:w-auto">Dejar de esperar la publicación</button>
+              <p className="text-xs text-[var(--text-secondary)]">El servidor podría continuar la creación. Después podrás consultar el recibo sin reenviar audios.</p>
+            </div>
+          )}
+          {keyedStatus !== 'COMPLETED' && !isCreating && <button type="button" disabled={keyedStatus === 'CHECKING'}
+            onClick={() => { void checkCreationReceipt(); }}
+            className="min-h-11 w-full rounded-xl theme-action-primary px-4 py-2 font-semibold disabled:opacity-50 sm:w-auto">Consultar resultado sin reenviar audios</button>}
+          {keyedStatus === 'COMPLETED' && recoveredSessionId && (
+            <Link href={`/admin/roleplays/${encodeURIComponent(recoveredSessionId)}`} prefetch={false}
+              className="inline-flex min-h-11 w-full items-center justify-center rounded-xl theme-action-primary px-4 py-2 font-semibold sm:w-auto">Ver roleplay recuperado</Link>
+          )}
+          <Link href="/admin/roleplays" prefetch={false} target={hasPendingReceipt ? '_blank' : undefined}
+            rel={hasPendingReceipt ? 'noopener noreferrer' : undefined}
+            className="block text-sm font-semibold text-[var(--theme-link)] underline">Consultar roleplays existentes{hasPendingReceipt ? ' (nueva pestaña)' : ''}</Link>
+          {keyedStatus !== 'COMPLETED' && keyedAttempt.current && (
+            <div className="space-y-2">
+              <label htmlFor="active-roleplay-recovery-reference" className="block text-sm font-medium text-[var(--foreground)]">Referencia del intento</label>
+              <input id="active-roleplay-recovery-reference" readOnly value={formatCreationRecoveryReference(keyedAttempt.current)}
+                onFocus={event => event.currentTarget.select()}
+                className="min-h-11 w-full rounded-xl border border-[var(--theme-control-border)] bg-[var(--theme-control-bg)] px-3 text-sm text-[var(--theme-control-text)]"/>
+              <button type="button" onClick={() => { void copyRecoveryReference(); }}
+                className="min-h-11 w-full rounded-xl theme-action-secondary px-3 py-2 text-sm font-semibold sm:w-auto">Copiar referencia de recuperación</button>
+              {referenceCopyNotice && <p role="status" className="text-xs text-[var(--text-secondary)]">{referenceCopyNotice}</p>}
+              <p className="text-xs text-[var(--text-secondary)]">Guarda esta referencia antes de cerrar o recargar, incluso si el navegador no muestra un aviso. Solo la misma cuenta de administrador puede consultar el recibo. No inicies otra creación hasta comprobar el resultado.</p>
+            </div>
+          )}
+        </section>
+      )}
+      {priorStudioProduction && importedTransfer === priorStudioProduction.token &&
+        trackedImportRevision.current === importRevision.current && !submissionUncertain && !directLocked && keyedStatus === null && (
+         <section aria-label="Asignación anterior de Audio Studio" className="space-y-2 rounded-xl border border-[var(--border)] p-4 text-sm">
+           <p className="font-semibold text-[var(--theme-warning)]">{priorStudioProduction.status === 'created' ? 'Este paquete tiene una creación anterior confirmada' : 'Este paquete tiene un intento anterior sin confirmar'}</p>
+           <p className="text-xs text-[var(--text-secondary)]">El seguimiento es por paquete, no por destinatario. Comprueba las sesiones existentes antes de iniciar otra asignación.</p>
+           <Link href="/admin/roleplays" target="_blank" rel="noopener noreferrer" prefetch={false}
+             className="inline-flex min-h-11 items-center text-[var(--theme-link)] font-semibold underline">Consultar asignaciones anteriores (nueva pestaña)</Link>
+         </section>
+       )}
+      {manualRecoveryTransfer !== null && manualRecoveryTransfer === studioTransfer && !librarySource &&
+        !submissionUncertain && !directLocked && keyedStatus === null && (
+        <section aria-label="Seguimiento de recuperación manual" className="space-y-2 rounded-xl border border-[var(--border)] p-4 text-sm">
+          <p className="font-semibold text-[var(--theme-warning)]">Seguimiento anterior no recuperado</p>
+          <p className="text-xs text-[var(--text-secondary)]">El paquete importado manualmente no acredita el resultado de la transferencia anterior. Consulta las sesiones existentes antes de crear otra asignación.</p>
+          <Link href="/admin/roleplays" target="_blank" rel="noopener noreferrer" prefetch={false}
+            className="inline-flex min-h-11 items-center text-[var(--theme-link)] font-semibold underline">Consultar sesiones existentes (nueva pestaña)</Link>
+        </section>
+      )}
+      {submissionUncertain && keyedStatus === null && (
+        <p role="status" className="rounded-xl border border-amber-400/25 bg-amber-400/5 px-4 py-3 text-sm text-[var(--theme-warning)]">
+          El servidor no pudo confirmar la operación o se interrumpió la conexión. El roleplay podría haberse creado.
+          Conserva este formulario abierto y busca al destinatario del intento original.
+          {' '}<Link href="/admin/roleplays" target="_blank" rel="noopener noreferrer" prefetch={false}
+            className="inline-flex min-h-11 items-center font-semibold underline underline-offset-2">
+            Comprobar los roleplays existentes (nueva pestaña)
+          </Link>{' '}antes de repetir la asignación. Si no encuentras la sesión, eso no demuestra que el intento haya fallado.
+        </p>
+      )}
 
       <button
         onClick={handleCreate}
-        disabled={isCreating || (!isBulk && !selectedParticipantId) || scenarios.length === 0}
+        disabled={isCreating || isImporting || keyedStatus !== null || directReview !== null || directObservation === 'CHECKING'}
         className={cn(
           "w-full py-4 rounded-xl font-bold text-lg transition-all flex items-center justify-center gap-3",
-          isCreating || (!isBulk && !selectedParticipantId) || scenarios.length === 0
-            ? "bg-slate-800 text-slate-500 cursor-not-allowed"
-            : "bg-red-600 hover:bg-red-500 text-white shadow-lg shadow-red-600/20"
+          isCreating || isImporting || keyedStatus !== null || directReview !== null || directObservation === 'CHECKING'
+            ? "bg-[var(--theme-surface-muted)] text-[var(--text-tertiary)] cursor-not-allowed"
+            : "theme-action-danger shadow-lg shadow-red-600/20"
         )}
       >
-        {isCreating ? <><Loader2 className="animate-spin" size={24} /> Creating...</> : <><Mic2 size={24} /> {isBulk ? 'Create for all active interpreters' : 'Create Roleplay'}</>}
+        {isCreating ? <><Loader2 className="animate-spin" size={24} /> Creando...</> : <><Mic2 size={24} /> {directReview ? 'Reserva pendiente de revisión' : directLocked ? 'Continuar creación' : librarySource ? 'Asignar plantilla' : isBulk ? 'Crear para todos los intérpretes activos' : 'Crear roleplay'}</>}
       </button>
     </div>
   );

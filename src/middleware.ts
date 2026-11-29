@@ -1,9 +1,10 @@
 import { NextResponse } from 'next/server';
 import type { NextRequest } from 'next/server';
 import { isPublicApiPath } from '@/lib/security/public-api-path';
+import { addCorsVary, trustedCorsOrigin } from '@/lib/security/cors-origin';
 
 /**
- * UNIFIED MIDDLEWARE — FREE INTERPRETERS OS
+ * UNIFIED MIDDLEWARE — INTÉRPRETES RD
  * ============================================================
  * Supabase Auth Only Middleware.
  *
@@ -28,9 +29,9 @@ import { isPublicApiPath } from '@/lib/security/public-api-path';
  * ============================================================
  */
 
-const FRONTEND_ORIGIN = process.env.FRONTEND_ORIGIN || "https://freeinterpreters.com";
-
-// Production CORS allowlist — never include .easypanel.host or arbitrary origins
+// Do not evaluate FRONTEND_ORIGIN once at module load: Easypanel may inject
+// configuration when the runtime starts. A missing configuration must not
+// silently authorize the historical freeinterpreters.com origin.
 const isProduction = process.env.NODE_ENV === "production";
 const AUTH_SESSION_COOKIE_NAMES = [
   'authjs.session-token',
@@ -99,7 +100,7 @@ export async function middleware(req: NextRequest) {
   // to avoid cascading failure when the container cold-starts.
   if (pathname === '/api/health') {
     return new NextResponse(
-      JSON.stringify({ status: 'healthy', timestamp: new Date().toISOString(), service: 'free-interpreters-os' }),
+      JSON.stringify({ status: 'healthy', timestamp: new Date().toISOString(), service: 'interpretes-rd' }),
       {
         status: 200,
         headers: {
@@ -112,24 +113,19 @@ export async function middleware(req: NextRequest) {
   }
 
   // ── 1. CORS PREFLIGHT ─────────────────────────────────────
-  const isLocalhostOrigin = origin?.includes('localhost') || origin?.includes('127.0.0.1');
-  const isTrustedOrigin = !isProduction
-    ? origin === FRONTEND_ORIGIN || isLocalhostOrigin
-    : origin === FRONTEND_ORIGIN;
-
-  const corsOrigin = isTrustedOrigin && origin ? origin : FRONTEND_ORIGIN;
+  const corsOrigin = trustedCorsOrigin(origin, process.env.FRONTEND_ORIGIN, isProduction);
 
   if (req.method === 'OPTIONS') {
-    return new NextResponse(null, {
-      status: 204,
-      headers: {
-        'Access-Control-Allow-Origin': corsOrigin,
-        'Access-Control-Allow-Methods': 'GET,POST,PUT,DELETE,OPTIONS',
-        'Access-Control-Allow-Headers': 'Content-Type,Authorization,X-Requested-With',
-        'Access-Control-Allow-Credentials': isTrustedOrigin ? 'true' : 'false',
-        'Access-Control-Max-Age': '86400',
-      },
-    });
+    const headers = new Headers();
+    addCorsVary(headers);
+    if (corsOrigin) {
+      headers.set('Access-Control-Allow-Origin', corsOrigin);
+      headers.set('Access-Control-Allow-Methods', 'GET,POST,PUT,DELETE,OPTIONS');
+      headers.set('Access-Control-Allow-Headers', 'Content-Type,Authorization,X-Requested-With');
+      headers.set('Access-Control-Allow-Credentials', 'true');
+      headers.set('Access-Control-Max-Age', '86400');
+    }
+    return new NextResponse(null, { status: 204, headers });
   }
 
   // ── 2. SUPABASE SESSION REFRESH ───────────────────────────
@@ -162,15 +158,19 @@ export async function middleware(req: NextRequest) {
   // anonymous visitor turns a Supabase connectivity issue into repeated Edge
   // Runtime `fetch failed` errors. Protected routes are redirected below when
   // neither authentication system has a valid session.
-  if (HAS_SUPABASE_ENV && hasSupabaseCookie) {
+  // A request explicitly using API Bearer credentials must not refresh an
+  // unrelated Supabase browser cookie before the Bearer is verified.
+  const explicitApiAuthorization = pathname.startsWith('/api/') && req.headers.has('authorization');
+  if (HAS_SUPABASE_ENV && hasSupabaseCookie && !explicitApiAuthorization) {
     try {
       const { updateSession } = await import('@/lib/supabase/middleware');
       const refreshResult = await updateSession(req);
       response = refreshResult.response;
       hasActiveSupabaseSession = refreshResult.hasValidSession;
     } catch (err) {
-      const errorMsg = err instanceof Error ? err.message : String(err);
-      console.warn('[MIDDLEWARE] Supabase session refresh failed:', errorMsg);
+      // Authentication errors can contain private cookie/token or upstream
+      // URL details. Never log the raw exception message or object.
+      console.warn('[MIDDLEWARE] Supabase session refresh failed:', err instanceof Error ? 'Error' : 'UnknownError');
       response = NextResponse.next({ request: req });
       hasActiveSupabaseSession = false;
     }
@@ -193,15 +193,17 @@ export async function middleware(req: NextRequest) {
   // verified Supabase session OR a verified Supabase Bearer token. Route
   // handlers remain responsible for role / ownership authorization.
   if (pathname.startsWith('/api/') && !isPublicApiPath(pathname)) {
-    // Coarse edge gate: a refreshed Supabase session, an Auth.js session
-    // cookie, or a verified Supabase Bearer token. Route handlers still
-    // enforce role / ownership (see src/lib/api-auth.ts).
-    let apiAuthenticated = hasActiveSupabaseSession || hasValidNextAuthSession;
-    if (!apiAuthenticated) {
+    // Match resolveApiActor's fail-closed precedence: an explicit
+    // Authorization header selects bearer authentication. If it is malformed,
+    // invalid or expired, a simultaneous browser cookie must NOT silently
+    // substitute another (potentially privileged) identity at the Edge gate.
+    // Route handlers still enforce role and session ownership.
+    let apiAuthenticated: boolean;
+    if (req.headers.has('authorization')) {
       const bearer = extractBearer(req);
-      if (bearer) {
-        apiAuthenticated = await verifySupabaseAccessToken(bearer);
-      }
+      apiAuthenticated = bearer ? await verifySupabaseAccessToken(bearer) : false;
+    } else {
+      apiAuthenticated = hasActiveSupabaseSession || hasValidNextAuthSession;
     }
 
     if (!apiAuthenticated) {
@@ -209,21 +211,24 @@ export async function middleware(req: NextRequest) {
         { success: false, error: 'Unauthorized', code: 'UNAUTHORIZED' },
         { status: 401 }
       );
-      unauthorized.headers.set('Access-Control-Allow-Origin', corsOrigin);
-      unauthorized.headers.set(
-        'Access-Control-Allow-Credentials',
-        isTrustedOrigin ? 'true' : 'false'
-      );
+      addCorsVary(unauthorized.headers);
+      if (corsOrigin) {
+        unauthorized.headers.set('Access-Control-Allow-Origin', corsOrigin);
+        unauthorized.headers.set('Access-Control-Allow-Credentials', 'true');
+      }
       return unauthorized;
     }
   }
 
   // ── 4. API CORS HEADERS ───────────────────────────────────
   if (pathname.startsWith('/api/')) {
-    response.headers.set('Access-Control-Allow-Origin', corsOrigin);
-    response.headers.set('Access-Control-Allow-Credentials', isTrustedOrigin ? 'true' : 'false');
-    response.headers.set('Access-Control-Allow-Methods', 'GET,POST,PUT,DELETE,OPTIONS');
-    response.headers.set('Access-Control-Allow-Headers', 'Content-Type,Authorization,X-Requested-With');
+    addCorsVary(response.headers);
+    if (corsOrigin) {
+      response.headers.set('Access-Control-Allow-Origin', corsOrigin);
+      response.headers.set('Access-Control-Allow-Credentials', 'true');
+      response.headers.set('Access-Control-Allow-Methods', 'GET,POST,PUT,DELETE,OPTIONS');
+      response.headers.set('Access-Control-Allow-Headers', 'Content-Type,Authorization,X-Requested-With');
+    }
   }
 
   return response;

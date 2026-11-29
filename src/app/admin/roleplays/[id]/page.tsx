@@ -1,15 +1,21 @@
 import React from 'react';
 import { Metadata } from 'next';
-import { notFound } from 'next/navigation';
+import { notFound, redirect } from 'next/navigation';
+import { resolveCurrentIdentity } from '@/lib/identity/resolve-user';
+import { loadBilingualOpeningReview } from '@/lib/roleplay/bilingual-opening-review';
+import { RoleplayOpeningReview } from '@/components/roleplay/RoleplayOpeningReview';
 import prisma from '@/lib/prisma';
-import { getAdminReviewUrl } from '@/lib/roleplay';
+import { getAdminReviewUrl, getSignedBilingualOpeningAudioUrl } from '@/lib/roleplay';
 import { resolveResponseAudioUrl } from '@/lib/roleplay-review';
+import { resolveAdminBaseAudioPlaybackUrl } from '@/lib/roleplay/admin-base-audio-playback';
 import { RoleplayEvaluationClient } from './RoleplayEvaluationClient';
 import { formatDate } from '@/lib/utils';
 
+export const dynamic = 'force-dynamic';
+
 export const metadata: Metadata = {
-  title: 'Roleplay Evaluation',
-  description: 'Evaluate roleplay session',
+  title: 'Evaluación de roleplay',
+  description: 'Evalúa una sesión de roleplay',
 };
 
 interface PageProps {
@@ -17,6 +23,9 @@ interface PageProps {
 }
 
 export default async function RoleplayEvaluationPage({ params }: PageProps) {
+  const identity = await resolveCurrentIdentity();
+  if (!identity) redirect('/login');
+  if (identity.role !== 'admin') redirect('/dashboard');
   const { id } = await params;
 
   const session = await prisma.roleplaySession.findUnique({
@@ -36,11 +45,20 @@ export default async function RoleplayEvaluationPage({ params }: PageProps) {
     notFound();
   }
 
-  // Re-sign stored audio paths so admin review does not depend on the
-  // short-lived signed URL captured at submission time (ISSUE-021).
+  const opening = await loadBilingualOpeningReview(prisma, session.id, getSignedBilingualOpeningAudioUrl);
+
+  // Sign first-party base clips as well as participant responses. The
+  // originally stored public URL is not a reliable playback URL for private
+  // Storage buckets, and this page must never cache short-lived signatures.
+  const storageUrl = process.env.NEXT_PUBLIC_SUPABASE_URL ?? process.env.SUPABASE_URL;
   const scenarios = await Promise.all(
     session.scenarios.map(async (scenario) => ({
       ...scenario,
+      baseAudioUrl: await resolveAdminBaseAudioPlaybackUrl(
+        scenario.baseAudioUrl,
+        storageUrl,
+        getAdminReviewUrl,
+      ),
       responses: await Promise.all(
         scenario.responses.map(async (response) => ({
           ...response,
@@ -56,8 +74,8 @@ export default async function RoleplayEvaluationPage({ params }: PageProps) {
         {/* Header */}
         <div className="flex items-center justify-between mb-8">
           <div>
-            <h1 className="text-3xl font-bold text-white mb-2">Roleplay Evaluation</h1>
-            <p className="text-gray-400">Session: {session.id.slice(0, 12)}...</p>
+            <h1 className="text-3xl font-bold text-white mb-2">Evaluación de roleplay</h1>
+            <p className="text-gray-400">Sesión: {session.id.slice(0, 12)}...</p>
           </div>
           <div className="flex items-center gap-4">
             <span className={`px-3 py-1 rounded-full text-xs font-bold ${
@@ -70,11 +88,11 @@ export default async function RoleplayEvaluationPage({ params }: PageProps) {
           </div>
         </div>
 
-        {/* Participant Info */}
+        {/* Participante Info */}
         <div className="glass p-6 rounded-2xl border border-white/5 mb-8">
           <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
             <div>
-              <h3 className="text-sm font-bold text-gray-400 uppercase tracking-wider mb-2">Participant</h3>
+              <h3 className="text-sm font-bold text-gray-400 uppercase tracking-wider mb-2">Participante</h3>
               <p className="text-lg font-bold text-white">
                 {session.interpreter?.name || session.recruitmentCandidate?.name || 'Unknown'}
               </p>
@@ -86,17 +104,17 @@ export default async function RoleplayEvaluationPage({ params }: PageProps) {
               </p>
             </div>
             <div>
-              <h3 className="text-sm font-bold text-gray-400 uppercase tracking-wider mb-2">Status</h3>
+              <h3 className="text-sm font-bold text-gray-400 uppercase tracking-wider mb-2">Estado</h3>
               <p className="text-lg font-bold text-white">
                 {session.status}
                 {session.status === 'EVALUATED' && session.evaluatedAt && ` • ${formatDate(session.evaluatedAt)}`}
               </p>
               {session.submittedAt && (
-                <p className="text-sm text-gray-400 mt-1">Submitted: {formatDate(session.submittedAt)}</p>
+                <p className="text-sm text-gray-400 mt-1">Enviada: {formatDate(session.submittedAt)}</p>
               )}
             </div>
             <div>
-              <h3 className="text-sm font-bold text-gray-400 uppercase tracking-wider mb-2">Scenarios</h3>
+              <h3 className="text-sm font-bold text-gray-400 uppercase tracking-wider mb-2">Escenarios</h3>
               <p className="text-lg font-bold text-white">
                 {session.scenarios.length}
               </p>
@@ -107,7 +125,9 @@ export default async function RoleplayEvaluationPage({ params }: PageProps) {
           </div>
         </div>
 
-        {/* Scenarios Evaluation */}
+        <RoleplayOpeningReview opening={opening} />
+
+        {/* Escenarios Evaluation */}
         {scenarios.length > 0 && (
           <div className="space-y-6">
             {scenarios.map((scenario, index) => (
@@ -115,18 +135,32 @@ export default async function RoleplayEvaluationPage({ params }: PageProps) {
                 key={scenario.id}
                 scenario={scenario}
                 scenarioIndex={index + 1}
-                totalScenarios={scenarios.length}
-                sessionId={session.id}
+                totalEscenarios={scenarios.length}
                 isEvaluated={session.status === 'EVALUATED'}
-                qaScore={session.qaScore}
               />
             ))}
+            <RoleplayEvaluationClient
+              sessionId={session.id}
+              isEvaluated={session.status === 'EVALUATED' || session.qaScoreId !== null}
+              existingScore={session.qaScore ? {
+                protocolScore: Number(session.qaScore.protocolScore ?? 0),
+                interpretationScore: Number(session.qaScore.interpretationScore ?? 0),
+                languageScore: Number(session.qaScore.languageScore ?? 0),
+                serviceScore: Number(session.qaScore.serviceScore ?? 0),
+                technicalScore: Number(session.qaScore.technicalScore ?? 0),
+                totalScore: Number(session.qaScore.totalScore ?? 0),
+                criticalError: session.qaScore.criticalError === true,
+                actionRequired: session.qaScore.accionRequerida ?? '',
+              } : null}
+              requiresOpeningReview={opening.state === 'confirmed'}
+              openingReviewUnavailable={opening.state === 'pending' || opening.state === 'unavailable' || (opening.state === 'confirmed' && !opening.audioUrl)}
+            />
           </div>
         )}
 
         {!scenarios.length && (
           <div className="glass p-12 rounded-3xl border border-white/5 text-center">
-            <p className="text-gray-400">No scenarios configured for this session.</p>
+            <p className="text-gray-400">No hay escenarios configurados para esta sesión.</p>
           </div>
         )}
       </div>
@@ -137,19 +171,15 @@ export default async function RoleplayEvaluationPage({ params }: PageProps) {
 interface ScenarioEvaluationCardProps {
   scenario: any;
   scenarioIndex: number;
-  totalScenarios: number;
-  sessionId: string;
+  totalEscenarios: number;
   isEvaluated: boolean;
-  qaScore: any;
 }
 
 function ScenarioEvaluationCard({ 
   scenario, 
   scenarioIndex, 
-  totalScenarios,
-  sessionId,
-  isEvaluated,
-  qaScore
+  totalEscenarios,
+  isEvaluated
 }: ScenarioEvaluationCardProps) {
   const response = scenario.responses[0];
   const hasResponse = !!response;
@@ -157,14 +187,14 @@ function ScenarioEvaluationCard({
 
   return (
     <div className="glass p-6 rounded-2xl border border-white/5">
-      {/* Scenario Header */}
+      {/* Escenario Header */}
       <div className="flex items-center justify-between mb-6">
         <div className="flex items-center gap-4">
           <div className="w-10 h-10 bg-blue-500/10 rounded-xl flex items-center justify-center">
             <span className="text-blue-400 font-bold text-lg">{scenarioIndex}</span>
           </div>
           <div>
-            <h3 className="text-lg font-bold text-white">{scenario.title || `Scenario ${scenarioIndex}`}</h3>
+            <h3 className="text-lg font-bold text-white">{scenario.title || `Escenario ${scenarioIndex}`}</h3>
             <p className="text-sm text-gray-400">
               {scenario.durationLimitSec ? `Time limit: ${Math.floor(scenario.durationLimitSec / 60)}:${(scenario.durationLimitSec % 60).toString().padStart(2, '0')}` : 'Default limit (5:00 max)'}
             </p>
@@ -199,11 +229,17 @@ function ScenarioEvaluationCard({
             </span>
             Base Audio
           </h4>
-          <audio 
-            src={scenario.baseAudioUrl} 
-            controls 
-            className="w-full"
-          />
+          {scenario.baseAudioUrl ? (
+            <audio
+              src={scenario.baseAudioUrl}
+              controls
+              className="w-full"
+            />
+          ) : (
+            <p className="text-sm text-amber-300" role="alert">
+              Base audio unavailable for playback.
+            </p>
+          )}
         </div>
 
         {/* Response Audio */}
@@ -249,30 +285,19 @@ function ScenarioEvaluationCard({
           </div>
           {response.selfScore?.criticalError && (
             <div className="mt-4 p-3 bg-red-500/10 border border-red-500/20 rounded-xl">
-              <p className="text-red-400 font-bold">⚠ Critical Error Flagged</p>
+              <p className="text-red-400 font-bold">⚠ Error crítico detectado</p>
             </div>
           )}
           {response.selfNotes && (
             <div className="mt-4">
-              <p className="text-xs text-gray-500 mb-1">Notes:</p>
+              <p className="text-xs text-gray-500 mb-1">Notas:</p>
               <p className="text-sm text-gray-300">{response.selfNotes}</p>
             </div>
           )}
         </div>
       )}
 
-      {/* QA Evaluation Form */}
-      <div className="border-t border-white/5 pt-6">
-        <h4 className="text-sm font-bold text-gray-400 uppercase tracking-wider mb-4">
-          QA Evaluation
-        </h4>
-        <RoleplayEvaluationClient 
-          sessionId={scenario.sessionId || ''}
-          scenarioId={scenario.id}
-          isEvaluated={isEvaluated}
-          existingScore={qaScore}
-        />
-      </div>
+
     </div>
   );
 }

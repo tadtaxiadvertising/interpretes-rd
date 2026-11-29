@@ -1,3 +1,5 @@
+/* Important declarations in the first cascade layer outrank later layers. */
+@layer disabled-action-guard;
 @import "tailwindcss";
 
 :root {
@@ -162,4 +164,843 @@ option {
   -webkit-text-fill-color: #111827;
   -webkit-box-shadow: 0 0 0px 1000px #f9fafb inset;
   transition: background-color 5000s ease-in-out 0s;
+}
+
+/* Intérpretes RD visual identity: flag blue + red, with accessible neutral surfaces. */
+:root {
+  --brand-blue: #002d72;
+  --brand-red: #ed1737;
+  --theme-nav: rgba(10, 15, 28, .95);
+  --theme-panel: #101c30;
+  --theme-hover: rgba(148, 163, 184, .12);
+  --theme-active: #a9c9ff;
+}
+html[data-theme="dark"] { color-scheme: dark; }
+html[data-theme="light"] {
+  color-scheme: light;
+  --background: #f5f7fc;
+  --foreground: #13233b;
+  --primary: #1256b0;
+  --primary-glow: rgba(18, 86, 176, .18);
+  --card-bg: rgba(255, 255, 255, .97);
+  --border: rgba(15, 43, 81, .16);
+  --text-primary: #13233b;
+  --text-secondary: #43546d;
+  --text-tertiary: #52627a;
+  --text-muted: #65748a;
+  --text-on-dark-accent: #e2e8f0;
+  --theme-nav: rgba(255,255,255,.96);
+  --theme-panel: #ffffff;
+  --theme-hover: #edf2fb;
+  --theme-active: #002d72;
+}
+html[data-theme="light"] body {
+  background-image: radial-gradient(circle at top left, rgba(0,45,114,.05), transparent 45%);
+}
+html[data-theme="light"] ::-webkit-scrollbar-thumb { background: rgba(0,45,114,.22); }
+html[data-theme="light"] input,
+html[data-theme="light"] textarea,
+html[data-theme="light"] select { color-scheme: light; }
+html[data-theme="light"] option { background-color: #fff; color: #13233b; }
+html[data-theme="light"] input:-webkit-autofill,
+html[data-theme="light"] input:-webkit-autofill:hover,
+html[data-theme="light"] input:-webkit-autofill:focus {
+  -webkit-text-fill-color: #13233b;
+  -webkit-box-shadow: 0 0 0 1000px #fff inset;
+}
+html[data-theme="light"] .theme-workspace .glass {
+  box-shadow: 0 6px 22px rgba(20, 36, 63, .055);
+}
+html[data-theme="light"] .theme-workspace [class*="bg-[#0a0f1c"],
+html[data-theme="light"] .theme-workspace [class*="bg-[#0f172a"],
+html[data-theme="light"] .theme-workspace [class*="bg-[#111827"],
+html[data-theme="light"] .theme-workspace [class*="bg-[#0b1928"] {
+  background-color: var(--theme-panel);
+}
+html[data-theme="light"] .theme-workspace .text-white:where(:not([class*="bg-gradient"]):not([class*="bg-[#"])) {
+  color: var(--foreground);
+}
+html[data-theme="light"] .theme-workspace .text-slate-100,
+html[data-theme="light"] .theme-workspace .text-slate-200,
+html[data-theme="light"] .theme-workspace .text-gray-100 {
+  color: var(--foreground);
+}
+html[data-theme="light"] .theme-workspace .text-slate-300,
+html[data-theme="light"] .theme-workspace .text-slate-400,
+html[data-theme="light"] .theme-workspace .text-gray-300,
+html[data-theme="light"] .theme-workspace .text-gray-400 {
+  color: var(--text-secondary);
+}
+html[data-theme="light"] .theme-workspace .border-white\/10,
+html[data-theme="light"] .theme-workspace .border-white\/5,
+html[data-theme="light"] .theme-workspace .border-slate-800 {
+  border-color: var(--border);
+}
+html[data-theme="light"] .theme-workspace input:not([type="checkbox"]):not([type="radio"]),
+html[data-theme="light"] .theme-workspace textarea,
+html[data-theme="light"] .theme-workspace select {
+  color: var(--foreground);
+}
+html[data-theme="light"] .theme-workspace input::placeholder,
+html[data-theme="light"] .theme-workspace textarea::placeholder {
+  color: var(--text-muted);
+}
+
+
+/* Public-facing surfaces retain their layout while following the same preference. */
+html[data-theme="light"] .theme-login {
+  background-color: #f4f7fc;
+  color: #13233b;
+}
+html[data-theme="light"] .theme-login .text-white { color: #13233b; }
+html[data-theme="light"] .theme-login .glass {
+  background: #fff;
+  border-color: var(--border);
+  box-shadow: 0 14px 55px rgba(14, 41, 79, .08);
+}
+html[data-theme="light"] .theme-login input {
+  background: #f8fafc;
+  border-color: var(--border);
+  color: #13233b;
+}
+html[data-theme="light"] .theme-login input::placeholder { color: #65748a; }
+html[data-theme="light"] .theme-login button[type="submit"] { color: #fff; }
+html[data-theme="light"] .theme-login .text-gray-400,
+html[data-theme="light"] .theme-login .text-gray-500 { color: #52627a; }
+html[data-theme="light"] .theme-public {
+  background-color: #f6f8fc;
+  color: #13233b;
+}
+html[data-theme="light"] .theme-public > header { background-color: rgba(255,255,255,.95); border-color: var(--border); }
+html[data-theme="light"] .theme-public .text-white { color: #13233b; }
+html[data-theme="light"] .theme-public [class*="bg-[#0b1928"],
+html[data-theme="light"] .theme-public [class*="bg-[#0d1b2b"],
+html[data-theme="light"] .theme-public [class*="bg-[#07111f"] {
+  background-color: #ffffff;
+}
+html[data-theme="light"] .theme-public .text-slate-100,
+html[data-theme="light"] .theme-public .text-slate-200,
+html[data-theme="light"] .theme-public .text-slate-300 { color: #33465f; }
+html[data-theme="light"] .theme-public .text-slate-400,
+html[data-theme="light"] .theme-public .text-slate-500 { color: #53657b; }
+html[data-theme="light"] .theme-public [class*="border-white"] { border-color: var(--border); }
+html[data-theme="light"] .theme-public a[class*="bg-[#1764bf"] { color: #fff; }
+
+
+/* Legacy operational screens: convert common dark-only surfaces into light surfaces.
+   Scoped to workspace to avoid altering roleplay/player status colors. */
+html[data-theme="light"] .theme-workspace :is(
+  .bg-slate-950, .bg-slate-900, .bg-slate-800,
+  .bg-gray-950, .bg-gray-900, .bg-gray-800
+) {
+  background-color: var(--theme-panel);
+}
+html[data-theme="light"] .theme-workspace :is(
+  [class~="bg-slate-900/50"], [class~="bg-slate-800/50"],
+  [class~="bg-slate-900/80"], [class~="bg-gray-900/50"],
+  [class~="bg-white/5"], [class~="bg-white/[0.03]"],
+  [class~="bg-white/[0.04]"]
+) {
+  background-color: rgba(255,255,255,.93);
+}
+html[data-theme="light"] .theme-workspace input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="file"]):not([type="color"]),
+html[data-theme="light"] .theme-workspace textarea,
+html[data-theme="light"] .theme-workspace select {
+  background-color: #fff;
+  border-color: var(--border);
+}
+html[data-theme="light"] .theme-workspace input:disabled,
+html[data-theme="light"] .theme-workspace textarea:disabled {
+  background-color: #edf1f7;
+  color: #52627a;
+}
+html[data-theme="light"] select {
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' fill='none' viewBox='0 0 24 24' stroke='%2352627a' stroke-width='2'%3E%3Cpath stroke-linecap='round' stroke-linejoin='round' d='M19 9l-7 7-7-7'/%3E%3C/svg%3E");
+}
+
+
+/* Candidate journeys retain their readable white recruitment form in both modes. */
+html[data-theme="light"] .theme-postular,
+html[data-theme="light"] .theme-candidate {
+  background-color: #f5f7fc;
+  color: var(--foreground);
+}
+html[data-theme="light"] .theme-postular h1,
+html[data-theme="light"] .theme-candidate h1,
+html[data-theme="light"] .theme-candidate h2 {
+  color: var(--foreground);
+}
+html[data-theme="light"] .theme-postular > div > div > p.text-gray-400,
+html[data-theme="light"] .theme-candidate .text-slate-300,
+html[data-theme="light"] .theme-candidate .text-slate-400 {
+  color: var(--text-secondary);
+}
+html[data-theme="light"] .theme-candidate section[class*="bg-white/"],
+html[data-theme="light"] .theme-candidate section[class*="bg-blue-300/"] {
+  background-color: #fff;
+  border-color: var(--border);
+}
+html[data-theme="light"] .theme-candidate .text-blue-200,
+html[data-theme="light"] .theme-candidate .text-blue-300 { color: #1554a8; }
+html[data-theme="light"] .theme-candidate a[class*="bg-[#002d72"] {
+  color: #fff;
+}
+
+/* Brand titles are legible against both themes without changing the logo. */
+:root { --brand-heading-blue: #8ab4ff; }
+html[data-theme="light"] { --brand-heading-blue: #002d72; }
+.brand-heading {
+  background-image: linear-gradient(105deg, var(--brand-heading-blue), var(--brand-red));
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+}
+
+
+/* Recruitment funnel is a true dark form, without changing any form logic. */
+html[data-theme="dark"] .theme-postular .recruitment-funnel {
+  background-color: #142238;
+  border-color: rgba(203, 213, 225, .18);
+  color: #f1f5f9;
+}
+html[data-theme="dark"] .theme-postular .recruitment-funnel :is(
+  .text-slate-900, .text-slate-700, .text-slate-600, .text-slate-500
+):not(input):not(select):not(textarea) {
+  color: #cbd5e1;
+}
+html[data-theme="dark"] .theme-postular .recruitment-funnel :is(.bg-slate-50, .bg-slate-100) {
+  background-color: #1c2f4a;
+  border-color: rgba(203, 213, 225, .18);
+}
+html[data-theme="dark"] .theme-postular .recruitment-funnel input:not([type="checkbox"]):not([type="radio"]):not([type="file"]),
+html[data-theme="dark"] .theme-postular .recruitment-funnel textarea,
+html[data-theme="dark"] .theme-postular .recruitment-funnel select {
+  background-color: #0e1a2c;
+  color: #f8fafc;
+  border-color: #415573;
+  color-scheme: dark;
+}
+html[data-theme="dark"] .theme-postular .recruitment-funnel :is(input,textarea)::placeholder {
+  color: #a8b7cc;
+}
+html[data-theme="dark"] .theme-postular .recruitment-funnel .border-slate-200 {
+  border-color: rgba(203, 213, 225, .18);
+}
+
+
+/* Standalone onboarding and Roleplay experiences.
+   Keep changes scoped here: public/admin pages and colored status controls
+   must not inherit blanket text/background overrides. */
+html[data-theme="light"] .theme-experience {
+  background-color: var(--background);
+  color: var(--foreground);
+}
+html[data-theme="light"] .theme-experience [class*="bg-slate-950"] {
+  background-color: #f5f7fc;
+}
+html[data-theme="light"] .theme-experience [class*="bg-slate-900"] {
+  background-color: #ffffff;
+}
+html[data-theme="light"] .theme-experience [class*="bg-slate-800"],
+html[data-theme="light"] .theme-experience [class*="bg-slate-700"] {
+  background-color: #e9eff8;
+}
+html[data-theme="light"] .theme-experience [class*="bg-white/5"],
+html[data-theme="light"] .theme-experience [class*="bg-white/[0.0"] {
+  background-color: rgba(0, 45, 114, .05);
+}
+html[data-theme="light"] .theme-experience [class*="border-white"] {
+  border-color: var(--border);
+}
+html[data-theme="light"] .theme-experience :is(
+  .text-white, .text-slate-100, .text-slate-200, .text-gray-100,
+  .text-slate-300, .text-gray-300
+) {
+  color: var(--foreground);
+}
+html[data-theme="light"] .theme-experience :is(
+  .text-slate-400, .text-gray-400, .text-slate-500, .text-gray-500
+) {
+  color: var(--text-secondary);
+}
+html[data-theme="light"] .theme-experience .text-blue-400,
+html[data-theme="light"] .theme-experience .text-blue-300 {
+  color: #1455ae;
+}
+html[data-theme="light"] .theme-experience .text-red-400 {
+  color: #b91c1c;
+}
+html[data-theme="light"] .theme-experience .text-emerald-400,
+html[data-theme="light"] .theme-experience .text-green-400 {
+  color: #047857;
+}
+html[data-theme="light"] .theme-experience .text-amber-400,
+html[data-theme="light"] .theme-experience .text-amber-200 {
+  color: #92400e;
+}
+/* Solid CTA buttons and completed progress markers retain white text. */
+html[data-theme="light"] .theme-experience :is(
+  .bg-blue-600, .bg-blue-500, .bg-emerald-600, .bg-emerald-500,
+  .bg-green-600, .bg-red-600
+).text-white,
+html[data-theme="light"] .theme-experience :is(
+  .bg-blue-600, .bg-blue-500, .bg-emerald-600, .bg-emerald-500,
+  .bg-green-600, .bg-red-600
+) .text-white {
+  color: #ffffff;
+}
+html[data-theme="light"] .theme-experience :is(input, textarea, select) {
+  background-color: #ffffff;
+  color: var(--foreground);
+  border-color: var(--border);
+  color-scheme: light;
+}
+html[data-theme="light"] .theme-experience :is(input, textarea)::placeholder {
+  color: var(--text-muted);
+}
+html[data-theme="light"] .theme-experience .glass {
+  box-shadow: 0 8px 28px rgba(19, 35, 59, .07);
+}
+/* Neutral overlay keeps dialogs readable, without changing their stacking. */
+html[data-theme="light"] .theme-experience[class*="bg-slate-950/90"] {
+  background-color: rgba(245, 247, 252, .96);
+}
+
+
+/* Keep solid brand-gradient buttons white even when the surrounding light
+   experience converts legacy .text-white headings to dark ink. */
+html[data-theme="light"] .theme-experience .bg-gradient-to-r.text-white,
+html[data-theme="light"] .theme-experience .bg-gradient-to-r .text-white {
+  color: #fff;
+}
+
+
+/* Public conversion CTAs: light/dark accent text has >= WCAG AA contrast.
+   Full buttons keep white text on dark blue, including on hover. */
+:root { --theme-public-accent: #8ab4ff; }
+html[data-theme="light"] { --theme-public-accent: #1554a8; }
+html[data-theme="light"] .theme-public a[class*="bg-[#1764bf"] {
+  color: #ffffff;
+}
+
+
+/* Account entry and recovery links must stay readable in the light palette,
+   including success and error messages on white surfaces. */
+html[data-theme="light"] .theme-login :is(.text-blue-400, .text-blue-300) {
+  color: #1554a8;
+}
+html[data-theme="light"] .theme-login :is(.text-red-300, .text-red-400) {
+  color: #b91c1c;
+}
+html[data-theme="light"] .theme-login :is(.text-green-400, .text-emerald-400) {
+  color: #047857;
+}
+html[data-theme="light"] .theme-login .text-gray-600 {
+  color: #52627a;
+}
+html[data-theme="light"] .theme-public [class*="text-[#8ab4ff]"] {
+  color: #1554a8;
+}
+
+
+/* Steps use a legible color on the dark form while retaining flag blue on white. */
+.theme-postular { --theme-recruitment-accent: #8ab4ff; }
+html[data-theme="light"] .theme-postular { --theme-recruitment-accent: #1764bf; }
+
+
+/* Candidate portal: clear success/error feedback on dark and light surfaces. */
+:root {
+  --candidate-success-text: #a7f3d0;
+  --candidate-error-text: #fca5a5;
+}
+html[data-theme="light"] {
+  --candidate-success-text: #047857;
+  --candidate-error-text: #b91c1c;
+}
+html[data-theme="light"] .theme-candidate :is(
+  section, footer
+)[class*="border-white"] {
+  border-color: var(--border);
+}
+html[data-theme="light"] .theme-candidate footer[class*="bg-emerald-300"] {
+  background-color: #ecfdf5;
+  border-color: #a7f3d0;
+}
+html[data-theme="light"] .theme-candidate [class*="bg-blue-300/"] {
+  border-color: rgba(21,84,168,.24);
+}
+
+
+/* Shared accessible theme tokens. Legacy layouts keep their structure, while
+   every surface is read from the same dark/light palette. */
+:root {
+  color-scheme: dark;
+  --theme-surface-muted: #19283d;
+  --theme-track: #334761;
+  --theme-link: #9dc3ff;
+  --theme-focus: #93c5fd;
+  --theme-success: #6ee7b7;
+  --theme-warning: #fcd34d;
+  --theme-away: #fdba74;
+  --theme-info: #67e8f9;
+  --theme-danger: #fda4af;
+  --theme-purple: #c4b5fd;
+  --theme-control-bg: #101d30;
+  --theme-control-text: #f1f5f9;
+  --theme-control-border: #7185a2;
+}
+html[data-theme="light"] {
+  --theme-surface-muted: #edf3fa;
+  --theme-track: #d6e1f0;
+  --theme-link: #1554a8;
+  --theme-focus: #1554a8;
+  --theme-success: #047857;
+  --theme-warning: #92400e;
+  --theme-away: #9a3412;
+  --theme-info: #155e75;
+  --theme-danger: #b91c1c;
+  --theme-purple: #6d28d9;
+  --theme-control-bg: #fff;
+  --theme-control-text: #13233b;
+  --theme-control-border: #6d809c;
+}
+
+/* In the light workspace, legacy status classes need contrast on white.
+   Scope these to the workspace: do not change status colors in the player,
+   public marketing site or candidate flow. */
+html[data-theme="light"] .theme-workspace :is(.text-blue-300, .text-blue-400, .text-blue-500, .text-indigo-400) {
+  color: var(--theme-link);
+}
+html[data-theme="light"] .theme-workspace :is(.text-emerald-300, .text-emerald-400, .text-green-400, .text-green-500) {
+  color: var(--theme-success);
+}
+html[data-theme="light"] .theme-workspace :is(.text-amber-200, .text-amber-300, .text-amber-400, .text-yellow-400, .text-yellow-500) {
+  color: var(--theme-warning);
+}
+html[data-theme="light"] .theme-workspace :is(.text-rose-300, .text-rose-400, .text-red-300, .text-red-400, .text-red-500) {
+  color: var(--theme-danger);
+}
+html[data-theme="light"] .theme-workspace :is(.text-purple-400, .text-violet-400, .text-indigo-300) {
+  color: var(--theme-purple);
+}
+html[data-theme="light"] .theme-workspace :is(.text-slate-500, .text-gray-500, .text-slate-600, .text-gray-600) {
+  color: var(--text-secondary);
+}
+
+/* On dark cards, tiny legacy gray hints should be readable too. */
+html[data-theme="dark"] .theme-workspace :is(
+  .text-slate-500, .text-gray-500, .text-slate-600, .text-gray-600
+) {
+  color: var(--text-tertiary);
+}
+
+/* Neutral progress tracks should remain distinguishable inside white cards. */
+html[data-theme="light"] .theme-workspace :is(
+  [class~="bg-slate-800"], [class~="bg-slate-700"],
+  [class~="bg-slate-800/10"], [class~="bg-slate-800/20"],
+  [class~="bg-slate-800/30"], [class~="bg-slate-800/40"],
+  [class~="bg-slate-800/50"]
+) {
+  background-color: var(--theme-surface-muted);
+}
+html[data-theme="light"] .theme-workspace :is(
+  .h-1, .h-1\.5, .h-2, .h-3, .h-4
+)[class*="bg-slate-800"] {
+  background-color: var(--theme-track);
+}
+
+/* Dark gradient hero cards must not retain midnight backgrounds after
+   their child text has been changed to dark for light mode. */
+html[data-theme="light"] .theme-workspace [class*="from-indigo-900"] {
+  background-image: linear-gradient(135deg, #e5effe 0%, #ffffff 100%);
+}
+html[data-theme="light"] .theme-workspace [class*="from-slate-900"][class*="to-rose-950"] {
+  background-image: linear-gradient(135deg, #fff 0%, #fff0f2 100%);
+}
+html[data-theme="light"] .theme-workspace [class*="from-emerald-900"][class*="to-slate-900"] {
+  background-image: linear-gradient(135deg, #e9f9f3 0%, #fff 100%);
+}
+
+/* Theme-aware forms and OS autofill: preserve legible input text, including
+   in dark mode after Chrome replaces the browser's field background. */
+html[data-theme] :is(input,textarea,select) {
+  accent-color: var(--brand-blue);
+}
+html[data-theme="dark"] :is(input,textarea,select) {
+  color-scheme: dark;
+}
+html[data-theme] :is(input:not([type="checkbox"]):not([type="radio"]),textarea,select):focus-visible {
+  outline: 2px solid var(--theme-focus);
+  outline-offset: 2px;
+}
+html[data-theme="dark"] :is(input,textarea):-webkit-autofill,
+html[data-theme="dark"] :is(input,textarea):-webkit-autofill:hover,
+html[data-theme="dark"] :is(input,textarea):-webkit-autofill:focus {
+  -webkit-text-fill-color: var(--theme-control-text);
+  -webkit-box-shadow: 0 0 0 1000px var(--theme-control-bg) inset;
+}
+html[data-theme="light"] :is(input,textarea):-webkit-autofill,
+html[data-theme="light"] :is(input,textarea):-webkit-autofill:hover,
+html[data-theme="light"] :is(input,textarea):-webkit-autofill:focus {
+  -webkit-text-fill-color: #13233b;
+  -webkit-box-shadow: 0 0 0 1000px #fff inset;
+}
+/* Native controls, dropdown options, and scrollbars reflect selected theme. */
+html[data-theme="dark"] option { background: #101d30; color: #f1f5f9; }
+html[data-theme="light"] option { background: #fff; color: #13233b; }
+html[data-theme="dark"] ::-webkit-scrollbar-thumb { background: rgba(167, 190, 220, .36); }
+html[data-theme="light"] ::-webkit-scrollbar-thumb { background: rgba(21, 84, 168, .30); }
+
+/* High-contrast selected text and focus for keyboard users. */
+html[data-theme="dark"] ::selection { background: #3361a3; color: #fff; }
+html[data-theme="light"] ::selection { background: #bed9ff; color: #13233b; }
+:where(a,button,input,select,textarea,[role="button"]):focus-visible {
+  outline: 2px solid var(--theme-focus);
+  outline-offset: 2px;
+}
+@media (forced-colors: active) {
+  :where(a,button,input,select,textarea,[role="button"]):focus-visible {
+    outline: 2px solid Highlight;
+  }
+}
+
+
+/* Visible form boundaries need >=3:1 contrast as a non-text UI component.
+   The labels and values remain unchanged; no validation is affected. */
+html[data-theme] :is(
+  .theme-workspace, .theme-candidate, .theme-login, .theme-postular, .theme-experience
+) :is(
+  input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="file"]):not([type="color"]),
+  select, textarea
+):not(:disabled):not([aria-invalid="true"]):not([class*="border-red"]):not([class*="border-rose"]):not([class*="border-green"]):not([class*="border-emerald"]):not([class*="border-amber"]):not([class*="border-blue"]) {
+  border-color: var(--theme-control-border);
+}
+html[data-theme="dark"] .theme-workspace :is(input,textarea)::placeholder {
+  color: #a8b7cc;
+}
+html[data-theme="light"] .theme-workspace :is(input,textarea)::placeholder {
+  color: #52627a;
+}
+/* Keep the final animation state, without repeated or delayed motion, across all portals. */
+@media (prefers-reduced-motion: reduce) {
+  :is(.theme-workspace,.theme-public,.theme-login,.theme-postular,.theme-candidate,.theme-experience),
+  :is(.theme-workspace,.theme-public,.theme-login,.theme-postular,.theme-candidate,.theme-experience) *,
+  :is(.theme-workspace,.theme-public,.theme-login,.theme-postular,.theme-candidate,.theme-experience) *::before,
+  :is(.theme-workspace,.theme-public,.theme-login,.theme-postular,.theme-candidate,.theme-experience) *::after {
+    animation-duration: .01ms !important;
+    animation-iteration-count: 1 !important;
+    animation-delay: 0ms !important;
+    transition-duration: .01ms !important;
+    transition-delay: 0ms !important;
+    scroll-behavior: auto !important;
+  }
+}
+
+
+/* Legacy translucent white panels disappear on white in light mode. Use a
+   subtle neutral surface, but only for these known low-opacity utilities. */
+html[data-theme="light"] .theme-workspace :is(
+  [class~="bg-white/5"], [class~="bg-white/10"],
+  [class~="bg-white/[0.01]"], [class~="bg-white/[0.02]"],
+  [class~="bg-white/[0.03]"], [class~="bg-white/[0.04]"],
+  [class~="bg-white/[0.05]"], [class~="bg-white/[0.06]"]
+) {
+  background-color: var(--theme-surface-muted);
+}
+
+
+/* Some legacy dialogs intentionally remain white even while the page is
+   dark. Their autofill text must remain dark, not inherit dark-field colors. */
+html[data-theme="dark"] .modal-light input:-webkit-autofill,
+html[data-theme="dark"] .modal-light input:-webkit-autofill:hover,
+html[data-theme="dark"] .modal-light input:-webkit-autofill:focus {
+  -webkit-text-fill-color: #13233b;
+  -webkit-box-shadow: 0 0 0 1000px #fff inset;
+}
+
+
+/* Shared solid actions work in both themes, without legacy text-white overrides.
+   Use these classes for new workspace controls. Status text remains separate. */
+:root {
+  --theme-action-primary: #1554a8;
+  --theme-action-primary-hover: #002d72;
+  --theme-action-success: #047857;
+  --theme-action-success-hover: #065f46;
+  --theme-action-danger: #b91c1c;
+  --theme-action-danger-hover: #991b1b;
+  --theme-action-text: #ffffff;
+}
+.theme-workspace .theme-action-primary {
+  background-color: var(--theme-action-primary);
+  color: var(--theme-action-text);
+}
+.theme-workspace .theme-action-success {
+  background-color: var(--theme-action-success);
+  color: var(--theme-action-text);
+}
+.theme-workspace .theme-action-danger {
+  background-color: var(--theme-action-danger);
+  color: var(--theme-action-text);
+}
+.theme-workspace .theme-action-primary:not(:disabled):hover {
+  background-color: var(--theme-action-primary-hover);
+}
+.theme-workspace .theme-action-success:not(:disabled):hover {
+  background-color: var(--theme-action-success-hover);
+}
+.theme-workspace .theme-action-danger:not(:disabled):hover {
+  background-color: var(--theme-action-danger-hover);
+}
+
+.theme-workspace .theme-action-secondary {
+  background-color: var(--theme-panel);
+  border: 1px solid var(--theme-control-border);
+  color: var(--foreground);
+}
+.theme-workspace .theme-action-secondary:not(:disabled):hover {
+  background-color: var(--theme-surface-muted);
+}
+.theme-workspace :is(.theme-action-primary, .theme-action-success, .theme-action-danger, .theme-action-secondary):disabled {
+  background-color: var(--theme-surface-muted);
+  color: var(--text-secondary);
+  opacity: 1;
+  cursor: not-allowed;
+}
+
+/* Keep legacy hover utilities from moving native disabled semantic buttons.
+   This layer precedes Tailwind; important layer precedence is reversed. */
+@layer disabled-action-guard {
+  .theme-workspace :is(.theme-action-primary, .theme-action-success, .theme-action-danger, .theme-action-secondary):disabled {
+    transition-property: none !important;
+    transform: none !important;
+    translate: 0px 0px !important;
+    scale: 1 !important;
+    rotate: 0deg !important;
+    box-shadow: none !important;
+    --tw-translate-x: 0px !important;
+    --tw-translate-y: 0px !important;
+    --tw-translate-z: 0px !important;
+    --tw-scale-x: 1 !important;
+    --tw-scale-y: 1 !important;
+    --tw-scale-z: 1 !important;
+  }
+}
+.theme-workspace :is(.theme-action-primary, .theme-action-success, .theme-action-danger, .theme-action-secondary):focus-visible {
+  outline: 2px solid var(--theme-focus);
+  outline-offset: 2px;
+}
+
+/* Scrollable data regions remain operable with a keyboard. */
+.theme-workspace [role="region"][tabindex="0"]:focus-visible {
+  outline: 2px solid var(--theme-focus);
+  outline-offset: -2px;
+}
+
+/* Audio Studio cut labels use opaque, role-specific fills in both themes.
+   Keep focus inside the clipped lane and distinguish exclusion by a dashed border. */
+.studio-timeline-cut {
+  color: #fff;
+  border-color: var(--theme-control-border);
+}
+.studio-timeline-cut[aria-pressed="true"] {
+  box-shadow: inset 0 0 0 2px #fff;
+}
+.studio-timeline-cut:focus-visible {
+  z-index: 20;
+  outline: 2px dashed #fff;
+  outline-offset: -4px;
+}
+@media (forced-colors: active) {
+  .studio-timeline-cut[aria-pressed="true"] {
+    border: 2px solid Highlight;
+  }
+  .studio-timeline-cut:focus-visible {
+    outline-color: Highlight;
+  }
+}
+
+/* Light workspace: exact legacy utilities used by roleplay library, audio
+   studio and live monitoring. Keep media canvases (bg-black), gradients and
+   dark mode unchanged. */
+html[data-theme="light"] .theme-workspace :is([class~="bg-slate-950/40"], [class~="bg-slate-950/50"], [class~="bg-slate-950/60"], [class~="bg-slate-950/70"], [class~="bg-slate-950/80"], [class~="bg-slate-950/90"], [class~="bg-slate-950/95"], [class~="bg-slate-900/40"], [class~="bg-slate-900/50"], [class~="bg-slate-900/60"], [class~="bg-slate-900/70"], [class~="bg-slate-900/80"], [class~="bg-slate-900/90"], [class~="bg-slate-900/95"], [class~="bg-gray-950/40"], [class~="bg-gray-950/50"], [class~="bg-gray-950/60"], [class~="bg-gray-950/70"], [class~="bg-gray-950/80"], [class~="bg-gray-950/90"], [class~="bg-gray-950/95"], [class~="bg-gray-900/40"], [class~="bg-gray-900/50"], [class~="bg-gray-900/60"], [class~="bg-gray-900/70"], [class~="bg-gray-900/80"], [class~="bg-gray-900/90"], [class~="bg-gray-900/95"]) {
+  background-color: var(--theme-panel);
+}
+html[data-theme="light"] .theme-workspace :is([class~="bg-slate-800/40"], [class~="bg-slate-800/50"], [class~="bg-slate-800/60"], [class~="bg-slate-800/70"], [class~="bg-slate-800/80"], [class~="bg-slate-800/90"], [class~="bg-slate-800/95"], [class~="bg-slate-700/40"], [class~="bg-slate-700/50"], [class~="bg-slate-700/60"], [class~="bg-slate-700/70"], [class~="bg-slate-700/80"], [class~="bg-slate-700/90"], [class~="bg-slate-700/95"], [class~="bg-gray-800/40"], [class~="bg-gray-800/50"], [class~="bg-gray-800/60"], [class~="bg-gray-800/70"], [class~="bg-gray-800/80"], [class~="bg-gray-800/90"], [class~="bg-gray-800/95"], [class~="bg-gray-700/40"], [class~="bg-gray-700/50"], [class~="bg-gray-700/60"], [class~="bg-gray-700/70"], [class~="bg-gray-700/80"], [class~="bg-gray-700/90"], [class~="bg-gray-700/95"], [class~="bg-gray-800"], [class~="bg-gray-700"]) {
+  background-color: var(--theme-surface-muted);
+}
+html[data-theme="light"] .theme-workspace :is([class~="border-white/15"], [class~="border-white/20"], [class~="border-gray-700"], [class~="border-gray-700/50"], [class~="border-gray-800"], [class~="border-gray-800/50"], [class~="border-slate-700"], [class~="border-slate-800/50"]) {
+  border-color: var(--border);
+}
+html[data-theme="light"] .theme-workspace :is([class~="text-gray-200"], [class~="text-slate-200"], [class~="text-slate-100"]) {
+  color: var(--foreground);
+}
+html[data-theme="light"] .theme-workspace :is([class~="text-blue-100"], [class~="text-blue-100/80"], [class~="text-blue-100/70"], [class~="text-blue-200"], [class~="text-cyan-100"], [class~="text-cyan-200"], [class~="text-cyan-200/80"], [class~="text-cyan-300"], [class~="text-cyan-400"], [class~="text-teal-100"], [class~="text-teal-200"], [class~="text-teal-300"], [class~="text-teal-400"]) {
+  color: #1554a8;
+}
+html[data-theme="light"] .theme-workspace :is([class~="text-indigo-100"], [class~="text-indigo-200"], [class~="text-violet-100"], [class~="text-violet-200"], [class~="text-violet-300"], [class~="text-purple-100"], [class~="text-purple-200"], [class~="text-purple-300"]) {
+  color: var(--theme-purple);
+}
+html[data-theme="light"] .theme-workspace :is([class~="text-amber-100"], [class~="text-amber-200/80"], [class~="text-yellow-100"], [class~="text-yellow-200"], [class~="text-yellow-300"], [class~="text-orange-100"], [class~="text-orange-200"], [class~="text-orange-300"], [class~="text-orange-400"]) {
+  color: var(--theme-warning);
+}
+html[data-theme="light"] .theme-workspace :is([class~="text-emerald-100"], [class~="text-emerald-200"], [class~="text-green-100"], [class~="text-green-200"], [class~="text-green-300"], [class~="text-emerald-500"]) {
+  color: var(--theme-success);
+}
+html[data-theme="light"] .theme-workspace :is([class~="text-red-100"], [class~="text-red-200"], [class~="text-rose-100"], [class~="text-rose-200"]) {
+  color: var(--theme-danger);
+}
+html[data-theme="light"] .theme-workspace :is([class~="bg-blue-500"], [class~="bg-blue-600"], [class~="bg-blue-700"], [class~="bg-red-500"], [class~="bg-red-600"], [class~="bg-red-700"], [class~="bg-emerald-500"], [class~="bg-emerald-600"], [class~="bg-emerald-700"], [class~="bg-green-500"], [class~="bg-green-600"], [class~="bg-green-700"], [class~="bg-indigo-500"], [class~="bg-indigo-600"], [class~="bg-indigo-700"], [class~="bg-violet-500"], [class~="bg-violet-600"], [class~="bg-violet-700"], [class~="bg-purple-500"], [class~="bg-purple-600"], [class~="bg-purple-700"], [class~="bg-cyan-500"], [class~="bg-cyan-600"], [class~="bg-cyan-700"], [class~="bg-teal-500"], [class~="bg-teal-600"], [class~="bg-teal-700"]).text-white,
+html[data-theme="light"] .theme-workspace :is([class~="bg-blue-500"], [class~="bg-blue-600"], [class~="bg-blue-700"], [class~="bg-red-500"], [class~="bg-red-600"], [class~="bg-red-700"], [class~="bg-emerald-500"], [class~="bg-emerald-600"], [class~="bg-emerald-700"], [class~="bg-green-500"], [class~="bg-green-600"], [class~="bg-green-700"], [class~="bg-indigo-500"], [class~="bg-indigo-600"], [class~="bg-indigo-700"], [class~="bg-violet-500"], [class~="bg-violet-600"], [class~="bg-violet-700"], [class~="bg-purple-500"], [class~="bg-purple-600"], [class~="bg-purple-700"], [class~="bg-cyan-500"], [class~="bg-cyan-600"], [class~="bg-cyan-700"], [class~="bg-teal-500"], [class~="bg-teal-600"], [class~="bg-teal-700"]) .text-white {
+  color: #fff;
+}
+html[data-theme="light"] .theme-workspace :is([class~="bg-blue-500"], [class~="bg-blue-600"], [class~="bg-blue-700"]).text-white { background-color: #1554a8; }
+html[data-theme="light"] .theme-workspace :is([class~="bg-blue-500"], [class~="bg-blue-600"], [class~="bg-blue-700"]).text-white:is([class~="hover:bg-blue-500"], [class~="hover:bg-blue-600"], [class~="hover:bg-blue-700"]):hover { background-color: #1554a8; filter: brightness(.92); }
+html[data-theme="light"] .theme-workspace :is([class~="bg-red-500"], [class~="bg-red-600"], [class~="bg-red-700"]).text-white { background-color: #b91c1c; }
+html[data-theme="light"] .theme-workspace :is([class~="bg-red-500"], [class~="bg-red-600"], [class~="bg-red-700"]).text-white:is([class~="hover:bg-red-500"], [class~="hover:bg-red-600"], [class~="hover:bg-red-700"]):hover { background-color: #b91c1c; filter: brightness(.92); }
+html[data-theme="light"] .theme-workspace :is([class~="bg-emerald-500"], [class~="bg-emerald-600"], [class~="bg-emerald-700"]).text-white,
+html[data-theme="light"] .theme-workspace :is([class~="bg-green-500"], [class~="bg-green-600"], [class~="bg-green-700"]).text-white { background-color: #047857; }
+html[data-theme="light"] .theme-workspace :is([class~="bg-emerald-500"], [class~="bg-emerald-600"], [class~="bg-emerald-700"]).text-white:is([class~="hover:bg-emerald-500"], [class~="hover:bg-emerald-600"], [class~="hover:bg-emerald-700"]):hover,
+html[data-theme="light"] .theme-workspace :is([class~="bg-green-500"], [class~="bg-green-600"], [class~="bg-green-700"]).text-white:is([class~="hover:bg-green-500"], [class~="hover:bg-green-600"], [class~="hover:bg-green-700"]):hover { background-color: #047857; filter: brightness(.92); }
+html[data-theme="light"] .theme-workspace :is([class~="bg-indigo-500"], [class~="bg-indigo-600"], [class~="bg-indigo-700"]).text-white { background-color: #4338ca; }
+html[data-theme="light"] .theme-workspace :is([class~="bg-indigo-500"], [class~="bg-indigo-600"], [class~="bg-indigo-700"]).text-white:is([class~="hover:bg-indigo-500"], [class~="hover:bg-indigo-600"], [class~="hover:bg-indigo-700"]):hover { background-color: #4338ca; filter: brightness(.92); }
+html[data-theme="light"] .theme-workspace :is([class~="bg-violet-500"], [class~="bg-violet-600"], [class~="bg-violet-700"]).text-white,
+html[data-theme="light"] .theme-workspace :is([class~="bg-purple-500"], [class~="bg-purple-600"], [class~="bg-purple-700"]).text-white { background-color: #6d28d9; }
+html[data-theme="light"] .theme-workspace :is([class~="bg-violet-500"], [class~="bg-violet-600"], [class~="bg-violet-700"]).text-white:is([class~="hover:bg-violet-500"], [class~="hover:bg-violet-600"], [class~="hover:bg-violet-700"]):hover,
+html[data-theme="light"] .theme-workspace :is([class~="bg-purple-500"], [class~="bg-purple-600"], [class~="bg-purple-700"]).text-white:is([class~="hover:bg-purple-500"], [class~="hover:bg-purple-600"], [class~="hover:bg-purple-700"]):hover { background-color: #6d28d9; filter: brightness(.92); }
+html[data-theme="light"] .theme-workspace :is([class~="bg-cyan-500"], [class~="bg-cyan-600"], [class~="bg-cyan-700"]).text-white { background-color: #0e7490; }
+html[data-theme="light"] .theme-workspace :is([class~="bg-cyan-500"], [class~="bg-cyan-600"], [class~="bg-cyan-700"]).text-white:is([class~="hover:bg-cyan-500"], [class~="hover:bg-cyan-600"], [class~="hover:bg-cyan-700"]):hover { background-color: #0e7490; filter: brightness(.92); }
+html[data-theme="light"] .theme-workspace :is([class~="bg-teal-500"], [class~="bg-teal-600"], [class~="bg-teal-700"]).text-white { background-color: #0f766e; }
+html[data-theme="light"] .theme-workspace :is([class~="bg-teal-500"], [class~="bg-teal-600"], [class~="bg-teal-700"]).text-white:is([class~="hover:bg-teal-500"], [class~="hover:bg-teal-600"], [class~="hover:bg-teal-700"]):hover { background-color: #0f766e; filter: brightness(.92); }
+html[data-theme="light"] .theme-workspace :is([class~="hover:bg-white/5"], [class~="hover:bg-white/10"], [class~="hover:bg-gray-800"], [class~="hover:bg-gray-900/80"]):hover {
+  background-color: var(--theme-hover);
+}
+html[data-theme="light"] .theme-workspace [class~="hover:text-white"]:hover { color: var(--foreground); }
+html[data-theme="light"] .theme-workspace [class~="hover:text-blue-200"]:hover { color: var(--theme-link); }
+html[data-theme="light"] .theme-workspace :is([class~="bg-blue-500"], [class~="bg-blue-600"], [class~="bg-blue-700"], [class~="bg-red-500"], [class~="bg-red-600"], [class~="bg-red-700"], [class~="bg-emerald-500"], [class~="bg-emerald-600"], [class~="bg-emerald-700"], [class~="bg-green-500"], [class~="bg-green-600"], [class~="bg-green-700"], [class~="bg-indigo-500"], [class~="bg-indigo-600"], [class~="bg-indigo-700"], [class~="bg-violet-500"], [class~="bg-violet-600"], [class~="bg-violet-700"], [class~="bg-purple-500"], [class~="bg-purple-600"], [class~="bg-purple-700"], [class~="bg-cyan-500"], [class~="bg-cyan-600"], [class~="bg-cyan-700"], [class~="bg-teal-500"], [class~="bg-teal-600"], [class~="bg-teal-700"])[class~="hover:text-white"]:hover,
+html[data-theme="light"] .theme-workspace :is([class~="bg-blue-500"], [class~="bg-blue-600"], [class~="bg-blue-700"], [class~="bg-red-500"], [class~="bg-red-600"], [class~="bg-red-700"], [class~="bg-emerald-500"], [class~="bg-emerald-600"], [class~="bg-emerald-700"], [class~="bg-green-500"], [class~="bg-green-600"], [class~="bg-green-700"], [class~="bg-indigo-500"], [class~="bg-indigo-600"], [class~="bg-indigo-700"], [class~="bg-violet-500"], [class~="bg-violet-600"], [class~="bg-violet-700"], [class~="bg-purple-500"], [class~="bg-purple-600"], [class~="bg-purple-700"], [class~="bg-cyan-500"], [class~="bg-cyan-600"], [class~="bg-cyan-700"], [class~="bg-teal-500"], [class~="bg-teal-600"], [class~="bg-teal-700"]) [class~="hover:text-white"]:hover { color: #fff; }
+/* SVG presentation colors must also follow the light timeline surface. */
+html[data-theme="light"] .theme-workspace [data-testid="audio-studio-waveform"] .text-slate-700 { color: var(--theme-control-border); }
+html[data-theme="light"] .theme-workspace [data-testid="audio-studio-waveform"] [class~="fill-blue-400/80"] { fill: #1554a8; }
+html[data-theme="light"] .theme-workspace [data-testid="audio-studio-waveform"] [class~="fill-emerald-400/25"] { fill: rgba(4,120,87,.22); }
+html[data-theme="light"] .theme-workspace [data-testid="audio-studio-waveform"] .stroke-amber-300 { stroke: #92400e; }
+
+/* Remaining shared dashboard actions: preserve white text on solid brand
+   backgrounds, including gradient call controls, and keep overlays dim. */
+html[data-theme="light"] .theme-workspace [class~="bg-[#2675ff]"].text-white { background-color: #1554a8; color: #fff; }
+html[data-theme="light"] .theme-workspace [class~="bg-[#1764bf]"].text-white:hover { background-color: #1554a8; color: #fff; }
+html[data-theme="light"] .theme-workspace .bg-gradient-to-r.from-green-600.to-green-500.text-white { background-image: linear-gradient(90deg, #065f46, #047857); color: #fff; }
+html[data-theme="light"] .theme-workspace .bg-gradient-to-r.from-green-600.to-green-500.text-white:hover { background-image: linear-gradient(90deg, #064e3b, #065f46); }
+html[data-theme="light"] .theme-workspace .bg-gradient-to-r.from-red-600.to-red-500.text-white { background-image: linear-gradient(90deg, #991b1b, #b91c1c); color: #fff; }
+html[data-theme="light"] .theme-workspace .bg-gradient-to-r.from-red-600.to-red-500.text-white:hover { background-image: linear-gradient(90deg, #7f1d1d, #991b1b); }
+html[data-theme="light"] .theme-workspace :is(.text-orange-500, [class~="text-amber-100/80"]) { color: var(--theme-warning); }
+html[data-theme="light"] .theme-workspace [class~="hover:bg-white/20"]:hover { background-color: var(--theme-hover); }
+html[data-theme="light"] .theme-workspace [class~="hover:border-white/20"]:hover { border-color: var(--theme-control-border); }
+html[data-theme="light"] .theme-workspace input[type="file"][class~="file:bg-blue-600"]::file-selector-button { background-color: #1554a8; color: #fff; }
+html[data-theme="light"] .theme-workspace input[type="file"][class~="file:bg-blue-600"]:not(:disabled)::file-selector-button:hover { background-color: #002d72; }
+html[data-theme="light"] .theme-workspace [class~="bg-slate-950/55"].fixed.inset-0 { background-color: rgba(15, 23, 42, .55); }
+
+
+/* Light portal controls: preserve contrast in every interactive state.
+   Keep the candidate brand buttons and login links readable independently
+   of the dashboard compatibility layer. */
+html[data-theme="light"] .theme-workspace [class~="bg-slate-900/30"] {
+  background-color: var(--theme-surface-muted);
+}
+html[data-theme="light"] .theme-workspace [class~="hover:bg-slate-800/80"]:hover {
+  background-color: var(--theme-hover);
+}
+html[data-theme="light"] .theme-workspace :is([class~="border-slate-200/10"], [class~="border-slate-700/50"]) {
+  border-color: var(--border);
+}
+html[data-theme="light"] .theme-workspace [class~="text-yellow-500/80"] {
+  color: var(--theme-warning);
+}
+html[data-theme="light"] .theme-workspace .group:hover [class~="group-hover:text-blue-400"] {
+  color: var(--theme-link);
+}
+html[data-theme="light"] .theme-workspace [class~="focus:border-indigo-500/50"]:focus {
+  border-color: var(--theme-focus);
+}
+html[data-theme="light"] .theme-login [class~="hover:text-blue-300"]:hover {
+  color: var(--theme-link);
+}
+html[data-theme="light"] .theme-login [class~="hover:text-gray-300"]:hover {
+  color: var(--foreground);
+}
+html[data-theme="light"] .theme-login [class~="hover:bg-white/5"]:hover {
+  background-color: var(--theme-hover);
+}
+html[data-theme="light"] .theme-login button[type="submit"].from-blue-600.to-blue-500 {
+  background-image: linear-gradient(90deg, #002d72, #1554a8);
+}
+html[data-theme="light"] .theme-login button[type="submit"].from-blue-600.to-blue-500:hover {
+  background-image: linear-gradient(90deg, #002452, #12488f);
+}
+html[data-theme="light"] .theme-login input:focus {
+  border-color: var(--theme-focus);
+}
+html[data-theme="light"] .theme-candidate [class~="bg-[#1764bf]"].text-white {
+  background-color: #1554a8;
+  color: #fff;
+}
+html[data-theme="light"] .theme-candidate [class~="bg-[#1764bf]"].text-white:hover:not(:disabled) {
+  background-color: #002d72;
+}
+html[data-theme="light"] .theme-postular .recruitment-funnel [class~="bg-[#1764bf]"].text-white:not(:disabled) {
+  background-color: #1554a8;
+}
+html[data-theme="light"] .theme-postular .recruitment-funnel button[class~="bg-[#1764bf]"]:hover:not(:disabled) {
+  background-color: #002d72;
+}
+html[data-theme="light"] .theme-postular .recruitment-funnel button[class~="disabled:bg-slate-400"]:disabled {
+  background-color: #e2e8f0;
+  color: #43546d;
+}
+
+
+/* Notifications: shared presentation for all three portals, including the
+   candidate portal outside .theme-workspace. Read state also has a text label. */
+.notification-panel {
+  color: var(--foreground);
+  background-color: var(--theme-panel);
+}
+.notification-panel :is(button, a, input, select):focus-visible {
+  outline: 2px solid var(--theme-focus);
+  outline-offset: 2px;
+}
+.notification-panel .notification-item {
+  border-inline-start: 3px solid transparent;
+}
+.notification-panel .notification-item[data-unread="true"] {
+  border-inline-start-color: var(--theme-link);
+  background-color: var(--theme-surface-muted);
+}
+.notification-panel .notification-item:hover {
+  background-color: var(--theme-hover);
+}
+.notification-panel .notification-filter[aria-pressed="true"] {
+  color: var(--foreground);
+  background-color: var(--theme-surface-muted);
+  border-color: var(--theme-link);
+  font-weight: 700;
+}
+.notification-panel .notification-filter[aria-pressed="false"] {
+  color: var(--text-secondary);
+  border-color: var(--theme-control-border);
+}
+.notification-panel input[type="checkbox"] {
+  accent-color: var(--theme-action-primary);
+  flex-shrink: 0;
+  width: 1.125rem;
+  height: 1.125rem;
+}
+.notification-panel input:is([type="date"], [type="search"]), .notification-panel select {
+  color: var(--theme-control-text);
+  background-color: var(--theme-control-bg);
+  border-color: var(--theme-control-border);
+}
+.notification-panel .notification-dates {
+  display: grid;
+  gap: .5rem;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 10rem), 1fr));
 }

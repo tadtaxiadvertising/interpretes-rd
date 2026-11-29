@@ -1,84 +1,56 @@
-name: 🧹 Orphan audio cleanup
+name: 🔎 Roleplay audio inventory (read-only)
 
+# No deletion option: all Storage reconciliation is read-only until issue
+# #408 defines age-gated, concurrency-safe cleanup for recordings.
 on:
-  schedule:
-    - cron: '0 3 * * 0' # Weekly, Sunday 03:00 UTC
+  # INCIDENT FREEZE: pause weekly production database/storage inventory.
+  # Manual audit is also paused until storage/database health is confirmed.
   workflow_dispatch:
-    inputs:
-      delete:
-        description: 'Remove orphaned MP3 objects (default: dry-run only)'
-        required: false
-        default: 'false'
-        type: choice
-        options:
-          - 'false'
-          - 'true'
-      confirm:
-        description: 'Secondary confirmation required to delete (must be DELETE)'
-        required: false
-        default: 'NO'
-        type: choice
-        options:
-          - 'NO'
-          - 'DELETE'
 
 jobs:
   audit:
-    name: Audit orphaned Roleplay MP3s
+    name: Read-only Roleplay audio inventory
+    # INCIDENT FREEZE: avoid potentially expensive production inventory calls.
+    if: ${{ false }}
     runs-on: ubuntu-latest
-    # Secrets are scoped to the production environment in this repository.
-    # Declaring it is required for the audit to have credentials at all.
-    environment: production
     env:
       DATABASE_URL: ${{ secrets.DIRECT_URL }}
       NEXT_PUBLIC_SUPABASE_URL: ${{ secrets.NEXT_PUBLIC_SUPABASE_URL }}
       SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
-      ORPHAN_AUDIO_CONFIRM_DELETE: ${{ github.event.inputs.confirm }}
-      ORPHAN_AUDIO_MAX_DELETE: ${{ vars.ORPHAN_AUDIO_MAX_DELETE }}
     steps:
-      - name: Checkout code
-        uses: actions/checkout@v4
-
-      # `secrets` is not an allowed context in job-level or step-level `if`
-      # expressions (only github/needs/vars/inputs/env/steps are available).
-      # Resolve secret presence inside a step and expose it as an output instead.
-      - name: Check required secrets
-        id: secrets
+      # The secrets context is not available in a job-level "if" expression.
+      # Resolve optional credentials in a step and skip all work when absent.
+      - name: Check audit credentials
+        id: credentials
         run: |
-          if [ -z "$DATABASE_URL" ] || [ -z "$NEXT_PUBLIC_SUPABASE_URL" ] || [ -z "$SUPABASE_SERVICE_ROLE_KEY" ]; then
-            echo "configured=false" >> "$GITHUB_OUTPUT"
-            echo "Required secrets are missing; skipping orphan audio audit."
-          else
-            echo "configured=true" >> "$GITHUB_OUTPUT"
+          # The service-role key is optional for repositories that do not run
+          # this audit. Once enabled, ALL three connections are mandatory.
+          if [ -z "${SUPABASE_SERVICE_ROLE_KEY:-}" ]; then
+            echo "enabled=false" >> "$GITHUB_OUTPUT"
+            echo "Roleplay audio inventory skipped: Storage audit not enabled."
+            exit 0
           fi
-
-      # Fail visibly when a delete was requested without the second confirmation,
-      # instead of silently finishing with no cleanup.
-      - name: Validate deletion request
-        if: ${{ steps.secrets.outputs.configured == 'true' && github.event_name == 'workflow_dispatch' && github.event.inputs.delete == 'true' }}
-        env:
-          CONFIRM: ${{ github.event.inputs.confirm }}
-        run: |
-          if [ "$CONFIRM" != "DELETE" ]; then
-            echo "::error::Deletion requires confirm=DELETE. No objects were removed."
+          if [ -z "${DATABASE_URL:-}" ] || [ -z "${NEXT_PUBLIC_SUPABASE_URL:-}" ]; then
+            echo "::error::Roleplay audio inventory configuration incomplete (DATABASE_URL and project URL required)."
             exit 1
           fi
+          echo "enabled=true" >> "$GITHUB_OUTPUT"
+
+      - name: Checkout code
+        if: steps.credentials.outputs.enabled == 'true'
+        uses: actions/checkout@v4
 
       - name: Setup Node.js
-        if: ${{ steps.secrets.outputs.configured == 'true' }}
+        if: steps.credentials.outputs.enabled == 'true'
         uses: actions/setup-node@v4
         with:
           node-version: '22'
           cache: 'npm'
 
       - name: Install dependencies
-        if: ${{ steps.secrets.outputs.configured == 'true' }}
+        if: steps.credentials.outputs.enabled == 'true'
         run: npm ci --legacy-peer-deps
 
-      - name: Run orphan audit (dry-run)
-        if: ${{ steps.secrets.outputs.configured == 'true' && (github.event_name != 'workflow_dispatch' || github.event.inputs.delete != 'true') }}
+      - name: Run Roleplay audio inventory (read-only)
+        if: steps.credentials.outputs.enabled == 'true'
         run: npx tsx scripts/audit_orphan_audio.ts
-
-      - name: Run orphan cleanup (delete)
-        if: ${{ steps.secrets.outputs.configured == 'true' && github.event_name == 'workflow_dispatch' && github.event.inputs.delete == 'true' && github.event.inputs.confirm == 'DELETE' }}
-        run: npx tsx scripts/audit_orphan_audio.ts --delete

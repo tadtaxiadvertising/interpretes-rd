@@ -10,11 +10,12 @@ on:
       - main
   workflow_dispatch:
 
-# Keep migration, frontend and backend from different main runs from interleaving.
-# Never cancel a running migration. PR validation uses its own ref/group.
+# Keep migrations, frontend and backend deployments on main serialized;
+# never cancel a production migration. PR checks are isolated from production:
+# discard superseded validation runs when a branch receives a newer commit.
 concurrency:
   group: interpreters-cicd-${{ github.ref }}
-  cancel-in-progress: false
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   validate:
@@ -47,6 +48,16 @@ jobs:
       E2E_DATABASE_URL: postgresql://postgres:postgres@localhost:5432/interpreters_e2e
       E2E_START_SERVER: 'true'
     steps:
+      - name: Report production deployment freeze
+        run: |
+          {
+            echo '## Production deployment frozen'
+            echo 'This pipeline validates code only. Frontend, API and worker deployment jobs are disabled in the workflow source.'
+            echo 'A successful validation is not a release or runtime SHA attestation.'
+            echo 'External Easypanel Auto Deploy and Vercel integrations are outside this freeze.'
+            echo 'Recovery checklist: docs/operations/easypanel-incident-freeze.md'
+          } >> "$GITHUB_STEP_SUMMARY"
+
       - name: Checkout code
         uses: actions/checkout@v4
 
@@ -59,36 +70,139 @@ jobs:
       - name: Install dependencies
         run: npm ci --legacy-peer-deps
 
+      # This probe is fully offline in CI: test doubles replace DNS/TCP.
+      # The actual endpoint check runs only in the manual read-only workflow.
+      - name: Verify safe Easypanel connectivity diagnostics
+        run: node --test scripts/ci/probe-easypanel-connectivity.test.mjs
+
+      # This is offline: only synthetic host/cgroup values are exercised.
+      - name: Verify Docker low-memory build safety
+        run: node --test scripts/ci/assert-build-memory.test.mjs
+
+      # Policy tests are offline: they cannot publish images or call the VPS.
+      - name: Verify off-host image build and GHCR safety gates
+        run: node --test scripts/ci/build-image-offhost.test.mjs
+
+      - name: Verify release approval gate for off-host images (offline)
+        run: node --test scripts/ci/verify-offhost-release-gate.test.mjs
+
+      # Validate the deployment safety guard even while a supply-chain advisory
+      # blocks the broader pipeline. This does NOT bypass the audit gate.
+      - name: Verify VPN migration guard regression tests
+        run: npx vitest run scripts/account-platform-vpn-schema.test.ts
+
+      # Run the exact migration runner on disposable localhost PostgreSQL:
+      # initial application, repeat no-op, partial schema, and forged CHECK.
+      # Production URLs are rejected by the verifier, and no SQL is deployed.
+      - name: Verify VPN migration guard on isolated PostgreSQL
+        env:
+          CI: 'true'
+        run: npx tsx scripts/verify-account-platform-vpn-guard.ts
+
+      # Secret storage and the opt-in MP3 proxy need explicit regression
+      # evidence even while the upstream advisory blocks broader CI.
+      # This never bypasses or relaxes the supply-chain audit.
+      - name: Verify HappyScribe encrypted settings and admin permissions
+        run: npx vitest run src/lib/roleplay/happyscribe-settings.test.ts src/app/actions/__tests__/audio-studio-settings.test.ts
+      # Check bounded provider responses and ID-scoped SRT/MP3 imports even
+      # when the unchanged dependency audit blocks full TypeScript/build.
+      - name: Verify HappyScribe bounded probe and private import routes
+        run: npx vitest run src/lib/roleplay/happyscribe-probe.test.ts src/lib/roleplay/happyscribe-import-proof.test.ts src/app/api/admin/happyscribe/transcriptions/route.test.ts src/app/api/admin/happyscribe/media/route.test.ts
+      # Lock down the legacy QA response contract while directing API
+      # consumers to verified, paginated ProductionLog review status.
+      # This test does not bypass the unchanged supply-chain audit gate.
+      - name: Verify QA legacy pending deprecation contract
+        run: npx vitest run src/app/api/v1/qa/pending/__tests__/route.test.ts
+      # Preserve a focused privacy regression check even when an upstream
+      # dependency advisory blocks the full validation pipeline.
+      - name: Verify call action error redaction
+        run: npx vitest run src/app/actions/__tests__/calls-error-redaction.test.ts src/app/api/v1/calls/manual/__tests__/route.test.ts
+
+      # Freeze the versioned request-key and canonical digest contract.
+      # A breaking change here can duplicate financial rows on a replay.
+      # This is pure code: no database, schema or production mutation.
+      - name: Verify staged Quick Log request idempotency contract
+        run: npx vitest run src/lib/call-submission-idempotency.test.ts
+      # Verify that archive/restore responses stay accurate after a committed
+      # write even if Next.js cache invalidation subsequently throws.
+      # The audit remains a hard gate; this unit test does not enable deploys.
+      - name: Verify Roleplay library post-commit regression tests
+        run: npx vitest run 'src/app/api/admin/roleplays/library/[fingerprint]/__tests__/route.test.ts'
+
+      # Exercise financial-response privacy before the supply-chain audit.
+      # The audit remains mandatory; these tests do not authorize deployment.
+      - name: Verify financial API privacy regressions
+        run: npx vitest run src/app/api/v1/payroll/__tests__/financial-privacy.test.ts src/lib/api-responses.security.test.ts
+
+      # Confirm an unanchored biweekly schedule cannot trigger payroll writes.
+      # This is independent regression evidence; supply-chain audit remains a hard gate.
+      - name: Verify biweekly payroll fail-closed guard
+        run: npx vitest run src/app/api/v1/payroll/__tests__/biweekly-schedule-guard.test.ts
+
+      # A legacy replay must never double-count already accounted calls.
+      # This test does not bypass the mandatory dependency audit.
+      - name: Verify legacy call sync is non-mutating
+        run: npx vitest run src/app/api/calls/sync/__tests__/route.test.ts
+
+      # Financial reconciliation must be atomic and reject settled/paid rows.
+      # The supply-chain audit remains mandatory and still blocks deployment.
+      - name: Verify transactional payroll reconciliation guards
+        run: npx vitest run src/lib/payroll/reconcile-production-minutes.test.ts src/app/api/reconcile/__tests__/route.test.ts src/app/actions/__tests__/payroll-reconcile-shared-guard.test.ts src/services/PayrollService.refresh.test.ts
+
+      # Verify the CSP explicitly substitutes only validated HTTPS origins.
+      # Keep the mandatory supply-chain gate unchanged after this regression.
+      - name: Verify custom CSP origin safety
+        run: npx vitest run src/lib/security/next-config-csp.test.ts
+
+      - name: Verify Express CORS fails closed in production
+        run: npx vitest run src/lib/security/backend-cors-policy.test.ts
+      # Block any regression to unauthenticated PostgreSQL TLS in the Express API.
+      - name: Verify dedicated API PostgreSQL trust policy
+        run: npx vitest run src/lib/security/backend-database-tls.test.ts
+
+      - name: Verify private Express error handling and logs
+        run: npx vitest run src/lib/security/backend-safe-error-logs.test.ts
+
+      # A healthy container must actually be able to reach PostgreSQL.
+      # Keep this diagnostic test ahead of the unchanged release security gate.
+      - name: Verify Express database readiness contract
+        run: npx vitest run src/lib/security/backend-api-readiness.test.ts
+
+      # A public request may never choose its own administrative RBAC role.
+      # This is a hard requirement, evaluated before the supply-chain gate.
+      - name: Verify public registration cannot create privileged users
+        run: npx vitest run src/lib/security/backend-public-registration-role.test.ts
+
+      # Detect a regression of the native upstream minimatch patch.
+      # This guard supplements, but never replaces, the mandatory full audit.
+      - name: Verify patched ESLint minimatch lockfile
+        run: node --test scripts/ci/verify-eslint-minimatch-lock.test.mjs
+
+      # Fail-closed evaluation is unit-tested independently of the audit network.
+      - name: Verify npm audit fail-closed parser
+        run: node --test scripts/ci/evaluate-dependency-audit.test.mjs
+
       - name: Dependency Security Audit
+        id: dependency_security_audit
+        continue-on-error: true
         run: |
+          set -euo pipefail
+          # npm audit exits nonzero when it finds vulnerabilities; its JSON is
+          # still parsed. Network errors/malformed JSON have no valid report
+          # and therefore block deployment (never fall back to zero counts).
+          audit_failed=0
+          echo 'Audit scope: root application (all dependencies)'
           npm audit --json > "$RUNNER_TEMP/npm-audit.json" || true
-          node -e '
-            const report = require(process.env.RUNNER_TEMP + "/npm-audit.json");
-            const vulnerabilities = report.vulnerabilities || {};
-            console.log("Dependency audit summary:", JSON.stringify(report.metadata?.vulnerabilities || {}));
-            const severity = report.metadata?.vulnerabilities || {};
-            if ((severity.high || 0) > 0 || (severity.critical || 0) > 0) {
-              console.error("Dependency audit blocked: high/critical vulnerabilities must be resolved.");
-              process.exitCode = 1;
-            } else if ((severity.moderate || 0) > 0) {
-              console.warn("Dependency audit warning: moderate vulnerabilities remain; review and remediate.");
-            }
-            for (const [name, item] of Object.entries(vulnerabilities)) {
-              const advisories = (item.via || [])
-                .filter((entry) => typeof entry === "object")
-                .map((entry) => entry.title + (entry.url ? " (" + entry.url + ")" : ""));
-              console.log([
-                name,
-                "severity=" + item.severity,
-                "direct=" + item.isDirect,
-                "range=" + item.range,
-                "fixAvailable=" + JSON.stringify(item.fixAvailable),
-                "via=" + JSON.stringify(item.via || []),
-                "effects=" + JSON.stringify(item.effects || []),
-                "advisories=" + advisories.join("; ")
-              ].join(" | "));
-            }
-          '
+          node scripts/ci/evaluate-dependency-audit.mjs "$RUNNER_TEMP/npm-audit.json" || audit_failed=1
+          # Dockerfile.api installs its own lockfile, not the root graph.
+          # Inspect that exact graph without installing or executing packages.
+          echo 'Audit scope: Express API (all dependencies)'
+          (cd interpreters-api && npm audit --package-lock-only --json) > "$RUNNER_TEMP/npm-audit-api.json" || true
+          node scripts/ci/evaluate-dependency-audit.mjs "$RUNNER_TEMP/npm-audit-api.json" || audit_failed=1
+          echo 'Audit scope: Express API (production dependencies)'
+          (cd interpreters-api && npm audit --package-lock-only --omit=dev --json) > "$RUNNER_TEMP/npm-audit-api-runtime.json" || true
+          node scripts/ci/evaluate-dependency-audit.mjs "$RUNNER_TEMP/npm-audit-api-runtime.json" || audit_failed=1
+          exit "$audit_failed"
 
       - name: Prisma Validate
         run: npx prisma validate
@@ -99,11 +213,59 @@ jobs:
       - name: Prepare isolated E2E database
         run: npx prisma db push
 
+      # The operator audit SQL is executed against this disposable Postgres,
+      # with rollback-only synthetic fixtures and no production credentials.
+      - name: Verify call reconciliation SQL on isolated PostgreSQL
+        run: npx tsx scripts/ci/verify-call-production-audit-query.ts
+
+      - name: Verify roleplay library archive migration on isolated PostgreSQL
+        run: npx tsx scripts/verify-roleplay-library-archive-migration.ts
+
+      - name: Verify Roleplay Studio metadata migration on isolated PostgreSQL
+        run: npx tsx scripts/verify-roleplay-studio-metadata-migration.ts
+
       - name: Verify critical legal and Roleplay migrations
         run: npx tsx scripts/verify-critical-migrations.ts
 
       - name: Verify operational migrations on isolated PostgreSQL
         run: npx tsx scripts/verify-operational-migrations.ts
+
+      - name: Verify call production ledger migration on isolated PostgreSQL
+        run: npx tsx scripts/verify-call-production-ledger-migration.ts
+
+      # Never allow the proposed idempotency DDL inside prisma/migrations.
+      # "prisma migrate deploy" applies pending migrations from that folder
+      # even when this workflow does not explicitly reference a filename.
+      - name: Verify staged idempotency SQL is not a deployable Prisma migration
+        run: node --test scripts/ci/verify-staged-idempotency.test.mjs
+
+      - name: Verify staged Roleplay creation ledger (isolated PostgreSQL only)
+        env:
+          CI: 'true'
+        run: npx tsx scripts/verify-roleplay-creation-ledger-postgres.ts
+
+      # Exercise the exact staged Roleplay upload reservation SQL in a new
+      # disposable, CI-only PostgreSQL database. Real concurrent sessions must
+      # deduplicate requests and publication. The verifier drops its own DB;
+      # it NEVER touches production or applies the staged SQL during deploy.
+      - name: Verify staged Roleplay upload reservations (isolated PostgreSQL only)
+        env:
+          CI: 'true'
+        run: npx tsx scripts/verify-roleplay-upload-reservations-migration.ts
+
+      # Stage the next financial idempotency change safely: only inspect its
+      # candidate schema against disposable CI Postgres, always ROLLBACK.
+      # This does NOT add the migration to production or change Prisma models.
+      - name: Verify proposed call submission idempotency schema (isolated only)
+        env:
+          CI: 'true'
+        run: npx tsx scripts/verify-call-submission-idempotency-migration.ts
+
+      - name: Verify idempotency catalog classifier
+        run: npx vitest run scripts/call-idempotency-schema-state.test.ts
+
+      - name: Verify read-only idempotency catalog inspection (isolated PostgreSQL)
+        run: npx tsx scripts/inspect-call-idempotency-schema.ts --check-only
 
       - name: Verify deployment preflight on isolated PostgreSQL
         env:
@@ -126,8 +288,86 @@ jobs:
       - name: Run Tests
         run: npm test
 
+      - name: Test runtime release SHA verifier
+        run: node --test scripts/ci/verify-easypanel-version.test.mjs scripts/ci/verify-easypanel-workflow.test.mjs
+
+      - name: Verify local long-video FFmpeg export
+        run: |
+          node --check scripts/export-studio-long-local.mjs
+          node --test scripts/export-studio-long-local.test.mjs
+
       - name: Build
         run: npm run build
+
+      # A successful Next build does not prove a runtime binary was copied
+      # into the standalone distribution. Check the exact route dependency.
+      - name: Verify standalone Audio Studio FFmpeg
+        run: |
+          test -x .next/standalone/node_modules/ffmpeg-static/ffmpeg
+          .next/standalone/node_modules/ffmpeg-static/ffmpeg -hide_banner -version >/dev/null
+
+      # The Easypanel "interpreters-api" service must run the standalone
+      # Express backend. Validate its actual Dockerfile, not only Next.js.
+      - name: Build dedicated interpreters-api backend image
+        run: docker build --file Dockerfile.api --build-arg GIT_SHA="$GITHUB_SHA" --tag interpreters-api:ci .
+
+      - name: Verify existing password hash compatibility and runtime libraries
+        shell: bash
+        run: |
+          set -euo pipefail
+          docker run --rm -i --network none --entrypoint node interpreters-api:ci --input-type=module <<'JS'
+          import assert from 'node:assert/strict';
+          import { existsSync, readFileSync } from 'node:fs';
+          import bcrypt from 'bcrypt';
+          import express from 'express';
+          import { z } from 'zod';
+          import { PrismaClient } from '@prisma/client';
+          import { PrismaPg } from '@prisma/adapter-pg';
+          const password = 'Synthetic-Auth-Compatibility-2026!';
+          for (const hash of [
+            '$2a$10$abcdefghijklmnopqrstuuVXbUTOOH4bACvrZgQpeM.CiieeH/v02',
+            '$2b$10$abcdefghijklmnopqrstuuVXbUTOOH4bACvrZgQpeM.CiieeH/v02',
+          ]) {
+            assert.equal(await bcrypt.compare(password, hash), true);
+            assert.equal(await bcrypt.compare('wrong-password', hash), false);
+          }
+          const generated = await bcrypt.hash(password, 10);
+          assert.equal(bcrypt.getRounds(generated), 10);
+          assert.equal(await bcrypt.compare(password, generated), true);
+          assert.equal(typeof express, 'function');
+          assert.equal(z.string().parse('synthetic'), 'synthetic');
+          assert.equal(typeof PrismaClient, 'function');
+          assert.equal(typeof PrismaPg, 'function');
+          assert.equal(process.getuid(), 1001, 'API must run as non-root');
+          // Check the actual final filesystem, not just npm audit's lockfile.
+          const lock = JSON.parse(readFileSync('/app/package-lock.json', 'utf8'));
+          const prismaEntries = Object.entries(lock.packages)
+            .filter(([path]) => path.startsWith('node_modules/@prisma/'));
+          const devOnly = prismaEntries.filter(([, metadata]) => metadata.dev === true);
+          assert.ok(devOnly.length > 0, 'Expected Prisma development entries in lockfile');
+          for (const [path] of devOnly) {
+            assert.equal(existsSync('/app/' + path), false, 'Unexpected development package: ' + path);
+          }
+          for (const path of ['@prisma/client', '@prisma/adapter-pg']) {
+            assert.ok(existsSync('/app/node_modules/' + path + '/package.json'), 'Missing runtime dependency: ' + path);
+          }
+          assert.ok(existsSync('/app/node_modules/.prisma/client'), 'Missing generated Prisma client');
+          console.log('API runtime filesystem passed: ' + devOnly.length + ' Prisma dev-only package paths absent.');
+          console.log('API native password compatibility and runtime imports passed.');
+          JS
+
+      # Reuse the disposable PostgreSQL service and the actual built API image.
+      # Host networking lets the container use loopback without changing TLS policy.
+      - name: Verify API HTTP authentication on isolated PostgreSQL
+        shell: bash
+        run: |
+          set -euo pipefail
+          timeout 90s docker run --rm --network host \
+            -e CI=true -e API_AUTH_SMOKE=true -e EXPECTED_API_BUILD_SHA="$GITHUB_SHA" -e GIT_SHA=0000000000000000000000000000000000000000 \
+            -e DATABASE_URL=postgresql://postgres:postgres@127.0.0.1:5432/interpreters_e2e \
+            -e JWT_SECRET=synthetic-api-auth-ci-only-not-production-2026 \
+            -v "$PWD/scripts/ci/verify-api-auth-runtime.mjs:/app/verify-api-auth-runtime.mjs:ro" \
+            --entrypoint node interpreters-api:ci /app/verify-api-auth-runtime.mjs
 
       - name: Build dedicated Roleplay audio worker image
         run: docker build --file Dockerfile.worker --tag roleplay-audio-worker:ci .
@@ -148,26 +388,46 @@ jobs:
       - name: Run isolated end-to-end tests
         run: npm run test:e2e
 
+      # Keep the security audit as a hard gate, but run the remaining
+      # validation first so dependency findings do not hide unrelated defects.
+      - name: Enforce Dependency Security Audit result
+        if: always() && steps.dependency_security_audit.outcome == 'failure'
+        run: |
+          echo "::error::Dependency Security Audit found high or critical vulnerabilities. See its report above; deployment remains blocked."
+          exit 1
+
   deploy-interpreters:
     name: Deploy interpreters (Next.js)
     needs: validate
-    if: github.ref == 'refs/heads/main'
+    # INCIDENT FREEZE: no GitHub-triggered production writes or webhook calls,
+    # even on workflow_dispatch or if repository variables were enabled.
+    # Recovery requires a reviewed code change and confirmed Easypanel health.
+    if: ${{ false }}
     runs-on: ubuntu-latest
     environment: production
+    outputs:
+      is_current: ${{ steps.recheck_head.outputs.current }}
     steps:
       - name: Checkout code
         uses: actions/checkout@v4
 
+      - name: Check main HEAD before database operations
+        id: check_head
+        run: bash scripts/ci/check-current-main-head.sh
+
       - name: Setup Node.js
+        if: steps.check_head.outputs.current == 'true'
         uses: actions/setup-node@v4
         with:
           node-version: '22'
           cache: 'npm'
 
       - name: Install migration dependencies
+        if: steps.check_head.outputs.current == 'true'
         run: npm ci --legacy-peer-deps
 
       - name: Preflight production credentials and read-only connection
+        if: steps.check_head.outputs.current == 'true'
         env:
           DIRECT_URL: ${{ secrets.DIRECT_URL }}
           EASYPANEL_WEBHOOK_INTERPRETERS: ${{ secrets.EASYPANEL_WEBHOOK_INTERPRETERS }}
@@ -175,38 +435,80 @@ jobs:
         run: npx tsx scripts/deployment-preflight.ts
 
       - name: Apply client directory migration before ownership constraints
+        if: steps.check_head.outputs.current == 'true'
         env:
           DIRECT_URL: ${{ secrets.DIRECT_URL }}
         run: npm run migrate -- prisma/migrations/20261105140000_client_directory/migration.sql --apply --transaction
 
       - name: Apply account ownership migration
+        if: steps.check_head.outputs.current == 'true'
         env:
           DIRECT_URL: ${{ secrets.DIRECT_URL }}
         run: npm run migrate -- prisma/migrations/20261105150000_account_names_per_client/migration.sql --apply --transaction
 
       - name: Apply canonical client directory constraints
+        if: steps.check_head.outputs.current == 'true'
         env:
           DIRECT_URL: ${{ secrets.DIRECT_URL }}
         run: npm run migrate -- prisma/migrations/20261105180000_client_directory/migration.sql --apply --transaction
 
       - name: Apply Roleplay audio conversion queue migration
+        if: steps.check_head.outputs.current == 'true'
         env:
           DIRECT_URL: ${{ secrets.DIRECT_URL }}
         run: npm run migrate -- prisma/migrations/20261108143000_roleplay_audio_job_queue/migration.sql --apply --transaction
 
       - name: Apply Roleplay base audio path migration
+        if: steps.check_head.outputs.current == 'true'
         env:
           DIRECT_URL: ${{ secrets.DIRECT_URL }}
         run: npm run migrate -- prisma/migrations/20261108170000_roleplay_base_audio_path/migration.sql --apply --transaction
 
+      - name: Apply operational account holder details migration
+        if: steps.check_head.outputs.current == 'true'
+        env:
+          DIRECT_URL: ${{ secrets.DIRECT_URL }}
+        run: npm run migrate -- prisma/migrations/20261108120000_operational_account_holder_details/migration.sql --apply --transaction
+
+      - name: Apply per-session call production ledger migration
+        if: steps.check_head.outputs.current == 'true'
+        env:
+          DIRECT_URL: ${{ secrets.DIRECT_URL }}
+        run: npm run migrate -- prisma/migrations/20261111090000_call_production_ledger/migration.sql --apply --transaction
+
+      - name: Apply roleplay library archive migration
+        if: steps.check_head.outputs.current == 'true'
+        env:
+          DIRECT_URL: ${{ secrets.DIRECT_URL }}
+        run: npm run migrate -- prisma/migrations/20261112220000_roleplay_library_archives/migration.sql --apply --transaction
+
+      - name: Apply Roleplay Studio turn metadata migration
+        if: steps.check_head.outputs.current == 'true'
+        env:
+          DIRECT_URL: ${{ secrets.DIRECT_URL }}
+        run: npm run migrate -- prisma/migrations/20261114233000_roleplay_studio_turn_metadata/migration.sql --apply --transaction
+
+      - name: Apply account platform VPN configuration migration
+        if: steps.check_head.outputs.current == 'true'
+        env:
+          DIRECT_URL: ${{ secrets.DIRECT_URL }}
+        run: npx tsx scripts/ensure-account-platform-vpn-migration.ts
+
       - name: Verify production client directory schema after migrations
+        if: steps.check_head.outputs.current == 'true'
         env:
           DIRECT_URL: ${{ secrets.DIRECT_URL }}
           EASYPANEL_WEBHOOK_INTERPRETERS: ${{ secrets.EASYPANEL_WEBHOOK_INTERPRETERS }}
           EASYPANEL_WEBHOOK_API: ${{ secrets.EASYPANEL_WEBHOOK_API }}
         run: npx tsx scripts/deployment-preflight.ts --verify-schema
 
+      - name: Recheck main HEAD before Easypanel webhook
+        id: recheck_head
+        if: steps.check_head.outputs.current == 'true'
+        run: bash scripts/ci/check-current-main-head.sh
+
       - name: Call Easypanel Webhook — interpreters
+        if: steps.recheck_head.outputs.current == 'true'
         run: |
           set -euo pipefail
           echo "Deploying interpreters (Next.js) to Easypanel..."
@@ -221,19 +523,43 @@ jobs:
             echo "ERROR: EASYPANEL_WEBHOOK_INTERPRETERS must be a valid URL starting with http:// or https://."
             exit 78
           fi
-          HTTP_CODE=$(curl -s -o /dev/null -w "%{http_code}" --retry 3 --retry-delay 5 --retry-all-errors -X POST "$WEBHOOK_URL")
-          case "$HTTP_CODE" in 200|201|202|204) echo "OK: interpreters deployed (HTTP $HTTP_CODE)";; *) echo "FAIL: interpreters webhook returned HTTP $HTTP_CODE"; exit 1;; esac
+          # These POST deploy hooks have no caller-provided idempotency key.
+          # A timeout may happen after Easypanel accepted a deployment; never
+          # replay the request automatically or print its secret URL.
+          # Write-out is made exclusively from curl's numeric status/timers.
+          # Preserve the original curl exit code and never log URL, response
+          # body, headers or stderr (which may include the secret webhook path).
+          CURL_METRICS=''
+          if CURL_METRICS=$(curl -s -o /dev/null -w "%{http_code};%{time_namelookup};%{time_connect};%{time_appconnect};%{time_starttransfer};%{time_total}" --connect-timeout 15 --max-time 120 --retry 0 -X POST "$WEBHOOK_URL"); then
+            IFS=';' read -r HTTP_CODE DNS_SECONDS TCP_SECONDS TLS_SECONDS FIRST_BYTE_SECONDS TOTAL_SECONDS <<< "$CURL_METRICS"
+          else
+            CURL_EXIT=$?
+            IFS=';' read -r HTTP_CODE DNS_SECONDS TCP_SECONDS TLS_SECONDS FIRST_BYTE_SECONDS TOTAL_SECONDS <<< "$CURL_METRICS"
+            echo "::error::Easypanel webhook response unconfirmed (curl_exit=$CURL_EXIT, http=${HTTP_CODE:-000}, dns=${DNS_SECONDS:-na}s, tcp=${TCP_SECONDS:-na}s, tls=${TLS_SECONDS:-na}s, first_byte=${FIRST_BYTE_SECONDS:-na}s, total=${TOTAL_SECONDS:-na}s). Check deployment history before any retry."
+            printf 'Webhook response unconfirmed (curl_exit=%s; http=%s; dns=%ss; tcp=%ss; tls=%ss; first_byte=%ss; total=%ss). Inspect Easypanel deployment history and runtime SHA before another request.\n' "$CURL_EXIT" "${HTTP_CODE:-000}" "${DNS_SECONDS:-na}" "${TCP_SECONDS:-na}" "${TLS_SECONDS:-na}" "${FIRST_BYTE_SECONDS:-na}" "${TOTAL_SECONDS:-na}" >> "${GITHUB_STEP_SUMMARY:-/dev/null}"
+            exit 1
+          fi
+          case "$HTTP_CODE" in 200|201|202|204) echo "OK: webhook interpreters aceptado (HTTP $HTTP_CODE); despliegue y SHA no verificados"; printf 'Interpreters: solicitud aceptada HTTP %s; imagen en ejecución no verificada.\n' "$HTTP_CODE" >> "${GITHUB_STEP_SUMMARY:-/dev/null}";; *) echo "FAIL: interpreters webhook returned HTTP $HTTP_CODE"; exit 1;; esac
         env:
           EASYPANEL_WEBHOOK_INTERPRETERS: ${{ secrets.EASYPANEL_WEBHOOK_INTERPRETERS }}
 
   deploy-roleplay-audio-worker:
     name: Deploy Roleplay audio worker (optional)
     needs: [validate, deploy-interpreters]
-    if: github.ref == 'refs/heads/main' && vars.ENABLE_ROLEPLAY_AUDIO_WORKER == 'true'
+    # Defense in depth: do not rely solely on the frontend dependency gate.
+    if: ${{ false }}
     runs-on: ubuntu-latest
     environment: production
     steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Check main HEAD before worker webhook
+        id: head
+        run: bash scripts/ci/check-current-main-head.sh
+
       - name: Call Easypanel Webhook — Roleplay audio worker
+        if: steps.head.outputs.current == 'true'
         env:
           EASYPANEL_WEBHOOK_ROLEPLAY_WORKER: ${{ secrets.EASYPANEL_WEBHOOK_ROLEPLAY_WORKER }}
         run: |
@@ -248,17 +574,41 @@ jobs:
             echo "::error::EASYPANEL_WEBHOOK_ROLEPLAY_WORKER must be a valid HTTP(S) URL."
             exit 78
           fi
-          HTTP_CODE=$(curl -s -o /dev/null -w "%{http_code}" --retry 3 --retry-delay 5 --retry-all-errors -X POST "$WEBHOOK_URL")
-          case "$HTTP_CODE" in 200|201|202|204) echo "OK: Roleplay worker deploy triggered (HTTP $HTTP_CODE)";; *) echo "FAIL: Roleplay worker webhook returned HTTP $HTTP_CODE"; exit 1;; esac
+          # These POST deploy hooks have no caller-provided idempotency key.
+          # A timeout may happen after Easypanel accepted a deployment; never
+          # replay the request automatically or print its secret URL.
+          # Write-out is made exclusively from curl's numeric status/timers.
+          # Preserve the original curl exit code and never log URL, response
+          # body, headers or stderr (which may include the secret webhook path).
+          CURL_METRICS=''
+          if CURL_METRICS=$(curl -s -o /dev/null -w "%{http_code};%{time_namelookup};%{time_connect};%{time_appconnect};%{time_starttransfer};%{time_total}" --connect-timeout 15 --max-time 120 --retry 0 -X POST "$WEBHOOK_URL"); then
+            IFS=';' read -r HTTP_CODE DNS_SECONDS TCP_SECONDS TLS_SECONDS FIRST_BYTE_SECONDS TOTAL_SECONDS <<< "$CURL_METRICS"
+          else
+            CURL_EXIT=$?
+            IFS=';' read -r HTTP_CODE DNS_SECONDS TCP_SECONDS TLS_SECONDS FIRST_BYTE_SECONDS TOTAL_SECONDS <<< "$CURL_METRICS"
+            echo "::error::Easypanel webhook response unconfirmed (curl_exit=$CURL_EXIT, http=${HTTP_CODE:-000}, dns=${DNS_SECONDS:-na}s, tcp=${TCP_SECONDS:-na}s, tls=${TLS_SECONDS:-na}s, first_byte=${FIRST_BYTE_SECONDS:-na}s, total=${TOTAL_SECONDS:-na}s). Check deployment history before any retry."
+            printf 'Webhook response unconfirmed (curl_exit=%s; http=%s; dns=%ss; tcp=%ss; tls=%ss; first_byte=%ss; total=%ss). Inspect Easypanel deployment history and runtime SHA before another request.\n' "$CURL_EXIT" "${HTTP_CODE:-000}" "${DNS_SECONDS:-na}" "${TCP_SECONDS:-na}" "${TLS_SECONDS:-na}" "${FIRST_BYTE_SECONDS:-na}" "${TOTAL_SECONDS:-na}" >> "${GITHUB_STEP_SUMMARY:-/dev/null}"
+            exit 1
+          fi
+          case "$HTTP_CODE" in 200|201|202|204) echo "OK: webhook Roleplay worker aceptado (HTTP $HTTP_CODE); readiness y SHA no verificados"; printf 'Roleplay worker: solicitud aceptada HTTP %s; contenedor no verificado.\n' "$HTTP_CODE" >> "${GITHUB_STEP_SUMMARY:-/dev/null}";; *) echo "FAIL: Roleplay worker webhook returned HTTP $HTTP_CODE"; exit 1;; esac
 
   deploy-interpreters-api:
     name: Deploy interpreters-api (Backend)
     needs: [validate, deploy-interpreters]
-    if: github.ref == 'refs/heads/main'
+    # Defense in depth: do not rely solely on the frontend dependency gate.
+    if: ${{ false }}
     runs-on: ubuntu-latest
     environment: production
     steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Check main HEAD before backend webhook
+        id: head
+        run: bash scripts/ci/check-current-main-head.sh
+
       - name: Call Easypanel Webhook — interpreters-api
+        if: steps.head.outputs.current == 'true'
         run: |
           set -euo pipefail
           echo "Deploying interpreters-api (Backend) to Easypanel..."
@@ -273,7 +623,69 @@ jobs:
             echo "ERROR: EASYPANEL_WEBHOOK_API must be a valid URL starting with http:// or https://."
             exit 78
           fi
-          HTTP_CODE=$(curl -s -o /dev/null -w "%{http_code}" --retry 3 --retry-delay 5 --retry-all-errors -X POST "$WEBHOOK_URL")
-          case "$HTTP_CODE" in 200|201|202|204) echo "OK: interpreters-api deployed (HTTP $HTTP_CODE)";; *) echo "FAIL: interpreters-api webhook returned HTTP $HTTP_CODE"; exit 1;; esac
+          # These POST deploy hooks have no caller-provided idempotency key.
+          # A timeout may happen after Easypanel accepted a deployment; never
+          # replay the request automatically or print its secret URL.
+          # Write-out is made exclusively from curl's numeric status/timers.
+          # Preserve the original curl exit code and never log URL, response
+          # body, headers or stderr (which may include the secret webhook path).
+          CURL_METRICS=''
+          if CURL_METRICS=$(curl -s -o /dev/null -w "%{http_code};%{time_namelookup};%{time_connect};%{time_appconnect};%{time_starttransfer};%{time_total}" --connect-timeout 15 --max-time 120 --retry 0 -X POST "$WEBHOOK_URL"); then
+            IFS=';' read -r HTTP_CODE DNS_SECONDS TCP_SECONDS TLS_SECONDS FIRST_BYTE_SECONDS TOTAL_SECONDS <<< "$CURL_METRICS"
+          else
+            CURL_EXIT=$?
+            IFS=';' read -r HTTP_CODE DNS_SECONDS TCP_SECONDS TLS_SECONDS FIRST_BYTE_SECONDS TOTAL_SECONDS <<< "$CURL_METRICS"
+            echo "::error::Easypanel webhook response unconfirmed (curl_exit=$CURL_EXIT, http=${HTTP_CODE:-000}, dns=${DNS_SECONDS:-na}s, tcp=${TCP_SECONDS:-na}s, tls=${TLS_SECONDS:-na}s, first_byte=${FIRST_BYTE_SECONDS:-na}s, total=${TOTAL_SECONDS:-na}s). Check deployment history before any retry."
+            printf 'Webhook response unconfirmed (curl_exit=%s; http=%s; dns=%ss; tcp=%ss; tls=%ss; first_byte=%ss; total=%ss). Inspect Easypanel deployment history and runtime SHA before another request.\n' "$CURL_EXIT" "${HTTP_CODE:-000}" "${DNS_SECONDS:-na}" "${TCP_SECONDS:-na}" "${TLS_SECONDS:-na}" "${FIRST_BYTE_SECONDS:-na}" "${TOTAL_SECONDS:-na}" >> "${GITHUB_STEP_SUMMARY:-/dev/null}"
+            exit 1
+          fi
+          case "$HTTP_CODE" in 200|201|202|204) echo "OK: webhook interpreters-api aceptado (HTTP $HTTP_CODE); despliegue y SHA no verificados"; printf 'Interpreters API: solicitud aceptada HTTP %s; imagen en ejecución no verificada.\n' "$HTTP_CODE" >> "${GITHUB_STEP_SUMMARY:-/dev/null}";; *) echo "FAIL: interpreters-api webhook returned HTTP $HTTP_CODE"; exit 1;; esac
         env:
           EASYPANEL_WEBHOOK_API: ${{ secrets.EASYPANEL_WEBHOOK_API }}
+
+  # Verify the frontend only AFTER API/worker webhook dependencies are allowed
+  # to proceed. A missing Docker GIT_SHA must mark the release unverifiable
+  # without suppressing the remaining service deployment requests.
+  verify-easypanel-frontend:
+    name: Verify live Easypanel frontend SHA (opt-in)
+    needs: [validate, deploy-interpreters, deploy-interpreters-api, deploy-roleplay-audio-worker]
+    # The worker is optional. A skipped worker must not skip verification,
+    # but a failed worker must still leave this release incomplete.
+    if: >-
+      ${{
+        !cancelled() &&
+        github.ref == 'refs/heads/main' &&
+        needs.validate.result == 'success' &&
+        needs.deploy-interpreters.result == 'success' &&
+        needs.deploy-interpreters-api.result == 'success' &&
+        (needs.deploy-roleplay-audio-worker.result == 'success' ||
+          needs.deploy-roleplay-audio-worker.result == 'skipped') &&
+        needs.deploy-interpreters.outputs.is_current == 'true'
+      }}
+    runs-on: ubuntu-latest
+    environment: production
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Check main HEAD before live version verification
+        id: verify_head
+        run: bash scripts/ci/check-current-main-head.sh
+
+      # A 2xx webhook does not confirm the new container is serving traffic.
+      # Gradual opt-in: configure the production environment variable and
+      # ensure Easypanel passes the source SHA as the Docker GIT_SHA build arg.
+      - name: Verify live Easypanel frontend SHA (opt-in)
+        if: steps.verify_head.outputs.current == 'true'
+        env:
+          EASYPANEL_RELEASE_VERIFY_URL: ${{ vars.EASYPANEL_RELEASE_VERIFY_URL }}
+          EXPECTED_GIT_SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          if [ -z "${EASYPANEL_RELEASE_VERIFY_URL:-}" ]; then
+            echo "::warning::Easypanel release SHA NOT verified: configure EASYPANEL_RELEASE_VERIFY_URL and Docker GIT_SHA to enable runtime attestation."
+            echo "Easypanel frontend SHA: unverified (no public verification URL configured)." >> "${GITHUB_STEP_SUMMARY:-/dev/null}"
+          else
+            node scripts/ci/verify-easypanel-version.mjs
+          fi
+

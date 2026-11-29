@@ -3,12 +3,16 @@
 
 This version has breaking changes — APIs, conventions, and file structure may all differ from your training data. Heed deprecation notices and follow the established project patterns.
 
-## Pinned Version (Verified by Easypanel success log)
+## Dependency versions (use package.json and package-lock.json as the source of truth)
 
-- **Next.js**: `15.2.6` (Strictly Required)
-- **React**: `19.0.0` (React 19)
-- **Prisma**: `7.8.0` (with `@prisma/adapter-pg`)
-- **Tailwind CSS**: `v4`
+As of 2026-11-15 the repository declares the following versions. Verify the
+current manifests and lockfile before changing APIs, commands or deployment
+images. **Never downgrade dependencies merely to match this document.**
+
+- **Next.js**: `15.5.28` (exact package.json dependency)
+- **React**: `19.0.3` (React 19)
+- **Prisma**: `^7.10.1` for `prisma` and `@prisma/client` (with `@prisma/adapter-pg`)
+- **Tailwind CSS**: `^4`
 
 ## Critical Breaking Changes (Next.js 15+)
 
@@ -17,7 +21,7 @@ This version has breaking changes — APIs, conventions, and file structure may 
 In Next.js 15+, `params` in dynamic route handlers (`[id]`, `[slug]`, etc.) and layouts are now a **Promise**. You must `await` them before accessing properties.
 
 ```typescript
-// ✅ CORRECT — Next.js 15.2.6 convention
+// ✅ CORRECT — Next.js 15 asynchronous params convention
 export async function GET(req: Request, { params }: { params: Promise<{ id: string }> }) {
   const resolvedParams = await params;
   const id = resolvedParams.id;
@@ -252,7 +256,8 @@ Before claiming production readiness, explicitly re-check these repository-speci
 3. **VERIFICADO**: el fallback por correo usa `interpreter.emailCorporativo` sólo cuando no existe un `interpreterId` autoritativo; nunca usa nombre ni sobrescribe un vínculo existente. Debe permanecer como reparación temporal de migración.
 4. **VERIFICADO**: `checkSessionAccess` exige `identity.candidateId === session.recruitmentCandidateId` y la cookie de sesión; las rutas de invitación validan/consumen el token por hash.
 5. **RESUELTO**: no existe ruta `/entry` ni grupo `(entry)`; `src/app/page.tsx` llama directamente a `resolveDestination(identity)`. La matriz de enrutamiento se prueba en `src/lib/identity/__tests__/entry-routing-matrix.test.ts`.
-6. **RESUELTO en código**: `.github/workflows/deploy.yml` falla explícitamente (`exit 1`) cuando falta un secreto de webhook, en lugar de omitir el deploy como no-op. El resultado productivo real sigue sujeto al bloqueo externo del punto 1.
+6. **CONGELADO**: `.github/workflows/deploy.yml` conserva validación/CI, pero los tres jobs de deploy están desactivados por código (`if: ${{ false }}`) durante el incidente de Easypanel; no rehabilitarlos sin acceso productivo verificado. Las guardas de webhook siguen fallando (`exit 1`) si se reactivan sin secreto.
+7. **RESUELTO**: la auditoría de audio huérfano es read-only (`scripts/audit_orphan_audio.ts` rechaza argumentos y usa `src/lib/roleplay/orphan-mp3-inventory.ts`); `.github/workflows/orphan-audio-cleanup.yml` está desactivado y sin `schedule`. No reintroducir `--delete`, inputs de borrado ni un helper paralelo durante el congelamiento.
 
 ## Change-loop contract
 

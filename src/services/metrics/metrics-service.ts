@@ -1,6 +1,11 @@
-'use server';
+/**
+ * Internal server-side metrics implementation; never expose these database
+ * mutation helpers as callable Next.js Server Actions. Any public API/action
+ * must authorize the caller explicitly before calling this service.
+ */
 
 import prisma from '@/lib/prisma';
+import { safeServerErrorCategory } from '@/lib/security/safe-server-error';
 import { getMonthBounds, getMonthBoundsForPeriod, sumEffectiveLogMinutes } from '@/lib/interpreter-metrics';
 
 const db = prisma;
@@ -101,13 +106,14 @@ export async function updateInterpreterMetrics(
       interpreterId: metrics.interpreterId,
       period: metrics.period,
       interpretedMinutes: metrics.interpretedMinutes,
-      qaScore: metrics.qaScore ? Number(metrics.qaScore) : null,
+      qaScore: metrics.qaScore == null ? null : Number(metrics.qaScore),
       rankingPosition: metrics.rankingPosition,
       totalInterpreters: metrics.totalInterpreters ?? 0,
     };
   } catch (error) {
-    console.error('[METRICS] updateInterpreterMetrics error:', error);
-    return { error: error instanceof Error ? error.message : 'Unknown error' };
+    // Provider exceptions can contain DSNs, internal SQL or interpreter PII.
+    console.error('[METRICS] updateInterpreterMetrics error:', safeServerErrorCategory(error));
+    return { error: 'Failed to update interpreter metrics' };
   }
 }
 
@@ -150,7 +156,7 @@ export async function recalculateRankings(period?: string): Promise<number> {
 
     return totalInterpreters;
   } catch (error) {
-    console.error('[METRICS] recalculateRankings error:', error);
+    console.error('[METRICS] recalculateRankings error:', safeServerErrorCategory(error));
     return 0;
   }
 }
@@ -175,7 +181,8 @@ export async function refreshAllMetrics(): Promise<{ updated: number; errors: nu
       const result = await updateInterpreterMetrics(interpreter.id, period);
       if ('error' in result) {
         errors++;
-        console.error(`[METRICS] Error updating interpreter ${interpreter.id}:`, result.error);
+        // Never write individual interpreter IDs or raw error messages to logs.
+        console.error('[METRICS] Interpreter metric refresh failed');
       } else {
         updated++;
       }
@@ -186,7 +193,7 @@ export async function refreshAllMetrics(): Promise<{ updated: number; errors: nu
 
     return { updated, errors };
   } catch (error) {
-    console.error('[METRICS] refreshAllMetrics error:', error);
+    console.error('[METRICS] refreshAllMetrics error:', safeServerErrorCategory(error));
     return { updated, errors: errors + 1 };
   }
 }
@@ -227,7 +234,7 @@ export async function getInterpreterMetrics(
 
   return {
     interpretedMinutes: metrics.interpretedMinutes,
-    qaScore: metrics.qaScore ? Number(metrics.qaScore) : null,
+    qaScore: metrics.qaScore == null ? null : Number(metrics.qaScore),
     rankingPosition: metrics.rankingPosition,
     totalInterpreters: metrics.totalInterpreters,
   };
@@ -267,7 +274,7 @@ export async function getLeaderboard(period?: string, limit = 10): Promise<Array
     interpreterId: m.interpreterId,
     name: m.interpreter?.name || 'Unknown',
     interpretedMinutes: m.interpretedMinutes,
-    qaScore: m.qaScore ? Number(m.qaScore) : null,
+    qaScore: m.qaScore == null ? null : Number(m.qaScore),
     rankingPosition: m.rankingPosition || 0,
   }));
 }

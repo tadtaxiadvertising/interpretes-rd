@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach, afterEach, vi, Mock } from 'vitest';
-import { resolveCurrentIdentity, resolveDestination } from '@/lib/identity/resolve-user';
+import { resolveCurrentIdentity, resolveDestination, requireOwnership, type ResolvedIdentity } from '@/lib/identity/resolve-user';
 
 // Mock all external dependencies BEFORE importing the module under test
 vi.mock('@/lib/supabase/server', () => ({
@@ -30,6 +30,8 @@ vi.mock('@/lib/auth-rbac', () => ({
 
 vi.mock('@/lib/admin-identity', () => ({
   resolveUserRoleByEmail: vi.fn(),
+  hasAuthoritativeAuthJsRole: (role: unknown) =>
+    typeof role === 'string' && ['ADMIN', 'HOLDER', 'INTERPRETER'].includes(role.toUpperCase()),
 }));
 
 import { createClient } from '@/lib/supabase/server';
@@ -41,6 +43,65 @@ const mockCreateClient = createClient as vi.Mock;
 const mockPrisma = prisma as any;
 const mockResolveUserRoleByEmail = resolveUserRoleByEmail as vi.Mock;
 const mockAuth = auth as vi.Mock;
+
+describe('Identity ownership authorization', () => {
+  const interpreter = {
+    role: 'interpreter',
+    interpreterId: 42,
+  } as ResolvedIdentity;
+
+  it('permits a verified interpreter to use its own positive integer interpreter ID', () => {
+    expect(requireOwnership(interpreter, 42)).toBe(interpreter);
+  });
+
+  it('rejects a resource belonging to a different interpreter', () => {
+    expect(() => requireOwnership(interpreter, 43))
+      .toThrow('Access denied: not your resource');
+  });
+
+  it('never authorizes a pair of null interpreter IDs', () => {
+    expect(() => requireOwnership({ ...interpreter, interpreterId: null }, null))
+      .toThrow('Access denied: not your resource');
+  });
+
+  it('rejects an unassigned resource for an otherwise linked interpreter', () => {
+    expect(() => requireOwnership(interpreter, null))
+      .toThrow('Access denied: not your resource');
+  });
+
+  it('rejects an unassigned interpreter for a real resource', () => {
+    expect(() => requireOwnership({ ...interpreter, interpreterId: null }, 42))
+      .toThrow('Access denied: not your resource');
+  });
+
+  it('rejects a candidate even when a legacy profile has a matching interpreter ID', () => {
+    expect(() => requireOwnership({ ...interpreter, role: 'candidate' }, 42))
+      .toThrow('Access denied: not your resource');
+  });
+
+  it.each([0, -1, 1.5, Number.NaN, Number.POSITIVE_INFINITY])(
+    'rejects malformed resource interpreter ID %s', id => {
+      expect(() => requireOwnership(interpreter, id))
+        .toThrow('Access denied: not your resource');
+    },
+  );
+
+  it.each([0, -1, 1.5, Number.NaN, Number.POSITIVE_INFINITY])(
+    'rejects malformed actor interpreter ID %s', id => {
+      expect(() => requireOwnership({ ...interpreter, interpreterId: id }, 42))
+        .toThrow('Access denied: not your resource');
+    },
+  );
+
+  it('preserves authorized admin access to resources without assigned owners', () => {
+    const admin = { ...interpreter, role: 'admin' as const, interpreterId: null };
+    expect(requireOwnership(admin, null)).toBe(admin);
+  });
+
+  it('rejects absent identity before examining resource ownership', () => {
+    expect(() => requireOwnership(null, null)).toThrow('Not authenticated');
+  });
+});
 
 describe('resolveDestination access routing', () => {
   it('routes an incomplete interpreter to the resumable onboarding step', () => {
@@ -225,6 +286,32 @@ describe('Identity Resolver', () => {
   });
 
   describe('Auth.js User Resolution', () => {
+    it('returns no identity for a revoked Auth.js session whose DB role was stripped', async () => {
+      mockCreateClient.mockResolvedValue({
+        auth: { getUser: vi.fn().mockResolvedValue({ data: { user: null } }) },
+      });
+      mockAuth.mockResolvedValue({
+        user: { id: 'deleted-rbac-user', email: 'admin@example.com', role: undefined },
+      });
+      mockPrisma.userProfile.findUnique.mockResolvedValue({
+        id: 'stale-profile', role: 'admin', email: 'admin@example.com',
+      });
+      expect(await resolveCurrentIdentity()).toBeNull();
+      expect(mockPrisma.userProfile.findUnique).not.toHaveBeenCalled();
+      expect(mockPrisma.interpreter.findFirst).not.toHaveBeenCalled();
+    });
+
+    it('rejects an unknown Auth.js role without consulting a similarly named Supabase profile', async () => {
+      mockCreateClient.mockResolvedValue({
+        auth: { getUser: vi.fn().mockResolvedValue({ data: { user: null } }) },
+      });
+      mockAuth.mockResolvedValue({
+        user: { id: 'legacy-record', email: 'test@example.com', role: 'CANDIDATE' },
+      });
+      expect(await resolveCurrentIdentity()).toBeNull();
+      expect(mockPrisma.userProfile.findUnique).not.toHaveBeenCalled();
+    });
+
     it('should resolve identity for Auth.js user with interpreter', async () => {
       const mockSupabase = { auth: { getUser: vi.fn().mockResolvedValue({ data: { user: null } }) } };
       
@@ -267,6 +354,57 @@ describe('Identity Resolver', () => {
       expect(result).not.toBeNull();
       expect(result?.role).toBe('admin');
       expect(result?.provider).toBe('authjs');
+    });
+  });
+
+  describe.each(['supabase', 'authjs'] as const)('Roleplay ownership routing (%s)', (provider) => {
+    function setupAccount(hired: boolean) {
+      const email = 'participant@example.test';
+      mockCreateClient.mockResolvedValue({
+        auth: { getUser: vi.fn().mockResolvedValue({ data: {
+          user: provider === 'supabase' ? { id: 'participant-1', email } : null,
+        } }) },
+      });
+      if (provider === 'authjs') {
+        mockAuth.mockResolvedValue({ user: { id: 'participant-1', email, role: 'INTERPRETER', interpreterId: 42 } });
+      }
+      mockPrisma.userProfile.findUnique.mockResolvedValue({
+        id: 'participant-1', email, role: 'interpreter', interpreterId: 42,
+        onboardingComplete: true,
+      });
+      mockPrisma.recruitmentCandidate.findUnique.mockResolvedValue({
+        id: 5, applications: [{ status: hired ? 'HIRED' : 'ROLEPLAY_PENDING', hiredInterpreterId: hired ? 42 : null }],
+      });
+    }
+
+    it('excludes candidate-owned legacy rows and never falls back to recruitment after hiring', async () => {
+      setupAccount(true);
+      mockPrisma.roleplaySession.findFirst.mockResolvedValue(null);
+      const identity = await resolveCurrentIdentity();
+
+      expect(identity?.role).toBe('interpreter');
+      expect(identity?.candidateId).toBe(5);
+      expect(identity?.roleplayState).toBe('NO_ROLEPLAY');
+      expect(identity?.roleplaySessionId).toBeNull();
+      expect(mockPrisma.roleplaySession.findFirst).toHaveBeenCalledTimes(1);
+      expect(mockPrisma.roleplaySession.findFirst).toHaveBeenCalledWith(expect.objectContaining({
+        where: expect.objectContaining({ interpreterId: 42, recruitmentCandidateId: null }),
+      }));
+    });
+
+    it('selects only the candidate assignment while recruitment remains active', async () => {
+      setupAccount(false);
+      mockPrisma.roleplaySession.findFirst.mockResolvedValue({ id: 'candidate-session', status: 'INVITED' });
+      const identity = await resolveCurrentIdentity();
+
+      expect(identity?.role).toBe('candidate');
+      expect(identity?.interpreterId).toBeNull();
+      expect(identity?.roleplaySessionId).toBe('candidate-session');
+      expect(mockPrisma.roleplaySession.findFirst).toHaveBeenCalledTimes(1);
+      expect(mockPrisma.roleplaySession.findFirst).toHaveBeenCalledWith(expect.objectContaining({
+        where: expect.objectContaining({ recruitmentCandidateId: 5 }),
+      }));
+      expect(resolveDestination(identity!)).toBe('/candidate');
     });
   });
 

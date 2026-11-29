@@ -6,8 +6,27 @@ import { revalidateInterpreterProfileRecords } from '@/lib/cache/revalidate-inte
 import { revalidatePath } from 'next/cache';
 import { validateAction } from '@/lib/auth/actions';
 import { z } from 'zod';
+import { safeServerErrorCategory } from '@/lib/security/safe-server-error';
 
 const db = prisma;
+
+// The database mutation is fully committed before cache invalidation.
+// A transient cache failure must never report that sensitive banking data
+// was not saved, or ask an administrator to retry a completed reset.
+function refreshSavedOnboardingViews(interpreterId: number | null) {
+  for (const path of ['/admin/users', '/interpreters', '/dashboard']) {
+    try {
+      revalidatePath(path);
+    } catch (error) {
+      console.warn('[ADMIN-ONBOARDING] Saved changes; path refresh failed:', safeServerErrorCategory(error));
+    }
+  }
+  try {
+    revalidateInterpreterProfileRecords(interpreterId);
+  } catch (error) {
+    console.warn('[ADMIN-ONBOARDING] Saved changes; profile refresh failed:', safeServerErrorCategory(error));
+  }
+}
 
 // ── Zod Schemas ──────────────────────────────────────────────────
 
@@ -96,7 +115,7 @@ export async function getOnboardingDetails(userId: string): Promise<ActionResult
       },
     };
   } catch (error) {
-    console.error('[ADMIN-ONBOARDING] getOnboardingDetails error:', error);
+    console.error('[ADMIN-ONBOARDING] getOnboardingDetails error:', safeServerErrorCategory(error));
     return { success: false, error: 'Error fetching onboarding details', code: 'INTERNAL_ERROR' };
   }
 }
@@ -155,10 +174,7 @@ export async function adminUpdateOnboardingDetails(input: unknown): Promise<Acti
       return profile;
     });
 
-    revalidatePath('/admin/users');
-    revalidatePath('/interpreters');
-    revalidatePath('/dashboard');
-    revalidateInterpreterProfileRecords(result.interpreterId);
+    refreshSavedOnboardingViews(result.interpreterId);
 
     return {
       success: true,
@@ -183,7 +199,7 @@ export async function adminUpdateOnboardingDetails(input: unknown): Promise<Acti
     if (error instanceof z.ZodError) {
       return { success: false, error: error.issues[0]?.message ?? 'Invalid banking data', code: 'VALIDATION_ERROR' };
     }
-    console.error('[ADMIN-ONBOARDING] adminUpdateOnboardingDetails error:', error);
+    console.error('[ADMIN-ONBOARDING] adminUpdateOnboardingDetails error:', safeServerErrorCategory(error));
     return { success: false, error: 'Error updating onboarding details', code: 'INTERNAL_ERROR' };
   }
 }
@@ -229,17 +245,14 @@ export async function adminResetOnboarding(input: unknown): Promise<ActionResult
       return profile;
     });
 
-    revalidatePath('/admin/users');
-    revalidatePath('/interpreters');
-    revalidatePath('/dashboard');
-    revalidateInterpreterProfileRecords(result.interpreterId);
+    refreshSavedOnboardingViews(result.interpreterId);
 
     return { success: true };
   } catch (error) {
     if (error instanceof z.ZodError) {
       return { success: false, error: 'Invalid user ID', code: 'VALIDATION_ERROR' };
     }
-    console.error('[ADMIN-ONBOARDING] adminResetOnboarding error:', error);
+    console.error('[ADMIN-ONBOARDING] adminResetOnboarding error:', safeServerErrorCategory(error));
     return { success: false, error: 'Error resetting onboarding', code: 'INTERNAL_ERROR' };
   }
 }

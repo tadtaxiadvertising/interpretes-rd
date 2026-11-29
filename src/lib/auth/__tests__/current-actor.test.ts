@@ -30,6 +30,8 @@ vi.mock('@/lib/auth-rbac', () => ({
 
 vi.mock('@/lib/admin-identity', () => ({
   resolveUserRoleByEmail: vi.fn((email, fallback) => (email === 'admin@test.com' ? 'admin' : fallback)),
+  hasAuthoritativeAuthJsRole: (role: unknown) =>
+    typeof role === 'string' && ['ADMIN', 'HOLDER', 'INTERPRETER'].includes(role.toUpperCase()),
 }));
 
 import { createClient } from '@/lib/supabase/server';
@@ -167,6 +169,35 @@ describe('CurrentActor abstraction', () => {
       expect(actor?.interpreterId).toBeNull();
     });
 
+    it('rejects an Auth.js session whose RBAC identity was removed, even if a profile remains', async () => {
+      (createClient as any).mockResolvedValue({
+        auth: { getUser: vi.fn().mockResolvedValue({ data: { user: null } }) },
+      });
+      (auth as any).mockResolvedValue({
+        user: { id: 'deleted-rbac-user', email: 'admin@test.com', role: undefined },
+      });
+      (prisma.userProfile.findUnique as any).mockResolvedValue({
+        id: 'supabase-profile', email: 'admin@test.com', role: 'admin', interpreterId: 42,
+      });
+      expect(await getCurrentActor()).toBeNull();
+      expect(prisma.userProfile.findUnique).not.toHaveBeenCalled();
+      expect(prisma.interpreter.findFirst).not.toHaveBeenCalled();
+    });
+
+    it('uses the authoritative RBAC session role rather than an unrelated profile role', async () => {
+      (createClient as any).mockResolvedValue({
+        auth: { getUser: vi.fn().mockResolvedValue({ data: { user: null } }) },
+      });
+      (auth as any).mockResolvedValue({
+        user: { id: 'rbac-interpreter', email: 'ordinary@test.com', role: 'INTERPRETER' },
+      });
+      (prisma.userProfile.findUnique as any).mockResolvedValue({
+        id: 'other-profile', role: 'admin', interpreterId: null,
+      });
+      const actor = await getCurrentActor();
+      expect(actor?.role).toBe('interpreter');
+    });
+
     it('falls back to Auth.js when Supabase not configured', async () => {
       (createClient as any).mockRejectedValue(new Error('Supabase not configured'));
       (prisma.userProfile.findUnique as any).mockResolvedValue(undefined);
@@ -261,5 +292,50 @@ describe('CurrentActor abstraction', () => {
     it('throws when interpreter accesses other resource', () => {
       expect(() => requireOwnership(baseActor, 99)).toThrow('Access denied: not your resource');
     });
+
+    it('never grants ownership when both interpreter and resource are unassigned', () => {
+      const unassigned = { ...baseActor, interpreterId: null };
+      expect(() => requireOwnership(unassigned, null))
+        .toThrow('Access denied: not your resource');
+    });
+
+    it('rejects an unassigned resource even for an interpreter linked to a real profile', () => {
+      expect(() => requireOwnership(baseActor, null))
+        .toThrow('Access denied: not your resource');
+    });
+
+    it('rejects a user without an interpreter link for a real resource', () => {
+      expect(() => requireOwnership({ ...baseActor, interpreterId: null }, 42))
+        .toThrow('Access denied: not your resource');
+    });
+
+    it('does not grant candidate role access to interpreter resources even when linked', () => {
+      expect(() => requireOwnership({ ...baseActor, role: 'candidate' }, 42))
+        .toThrow('Access denied: not your resource');
+    });
+
+    it.each([0, -1, 1.5, Number.NaN, Number.POSITIVE_INFINITY])(
+      'refuses invalid resource interpreter id %s', resourceId => {
+        expect(() => requireOwnership(baseActor, resourceId))
+          .toThrow('Access denied: not your resource');
+      },
+    );
+
+    it.each([0, -1, 1.5, Number.NaN, Number.POSITIVE_INFINITY])(
+      'refuses invalid actor interpreter id %s', actorId => {
+        expect(() => requireOwnership({ ...baseActor, interpreterId: actorId }, 42))
+          .toThrow('Access denied: not your resource');
+      },
+    );
+
+    it('still permits a fully authorized admin to inspect unassigned resources', () => {
+      const adminActor = { ...baseActor, role: 'admin' as const, interpreterId: null };
+      expect(requireOwnership(adminActor, null)).toEqual(adminActor);
+    });
+
+    it('requires authentication before ownership is checked', () => {
+      expect(() => requireOwnership(null, null)).toThrow('Not authenticated');
+    });
+
   });
 });
