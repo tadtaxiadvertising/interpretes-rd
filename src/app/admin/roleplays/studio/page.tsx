@@ -182,6 +182,9 @@ export default function RoleplayStudioPage() {
   } = useStudioEditorialHistory(excludedTurns, confirmedTurns);
   // Source identity prevents a delayed decode from updating a replacement MP3.
   const activeAudioFile = useRef<File | null>(null);
+  // Only an accepted provider download establishes source identity. A local
+  // file with an identical name or duration does not establish this association.
+  const happyScribeAudioSource = useRef<{ file: File; id: string } | null>(null);
   const subtitleImportRevision = useRef(0);
   const draftOperationRevision = useRef(0);
   const savingDraft = useRef(false);
@@ -483,6 +486,7 @@ export default function RoleplayStudioPage() {
     setAllowServerZipExport(false);
     setLocalVadSnapshot(null);
     activeAudioFile.current = null;
+    happyScribeAudioSource.current = null;
     setDetectedSilences([]);
     setSuggestedClips([]);
     setOmittedSuggestions(0);
@@ -1816,7 +1820,7 @@ export default function RoleplayStudioPage() {
     }
     // State-based disabled controls render later. The ref closes the window
     // between a first click and that render, avoiding duplicate provider exports.
-    if (!happyScribeSelectedId || happyScribeImporting || happyScribeTranscriptAbort.current || happyScribeMediaAbort.current || pendingCombinedImport.current) return;
+    if (!happyScribeSelectedId || happyScribeImporting || happyScribeListAbort.current || happyScribeTranscriptAbort.current || happyScribeMediaAbort.current || pendingCombinedImport.current) return;
     const item = happyScribeItems.find(entry => entry.id === happyScribeSelectedId);
     if (!item || !['automatic_done', 'done'].includes(item.state)) {
       setError('Selecciona una transcripción completada en HappyScribe.');
@@ -1835,6 +1839,7 @@ export default function RoleplayStudioPage() {
     happyScribeTranscriptAbort.current = controller;
     setHappyScribeImporting(true);
     setError('');
+    setNotice('');
     try {
       const response = await fetch('/api/admin/happyscribe/transcriptions', {
         method: 'POST', credentials: 'same-origin', signal: controller.signal,
@@ -1875,7 +1880,13 @@ export default function RoleplayStudioPage() {
 
   const importHappyScribeAudio = async (includeTranscript = false) => {
     // Prevent a second potentially expensive MP3 export before React rerenders.
-    if (!happyScribeSelectedId || happyScribeMediaImporting || happyScribeMediaAbort.current || happyScribeTranscriptAbort.current || pendingCombinedImport.current) return;
+    if (!happyScribeSelectedId || happyScribeMediaImporting || happyScribeListAbort.current || happyScribeMediaAbort.current || happyScribeTranscriptAbort.current || pendingCombinedImport.current) return;
+    if (includeTranscript && happyScribeAudioSource.current?.id === happyScribeSelectedId &&
+        happyScribeAudioSource.current.file === activeAudioFile.current) {
+      if (audio === activeAudioFile.current && duration > 0) await importHappyScribeTranscript();
+      else setNotice('La grabación ya está cargada. Espera su duración para importar únicamente la transcripción.');
+      return;
+    }
     const item = happyScribeItems.find(entry => entry.id === happyScribeSelectedId);
     if (!item || item.state !== 'automatic_done') {
       setError('El audio original solo está disponible para transcripciones completadas con el estado automatic_done.');
@@ -1921,6 +1932,7 @@ export default function RoleplayStudioPage() {
       const file = new File([blob], filename, { type: 'audio/mpeg' });
       chooseAudio(file, preflight);
       if (activeAudioFile.current !== file) return;
+      happyScribeAudioSource.current = { file, id: item.id };
       if (includeTranscript) {
         const pending = { source: file, id: item.id, proof: item.importProof, revision: subtitleImportRevision.current };
         pendingCombinedImport.current = pending;
@@ -2580,6 +2592,7 @@ export default function RoleplayStudioPage() {
         <HappyScribeLibraryPanel key={happyScribeFilterEpoch}
           items={happyScribeItems} selectedId={happyScribeSelectedId}
           sourceReady={sourceReady} hasSource={Boolean(audio)} waitingCombinedMetadata={waitingCombinedMetadata}
+          audioMatchesSelection={Boolean(audio && happyScribeAudioSource.current?.file === audio && happyScribeAudioSource.current.id === happyScribeSelectedId)}
           loading={happyScribeLoading} importing={happyScribeImporting}
           mediaImporting={happyScribeMediaImporting} mediaEnabled={happyScribeMediaEnabled}
           hasMore={happyScribeHasMore} configUnavailable={happyScribeConfigUnavailable}
