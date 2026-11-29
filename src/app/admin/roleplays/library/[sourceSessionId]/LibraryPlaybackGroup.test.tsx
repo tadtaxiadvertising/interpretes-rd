@@ -5,6 +5,11 @@ import LibraryPlaybackGroup, { LibraryScenarioReviewCheck, LibraryScenarioVisibi
 
 afterEach(() => { cleanup(); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
 
+function openListeningSettings() {
+  const button = screen.getByRole('button',{name:/Configuración de escucha/});
+  if (button.getAttribute('aria-expanded') !== 'true') fireEvent.click(button);
+}
+
 function mockAudio(label: string) {
   const audio = screen.getByLabelText(label) as HTMLAudioElement;
   let paused = true;
@@ -303,6 +308,7 @@ describe('library preview playback', () => {
     await first.play();
     fireEvent.ended(first.audio);
     expect(second.play).not.toHaveBeenCalled();
+    openListeningSettings();
     fireEvent.click(screen.getByRole('button',{name:/Escuchar escenarios consecutivamente/}));
     expect(second.play).not.toHaveBeenCalled();
     await first.play();
@@ -325,6 +331,7 @@ describe('library preview playback', () => {
     </LibraryPlaybackGroup>);
     const first = mockAudio('First');
     const third = mockAudio('Third');
+    openListeningSettings();
     fireEvent.click(screen.getByRole('button',{name:/Escuchar escenarios consecutivamente/}));
     await first.play();
     fireEvent.ended(first.audio);
@@ -348,6 +355,7 @@ describe('library preview playback', () => {
     const first = mockAudio('First');
     const second = mockAudio('Second');
     second.play.mockRejectedValueOnce(new Error('Autoplay denied'));
+    openListeningSettings();
     fireEvent.click(screen.getByRole('button',{name:/Escuchar escenarios consecutivamente/}));
     await first.play();
     fireEvent.ended(first.audio);
@@ -370,6 +378,7 @@ describe('library preview playback', () => {
     const first = mockAudio('First');
     const second = mockAudio('Second');
     const outside = mockAudio('Outside');
+    openListeningSettings();
     const rate = screen.getByLabelText('Velocidad de reproducción') as HTMLSelectElement;
     const checks = screen.getAllByRole('checkbox') as HTMLInputElement[];
     expect(rate.value).toBe('1');
@@ -386,6 +395,7 @@ describe('library preview playback', () => {
     expect(checks[0].checked).toBe(true);
     expect(first.play).not.toHaveBeenCalled();
     expect(second.play).not.toHaveBeenCalled();
+    openListeningSettings();
     fireEvent.click(screen.getByRole('button',{name:/Escuchar escenarios consecutivamente/}));
     await first.play();
     second.audio.playbackRate = 1;
@@ -420,6 +430,7 @@ describe('library preview playback', () => {
     const second = mockAudio('Second');
     Object.defineProperty(first.audio,'duration',{configurable:true,value:12});
     first.audio.currentTime = 3;
+    openListeningSettings();
     const panel = screen.getByRole('group',{name:'Atajos de escucha'});
     const select = screen.getByLabelText('Ir a escenario') as HTMLSelectElement;
     fireEvent.keyDown(screen.getByLabelText('Outside text'),{key:' '});
@@ -553,6 +564,7 @@ describe('library preview playback', () => {
     const second = mockAudio('Second');
     Object.defineProperty(first.audio,'duration',{configurable:true,value:30});
     fireEvent.loadedMetadata(first.audio);
+    openListeningSettings();
     fireEvent.click(screen.getByRole('button',{name:/Escuchar escenarios consecutivamente/}));
     await first.play();
     fireEvent.change(screen.getByRole('slider',{name:'Posición de reproducción'}),{target:{value:'30'}});
@@ -651,6 +663,40 @@ describe('library preview playback', () => {
     expect(second.audio.currentTime).toBe(9);
     expect(screen.getByText('0 de 4 escenarios con comprobación editorial manual.')).toBeTruthy();
     expect(first.play).not.toHaveBeenCalled();
+  });
+
+  it('keeps essential review controls visible and advanced settings reversible without losing listening state', async () => {
+    render(<LibraryPlaybackGroup scenarios={[
+      {title:'First',available:true},{title:'Second',available:true},
+    ]}>
+      <audio data-scenario-index="0" aria-label="First"/>
+      <LibraryScenarioReviewCheck index={0} available/>
+      <audio data-scenario-index="1" aria-label="Second"/>
+    </LibraryPlaybackGroup>);
+    const first = mockAudio('First');
+    const second = mockAudio('Second');
+    const settings = screen.getByRole('button',{name:/Configuración de escucha/});
+    expect(settings.getAttribute('aria-expanded')).toBe('false');
+    expect(screen.queryByRole('group',{name:'Atajos de escucha'})).toBeNull();
+    expect(screen.queryByRole('combobox',{name:'Velocidad de reproducción'})).toBeNull();
+    expect(screen.getByRole('group',{name:'Filtros de revisión'})).toBeTruthy();
+    expect(screen.getByRole('button',{name:'Reproducir escenario'})).toBeTruthy();
+    fireEvent.click(screen.getByRole('checkbox'));
+    openListeningSettings();
+    fireEvent.change(screen.getByRole('combobox',{name:'Velocidad de reproducción'}),{target:{value:'1.5'}});
+    fireEvent.click(screen.getByRole('button',{name:/Escuchar escenarios consecutivamente/}));
+    fireEvent.click(settings);
+    expect(settings.getAttribute('aria-expanded')).toBe('false');
+    expect(screen.getByRole('button',{name:'Detener escucha consecutiva'})).toBeTruthy();
+    await first.play();
+    fireEvent.ended(first.audio);
+    expect(second.play).toHaveBeenCalledOnce();
+    fireEvent.click(screen.getByRole('button',{name:'Detener escucha consecutiva'}));
+    expect(second.pause).toHaveBeenCalledOnce();
+    expect(screen.getByText('Escucha consecutiva detenida.')).toBeTruthy();
+    openListeningSettings();
+    expect((screen.getByRole('combobox',{name:'Velocidad de reproducción'}) as HTMLSelectElement).value).toBe('1.5');
+    expect((screen.getByRole('checkbox') as HTMLInputElement).checked).toBe(true);
   });
 
   it('pauses active playback on unmount and leaves idle controls untouched', async () => {
