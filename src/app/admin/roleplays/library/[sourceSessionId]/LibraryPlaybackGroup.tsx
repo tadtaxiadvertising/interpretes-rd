@@ -88,6 +88,7 @@ export default function LibraryPlaybackGroup({ children, scenarios = [], renewal
   const [requestedSelected, setSelected] = useState(0);
   const [filter, setFilter] = useState<ReviewFilter>('all');
   const [individual, setIndividual] = useState(false);
+  const [settingsOpen, setSettingsOpen] = useState(false);
   const requestedFocus = useRef<number | null>(null);
   const [playingIndex, setPlayingIndex] = useState<number | null>(null);
   const [consecutive, setConsecutive] = useState(false);
@@ -437,37 +438,6 @@ export default function LibraryPlaybackGroup({ children, scenarios = [], renewal
           {availableCount > 0 && <progress aria-label="Audios que llegaron al final" value={finishedCount} max={availableCount} className="h-2 w-full accent-[var(--theme-link)]" />}
           <p className="text-xs text-[var(--text-secondary)]">Indicador temporal de reproducción, no certifica una revisión completa. Se reinicia al salir.</p>
           <div className="space-y-2 rounded-lg border border-[var(--theme-control-border)] p-3">
-            <div className="flex flex-wrap items-end gap-2">
-              <div className="min-w-0 flex-1">
-                <label htmlFor="library-playback-rate" className="mb-1 block text-sm font-semibold text-[var(--foreground)]">Velocidad de reproducción</label>
-                <select id="library-playback-rate" value={playbackRate} onChange={event => changePlaybackRate(event.target.value)}
-                  className="min-h-11 w-full rounded-lg border border-[var(--theme-control-border)] bg-[var(--theme-control-bg)] px-3 py-2 text-base text-[var(--theme-control-text)] focus-visible:outline-2 focus-visible:outline-[var(--theme-focus)]">
-                  {REVIEW_PLAYBACK_RATES.map(rate => <option key={rate} value={rate}>{rate}×{rate === 1 ? ' — Normal' : ''}</option>)}
-                </select>
-              </div>
-              {playbackRate !== 1 && <button type="button" onClick={() => changePlaybackRate('1')} className="theme-action-secondary min-h-11 rounded-lg px-3 py-2 text-sm font-semibold">Restablecer 1×</button>}
-            </div>
-            <p className="text-xs text-[var(--text-secondary)]">Se aplica a los audios de esta revisión, sin cambiar los archivos ni las comprobaciones. Se restablece al salir.</p>
-            <button type="button" aria-pressed={consecutive} onClick={() => {
-                const enabled = !consecutiveEnabled.current;
-                consecutiveEnabled.current = enabled;
-                setConsecutive(enabled);
-                setListeningMessage('');
-                if (!enabled) stopSequence();
-              }} className="theme-action-secondary min-h-11 rounded-lg px-3 py-2 text-sm font-semibold">
-              Escuchar escenarios consecutivamente: {consecutive ? 'activado' : 'desactivado'}
-            </button>
-            <p className="text-xs text-[var(--text-secondary)]">Pulsa reproducir en un escenario para empezar. Se detiene ante un audio no disponible o al terminar; no confirma la revisión editorial.</p>
-            {consecutive && <button type="button" onClick={stopListening} className="theme-action-secondary min-h-11 rounded-lg px-3 py-2 text-sm font-semibold">Detener escucha consecutiva</button>}
-            <div tabIndex={0} role="group" aria-label="Atajos de escucha" aria-keyshortcuts="Space ArrowLeft ArrowRight ArrowUp ArrowDown" onKeyDown={handleReviewShortcut}
-              className="rounded-lg border border-[var(--theme-control-border)] p-3 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--theme-focus)]">
-              <p className="text-sm font-semibold text-[var(--foreground)]">Atajos de escucha</p>
-              <p aria-live="polite" className="mt-1 text-sm text-[var(--text-secondary)]">{selected < 0 ? 'Sin coincidencias' : 'Escenario ' + (selected + 1) + ': ' + scenarios[selected]?.title + (!playable(selected) ? ' — Audio no disponible' : '')}</p>
-              <p className="mt-1 text-xs text-[var(--text-secondary)]">Con el foco en este panel: Espacio reproduce o pausa; ← / → retrocede o avanza 5 segundos; ↑ / ↓ cambia de escenario sin reproducirlo.</p>
-            </div>
-            {listeningMessage && <p aria-live="polite" className="text-sm text-[var(--text-secondary)]">{listeningMessage}</p>}
-          </div>
-          <div className="space-y-2 rounded-lg border border-[var(--theme-control-border)] p-3">
             <p aria-live="polite" className="text-sm font-semibold text-[var(--foreground)]">{checkedCount} de {scenarios.length} escenarios con comprobación editorial manual.</p>
             <progress aria-label="Comprobación editorial manual" value={checkedCount} max={scenarios.length} className="h-2 w-full accent-[var(--theme-link)]" />
             <p className="text-xs text-[var(--text-secondary)]">Marca cada escenario después de comprobar su audio, hablante, idioma e instrucciones. Es una ayuda temporal: no modifica la plantilla ni autoriza su asignación.</p>
@@ -510,6 +480,42 @@ export default function LibraryPlaybackGroup({ children, scenarios = [], renewal
             </div>
             <button type="button" disabled={selected < 0} onClick={() => jump(selected)} className="theme-action-secondary min-h-11 rounded-lg px-4 py-2 text-sm font-semibold">Ir</button>
           </div>
+          <div className="rounded-lg border border-[var(--theme-control-border)]">
+            <button type="button" aria-expanded={settingsOpen} aria-controls="library-listening-settings" onClick={() => setSettingsOpen(previous => !previous)}
+              className="flex min-h-11 w-full flex-wrap items-center justify-between gap-2 rounded-lg px-3 py-2 text-left text-sm font-semibold text-[var(--foreground)] focus-visible:outline-2 focus-visible:outline-[var(--theme-focus)]">
+              <span>Configuración de escucha</span>
+              <span className="text-xs font-normal text-[var(--text-secondary)]">{playbackRate}× · {consecutive ? 'Consecutiva activa' : 'Manual'} · {settingsOpen ? 'Ocultar' : 'Mostrar'}</span>
+            </button>
+            <div id="library-listening-settings" hidden={!settingsOpen} className="space-y-2 border-t border-[var(--border)] p-3">
+            <div className="flex flex-wrap items-end gap-2">
+              <div className="min-w-0 flex-1">
+                <label htmlFor="library-playback-rate" className="mb-1 block text-sm font-semibold text-[var(--foreground)]">Velocidad de reproducción</label>
+                <select id="library-playback-rate" value={playbackRate} onChange={event => changePlaybackRate(event.target.value)}
+                  className="min-h-11 w-full rounded-lg border border-[var(--theme-control-border)] bg-[var(--theme-control-bg)] px-3 py-2 text-base text-[var(--theme-control-text)] focus-visible:outline-2 focus-visible:outline-[var(--theme-focus)]">
+                  {REVIEW_PLAYBACK_RATES.map(rate => <option key={rate} value={rate}>{rate}×{rate === 1 ? ' — Normal' : ''}</option>)}
+                </select>
+              </div>
+              {playbackRate !== 1 && <button type="button" onClick={() => changePlaybackRate('1')} className="theme-action-secondary min-h-11 rounded-lg px-3 py-2 text-sm font-semibold">Restablecer 1×</button>}
+            </div>
+            <p className="text-xs text-[var(--text-secondary)]">Se aplica a los audios de esta revisión, sin cambiar los archivos ni las comprobaciones. Se restablece al salir.</p>
+            <button type="button" aria-pressed={consecutive} onClick={() => {
+                const enabled = !consecutiveEnabled.current;
+                consecutiveEnabled.current = enabled;
+                setConsecutive(enabled);
+                setListeningMessage('');
+                if (!enabled) stopSequence();
+              }} className="theme-action-secondary min-h-11 rounded-lg px-3 py-2 text-sm font-semibold">
+              Escuchar escenarios consecutivamente: {consecutive ? 'activado' : 'desactivado'}
+            </button>
+            <p className="text-xs text-[var(--text-secondary)]">Pulsa reproducir en un escenario para empezar. Se detiene ante un audio no disponible o al terminar; no confirma la revisión editorial.</p>
+            <div tabIndex={0} role="group" aria-label="Atajos de escucha" aria-keyshortcuts="Space ArrowLeft ArrowRight ArrowUp ArrowDown" onKeyDown={handleReviewShortcut}
+              className="rounded-lg border border-[var(--theme-control-border)] p-3 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--theme-focus)]">
+              <p className="text-sm font-semibold text-[var(--foreground)]">Atajos de escucha</p>
+              <p aria-live="polite" className="mt-1 text-sm text-[var(--text-secondary)]">{selected < 0 ? 'Sin coincidencias' : 'Escenario ' + (selected + 1) + ': ' + scenarios[selected]?.title + (!playable(selected) ? ' — Audio no disponible' : '')}</p>
+              <p className="mt-1 text-xs text-[var(--text-secondary)]">Con el foco en este panel: Espacio reproduce o pausa; ← / → retrocede o avanza 5 segundos; ↑ / ↓ cambia de escenario sin reproducirlo.</p>
+            </div>
+            </div>
+          </div>
         </nav>
       )}
       {scenarios.length > 0 && (
@@ -527,15 +533,17 @@ export default function LibraryPlaybackGroup({ children, scenarios = [], renewal
             <button type="button" disabled={followingIndex === undefined} aria-label="Escenario siguiente" onClick={() => runListeningAction('ArrowDown')} className="theme-action-secondary min-h-11 min-w-0 rounded-lg px-1 text-sm font-semibold disabled:opacity-50">→</button>
           </div>
           <div className="flex flex-wrap items-center justify-between gap-1">
-            <button type="button" onClick={() => jump(selected)} className="min-h-11 rounded-lg px-2 text-xs font-semibold text-[var(--theme-link)] hover:underline">Ver escenario</button>
+            <button type="button" disabled={selected < 0} onClick={() => jump(selected)} className="min-h-11 rounded-lg px-2 text-xs font-semibold text-[var(--theme-link)] hover:underline disabled:opacity-50">Ver escenario</button>
             {playingIndex !== null && playingIndex !== selected && <button type="button" onClick={() => {
               stopSequence();
               setPlayingIndex(null);
               for (const audio of group.current?.querySelectorAll('audio') ?? []) { if (!audio.paused) audio.pause(); }
             }} className="theme-action-secondary min-h-11 rounded-lg px-2 text-xs font-semibold">Pausar audio activo</button>}
-            <button type="button" aria-pressed={individual} onClick={toggleIndividual} className="theme-action-secondary min-h-11 rounded-lg px-2 text-xs font-semibold">{individual ? 'Ver todos los escenarios' : 'Revisar uno a la vez'}</button>
+            <button type="button" aria-pressed={individual} onClick={toggleIndividual} className="theme-action-secondary min-h-11 rounded-lg px-2 text-xs font-semibold">{individual ? (filter === 'all' ? 'Ver todos los escenarios' : 'Ver lista filtrada') : 'Revisar uno a la vez'}</button>
+            {consecutive && <button type="button" onClick={stopListening} className="theme-action-secondary min-h-11 rounded-lg px-3 py-2 text-sm font-semibold">Detener escucha consecutiva</button>}
             <span className="text-xs text-[var(--text-secondary)]">{!selectedPlayable ? 'Audio no disponible' : individual ? 'Vista individual' : 'Vista completa'}</span>
           </div>
+            {listeningMessage && <p aria-live="polite" className="text-sm text-[var(--text-secondary)]">{listeningMessage}</p>}
         </div>
       )}
       <p className="text-sm text-[var(--text-secondary)]">Al reproducir otro escenario se pausa el anterior. Puedes continuar desde donde lo dejaste.</p>
