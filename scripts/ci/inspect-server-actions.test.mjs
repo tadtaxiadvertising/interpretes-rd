@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, writeFileSync, rmSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
@@ -87,4 +87,30 @@ test('rejects a missing package, missing key, changed key or changed action set'
     assert.match(cli.stderr, /packaged_action_set_mismatch/);
     assert.doesNotMatch(cli.stderr, /SYNTHETIC_PRIVATE|OTHER_SYNTHETIC_KEY/);
   });
+});
+
+// The native Easypanel build does not execute GitHub's workflow steps.
+const dockerGate = 'RUN node scripts/ci/inspect-server-actions.mjs --verify-package . .next/standalone';
+function assertNativeBuildGate(dockerfile) {
+  const lines = dockerfile.split(/\r?\n/).map(line => line.trim());
+  const builder = lines.findIndex(line => /^FROM\s+\S+\s+AS\s+builder$/i.test(line));
+  const runner = lines.findIndex(line => /^FROM\s+\S+\s+AS\s+runner$/i.test(line));
+  const build = lines.indexOf('RUN npm run build');
+  const gate = lines.indexOf(dockerGate);
+  assert.ok(builder >= 0 && builder < build && build < gate && gate < runner,
+    'Native Docker build must verify its standalone artifact before packaging');
+  assert.equal(lines.filter(line => line === dockerGate).length, 1);
+}
+
+test('native Dockerfile has an unconditional builder-stage Server Action gate', () => {
+  const dockerfile = readFileSync(new URL('../../Dockerfile', import.meta.url), 'utf8');
+  assertNativeBuildGate(dockerfile);
+});
+
+test('native build guard detects removed, commented or failure-masked verification', () => {
+  const dockerfile = readFileSync(new URL('../../Dockerfile', import.meta.url), 'utf8');
+  for (const replacement of ['', '# ' + dockerGate, dockerGate + ' || true']) {
+    assert.throws(() => assertNativeBuildGate(dockerfile.replace(dockerGate, replacement)),
+      /Native Docker build must verify/);
+  }
 });
