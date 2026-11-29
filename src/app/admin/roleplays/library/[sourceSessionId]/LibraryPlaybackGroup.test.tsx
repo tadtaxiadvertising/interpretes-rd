@@ -1,9 +1,9 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import LibraryPlaybackGroup, { LibraryScenarioReviewCheck } from './LibraryPlaybackGroup';
 
-afterEach(() => { cleanup(); vi.restoreAllMocks(); });
+afterEach(() => { cleanup(); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
 
 function mockAudio(label: string) {
   const audio = screen.getByLabelText(label) as HTMLAudioElement;
@@ -198,6 +198,95 @@ describe('library preview playback', () => {
     expect(screen.getByText('Todos los escenarios están marcados manualmente. La asignación conserva sus validaciones independientes.')).toBeTruthy();
     expect(document.activeElement).toBe(summary);
     expect(screen.getByRole('status').textContent).toContain('0 de 1');
+  });
+
+  it('invalidates a failed audio review, skips it and requires explicit rechecking after recovery', () => {
+    render(<LibraryPlaybackGroup scenarios={[
+      {title:'First',available:true},{title:'Second',available:true},
+    ]}>
+      <article id="library-scenario-1" tabIndex={-1} aria-label="First scenario">
+        <audio data-scenario-index="0" aria-label="First"/>
+        <LibraryScenarioReviewCheck index={0} available/>
+      </article>
+      <article id="library-scenario-2" tabIndex={-1} aria-label="Second scenario">
+        <audio data-scenario-index="1" aria-label="Second"/>
+        <LibraryScenarioReviewCheck index={1} available/>
+      </article>
+    </LibraryPlaybackGroup>);
+    const first = mockAudio('First');
+    const second = mockAudio('Second');
+    const load = vi.spyOn(first.audio, 'load').mockImplementation(() => {});
+    const checks = screen.getAllByRole('checkbox') as HTMLInputElement[];
+    for (const name of ['First scenario','Second scenario']) {
+      Object.defineProperty(screen.getByRole('article',{name}),'scrollIntoView',{configurable:true,value:vi.fn()});
+    }
+    fireEvent.ended(first.audio);
+    fireEvent.click(checks[0]);
+    expect(checks[0].checked).toBe(true);
+    fireEvent.error(first.audio);
+    expect(checks[0].disabled).toBe(true);
+    expect(checks[0].checked).toBe(false);
+    expect(checks[1].disabled).toBe(false);
+    expect(screen.getByRole('status').textContent).toContain('0 de 1');
+    expect(screen.getByText('0 de 2 escenarios con comprobación editorial manual.')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button',{name:'Ver primer audio con error'}));
+    expect(document.activeElement).toBe(screen.getByRole('article',{name:'First scenario'}));
+    fireEvent.click(screen.getByRole('button',{name:'Siguiente comprobación pendiente'}));
+    expect(document.activeElement).toBe(screen.getByRole('article',{name:'Second scenario'}));
+    fireEvent.click(screen.getByRole('button',{name:'Reintentar carga del audio'}));
+    expect(load).toHaveBeenCalledOnce();
+    expect(checks[0].disabled).toBe(true);
+    fireEvent.canPlay(first.audio);
+    expect(checks[0].disabled).toBe(false);
+    expect(checks[0].checked).toBe(false);
+    expect(screen.getByRole('status').textContent).toContain('0 de 2');
+    expect(screen.queryByRole('button',{name:'Reintentar carga del audio'})).toBeNull();
+    expect(first.play).not.toHaveBeenCalled();
+    expect(second.play).not.toHaveBeenCalled();
+    fireEvent.click(checks[0]);
+    expect(checks[0].checked).toBe(true);
+  });
+
+  it('renews only the failed URL without discarding another manual check', async () => {
+    const fetchMock = vi.fn().mockResolvedValue({
+      ok: true, json: async () => ({ success:true, data:{ audioUrl:'https://storage.invalid/renewed' } }),
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    render(<LibraryPlaybackGroup renewal={{sourceSessionId:'session-123',fingerprint:'a'.repeat(64)}} scenarios={[
+      {title:'First',available:true},{title:'Second',available:true},
+    ]}>
+      <article id="library-scenario-1" tabIndex={-1}>
+        <audio src="https://storage.invalid/old-first" data-scenario-index="0" aria-label="First"/>
+        <LibraryScenarioReviewCheck index={0} available/>
+      </article>
+      <article id="library-scenario-2" tabIndex={-1}>
+        <audio src="https://storage.invalid/old-second" data-scenario-index="1" aria-label="Second"/>
+        <LibraryScenarioReviewCheck index={1} available/>
+      </article>
+    </LibraryPlaybackGroup>);
+    const first = mockAudio('First');
+    const second = mockAudio('Second');
+    const load = vi.spyOn(first.audio,'load').mockImplementation(() => {});
+    const secondLoad = vi.spyOn(second.audio,'load').mockImplementation(() => {});
+    const checks = screen.getAllByRole('checkbox') as HTMLInputElement[];
+    fireEvent.click(checks[0]);
+    fireEvent.click(checks[1]);
+    fireEvent.error(first.audio);
+    fireEvent.click(screen.getByRole('button',{name:'Renovar enlace de audio'}));
+    await waitFor(() => expect(first.audio.src).toBe('https://storage.invalid/renewed'));
+    expect(fetchMock).toHaveBeenCalledOnce();
+    expect(JSON.parse(fetchMock.mock.calls[0][1].body)).toEqual({sourceSessionId:'session-123',fingerprint:'a'.repeat(64),index:0});
+    expect(load).toHaveBeenCalledOnce();
+    expect(secondLoad).not.toHaveBeenCalled();
+    expect(second.audio.src).toBe('https://storage.invalid/old-second');
+    expect(checks[1].checked).toBe(true);
+    expect(checks[0].disabled).toBe(true);
+    fireEvent.canPlay(first.audio);
+    expect(checks[0].disabled).toBe(false);
+    expect(checks[0].checked).toBe(false);
+    expect(checks[1].checked).toBe(true);
+    expect(first.play).not.toHaveBeenCalled();
+    expect(second.play).not.toHaveBeenCalled();
   });
 
   it('pauses active playback on unmount and leaves idle controls untouched', async () => {

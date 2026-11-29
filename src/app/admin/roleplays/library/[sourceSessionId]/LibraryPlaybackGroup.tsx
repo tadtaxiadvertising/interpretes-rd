@@ -6,6 +6,11 @@ type Scenario = { title: string; available: boolean; reviewCount?: number };
 
 const ReviewContext = createContext<{
   checked: ReadonlySet<number>;
+  failed: ReadonlySet<number>;
+  retry: (index: number) => void;
+  renew?: (index: number) => void;
+  renewing: ReadonlySet<number>;
+  renewalMessages: ReadonlyMap<number, string>;
   toggle: (index: number, value: boolean) => void;
   advance: (index: number) => void;
 } | null>(null);
@@ -14,15 +19,24 @@ const ReviewContext = createContext<{
 export function LibraryScenarioReviewCheck({ index, available }: { index: number; available: boolean }) {
   const review = useContext(ReviewContext);
   if (!review) return null;
+  const failed = review.failed.has(index);
+  const playable = available && !failed;
   return (
     <div className="mt-4 border-t border-[var(--border)] pt-3">
       <label className="flex min-h-11 items-center gap-3 text-sm font-medium text-[var(--foreground)]">
-        <input type="checkbox" className="h-5 w-5 shrink-0 accent-[var(--theme-link)] focus-visible:outline-2 focus-visible:outline-[var(--theme-focus)] focus-visible:outline-offset-2" checked={available && review.checked.has(index)}
-          disabled={!available} onChange={event => review.toggle(index, event.target.checked)}
+        <input type="checkbox" className="h-5 w-5 shrink-0 accent-[var(--theme-link)] focus-visible:outline-2 focus-visible:outline-[var(--theme-focus)] focus-visible:outline-offset-2" checked={playable && review.checked.has(index)}
+          disabled={!playable} onChange={event => review.toggle(index, event.target.checked)}
           aria-label={`Comprobación editorial del escenario ${index + 1}`} />
         Comprobación editorial realizada
       </label>
-      {available ? (
+      {failed && <div className="mb-2 space-y-2 rounded-lg border border-[var(--theme-control-border)] p-3">
+        <p role="alert" className="text-sm text-[var(--theme-warning)]">No se pudo cargar o reproducir este audio. La comprobación manual queda pendiente.</p>
+        <button type="button" disabled={review.renewing.has(index)} onClick={() => review.retry(index)} className="theme-action-secondary min-h-11 rounded-lg px-3 py-2 text-sm font-semibold">Reintentar carga del audio</button>
+        {review.renew && <button type="button" disabled={review.renewing.has(index)} onClick={() => review.renew?.(index)} className="theme-action-secondary ml-2 min-h-11 rounded-lg px-3 py-2 text-sm font-semibold disabled:opacity-50">{review.renewing.has(index) ? 'Renovando enlace…' : 'Renovar enlace de audio'}</button>}
+        {review.renewalMessages.get(index) && <p aria-live="polite" className="text-xs text-[var(--text-secondary)]">{review.renewalMessages.get(index)}</p>}
+        <p className="text-xs text-[var(--text-secondary)]">{review.renew ? 'Si el enlace caducó, renueva solo este audio. Las otras comprobaciones se conservan.' : 'Si el enlace caducó, vuelve a abrir la plantilla para obtener otro. La revisión manual es temporal.'}</p>
+      </div>}
+      {playable ? (
         <button type="button" onClick={() => review.advance(index)}
           className="theme-action-secondary mt-2 inline-flex min-h-11 w-full items-center justify-center rounded-lg px-4 py-2 text-sm font-semibold sm:w-auto">
           {review.checked.has(index) ? 'Continuar revisión' : 'Comprobar y continuar'}
@@ -34,28 +48,87 @@ export function LibraryScenarioReviewCheck({ index, available }: { index: number
 
 /** Coordinate native controls within this review only. Never autoplay or
  * rewind another scenario, and leave unrelated media outside the group alone. */
-export default function LibraryPlaybackGroup({ children, scenarios = [] }: { children: ReactNode; scenarios?: readonly Scenario[] }) {
+export default function LibraryPlaybackGroup({ children, scenarios = [], renewal }: { children: ReactNode; scenarios?: readonly Scenario[]; renewal?: { sourceSessionId: string; fingerprint: string } }) {
   const group = useRef<HTMLElement>(null);
   const summary = useRef<HTMLElement>(null);
   const [selected, setSelected] = useState(0);
   const [finished, setFinished] = useState<ReadonlySet<number>>(() => new Set());
   const [checked, setChecked] = useState<ReadonlySet<number>>(() => new Set());
+  const [failed, setFailed] = useState<ReadonlySet<number>>(() => new Set());
+  const renewalRequests = useRef(new Map<number, AbortController>());
+  const [renewing, setRenewing] = useState<ReadonlySet<number>>(() => new Set());
+  const [renewalMessages, setRenewalMessages] = useState<ReadonlyMap<number, string>>(() => new Map());
   useEffect(() => {
     const section = group.current;
     if (!section) return;
+    const requests = renewalRequests.current;
     return () => {
+      for (const controller of requests.values()) controller.abort();
+      requests.clear();
       for (const audio of section.querySelectorAll('audio')) {
         if (!audio.paused) audio.pause();
       }
     };
   }, []);
-  const availableCount = scenarios.filter(scenario => scenario.available).length;
-  const finishedCount = scenarios.filter((scenario, index) => scenario.available && finished.has(index)).length;
-  const checkedCount = scenarios.filter((scenario, index) => scenario.available && checked.has(index)).length;
-  const pending = scenarios.flatMap((scenario, index) => scenario.available && !checked.has(index) ? [index] : []);
+  const playable = (index: number) => Boolean(scenarios[index]?.available && !failed.has(index));
+  const availableCount = scenarios.filter((_, index) => playable(index)).length;
+  const finishedCount = scenarios.filter((_, index) => playable(index) && finished.has(index)).length;
+  const checkedCount = scenarios.filter((_, index) => playable(index) && checked.has(index)).length;
+  const pending = scenarios.flatMap((_, index) => playable(index) && !checked.has(index) ? [index] : []);
+  const failedIndices = scenarios.flatMap((scenario, index) => scenario.available && failed.has(index) ? [index] : []);
+  const mediaIndex = (target: EventTarget | null) => {
+    if (!(target instanceof HTMLAudioElement)) return undefined;
+    const value = target.dataset.scenarioIndex;
+    if (value === undefined || !/^[0-9]+$/.test(value)) return undefined;
+    const index = Number(value);
+    return scenarios[index]?.available ? index : undefined;
+  };
+  const retry = (index: number) => {
+    if (!failed.has(index)) return;
+    group.current?.querySelector<HTMLAudioElement>('audio[data-scenario-index="' + index + '"]')?.load();
+  };
+  const renew = async (index: number) => {
+    if (!renewal || !failed.has(index) || renewalRequests.current.has(index)) return;
+    const section = group.current;
+    const audio = section?.querySelector<HTMLAudioElement>('audio[data-scenario-index="' + index + '"]');
+    if (!section || !audio) return;
+    const controller = new AbortController();
+    renewalRequests.current.set(index, controller);
+    setRenewing(previous => new Set([...previous, index]));
+    setRenewalMessages(previous => new Map(previous).set(index, ''));
+    const timer = setTimeout(() => controller.abort(), 15000);
+    const current = () => renewalRequests.current.get(index) === controller &&
+      group.current === section && section.contains(audio);
+    try {
+      const response = await fetch('/api/admin/roleplays/library/preview', {
+        method: 'POST', credentials: 'same-origin', cache: 'no-store',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ ...renewal, index }), signal: controller.signal,
+      });
+      const body = await response.json();
+      const url = body?.data?.audioUrl;
+      if (!response.ok || body?.success !== true || typeof url !== 'string' || new URL(url).protocol !== 'https:') throw new Error();
+      if (!current() || controller.signal.aborted) return;
+      setFailed(previous => new Set([...previous, index]));
+      setChecked(previous => new Set([...previous].filter(value => value !== index)));
+      setFinished(previous => new Set([...previous].filter(value => value !== index)));
+      if (!audio.paused) audio.pause();
+      audio.src = url;
+      audio.load();
+      setRenewalMessages(previous => new Map(previous).set(index, 'Enlace renovado. Comprueba el audio de nuevo.'));
+    } catch {
+      if (current()) setRenewalMessages(previous => new Map(previous).set(index, 'No se pudo renovar el enlace. Inténtalo de nuevo o vuelve a la biblioteca si cambió la plantilla.'));
+    } finally {
+      clearTimeout(timer);
+      if (current()) {
+        renewalRequests.current.delete(index);
+        setRenewing(previous => new Set([...previous].filter(value => value !== index)));
+      }
+    }
+  };
   const nextPending = pending.find(index => index > selected) ?? pending[0];
   const toggle = (index: number, value: boolean) => {
-    if (!scenarios[index]?.available) return;
+    if (!playable(index)) return;
     setChecked(previous => {
       const next = new Set(previous);
       if (value) next.add(index); else next.delete(index);
@@ -70,7 +143,7 @@ export default function LibraryPlaybackGroup({ children, scenarios = [] }: { chi
     article.scrollIntoView({ block: 'start', behavior: 'instant' });
   };
   const advance = (index: number) => {
-    if (!scenarios[index]?.available) return;
+    if (!playable(index)) return;
     const remaining = pending.filter(candidate => candidate !== index);
     const next = remaining.find(candidate => candidate > index) ?? remaining[0];
     toggle(index, true);
@@ -96,13 +169,22 @@ export default function LibraryPlaybackGroup({ children, scenarios = [] }: { chi
           if (audio !== current && !audio.paused) audio.pause();
         }
       }}
+      onErrorCapture={event => {
+        const index = mediaIndex(event.target);
+        if (index === undefined) return;
+        setFailed(previous => previous.has(index) ? previous : new Set([...previous, index]));
+        // A playback failure invalidates the local check and completion indicator.
+        setChecked(previous => new Set([...previous].filter(value => value !== index)));
+        setFinished(previous => new Set([...previous].filter(value => value !== index)));
+      }}
+      onCanPlayCapture={event => {
+        const index = mediaIndex(event.target);
+        if (index === undefined) return;
+        setFailed(previous => previous.has(index) ? new Set([...previous].filter(value => value !== index)) : previous);
+      }}
       onEndedCapture={event => {
-        const audio = event.target;
-        if (!(audio instanceof HTMLAudioElement)) return;
-        const value = audio.dataset.scenarioIndex;
-        if (value === undefined || !/^[0-9]+$/.test(value)) return;
-        const index = Number(value);
-        if (!scenarios[index]?.available) return;
+        const index = mediaIndex(event.target);
+        if (index === undefined || !playable(index)) return;
         setFinished(previous => previous.has(index) ? previous : new Set([...previous, index]));
       }}>
       {scenarios.length > 0 && (
@@ -120,6 +202,12 @@ export default function LibraryPlaybackGroup({ children, scenarios = [] }: { chi
             {checkedCount === scenarios.length && <p className="text-sm font-medium text-[var(--theme-success)]">Todos los escenarios están marcados manualmente. La asignación conserva sus validaciones independientes.</p>}
             {availableCount < scenarios.length && <p className="text-xs text-[var(--text-secondary)]">Los escenarios sin audio disponible no pueden marcarse.</p>}
           </div>
+          {failedIndices.length > 0 && (
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[var(--theme-control-border)] p-3">
+              <p className="text-sm text-[var(--theme-warning)]">{failedIndices.length} audios con error de reproducción en esta revisión.</p>
+              <button type="button" onClick={() => { setSelected(failedIndices[0]); jump(failedIndices[0]); }} className="theme-action-secondary min-h-11 rounded-lg px-3 py-2 text-sm font-semibold">Ver primer audio con error</button>
+            </div>
+          )}
           {reviewIndices.length > 0 && (
             <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[var(--theme-control-border)] p-3">
               <p className="text-sm text-[var(--text-secondary)]">{reviewIndices.length} de {scenarios.length} escenarios con avisos editoriales. Son orientativos, no bloquean la asignación.</p>
@@ -131,7 +219,7 @@ export default function LibraryPlaybackGroup({ children, scenarios = [] }: { chi
               <label htmlFor="library-scenario-select" className="mb-1 block text-sm font-semibold text-[var(--foreground)]">Ir a escenario</label>
               <select id="library-scenario-select" value={selected} onChange={event => setSelected(Number(event.target.value))}
                 className="min-h-11 w-full rounded-lg border border-[var(--theme-control-border)] bg-[var(--theme-control-bg)] px-3 py-2 text-base text-[var(--theme-control-text)] focus-visible:outline-2 focus-visible:outline-[var(--theme-focus)] focus-visible:outline-offset-2">
-                {scenarios.map((scenario, index) => <option key={index} value={index}>{index + 1}. {scenario.title}{!scenario.available ? ' — Sin audio' : finished.has(index) ? ' — Llegó al final' : ''}{(scenario.reviewCount ?? 0) > 0 ? ' — Revisar metadatos' : ''}{scenario.available && checked.has(index) ? ' — Comprobado manualmente' : ''}</option>)}
+                {scenarios.map((scenario, index) => <option key={index} value={index}>{index + 1}. {scenario.title}{failed.has(index) ? ' — Error de audio' : !scenario.available ? ' — Sin audio' : finished.has(index) ? ' — Llegó al final' : ''}{(scenario.reviewCount ?? 0) > 0 ? ' — Revisar metadatos' : ''}{playable(index) && checked.has(index) ? ' — Comprobado manualmente' : ''}</option>)}
               </select>
             </div>
             <button type="button" onClick={() => jump(selected)} className="theme-action-secondary min-h-11 rounded-lg px-4 py-2 text-sm font-semibold">Ir</button>
@@ -139,7 +227,7 @@ export default function LibraryPlaybackGroup({ children, scenarios = [] }: { chi
         </nav>
       )}
       <p className="text-sm text-[var(--text-secondary)]">Al reproducir otro escenario se pausa el anterior. Puedes continuar desde donde lo dejaste.</p>
-      <ReviewContext.Provider value={{ checked, toggle, advance }}>{children}</ReviewContext.Provider>
+      <ReviewContext.Provider value={{ checked, failed, retry, renew: renewal ? renew : undefined, renewing, renewalMessages, toggle, advance }}>{children}</ReviewContext.Provider>
     </section>
   );
 }
