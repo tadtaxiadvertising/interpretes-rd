@@ -21,6 +21,18 @@ describe('gapless pair audition planner (non-destructive)', () => {
     expect(planGaplessPair({ ...a, speakerRole: 'interpreter' },
       { ...b, speakerRole: 'interpreter' }, 120)).toBeNull();
   });
+  it('agrees with editorial millisecond boundaries for short clips and exact two-second gaps', () => {
+    expect(planGaplessPair({...a,start:1.1,end:1.2},{...b,start:4.1,end:4.2},10)).not.toBeNull();
+    expect(planGaplessPair({...a,start:1.1,end:1.199},{...b,start:4.1,end:4.2},10)).toBeNull();
+    expect(planGaplessPair({...a,start:1,end:1.2},{...b,start:3.2,end:4.2},10)).toBeNull();
+    expect(planGaplessPair({...a,start:1,end:1.2},{...b,start:3.201,end:4.2},10)).not.toBeNull();
+  });
+  it('accepts a five-minute combined scene despite floating-point subtraction', () => {
+    const first={...a,start:212.003,end:362.003};
+    const second={...b,start:412.003,end:562.003};
+    expect(planGaplessPair(first,second,600)?.selectedSeconds).toBeCloseTo(300);
+    expect(planGaplessPair(first,{...second,end:562.004},600)).toBeNull();
+  });
   it('rejects invalid coordinates and auditions beyond a five-minute potential scene', () => {
     expect(planGaplessPair({ ...a, start: NaN }, b, 120)).toBeNull();
     expect(planGaplessPair(a, { ...b, end: 140 }, 120)).toBeNull();

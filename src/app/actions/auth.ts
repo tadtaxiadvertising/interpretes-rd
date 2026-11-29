@@ -442,28 +442,57 @@ export async function requestPasswordReset(formData: FormData) {
 }
 
 export async function updatePassword(formData: FormData) {
-  const password = formData.get('password') as string;
-  const confirmPassword = formData.get('confirmPassword') as string;
+  const password = formData.get('password');
+  const confirmPassword = formData.get('confirmPassword');
 
-  if (!password || password !== confirmPassword) {
+  if (typeof password !== 'string' || !password || password !== confirmPassword) {
     return { success: false, error: 'Las contraseñas no coinciden o están vacías.' };
   }
+  // Match the candidate portal minimum and prevent bcrypt truncation in
+  // the existing legacy password synchronization path.
+  if (password.length < 8 || Buffer.byteLength(password, 'utf8') > 72) {
+    return { success: false, error: 'Utiliza al menos 8 caracteres y no más de 72 bytes en tu contraseña.' };
+  }
+
+  const invalidSession = {
+    success: false,
+    error: 'Tu sesión de activación o recuperación no está disponible. Solicita un nuevo enlace o inicia sesión nuevamente.',
+  };
 
   try {
     const supabase = await createClient();
-    const { data, error } = await supabase.auth.updateUser({ password });
-    if (error) return { success: false, error: error.message };
+    const { data: current, error: currentError } = await supabase.auth.getUser();
+    const user = current?.user;
+    const email = user?.email?.trim().toLowerCase();
+    const confirmedAt = Date.parse(user?.email_confirmed_at ?? '');
+    if (currentError || !user?.id || !email || user.is_anonymous ||
+        !Number.isFinite(confirmedAt) || confirmedAt > Date.now()) {
+      return invalidSession;
+    }
 
-    if (data.user?.email) {
-      try {
+    const { data, error } = await supabase.auth.updateUser({ password });
+    if (error) {
+      console.warn('[AUTH_UPDATE_PASSWORD] Provider rejected update:', safeServerErrorCategory(error));
+      return { success: false, error: 'No pudimos actualizar la contraseña. Verifica tu sesión o solicita un nuevo enlace.' };
+    }
+
+    // Only the authenticated account may drive the existing local credential sync.
+    if (data.user?.id !== user.id || data.user?.email?.trim().toLowerCase() !== email) {
+      console.warn('[AUTH_UPDATE_PASSWORD] Updated identity could not be confirmed');
+      return { success: false, error: 'No pudimos confirmar la actualización. Inicia sesión nuevamente antes de repetirla.' };
+    }
+
+    try {
+      const existing = await prisma.rbacUser.findUnique({ where: { email }, select: { id: true } });
+      if (existing) {
         const hashedPassword = await bcrypt.hash(password, 10);
-        await (prisma as any).rbacUser.update({
-          where: { email: data.user.email.toLowerCase().trim() },
+        await prisma.rbacUser.updateMany({
+          where: { id: existing.id, email },
           data: { password: hashedPassword },
         });
-      } catch (rbacSyncErr) {
-        console.warn('[AUTH_UPDATE_PASSWORD] Local RBAC sync skipped:', safeServerErrorCategory(rbacSyncErr));
       }
+    } catch (rbacSyncErr) {
+      console.warn('[AUTH_UPDATE_PASSWORD] Local RBAC sync skipped:', safeServerErrorCategory(rbacSyncErr));
     }
 
     return { success: true };
@@ -471,6 +500,7 @@ export async function updatePassword(formData: FormData) {
     if (isSupabaseConfigError(err)) {
       return { success: false, error: 'Servicio deshabilitado temporalmente.' };
     }
+    console.warn('[AUTH_UPDATE_PASSWORD] Unexpected update error:', safeServerErrorCategory(err));
     return { success: false, error: 'Error al actualizar la contraseña.' };
   }
 }
