@@ -105,7 +105,7 @@ async function awaitPublication<T>(operation: Promise<T>, signal?: AbortSignal):
 }
 
 export default function NewRoleplayForm({ interpreters, candidates, initialCandidateId, librarySource, libraryReturnHref = '/admin/roleplays/library', openingAssignmentEnabled = false, directUploadEnabled = false, creationRecoveryEnabled = false, receiptRecoveryEnabled = creationRecoveryEnabled, studioTransfer, editorialTopicsEnabled = false }: NewRoleplayFormProps) {
-  const [participantType, setParticipantType] = useState<'interpreter' | 'candidate' | 'all-active-interpreters'>(initialCandidateId ? 'candidate' : 'interpreter');
+  const [participantType, setParticipantType] = useState<'interpreter' | 'candidate' | 'all-active-interpreters' | 'all-candidates'>(initialCandidateId ? 'candidate' : 'interpreter');
   const [selectedParticipantId, setSelectedParticipantId] = useState<string>(initialCandidateId ? String(initialCandidateId) : '');
   const [participantSearch, setParticipantSearch] = useState('');
   const [requiresOpening, setRequiresOpening] = useState(openingAssignmentEnabled && !librarySource);
@@ -249,7 +249,8 @@ export default function NewRoleplayForm({ interpreters, candidates, initialCandi
   const [eligibilityError, setEligibilityError] = useState<string | null>(null);
 
   const participants = participantType === 'candidate' ? candidates : interpreters;
-  const isBulk = participantType === 'all-active-interpreters';
+  const isCandidateBulk = participantType === 'all-candidates';
+  const isBulk = participantType === 'all-active-interpreters' || isCandidateBulk;
   const useDirectUpload = directUploadEnabled && openingAssignmentEnabled && requiresOpening && participantType === 'interpreter' && !librarySource;
   const activeInterpreterCount = interpreters.filter((participant) => participant.status === 'Activo').length;
   const selectedParticipant = participants.find((participant) => String(participant.id) === selectedParticipantId);
@@ -293,7 +294,7 @@ export default function NewRoleplayForm({ interpreters, candidates, initialCandi
     let cancelled = false;
     setEligibilityLoading(true);
     setEligibilityError(null);
-    fetch('/api/admin/roleplays/eligibility', { cache: 'no-store', credentials: 'same-origin' })
+    fetch(isCandidateBulk ? '/api/admin/roleplays/eligibility?participantType=all-candidates' : '/api/admin/roleplays/eligibility', { cache: 'no-store', credentials: 'same-origin' })
       .then(async (response) => {
         const result = await response.json();
         if (!response.ok || result?.success !== true || !result?.data) {
@@ -305,7 +306,7 @@ export default function NewRoleplayForm({ interpreters, candidates, initialCandi
       .catch(() => { if (!cancelled) { setEligibility(null); setEligibilityError('No se pudo consultar elegibilidad. El servidor verificará nuevamente al crear.'); } })
       .finally(() => { if (!cancelled) setEligibilityLoading(false); });
     return () => { cancelled = true; };
-  }, [isBulk]);
+  }, [isBulk, isCandidateBulk]);
 
   const addScenario = useCallback(() => {
     invalidatePendingImport();
@@ -544,6 +545,10 @@ export default function NewRoleplayForm({ interpreters, candidates, initialCandi
       document.getElementById('roleplay-participant-select')?.focus();
       return false;
     }
+    if (isCandidateBulk && (eligibilityLoading || !eligibility || eligibility.eligibleCount === 0)) {
+      setError('Comprueba que haya candidatos elegibles antes de iniciar la asignación masiva.');
+      return false;
+    }
     if (librarySource) {
       if (librarySource.scenarios.length === 0) {
         setError('La plantilla no contiene escenarios. Elige otra plantilla antes de asignar.');
@@ -596,6 +601,9 @@ export default function NewRoleplayForm({ interpreters, candidates, initialCandi
   const handleCreate = async () => {
     if (directReview || directObservationPending.current || keyedAttempt.current || createPending.current || importPending.current || (!directAttempt.current && !validateForm())) return;
     if (!confirmRoleplayCreationRetry(submissionUncertain, Boolean(directAttempt.current), message => window.confirm(message))) return;
+    if (isCandidateBulk && !window.confirm(
+      'Se preparará un roleplay para todos los candidatos elegibles según el estado actual del servidor. No se modificarán sus etapas de selección ni se enviarán correos. ¿Confirmas la asignación masiva?'
+    )) return;
     const trackedToken = importedTransfer && trackedImportRevision.current === importRevision.current ? importedTransfer : null;
     // A recovered file is not evidence of the missing transfer's publication status.
     if (!submissionUncertain && !directAttempt.current && !trackedToken && !librarySource &&
@@ -812,7 +820,7 @@ export default function NewRoleplayForm({ interpreters, candidates, initialCandi
       if (payload.bulk) {
         setSuccess({
           link: `${window.location.origin}/admin/roleplays`,
-          participantName: `${payload.createdCount} active interpreter(s)`,
+          participantName: isCandidateBulk ? `${payload.createdCount} candidato(s)` : `${payload.createdCount} intérprete(s) activo(s)`,
           summary: `${payload.createdCount} sesiones creadas · ${payload.skippedCount} omitidas. ${payload.scenarioCount} escenarios ${librarySource ? 'reutilizados desde la biblioteca' : 'subidos una vez y compartidos entre sesiones'}.`,
         });
       } else {
@@ -896,10 +904,10 @@ export default function NewRoleplayForm({ interpreters, candidates, initialCandi
           Creado para <span className="font-bold text-[var(--foreground)]">{success.participantName}</span>
         </p>
         <p className="text-[var(--text-secondary)] mb-6">{librarySource?.scenarios.length ?? scenarios.length} escenarios configurados</p>
-        {participantType === 'candidate' && (
+        {(participantType === 'candidate' || isCandidateBulk) && (
           <div className="mb-4 rounded-xl border border-[var(--border)] bg-[var(--theme-surface-muted)] p-4 text-left text-sm">
             <p className="font-semibold text-[var(--foreground)]">Ejercicio preparado; acceso del candidato pendiente de comprobar</p>
-            <p className="mt-1 text-[var(--text-secondary)]">Antes de compartir el enlace, confirma que el candidato pueda iniciar sesión con el correo de su postulación y que su etapa de evaluación esté habilitada. Crear el ejercicio no activa su cuenta ni envía una invitación por correo.</p>
+            <p className="mt-1 text-[var(--text-secondary)]">Comprueba que cada candidato pueda iniciar sesión con el correo de su postulación y que su etapa de evaluación esté habilitada. Crear el ejercicio no activa cuentas, no cambia etapas ni envía invitaciones por correo.</p>
             <Link href="/recruitment" className="mt-2 inline-flex min-h-11 items-center font-semibold text-[var(--theme-link)] underline">Revisar reclutamiento</Link>
           </div>
         )}
@@ -964,7 +972,7 @@ export default function NewRoleplayForm({ interpreters, candidates, initialCandi
       <fieldset disabled={directLocked || keyedStatus !== null} className="min-w-0 space-y-5">
       <div>
         <h3 id="roleplay-recipient-heading" tabIndex={-1} className="scroll-mt-6 text-lg font-bold text-[var(--foreground)] mb-2 focus-visible:outline-2 focus-visible:outline-[var(--theme-focus)]">¿A quién se asignará?</h3>
-        <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
           <button
             type="button"
             aria-pressed={participantType === 'interpreter'}
@@ -999,15 +1007,19 @@ export default function NewRoleplayForm({ interpreters, candidates, initialCandi
           </button>
           <button
             type="button"
-            aria-pressed={isBulk}
+            aria-pressed={participantType === 'all-active-interpreters'}
             onClick={() => changeParticipantType('all-active-interpreters')}
             className={cn(
               "p-4 rounded-2xl border-2 transition-all flex flex-col items-center justify-center gap-2",
-              isBulk ? "border-blue-500 bg-blue-500/10" : "border-[var(--border)] hover:border-[var(--theme-control-border)]"
+              participantType === 'all-active-interpreters' ? "border-blue-500 bg-blue-500/10" : "border-[var(--border)] hover:border-[var(--theme-control-border)]"
             )}
           >
-            <UserPlus size={24} className={cn(isBulk ? 'text-[var(--theme-link)]' : 'text-[var(--text-secondary)]')} />
-            <span className={cn("text-center", isBulk ? 'text-[var(--theme-link)]' : 'text-[var(--text-secondary)]')}>Todos los intérpretes activos</span>
+            <UserPlus size={24} className={cn(participantType === 'all-active-interpreters' ? 'text-[var(--theme-link)]' : 'text-[var(--text-secondary)]')} />
+            <span className={cn("text-center", participantType === 'all-active-interpreters' ? 'text-[var(--theme-link)]' : 'text-[var(--text-secondary)]')}>Todos los intérpretes activos</span>
+          </button>
+          <button type="button" aria-pressed={isCandidateBulk} onClick={() => changeParticipantType('all-candidates')} className={cn('p-4 rounded-2xl border-2 transition-all flex flex-col items-center justify-center gap-2', isCandidateBulk ? 'border-green-500 bg-green-500/10' : 'border-[var(--border)] hover:border-[var(--theme-control-border)]')}>
+            <UserPlus size={24} className={isCandidateBulk ? 'text-[var(--theme-success)]' : 'text-[var(--text-secondary)]'} />
+            <span className={cn('text-center', isCandidateBulk ? 'text-[var(--theme-success)]' : 'text-[var(--text-secondary)]')}>Todos los candidatos</span>
           </button>
         </div>
       </div>
@@ -1016,14 +1028,16 @@ export default function NewRoleplayForm({ interpreters, candidates, initialCandi
         <div className="p-4 rounded-xl border border-blue-500/20 bg-blue-500/5">
           <p className="font-semibold text-[var(--foreground)]">Asignación masiva</p>
           <p className="text-sm text-[var(--text-secondary)] mt-1">
-            Se creará una sesión para los intérpretes elegibles con estado «Activo».
-            {activeInterpreterCount > 0 ? ` Hay ${activeInterpreterCount} activos en la lista.` : ' El servidor verificará el total antes de crear sesiones.'}
+            {isCandidateBulk
+              ? 'Se preparará una sesión individual para cada candidato con una postulación abierta y sin una sesión que impida asignarla. No se cambian etapas ni se envían correos.'
+              : 'Se creará una sesión para los intérpretes elegibles con estado «Activo».'}
+            {!isCandidateBulk && (activeInterpreterCount > 0 ? ` Hay ${activeInterpreterCount} activos en la lista.` : ' El servidor verificará el total antes de crear sesiones.')}
           </p>
           <p className="text-xs text-[var(--text-secondary)] mt-2">Se omiten las sesiones anteriores que impidan una nueva asignación. Los audios se cargan una sola vez y se reutilizan según la elegibilidad verificada en el servidor.</p>
           {eligibilityLoading && <p role="status" className="mt-3 text-sm text-[var(--theme-link)]">Verificando destinatarios elegibles…</p>}
           {eligibility && !eligibilityLoading && (
             <p role="status" className="mt-3 text-sm font-medium text-[var(--theme-link)]">
-              Vista previa (solo lectura): {eligibility.eligibleCount} elegibles de {eligibility.activeCount} activos; {eligibility.skippedCount} omitidos por sesiones previas.
+              Vista previa (solo lectura): {eligibility.eligibleCount} elegibles de {eligibility.activeCount} {isCandidateBulk ? 'candidatos con postulación abierta' : 'activos'}; {eligibility.skippedCount} omitidos por sesiones previas.
             </p>
           )}
           {eligibilityError && <p role="alert" className="mt-3 text-xs text-[var(--theme-warning)]">{eligibilityError}</p>}
@@ -1328,8 +1342,10 @@ export default function NewRoleplayForm({ interpreters, candidates, initialCandi
           Destinatario: <span className="font-medium text-[var(--foreground)]">
             {isBulk
               ? eligibility && !eligibilityLoading
-                ? `${eligibility.eligibleCount} ${eligibility.eligibleCount === 1 ? 'intérprete elegible' : 'intérpretes elegibles'} de ${eligibility.activeCount} activos`
-                : 'Intérpretes activos (elegibilidad pendiente de verificación)'
+                ? isCandidateBulk
+                  ? `${eligibility.eligibleCount} candidatos elegibles de ${eligibility.activeCount} postulaciones abiertas`
+                  : `${eligibility.eligibleCount} ${eligibility.eligibleCount === 1 ? 'intérprete elegible' : 'intérpretes elegibles'} de ${eligibility.activeCount} activos`
+                : isCandidateBulk ? 'Candidatos (elegibilidad pendiente de verificación)' : 'Intérpretes activos (elegibilidad pendiente de verificación)'
               : selectedParticipant
                 ? `${selectedParticipant.name} · ${participantType === 'candidate' ? 'Candidato' : 'Intérprete'}`
                 : 'Sin seleccionar'}
@@ -1502,7 +1518,7 @@ export default function NewRoleplayForm({ interpreters, candidates, initialCandi
             : "theme-action-danger shadow-lg shadow-red-600/20"
         )}
       >
-        {isCreating ? <><Loader2 className="animate-spin" size={24} /> Creando...</> : <><Mic2 size={24} /> {directReview ? 'Reserva pendiente de revisión' : directLocked ? 'Continuar creación' : librarySource ? 'Asignar plantilla' : isBulk ? 'Crear para todos los intérpretes activos' : 'Crear roleplay'}</>}
+        {isCreating ? <><Loader2 className="animate-spin" size={24} /> Creando...</> : <><Mic2 size={24} /> {directReview ? 'Reserva pendiente de revisión' : directLocked ? 'Continuar creación' : librarySource ? 'Asignar plantilla' : isCandidateBulk ? 'Crear para todos los candidatos elegibles' : isBulk ? 'Crear para todos los intérpretes activos' : 'Crear roleplay'}</>}
       </button>
     </div>
   );
