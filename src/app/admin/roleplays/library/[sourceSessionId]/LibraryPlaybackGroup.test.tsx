@@ -813,6 +813,45 @@ describe('library preview playback', () => {
     expect(second.play).not.toHaveBeenCalled();
   });
 
+  it('previews pointer scrubbing without repeated remote seeks and commits only on release', () => {
+    render(<LibraryPlaybackGroup scenarios={[
+      {title:'First',available:true},{title:'Second',available:true},
+    ]}>
+      <audio data-scenario-index="0" aria-label="First"/>
+      <LibraryScenarioReviewCheck index={0} available/>
+      <audio data-scenario-index="1" aria-label="Second"/>
+    </LibraryPlaybackGroup>);
+    const first = mockAudio('First');
+    const second = mockAudio('Second');
+    Object.defineProperty(first.audio,'duration',{configurable:true,value:90});
+    let position = 10;
+    const writePosition = vi.fn((value: number) => { position = value; });
+    Object.defineProperty(first.audio,'currentTime',{configurable:true,get:()=>position,set:writePosition});
+    fireEvent.loadedMetadata(first.audio);
+    const range = screen.getByRole('slider',{name:'Posición de reproducción'}) as HTMLInputElement;
+    const pointer = (type: string) => fireEvent(range,Object.assign(new Event(type,{bubbles:true}),{pointerId:1,button:0,isPrimary:true}));
+    pointer('pointerdown');
+    for (const value of ['20','30','50']) fireEvent.change(range,{target:{value}});
+    expect(range.value).toBe('50');
+    expect(writePosition).not.toHaveBeenCalled();
+    expect(position).toBe(10);
+    pointer('pointerup');
+    expect(writePosition).toHaveBeenCalledTimes(1);
+    expect(position).toBe(50);
+    pointer('pointerdown');
+    fireEvent.change(range,{target:{value:'70'}});
+    pointer('pointercancel');
+    expect(range.value).toBe('50');
+    expect(writePosition).toHaveBeenCalledTimes(1);
+    // Keyboard and assistive technology changes still seek immediately.
+    fireEvent.change(range,{target:{value:'55'}});
+    expect(position).toBe(55);
+    expect(writePosition).toHaveBeenCalledTimes(2);
+    expect(first.play).not.toHaveBeenCalled();
+    expect(second.play).not.toHaveBeenCalled();
+    expect((screen.getByRole('checkbox') as HTMLInputElement).checked).toBe(false);
+  });
+
   it('pauses active playback on unmount and leaves idle controls untouched', async () => {
     const { unmount } = render(<LibraryPlaybackGroup>
       <audio aria-label="First"/>
