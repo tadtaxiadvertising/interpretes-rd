@@ -289,6 +289,72 @@ describe('library preview playback', () => {
     expect(second.play).not.toHaveBeenCalled();
   });
 
+  it('only advances with explicit opt-in, stops at the end and never marks review', async () => {
+    render(<LibraryPlaybackGroup scenarios={[
+      {title:'First',available:true},{title:'Second',available:true},
+    ]}>
+      <audio data-scenario-index="0" aria-label="First"/>
+      <LibraryScenarioReviewCheck index={0} available/>
+      <audio data-scenario-index="1" aria-label="Second"/>
+      <LibraryScenarioReviewCheck index={1} available/>
+    </LibraryPlaybackGroup>);
+    const first = mockAudio('First');
+    const second = mockAudio('Second');
+    await first.play();
+    fireEvent.ended(first.audio);
+    expect(second.play).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button',{name:/Escuchar escenarios consecutivamente/}));
+    expect(second.play).not.toHaveBeenCalled();
+    await first.play();
+    fireEvent.ended(first.audio);
+    expect(second.play).toHaveBeenCalledOnce();
+    fireEvent.ended(first.audio);
+    expect(second.play).toHaveBeenCalledOnce();
+    fireEvent.ended(second.audio);
+    expect(first.play).toHaveBeenCalledTimes(2);
+    expect(screen.getByText('Fin de la escucha consecutiva.')).toBeTruthy();
+    expect(screen.getAllByRole('checkbox').every(input => !(input as HTMLInputElement).checked)).toBe(true);
+  });
+
+  it('does not skip unavailable audio or continue after explicit stop', async () => {
+    render(<LibraryPlaybackGroup scenarios={[
+      {title:'First',available:true},{title:'Missing',available:false},{title:'Third',available:true},
+    ]}>
+      <audio data-scenario-index="0" aria-label="First"/>
+      <audio data-scenario-index="2" aria-label="Third"/>
+    </LibraryPlaybackGroup>);
+    const first = mockAudio('First');
+    const third = mockAudio('Third');
+    fireEvent.click(screen.getByRole('button',{name:/Escuchar escenarios consecutivamente/}));
+    await first.play();
+    fireEvent.ended(first.audio);
+    expect(third.play).not.toHaveBeenCalled();
+    expect(screen.getByText('Escucha detenida: el siguiente escenario no tiene audio disponible.')).toBeTruthy();
+    await first.play();
+    fireEvent.click(screen.getByRole('button',{name:'Detener escucha consecutiva'}));
+    expect(first.pause).toHaveBeenCalled();
+    fireEvent.ended(first.audio);
+    expect(third.play).not.toHaveBeenCalled();
+    expect(screen.getByRole('button',{name:/Escuchar escenarios consecutivamente/}).getAttribute('aria-pressed')).toBe('false');
+  });
+
+  it('reports blocked playback without retrying automatically', async () => {
+    render(<LibraryPlaybackGroup scenarios={[
+      {title:'First',available:true},{title:'Second',available:true},
+    ]}>
+      <audio data-scenario-index="0" aria-label="First"/>
+      <audio data-scenario-index="1" aria-label="Second"/>
+    </LibraryPlaybackGroup>);
+    const first = mockAudio('First');
+    const second = mockAudio('Second');
+    second.play.mockRejectedValueOnce(new Error('Autoplay denied'));
+    fireEvent.click(screen.getByRole('button',{name:/Escuchar escenarios consecutivamente/}));
+    await first.play();
+    fireEvent.ended(first.audio);
+    await waitFor(() => expect(screen.getByText('No se pudo iniciar el siguiente audio. Pulsa reproducir para continuar.')).toBeTruthy());
+    expect(second.play).toHaveBeenCalledOnce();
+  });
+
   it('pauses active playback on unmount and leaves idle controls untouched', async () => {
     const { unmount } = render(<LibraryPlaybackGroup>
       <audio aria-label="First"/>

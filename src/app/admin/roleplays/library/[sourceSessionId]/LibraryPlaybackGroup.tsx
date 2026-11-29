@@ -46,12 +46,17 @@ export function LibraryScenarioReviewCheck({ index, available }: { index: number
   );
 }
 
-/** Coordinate native controls within this review only. Never autoplay or
- * rewind another scenario, and leave unrelated media outside the group alone. */
+/** Coordinate native controls within this review only. Consecutive playback
+ * requires explicit opt-in and a user-started audio; never certify review. */
 export default function LibraryPlaybackGroup({ children, scenarios = [], renewal }: { children: ReactNode; scenarios?: readonly Scenario[]; renewal?: { sourceSessionId: string; fingerprint: string } }) {
   const group = useRef<HTMLElement>(null);
   const summary = useRef<HTMLElement>(null);
   const [selected, setSelected] = useState(0);
+  const [consecutive, setConsecutive] = useState(false);
+  const consecutiveEnabled = useRef(false);
+  const activeAudio = useRef<HTMLAudioElement | null>(null);
+  const playbackAttempt = useRef(0);
+  const [listeningMessage, setListeningMessage] = useState('');
   const [finished, setFinished] = useState<ReadonlySet<number>>(() => new Set());
   const [checked, setChecked] = useState<ReadonlySet<number>>(() => new Set());
   const [failed, setFailed] = useState<ReadonlySet<number>>(() => new Set());
@@ -63,6 +68,8 @@ export default function LibraryPlaybackGroup({ children, scenarios = [], renewal
     if (!section) return;
     const requests = renewalRequests.current;
     return () => {
+      activeAudio.current = null;
+      playbackAttempt.current++;
       for (const controller of requests.values()) controller.abort();
       requests.clear();
       for (const audio of section.querySelectorAll('audio')) {
@@ -82,6 +89,19 @@ export default function LibraryPlaybackGroup({ children, scenarios = [], renewal
     if (value === undefined || !/^[0-9]+$/.test(value)) return undefined;
     const index = Number(value);
     return scenarios[index]?.available ? index : undefined;
+  };
+  const stopSequence = () => {
+    activeAudio.current = null;
+    playbackAttempt.current++;
+  };
+  const stopListening = () => {
+    stopSequence();
+    consecutiveEnabled.current = false;
+    setConsecutive(false);
+    setListeningMessage('Escucha consecutiva detenida.');
+    for (const audio of group.current?.querySelectorAll('audio') ?? []) {
+      if (!audio.paused) audio.pause();
+    }
   };
   const retry = (index: number) => {
     if (!failed.has(index)) return;
@@ -137,6 +157,7 @@ export default function LibraryPlaybackGroup({ children, scenarios = [], renewal
   };
   const reviewIndices = scenarios.flatMap((scenario, index) => (scenario.reviewCount ?? 0) > 0 ? [index] : []);
   const jump = (index: number) => {
+    stopSequence();
     const article = group.current?.querySelector<HTMLElement>('#library-scenario-' + (index + 1));
     if (!article) return;
     article.focus({ preventScroll: true });
@@ -147,6 +168,7 @@ export default function LibraryPlaybackGroup({ children, scenarios = [], renewal
     const remaining = pending.filter(candidate => candidate !== index);
     const next = remaining.find(candidate => candidate > index) ?? remaining[0];
     toggle(index, true);
+    stopSequence();
     // Explicit editorial advancement pauses playback without resetting position.
     for (const audio of group.current?.querySelectorAll('audio') ?? []) {
       if (!audio.paused) audio.pause();
@@ -165,6 +187,9 @@ export default function LibraryPlaybackGroup({ children, scenarios = [], renewal
       onPlayCapture={event => {
         const current = event.target;
         if (!(current instanceof HTMLAudioElement)) return;
+        if (activeAudio.current !== current) playbackAttempt.current++;
+        activeAudio.current = current;
+        if (consecutiveEnabled.current) setListeningMessage('');
         for (const audio of event.currentTarget.querySelectorAll('audio')) {
           if (audio !== current && !audio.paused) audio.pause();
         }
@@ -172,6 +197,10 @@ export default function LibraryPlaybackGroup({ children, scenarios = [], renewal
       onErrorCapture={event => {
         const index = mediaIndex(event.target);
         if (index === undefined) return;
+        if (activeAudio.current === event.target) {
+          stopSequence();
+          if (consecutiveEnabled.current) setListeningMessage('Escucha detenida por un error de audio. Recupera el escenario y pulsa reproducir de nuevo.');
+        }
         setFailed(previous => previous.has(index) ? previous : new Set([...previous, index]));
         // A playback failure invalidates the local check and completion indicator.
         setChecked(previous => new Set([...previous].filter(value => value !== index)));
@@ -186,12 +215,50 @@ export default function LibraryPlaybackGroup({ children, scenarios = [], renewal
         const index = mediaIndex(event.target);
         if (index === undefined || !playable(index)) return;
         setFinished(previous => previous.has(index) ? previous : new Set([...previous, index]));
+        if (!consecutiveEnabled.current || activeAudio.current !== event.target) return;
+        stopSequence();
+        const nextIndex = index + 1;
+        if (nextIndex >= scenarios.length) {
+          setListeningMessage('Fin de la escucha consecutiva.');
+          return;
+        }
+        const next = group.current?.querySelector<HTMLAudioElement>('audio[data-scenario-index="' + nextIndex + '"]');
+        if (!playable(nextIndex) || renewalRequests.current.has(nextIndex) || !next) {
+          setListeningMessage('Escucha detenida: el siguiente escenario no tiene audio disponible.');
+          return;
+        }
+        activeAudio.current = next;
+        const attempt = ++playbackAttempt.current;
+        setSelected(nextIndex);
+        const onBlocked = () => {
+          if (playbackAttempt.current !== attempt || activeAudio.current !== next) return;
+          stopSequence();
+          setListeningMessage('No se pudo iniciar el siguiente audio. Pulsa reproducir para continuar.');
+        };
+        try {
+          if (next.ended) next.currentTime = 0;
+          void next.play().catch(onBlocked);
+        } catch { onBlocked(); }
       }}>
       {scenarios.length > 0 && (
         <nav ref={summary} tabIndex={-1} aria-label="Navegación de escenarios" className="scroll-mt-24 space-y-3 rounded-xl border border-[var(--border)] bg-[var(--theme-panel)] p-4 focus:outline-2 focus:outline-[var(--theme-focus)] focus:outline-offset-2">
           <p role="status" className="text-sm font-semibold text-[var(--foreground)]">{finishedCount} de {availableCount} audios disponibles llegaron al final{availableCount < scenarios.length ? ` · ${scenarios.length - availableCount} sin audio disponible` : ''}.</p>
           {availableCount > 0 && <progress aria-label="Audios que llegaron al final" value={finishedCount} max={availableCount} className="h-2 w-full accent-[var(--theme-link)]" />}
           <p className="text-xs text-[var(--text-secondary)]">Indicador temporal de reproducción, no certifica una revisión completa. Se reinicia al salir.</p>
+          <div className="space-y-2 rounded-lg border border-[var(--theme-control-border)] p-3">
+            <button type="button" aria-pressed={consecutive} onClick={() => {
+                const enabled = !consecutiveEnabled.current;
+                consecutiveEnabled.current = enabled;
+                setConsecutive(enabled);
+                setListeningMessage('');
+                if (!enabled) stopSequence();
+              }} className="theme-action-secondary min-h-11 rounded-lg px-3 py-2 text-sm font-semibold">
+              Escuchar escenarios consecutivamente: {consecutive ? 'activado' : 'desactivado'}
+            </button>
+            <p className="text-xs text-[var(--text-secondary)]">Pulsa reproducir en un escenario para empezar. Se detiene ante un audio no disponible o al terminar; no confirma la revisión editorial.</p>
+            {consecutive && <button type="button" onClick={stopListening} className="theme-action-secondary min-h-11 rounded-lg px-3 py-2 text-sm font-semibold">Detener escucha consecutiva</button>}
+            {listeningMessage && <p aria-live="polite" className="text-sm text-[var(--text-secondary)]">{listeningMessage}</p>}
+          </div>
           <div className="space-y-2 rounded-lg border border-[var(--theme-control-border)] p-3">
             <p aria-live="polite" className="text-sm font-semibold text-[var(--foreground)]">{checkedCount} de {scenarios.length} escenarios con comprobación editorial manual.</p>
             <progress aria-label="Comprobación editorial manual" value={checkedCount} max={scenarios.length} className="h-2 w-full accent-[var(--theme-link)]" />
