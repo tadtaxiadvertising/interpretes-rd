@@ -674,7 +674,7 @@ export async function POST(req: NextRequest) {
           created.push({ id: session.id, interpreterId: isCandidateBulk ? null : interpreter.id });
         }
         return { created, skippedCount };
-      }, ...(isCandidateBulk ? [{ timeout: 60_000 }] as const : []));
+      }, isCandidateBulk ? { timeout: 60_000 } : undefined);
       stage = 'bulk-post-commit';
       if (bulkResult.created.length === 0) {
         if (uploadedPaths.length > 0 && supabaseAdmin) {
