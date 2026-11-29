@@ -404,6 +404,57 @@ describe('library preview playback', () => {
     expect(checks[0].checked).toBe(true);
   });
 
+  it('scopes shortcuts to the focused listening panel and never confirms review', async () => {
+    render(<>
+      <input aria-label="Outside text"/>
+      <LibraryPlaybackGroup scenarios={[
+        {title:'First',available:true},{title:'Second',available:true},{title:'Missing',available:false},
+      ]}>
+        <audio data-scenario-index="0" aria-label="First"/>
+        <LibraryScenarioReviewCheck index={0} available/>
+        <audio data-scenario-index="1" aria-label="Second"/>
+        <LibraryScenarioReviewCheck index={1} available/>
+      </LibraryPlaybackGroup>
+    </>);
+    const first = mockAudio('First');
+    const second = mockAudio('Second');
+    Object.defineProperty(first.audio,'duration',{configurable:true,value:12});
+    first.audio.currentTime = 3;
+    const panel = screen.getByRole('group',{name:'Atajos de escucha'});
+    const select = screen.getByLabelText('Ir a escenario') as HTMLSelectElement;
+    fireEvent.keyDown(screen.getByLabelText('Outside text'),{key:' '});
+    fireEvent.keyDown(first.audio,{key:'ArrowRight'});
+    expect(first.play).not.toHaveBeenCalled();
+    expect(first.audio.currentTime).toBe(3);
+    panel.focus();
+    fireEvent.keyDown(panel,{key:'ArrowLeft'});
+    expect(first.audio.currentTime).toBe(0);
+    fireEvent.keyDown(panel,{key:'ArrowRight'});
+    expect(first.audio.currentTime).toBe(5);
+    fireEvent.keyDown(panel,{key:'ArrowRight',ctrlKey:true});
+    expect(first.audio.currentTime).toBe(5);
+    first.audio.currentTime = 10;
+    fireEvent.keyDown(panel,{key:'ArrowRight'});
+    expect(first.audio.currentTime).toBe(12);
+    fireEvent.keyDown(panel,{key:' '});
+    expect(first.play).toHaveBeenCalledOnce();
+    fireEvent.keyDown(panel,{key:' '});
+    expect(first.pause).toHaveBeenCalledOnce();
+    fireEvent.keyDown(panel,{key:'ArrowDown'});
+    expect(select.value).toBe('1');
+    expect(second.play).not.toHaveBeenCalled();
+    fireEvent.keyDown(panel,{key:' '});
+    expect(second.play).toHaveBeenCalledOnce();
+    fireEvent.keyDown(panel,{key:'ArrowDown'});
+    expect(second.pause).toHaveBeenCalledOnce();
+    expect(select.value).toBe('2');
+    fireEvent.keyDown(panel,{key:' '});
+    fireEvent.keyDown(panel,{key:'ArrowDown'});
+    expect(select.value).toBe('2');
+    expect(document.activeElement).toBe(panel);
+    expect(screen.getAllByRole('checkbox').every(input => !(input as HTMLInputElement).checked)).toBe(true);
+  });
+
   it('pauses active playback on unmount and leaves idle controls untouched', async () => {
     const { unmount } = render(<LibraryPlaybackGroup>
       <audio aria-label="First"/>
