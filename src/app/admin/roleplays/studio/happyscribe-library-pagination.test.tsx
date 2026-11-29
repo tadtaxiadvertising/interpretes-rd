@@ -46,6 +46,42 @@ describe('HappyScribe library on-demand pagination', () => {
     expect((screen.getByLabelText('Transcripción de HappyScribe') as HTMLSelectElement).value).toBe(a);
   });
 
+  it('cancels a stalled catalog request and ignores its late response while preserving selection', async () => {
+    let resolveLate!: (value: Response) => void;
+    const late = new Promise<Response>(resolve => { resolveLate = resolve; });
+    const fetcher = vi.fn().mockResolvedValueOnce(page([item(a,'First')],true))
+      .mockReturnValueOnce(late).mockResolvedValueOnce(page([item(b,'Second')],false));
+    vi.stubGlobal('fetch',fetcher);
+    render(<RoleplayStudioPage />);
+    await act(async () => { fireEvent.click(screen.getByRole('button',{name:'Actualizar biblioteca'})); });
+    fireEvent.click(screen.getByRole('button',{name:'Cargar más transcripciones (50)'}));
+    fireEvent.click(screen.getByRole('button',{name:'Cancelar consulta'}));
+    expect((fetcher.mock.calls[1][1] as RequestInit).signal?.aborted).toBe(true);
+    expect((screen.getByLabelText('Transcripción de HappyScribe') as HTMLSelectElement).value).toBe(a);
+    await act(async () => { fireEvent.click(screen.getByRole('button',{name:'Cargar más transcripciones (50)'})); });
+    await act(async () => { resolveLate(page([item(c,'Stale')],false)); await late; });
+    const select = screen.getByLabelText('Transcripción de HappyScribe') as HTMLSelectElement;
+    expect(Array.from(select.options).map(option => option.value)).toEqual(['',a,b]);
+    expect(select.value).toBe(a);
+  });
+
+  it('releases catalog loading after thirty seconds even when the provider ignores abort', async () => {
+    vi.useFakeTimers();
+    try {
+      const fetcher = vi.fn().mockReturnValueOnce(new Promise<Response>(() => {}))
+        .mockResolvedValueOnce(page([item(a,'First')],false));
+      vi.stubGlobal('fetch',fetcher);
+      const {unmount} = render(<RoleplayStudioPage />);
+      fireEvent.click(screen.getByRole('button',{name:'Actualizar biblioteca'}));
+      await act(async () => { vi.advanceTimersByTime(30000); });
+      expect((fetcher.mock.calls[0][1] as RequestInit).signal?.aborted).toBe(true);
+      expect(screen.getByText(/consulta de HappyScribe tardó demasiado/)).toBeTruthy();
+      await act(async () => { fireEvent.click(screen.getByRole('button',{name:'Actualizar biblioteca'})); });
+      expect((screen.getByLabelText('Transcripción de HappyScribe') as HTMLSelectElement).value).toBe(a);
+      unmount();
+    } finally { vi.useRealTimers(); }
+  });
+
   it('fetches additional pages only on click, deduplicates, and preserves selection', async () => {
     const fetcher = vi.fn((_url: string, _init?: RequestInit) => {
       if (_url.endsWith('?page=0')) return Promise.resolve(page([item(a, 'First')], true));

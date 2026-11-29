@@ -18,6 +18,7 @@ type Props = {
   hasMore: boolean;
   configUnavailable: boolean;
   onRefresh: () => void;
+  onCancelCatalog: () => void;
   onLoadMore: () => void;
   onRenew: () => void;
   onSelect: (id: string) => void;
@@ -36,7 +37,7 @@ export default function HappyScribeLibraryPanel({
   loading: happyScribeLoading, importing: happyScribeImporting,
   mediaImporting: happyScribeMediaImporting, mediaEnabled: happyScribeMediaEnabled,
   hasMore: happyScribeHasMore, configUnavailable: happyScribeConfigUnavailable,
-  onRefresh, onLoadMore, onRenew, onSelect, onImportAudio, onImportTranscript, onImportBoth, onCancelCombined,
+  onRefresh, onCancelCatalog, onLoadMore, onRenew, onSelect, onImportAudio, onImportTranscript, onImportBoth, onCancelCombined,
   onCancelAudio, onCancelTranscript,
 }: Props) {
   const [happyScribeQuery, setHappyScribeQuery] = useState('');
@@ -69,6 +70,10 @@ export default function HappyScribeLibraryPanel({
         className="theme-action-secondary min-h-11 rounded-lg px-3 py-2 text-sm font-semibold disabled:opacity-50">
         {happyScribeLoading ? 'Consultando…' : 'Actualizar biblioteca'}
       </button>
+      {happyScribeLoading && <button type="button" onClick={onCancelCatalog}
+        className="theme-action-secondary min-h-11 rounded-lg px-3 py-2 text-sm font-semibold">
+        Cancelar consulta
+      </button>}
     </div>
     {happyScribeConfigUnavailable && (
       <div role="alert" className="mt-3 rounded-lg border border-amber-400/30 bg-amber-400/5 p-3 text-sm text-[var(--theme-warning)]">
