@@ -41,3 +41,9 @@ npx playwright test --config benchmarks/audio-studio/playwright.config.ts librar
 ```
 
 Los límites de aceptación son funcionales y deterministas; no se impone un presupuesto de CPU o memoria sin establecer primero una línea de referencia reproducible. No se necesita una base de datos, almacenamiento ni credenciales de producción.
+
+### Primera referencia verificada — 29 de noviembre de 2026
+
+La ejecución [46257841317](https://github.com/tadtaxiadvertising/interpretes-rd/actions/runs/46257841317), commit `f07c5f0b99d358bd4b4aa4dcb60694d29d6e09af`, superó las nueve pruebas del banco aislado. Los valores del registro `LIBRARY_BROWSER_PERFORMANCE` quedan preservados en [library-baseline-2026-11-29.json](./library-baseline-2026-11-29.json).
+
+Se observaron cero solicitudes iniciales, una respuesta PCM de 480044 bytes para el escenario 0 y cero solicitudes externas. Las lecturas de heap JS fueron 5036288 y 7502228 bytes. Los tiempos acumulados de tareas, scripts, layout y estilos fueron 294.188, 30.99, 9.547 y 9.922 ms, respectivamente. Son observaciones de una ejecución, no umbrales de aceptación. Repetir con la misma versión del navegador, runner, resolución y procedimiento antes de evaluar dispersión; no convertir estas cifras en ahorro de transferencia, consumo de memoria nativa o coste de producción.
