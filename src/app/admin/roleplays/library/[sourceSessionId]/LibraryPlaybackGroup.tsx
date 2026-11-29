@@ -13,7 +13,16 @@ function applyReviewPlaybackRate(audio: HTMLAudioElement, rate: ReviewPlaybackRa
   if (audio.playbackRate !== rate) audio.playbackRate = rate;
 }
 
+function focusScenario(section: HTMLElement | null, index: number) {
+  const article = section?.querySelector<HTMLElement>('#library-scenario-' + (index + 1));
+  if (!article || article.closest('[hidden]')) return;
+  article.focus({ preventScroll: true });
+  article.scrollIntoView({ block: 'start', behavior: 'instant' });
+}
+
 const ReviewContext = createContext<{
+  selected: number;
+  individual: boolean;
   checked: ReadonlySet<number>;
   failed: ReadonlySet<number>;
   retry: (index: number) => void;
@@ -23,6 +32,13 @@ const ReviewContext = createContext<{
   toggle: (index: number, value: boolean) => void;
   advance: (index: number) => void;
 } | null>(null);
+
+/** Keep all native players mounted, including renewed URLs and saved positions.
+ * Hidden cards are removed from the accessibility tree and keyboard navigation. */
+export function LibraryScenarioVisibility({ index, children }: { index: number; children: ReactNode }) {
+  const review = useContext(ReviewContext);
+  return <div hidden={Boolean(review?.individual && review.selected !== index)}>{children}</div>;
+}
 
 /** Explicit, reversible, session-local check; never inferred from playback. */
 export function LibraryScenarioReviewCheck({ index, available }: { index: number; available: boolean }) {
@@ -61,6 +77,8 @@ export default function LibraryPlaybackGroup({ children, scenarios = [], renewal
   const group = useRef<HTMLElement>(null);
   const summary = useRef<HTMLElement>(null);
   const [selected, setSelected] = useState(0);
+  const [individual, setIndividual] = useState(false);
+  const requestedFocus = useRef<number | null>(null);
   const [playingIndex, setPlayingIndex] = useState<number | null>(null);
   const [consecutive, setConsecutive] = useState(false);
   const [playbackRate, setPlaybackRate] = useState<ReviewPlaybackRate>(1);
@@ -114,6 +132,25 @@ export default function LibraryPlaybackGroup({ children, scenarios = [], renewal
   const stopSequence = () => {
     activeAudio.current = null;
     playbackAttempt.current++;
+  };
+  const pauseOtherScenarios = (index: number) => {
+    for (const audio of group.current?.querySelectorAll('audio') ?? []) {
+      if (mediaIndex(audio) !== index && !audio.paused) audio.pause();
+    }
+    if ((activeAudio.current && mediaIndex(activeAudio.current) !== index) ||
+        (playingIndex !== null && playingIndex !== index)) {
+      stopSequence();
+      setPlayingIndex(null);
+    }
+  };
+  const selectScenario = (index: number) => {
+    if (!Number.isInteger(index) || index < 0 || index >= scenarios.length) return;
+    if (individual) pauseOtherScenarios(index);
+    setSelected(index);
+  };
+  const toggleIndividual = () => {
+    if (!individual) pauseOtherScenarios(selected);
+    setIndividual(!individual);
   };
   const stopListening = () => {
     stopSequence();
@@ -234,12 +271,20 @@ export default function LibraryPlaybackGroup({ children, scenarios = [], renewal
     });
   };
   const reviewIndices = scenarios.flatMap((scenario, index) => (scenario.reviewCount ?? 0) > 0 ? [index] : []);
+
+  useEffect(() => {
+    if (requestedFocus.current !== selected) return;
+    requestedFocus.current = null;
+    focusScenario(group.current, selected);
+  }, [selected, individual]);
   const jump = (index: number) => {
     stopSequence();
-    const article = group.current?.querySelector<HTMLElement>('#library-scenario-' + (index + 1));
-    if (!article) return;
-    article.focus({ preventScroll: true });
-    article.scrollIntoView({ block: 'start', behavior: 'instant' });
+    selectScenario(index);
+    if (individual && index !== selected) {
+      requestedFocus.current = index;
+    } else {
+      focusScenario(group.current, index);
+    }
   };
   const advance = (index: number) => {
     if (!playable(index)) return;
@@ -398,7 +443,7 @@ export default function LibraryPlaybackGroup({ children, scenarios = [], renewal
           <div className="flex flex-wrap items-end gap-2">
             <div className="min-w-0 flex-1">
               <label htmlFor="library-scenario-select" className="mb-1 block text-sm font-semibold text-[var(--foreground)]">Ir a escenario</label>
-              <select id="library-scenario-select" value={selected} onChange={event => setSelected(Number(event.target.value))}
+              <select id="library-scenario-select" value={selected} onChange={event => selectScenario(Number(event.target.value))}
                 className="min-h-11 w-full rounded-lg border border-[var(--theme-control-border)] bg-[var(--theme-control-bg)] px-3 py-2 text-base text-[var(--theme-control-text)] focus-visible:outline-2 focus-visible:outline-[var(--theme-focus)] focus-visible:outline-offset-2">
                 {scenarios.map((scenario, index) => <option key={index} value={index}>{index + 1}. {scenario.title}{failed.has(index) ? ' — Error de audio' : !scenario.available ? ' — Sin audio' : finished.has(index) ? ' — Llegó al final' : ''}{(scenario.reviewCount ?? 0) > 0 ? ' — Revisar metadatos' : ''}{playable(index) && checked.has(index) ? ' — Comprobado manualmente' : ''}</option>)}
               </select>
@@ -428,12 +473,13 @@ export default function LibraryPlaybackGroup({ children, scenarios = [], renewal
               setPlayingIndex(null);
               for (const audio of group.current?.querySelectorAll('audio') ?? []) { if (!audio.paused) audio.pause(); }
             }} className="theme-action-secondary min-h-11 rounded-lg px-2 text-xs font-semibold">Pausar audio activo</button>}
-            <span className="text-xs text-[var(--text-secondary)]">{!selectedPlayable ? 'Audio no disponible' : 'Control de escucha'}</span>
+            <button type="button" aria-pressed={individual} onClick={toggleIndividual} className="theme-action-secondary min-h-11 rounded-lg px-2 text-xs font-semibold">{individual ? 'Ver todos los escenarios' : 'Revisar uno a la vez'}</button>
+            <span className="text-xs text-[var(--text-secondary)]">{!selectedPlayable ? 'Audio no disponible' : individual ? 'Vista individual' : 'Vista completa'}</span>
           </div>
         </div>
       )}
       <p className="text-sm text-[var(--text-secondary)]">Al reproducir otro escenario se pausa el anterior. Puedes continuar desde donde lo dejaste.</p>
-      <ReviewContext.Provider value={{ checked, failed, retry, renew: renewal ? renew : undefined, renewing, renewalMessages, toggle, advance }}>{children}</ReviewContext.Provider>
+      <ReviewContext.Provider value={{ selected, individual, checked, failed, retry, renew: renewal ? renew : undefined, renewing, renewalMessages, toggle, advance }}>{children}</ReviewContext.Provider>
     </section>
   );
 }
