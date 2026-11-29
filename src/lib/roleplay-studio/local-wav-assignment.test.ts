@@ -64,6 +64,31 @@ describe('local PCM assignment',()=>{
     const abort=new AbortController();abort.abort();
     await expect(prepareLocalWavAssignment(source,[turn],abort.signal)).rejects.toThrow();
   });
+  it.each(['plan','prepare'] as const)('stops %s after cancellation during a metadata read',async mode=>{
+    const source=wave();
+    const controller=new AbortController();
+    const nativeSlice=source.slice.bind(source);
+    const read=vi.spyOn(source,'slice').mockImplementation((start,end,type)=>{
+      const chunk=nativeSlice(start,end,type);
+      if(start===12){
+        const nativeRead=chunk.arrayBuffer.bind(chunk);
+        vi.spyOn(chunk,'arrayBuffer').mockImplementation(async()=>{
+          const bytes=await nativeRead();
+          controller.abort();
+          return bytes;
+        });
+      }
+      return chunk;
+    });
+    const progress=vi.fn();
+    const task=mode==='plan'
+      ? planLocalWavParts(source,[{...turn,id:'a'}],controller.signal)
+      : prepareLocalWavAssignment(source,[turn],controller.signal,progress);
+    await expect(task).rejects.toMatchObject({name:'AbortError'});
+    expect(read.mock.calls.map(call=>call.slice(0,2))).toEqual([[0,12],[12,20]]);
+    expect(progress).not.toHaveBeenCalled();
+    read.mockRestore();
+  });
   it('plans by exact bytes including multibyte metadata, then generates only the selected part',async()=>{
     const source=wave(100,48000,2);
     const turns=[{...turn,id:'first',title:'Consulta – español',start:0,end:45},
