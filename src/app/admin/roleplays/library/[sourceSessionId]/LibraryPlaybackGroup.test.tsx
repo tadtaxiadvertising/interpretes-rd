@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import LibraryPlaybackGroup, { LibraryScenarioReviewCheck } from './LibraryPlaybackGroup';
+import LibraryPlaybackGroup, { LibraryScenarioReviewCheck, LibraryScenarioVisibility } from './LibraryPlaybackGroup';
 
 afterEach(() => { cleanup(); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
 
@@ -559,6 +559,53 @@ describe('library preview playback', () => {
     expect(first.audio.currentTime).toBe(30);
     fireEvent.ended(first.audio);
     expect(second.play).not.toHaveBeenCalled();
+  });
+
+  it('shows one scenario without remounting players or losing checks and positions', async () => {
+    render(<LibraryPlaybackGroup scenarios={[
+      {title:'First',available:true},{title:'Second',available:true},{title:'Missing',available:false},
+    ]}>
+      <LibraryScenarioVisibility index={0}>
+        <article id="library-scenario-1" tabIndex={-1} aria-label="First scenario">
+          <audio data-scenario-index="0" aria-label="First" src="https://storage.invalid/first"/>
+          <LibraryScenarioReviewCheck index={0} available/>
+        </article>
+      </LibraryScenarioVisibility>
+      <LibraryScenarioVisibility index={1}>
+        <article id="library-scenario-2" tabIndex={-1} aria-label="Second scenario">
+          <audio data-scenario-index="1" aria-label="Second" src="https://storage.invalid/second"/>
+          <LibraryScenarioReviewCheck index={1} available/>
+        </article>
+      </LibraryScenarioVisibility>
+      <LibraryScenarioVisibility index={2}>
+        <article id="library-scenario-3" tabIndex={-1} aria-label="Missing scenario">No audio</article>
+      </LibraryScenarioVisibility>
+    </LibraryPlaybackGroup>);
+    const first = mockAudio('First');
+    const second = mockAudio('Second');
+    const firstArticle = screen.getByRole('article',{name:'First scenario'});
+    const secondArticle = screen.getByRole('article',{name:'Second scenario'});
+    Object.defineProperty(secondArticle,'scrollIntoView',{configurable:true,value:vi.fn()});
+    first.audio.currentTime = 7;
+    second.audio.currentTime = 4;
+    first.audio.src = 'https://storage.invalid/renewed-first';
+    await first.play();
+    fireEvent.click(screen.getByRole('button',{name:'Revisar uno a la vez'}));
+    expect(screen.getAllByRole('article')).toEqual([firstArticle]);
+    expect(first.pause).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button',{name:'Comprobar y continuar'}));
+    expect(screen.getAllByRole('article')).toEqual([secondArticle]);
+    expect(document.activeElement).toBe(secondArticle);
+    expect(first.pause).toHaveBeenCalledOnce();
+    expect(second.play).not.toHaveBeenCalled();
+    expect(first.audio.isConnected).toBe(true);
+    fireEvent.click(screen.getByRole('button',{name:'Ver todos los escenarios'}));
+    expect(screen.getAllByRole('article')).toHaveLength(3);
+    expect(screen.getByLabelText('First')).toBe(first.audio);
+    expect(first.audio.src).toBe('https://storage.invalid/renewed-first');
+    expect(first.audio.currentTime).toBe(7);
+    expect(second.audio.currentTime).toBe(4);
+    expect((screen.getByRole('checkbox',{name:'Comprobación editorial del escenario 1'}) as HTMLInputElement).checked).toBe(true);
   });
 
   it('pauses active playback on unmount and leaves idle controls untouched', async () => {
