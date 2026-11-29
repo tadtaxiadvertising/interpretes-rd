@@ -14,7 +14,9 @@ const STATUS_COLORS: Record<string, string> = {
 
 export default async function AdminRoleplayAudioJobsPage() {
   const jobs = await prisma.roleplayAudioJob.findMany({
-    orderBy: [{ status: 'asc' }, { createdAt: 'desc' }],
+    // Keep the page consistent with its "100 most recent" contract. Sorting by
+    // status first pushed FAILED jobs (the only requeueable ones) to the end.
+    orderBy: { createdAt: 'desc' },
     take: 100,
     include: {
       session: { select: { id: true, status: true, interpreterId: true, recruitmentCandidateId: true } },

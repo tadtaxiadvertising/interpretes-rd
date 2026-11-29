@@ -11,6 +11,10 @@ const validEnv = {
   EASYPANEL_WEBHOOK_API: 'https://example.com/private-backend-token',
 };
 
+// Each CLI test spawns Node with `tsx`; under CPU contention it can exceed
+// Vitest's default 5s test timeout even though the child itself allows 10s.
+const SPAWN_TEST_TIMEOUT = 20_000;
+
 function fakeConnection() {
   const client = {
     connect: vi.fn().mockResolvedValue(undefined),
@@ -40,7 +44,7 @@ describe('deployment credential boundary', () => {
     expect(result.status).toBe(1);
     expect(result.stderr).toContain('missing secrets: DIRECT_URL');
     expect(result.stdout + result.stderr).not.toMatch(/private-password|private-frontend-token|private-backend-token/);
-  });
+  }, SPAWN_TEST_TIMEOUT);
 
   it.each([
     ['DIRECT_URL', 'https://example.com/private-password'],
@@ -312,7 +316,7 @@ describe('production deployment workflow', () => {
     expect(result.stderr).toContain(expectedError);
     expect(result.stdout + result.stderr).not.toContain('private-password');
     expect(result.stdout + result.stderr).not.toContain('unsafe.example.com');
-  });
+  }, SPAWN_TEST_TIMEOUT);
 
   it('standalone migration dry run does not open a connection or require secrets', () => {
     const result = spawnSync(process.execPath, [
@@ -325,7 +329,7 @@ describe('production deployment workflow', () => {
     });
     expect(result.status).toBe(0);
     expect(result.stdout).toContain('DRY RUN: no se conectó');
-  });
+  }, SPAWN_TEST_TIMEOUT);
 
   it('permits IPv4 Supabase session pooling only with project-scoped user on port 5432', () => {
     const session = 'postgresql://postgres.abcdefghijklmnopqrst:private-password@aws-1-us-east-1.pooler.supabase.com:5432/postgres';

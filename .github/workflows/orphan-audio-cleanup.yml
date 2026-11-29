@@ -13,33 +13,69 @@ on:
         options:
           - 'false'
           - 'true'
+      confirm:
+        description: 'Secondary confirmation required to delete (must be DELETE)'
+        required: false
+        default: 'NO'
+        type: choice
+        options:
+          - 'NO'
+          - 'DELETE'
 
 jobs:
   audit:
     name: Audit orphaned Roleplay MP3s
     runs-on: ubuntu-latest
-    if: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY != '' }}
     env:
       DATABASE_URL: ${{ secrets.DIRECT_URL }}
       NEXT_PUBLIC_SUPABASE_URL: ${{ secrets.NEXT_PUBLIC_SUPABASE_URL }}
       SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+      ORPHAN_AUDIO_CONFIRM_DELETE: ${{ github.event.inputs.confirm }}
+      ORPHAN_AUDIO_MAX_DELETE: ${{ vars.ORPHAN_AUDIO_MAX_DELETE }}
     steps:
       - name: Checkout code
         uses: actions/checkout@v4
 
+      # `secrets` is not an allowed context in job-level or step-level `if`
+      # expressions (only github/needs/vars/inputs/env/steps are available).
+      # Resolve secret presence inside a step and expose it as an output instead.
+      - name: Check required secrets
+        id: secrets
+        run: |
+          if [ -z "$DATABASE_URL" ] || [ -z "$NEXT_PUBLIC_SUPABASE_URL" ] || [ -z "$SUPABASE_SERVICE_ROLE_KEY" ]; then
+            echo "configured=false" >> "$GITHUB_OUTPUT"
+            echo "Required secrets are missing; skipping orphan audio audit."
+          else
+            echo "configured=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      # Fail visibly when a delete was requested without the second confirmation,
+      # instead of silently finishing with no cleanup.
+      - name: Validate deletion request
+        if: ${{ steps.secrets.outputs.configured == 'true' && github.event_name == 'workflow_dispatch' && github.event.inputs.delete == 'true' }}
+        env:
+          CONFIRM: ${{ github.event.inputs.confirm }}
+        run: |
+          if [ "$CONFIRM" != "DELETE" ]; then
+            echo "::error::Deletion requires confirm=DELETE. No objects were removed."
+            exit 1
+          fi
+
       - name: Setup Node.js
+        if: ${{ steps.secrets.outputs.configured == 'true' }}
         uses: actions/setup-node@v4
         with:
           node-version: '22'
           cache: 'npm'
 
       - name: Install dependencies
+        if: ${{ steps.secrets.outputs.configured == 'true' }}
         run: npm ci --legacy-peer-deps
 
       - name: Run orphan audit (dry-run)
-        if: ${{ github.event_name != 'workflow_dispatch' || github.event.inputs.delete != 'true' }}
+        if: ${{ steps.secrets.outputs.configured == 'true' && (github.event_name != 'workflow_dispatch' || github.event.inputs.delete != 'true') }}
         run: npx tsx scripts/audit_orphan_audio.ts
 
       - name: Run orphan cleanup (delete)
-        if: ${{ github.event_name == 'workflow_dispatch' && github.event.inputs.delete == 'true' }}
+        if: ${{ steps.secrets.outputs.configured == 'true' && github.event_name == 'workflow_dispatch' && github.event.inputs.delete == 'true' && github.event.inputs.confirm == 'DELETE' }}
         run: npx tsx scripts/audit_orphan_audio.ts --delete
