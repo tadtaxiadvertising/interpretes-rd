@@ -201,6 +201,7 @@ export default function RoleplayStudioPage() {
   };
   const happyScribeTranscriptAbort = useRef<AbortController | null>(null);
   const happyScribeListAbort = useRef<AbortController | null>(null);
+  const happyScribeListTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   // Keep an up-to-date snapshot for transfers that may resolve after edits.
   // A preflight approval only covers the source and work that existed then.
   // A restored empty JSON or a deletion can leave no visible cuts while the
@@ -415,6 +416,8 @@ export default function RoleplayStudioPage() {
     happyScribeTranscriptAbort.current = null;
     happyScribeListAbort.current?.abort();
     happyScribeListAbort.current = null;
+    if (happyScribeListTimer.current !== null) clearTimeout(happyScribeListTimer.current);
+    happyScribeListTimer.current = null;
     pendingCombinedImport.current = null;
     if (combinedImportTimer.current !== null) clearTimeout(combinedImportTimer.current);
   }, []);
@@ -1697,6 +1700,17 @@ export default function RoleplayStudioPage() {
     }
   };
 
+  const cancelHappyScribeCatalog = (message: string) => {
+    const controller = happyScribeListAbort.current;
+    if (!controller) return;
+    happyScribeListAbort.current = null;
+    if (happyScribeListTimer.current !== null) clearTimeout(happyScribeListTimer.current);
+    happyScribeListTimer.current = null;
+    controller.abort();
+    setHappyScribeLoading(false);
+    setNotice(message);
+  };
+
   const loadHappyScribeItems = async (page = 0, refreshId?: string) => {
     // Page 0 is a manual refresh. Other pages load only on explicit request.
     // The ref closes the rapid-click race before React rerenders disabled buttons.
@@ -1705,7 +1719,13 @@ export default function RoleplayStudioPage() {
       (page !== 0 && (!happyScribeHasMore || page !== happyScribePage + 1 || page > 1000))) return;
     const controller = new AbortController();
     happyScribeListAbort.current = controller;
+    happyScribeListTimer.current = setTimeout(() => {
+      if (happyScribeListAbort.current === controller) {
+        cancelHappyScribeCatalog('La consulta de HappyScribe tardó demasiado. Se conserva la biblioteca anterior; puedes reintentar.');
+      }
+    }, 30000);
     setHappyScribeLoading(true);
+    setNotice('');
     setError('');
     setHappyScribeConfigUnavailable(false);
     try {
@@ -1782,6 +1802,8 @@ export default function RoleplayStudioPage() {
     } finally {
       if (happyScribeListAbort.current === controller) {
         happyScribeListAbort.current = null;
+        if (happyScribeListTimer.current !== null) clearTimeout(happyScribeListTimer.current);
+        happyScribeListTimer.current = null;
         setHappyScribeLoading(false);
       }
     }
@@ -2562,6 +2584,7 @@ export default function RoleplayStudioPage() {
           mediaImporting={happyScribeMediaImporting} mediaEnabled={happyScribeMediaEnabled}
           hasMore={happyScribeHasMore} configUnavailable={happyScribeConfigUnavailable}
           onRefresh={() => void loadHappyScribeItems()}
+           onCancelCatalog={() => cancelHappyScribeCatalog('Consulta cancelada. Se conserva la biblioteca anterior.')}
           onLoadMore={() => void loadHappyScribeItems(happyScribePage + 1)}
           onRenew={() => {
             if (!happyScribeSelection) return;
