@@ -9,7 +9,7 @@ import { getReusableRoleplayAudio, getRoleplaySnapshotHash } from '@/lib/rolepla
 import { openingAssignmentConfigured } from '@/lib/roleplay/direct-upload-pilot-config';
 import { roleplayLibraryContextQuery, roleplayLibraryReturnHref, type RoleplayLibraryContext } from '@/lib/roleplay-library-topics';
 import { libraryReviewFindings, libraryAssignmentPreviewState } from '@/lib/roleplay-library-review';
-import LibraryPlaybackGroup, { LibraryScenarioReviewCheck } from './LibraryPlaybackGroup';
+import LibraryPlaybackGroup, { LibraryScenarioReviewCheck, LibraryScenarioVisibility } from './LibraryPlaybackGroup';
 import { ROLEPLAY_MAX_SCENARIOS } from '@/lib/roleplay-limits';
 
 export const dynamic = 'force-dynamic';
@@ -137,7 +137,8 @@ export default async function RoleplayLibraryDetailPage({
 
       <LibraryPlaybackGroup key={source.id + ':' + fingerprint} renewal={{ sourceSessionId: source.id, fingerprint }} scenarios={preview.map((scenario, index) => ({ title: scenario.title, available: scenario.audioUrl !== null, reviewCount: findings[index].length }))}>
         {preview.map((scenario, index) => (
-          <article key={index} id={`library-scenario-${index + 1}`} tabIndex={-1} aria-label={`Escenario ${index + 1}: ${scenario.title}`} className="scroll-mt-64 min-w-0 rounded-2xl border border-[var(--border)] bg-[var(--theme-panel)] p-4 sm:p-5 focus:outline-2 focus:outline-[var(--theme-focus)] focus:outline-offset-2">
+          <LibraryScenarioVisibility key={index} index={index}>
+          <article id={`library-scenario-${index + 1}`} tabIndex={-1} aria-label={`Escenario ${index + 1}: ${scenario.title}`} className="scroll-mt-64 min-w-0 rounded-2xl border border-[var(--border)] bg-[var(--theme-panel)] p-4 sm:p-5 focus:outline-2 focus:outline-[var(--theme-focus)] focus:outline-offset-2">
             <div className="flex items-center gap-3">
               <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-[var(--theme-surface-muted)] text-sm font-bold text-[var(--theme-link)]">{index + 1}</span>
               <div className="min-w-0">
@@ -180,6 +181,7 @@ export default async function RoleplayLibraryDetailPage({
             )}
             <LibraryScenarioReviewCheck index={index} available={scenario.audioUrl !== null} />
           </article>
+          </LibraryScenarioVisibility>
         ))}
       </LibraryPlaybackGroup>
 
