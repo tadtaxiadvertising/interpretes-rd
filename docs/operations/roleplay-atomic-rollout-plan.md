@@ -38,3 +38,37 @@ Este documento y las pruebas de CI no autorizan ejecución en el proyecto hosped
 ## Vinculación de asignación antes de firmar (staged)
 
 La reserva requiere la asignación completa validada, con el mismo número de escenarios que archivos. El servidor calcula SHA-256 versionado del intérprete y todos los campos ordenados de escenarios, normalizando campos opcionales nulos. El cargo pasa de UNISSUED a SIGNING_STARTED y guarda assignment_hash en una sola operación antes de pedir la primera firma. El CHECK y trigger impiden cambiar la huella después. La publicación y recuperación exigen la coincidencia del cargo con propietario, clave, reserva y asignación; la transacción de publicación vuelve a comprobarla. No se admite vincular datos por primera vez al publicar ni recuperar automáticamente cargos sin huella. El SQL sigue staged y se ha actualizado en el sexto archivo del manifiesto; no instalar sobre una versión parcial previa. La huella no acredita calidad clínica, consentimiento ni correspondencia semántica con el audio; no se almacena una copia adicional del texto. El formulario antiguo de multipart no cambia. Las solicitudes de reserva directas sin asignación se rechazan; el cliente actualizado envía el mismo borrador validado al reservar y publicar. El límite JSON sube a 1 MiB para los metadatos, aún falta limitar el tiempo de lectura. Pruebas CI pendientes.
+
+## Evidencia de preinstalación — 2026-11-29 (solo lectura; NO-GO)
+
+El operador aportó un diagnóstico de 2026-11-29T10:16:00.284Z con SHA de frontend `0f94d9e71956b062354df241ae1748527510f810`. La revisión de GitHub se fijó en `85157c6d179b00cb7a6be57efbf749751357418d`; entre ambas revisiones solo cambian la página de preview y el helper/test de enlaces de biblioteca, no los seis SQL staged. El SHA del operador no atestigua todas las réplicas, el backend o el worker.
+
+- [CI del SHA informado](https://github.com/tadtaxiadvertising/interpretes-rd/actions/runs/46210634790): aprobado; el log confirma ensayo atómico de los seis SQL, catálogo completo, compatibilidad legacy, guard de apertura, capacidad cero y rollback ante colisión tardía. Pruebas unitarias/E2E y control estático de ese SHA también aprobados. La revisión posterior aún tenía validaciones en curso al consultarla. El ensayo utiliza un PostgreSQL desechable con esquema mínimo: no acredita restauración ni instalación hospedada.
+- En el proyecto Supabase conectado, las siete columnas del fixture (id/status/current_scenario_index de sesiones, id/session_id de escenarios, id/scenario_id de respuestas) coinciden en tipo y nulabilidad. Las nueve tablas nuevas, los once triggers y `requires_bilingual_opening` estaban ausentes en la comprobación previa. Esta coincidencia no equivale a un diff íntegro ni verifica locks, roles o triggers existentes.
+- Sesiones: 1 DRAFT, 7 INVITED, 3 STARTED, 3 CANCELLED. Preservar especialmente las 11 no terminales; no cambiar sus estados ni exigir aperturas retroactivamente.
+- El ledger `roleplay_creation_requests` existe, tiene RLS, sin grants efectivos de tabla/columna para anon/authenticated ni políticas, y las siete restricciones están validadas, incluida la restricción reforzada de resultado (máximo 1000 sesiones) y longitud del actor. No hay filas. Sin embargo, no aparece la entrada `20261121210000_roleplay_creation_idempotency_ledger` en `public._prisma_migrations`. No inferir el mecanismo de instalación. Revisar procedencia e historial completo con el responsable de la base antes de ejecutar cualquier migración general; ni volver a aplicar el hardening staged ni marcar la migración como aplicada automáticamente.
+- Inventario anterior de Storage: 102 objetos del bucket histórico público, 21 766 817 bytes según metadatos, sin tamaños desconocidos; bucket privado de audio presente y vacío, bucket privado de apertura ausente. Cero políticas registradas en storage.objects no demuestra seguridad efectiva ni acceso real de la cuenta de servicio. No modificar el bucket histórico. La cuota facturada y capacidad disponible de la organización no están verificadas.
+
+### Identidad de las fuentes revisadas
+
+Estos identificadores son SHA de blobs Git (no SHA-256 de contenido). El manifiesto existente calcula SHA-256 de los archivos al ensayar. Comparar ambos contra la revisión exacta aprobada antes de autorizar una instalación.
+
+| Orden | Archivo | Blob Git |
+| --- | --- | --- |
+| 1 | roleplay-bilingual-openings.sql | ed16108a72be63c3c17008b76bc85c5df444623c |
+| 2 | roleplay-upload-reservations.sql | 60136a688bed4a463dfe90874353c6faec382ec7 |
+| 3 | roleplay-final-write-claims.sql | e3552dd9b17dadfc46a45442b021c60b64d3f6cc |
+| 4 | roleplay-final-upload-evidence.sql | ad904efa0e318192e762d5440afe0a126f72c50f |
+| 5 | roleplay-direct-upload-budget.sql | afb65c076c9ea99f8cc4ce6a74405866ef4e3b5d |
+| 6 | roleplay-unused-upload-capacity.sql | bd2d2c61352ca1eb5181bedd0f9433cfb7d1c9db |
+
+### Puertas pendientes (no autorizadas por esta evidencia)
+
+1. Identificar proyecto, conexión directa con TLS, roles efectivos de runtime e historial de instalación. Repetir inventario y diagnóstico antes de la ventana; cualquier esquema parcial o cambio de fuente requiere revisión.
+2. Acreditar respaldo restaurable de base y un plan de conservación/restauración de objetos de Storage por separado. Verificar espacio real y cuota de toda la organización. No inferir cuota libre del inventario ni liberar cargos.
+3. Obtener CI verde de revisión exacta, control de Auto Deploy y autorización específica de mantenimiento e instalación, con tráfico/escrituras coordinados y plan de recuperación. Sigue vigente `easypanel-incident-freeze.md`.
+4. Ensayar en un entorno no productivo representativo con roles y restricciones efectivos. Solo después de aprobación de los pasos anteriores, el responsable podrá valorar una instalación atómica de los seis archivos con capacidad cero, devolución desactivada y todas las banderas apagadas; no es una instrucción de ejecución.
+5. Repetir diagnóstico tras instalación aprobada; preparar el bucket de apertura mediante API autorizada, comprobar permisos/aislamiento y fixtures sintéticos. Validar SHA en todas las réplicas y cliente compilado. Una aprobación separada es necesaria para asignar capacidad y activar el piloto.
+
+**Resultado: NO-GO para instalar o activar en producción.** Este registro no modifica esquema, Storage, historial de migraciones, configuración, cuotas ni servicios. No sustituye la autorización de cambio.
+
