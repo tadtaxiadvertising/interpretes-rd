@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { buildConsecutivePreviewPlan, consecutivePracticePause, type PreviewSourceTurn } from '@/lib/roleplay-studio/consecutive-preview';
 
 type PreviewPhase = 'idle' | 'playing' | 'practice' | 'repetition' | 'ready' | 'complete' | 'error';
@@ -10,6 +10,7 @@ interface StudioConsecutivePreviewProps {
   sourceDuration: number;
   segments: readonly PreviewSourceTurn[];
   interruptRevision?: number;
+  enabled?: boolean;
   onStart?: () => void;
 }
 
@@ -29,6 +30,7 @@ export default function StudioConsecutivePreview({
   sourceDuration,
   segments,
   interruptRevision = 0,
+  enabled = true,
   onStart,
 }: StudioConsecutivePreviewProps) {
   const result = useMemo(() => {
@@ -67,7 +69,7 @@ export default function StudioConsecutivePreview({
   const playTurn = useCallback((target: number) => {
     const element = audio.current;
     const turn = turns[target];
-    if (!sourceUrl || !element || !turn) return;
+    if (!enabled || !sourceUrl || !element || !turn) return;
 
     stopAudio();
     const request = requestId.current;
@@ -96,11 +98,12 @@ export default function StudioConsecutivePreview({
         setMessage('No fue posible reproducir este fragmento. Revisa el MP3 original.');
       }
     }
-  }, [onStart, sourceUrl, speed, stopAudio, turns]);
+  }, [enabled, onStart, sourceUrl, speed, stopAudio, turns]);
 
   // Destroy any pending playback or countdown when an editor cut changes,
   // the source file changes, or the original editing player starts.
-  useEffect(() => {
+  useLayoutEffect(() => {
+    const element = audio.current;
     stopAudio();
     setIndex(0);
     setPhase('idle');
@@ -110,8 +113,9 @@ export default function StudioConsecutivePreview({
     setMessage('');
     return () => {
       stopAudio();
+      if (element && audio.current !== element) element.pause();
     };
-  }, [sourceUrl, segments, sourceDuration, interruptRevision, stopAudio]);
+  }, [sourceUrl, segments, sourceDuration, interruptRevision, enabled, stopAudio]);
 
   const finishTurn = () => {
     const current = activeTurn.current;
@@ -129,13 +133,14 @@ export default function StudioConsecutivePreview({
   };
 
   useEffect(() => {
-    if (phase !== 'practice' && phase !== 'repetition') return;
+    if (!enabled || (phase !== 'practice' && phase !== 'repetition')) return;
+    const revision = requestId.current;
     // Guard the deadline as a one-shot transition. Two timer ticks can arrive
     // before React commits the next phase (especially under a loaded browser).
     // Without this flag one repetition can restart audio multiple times.
     let completed = false;
     const tick = () => {
-      if (completed) return;
+      if (completed || revision !== requestId.current) return;
       const left = Math.max(0, (deadline - Date.now()) / 1000);
       setRemaining(left);
       if (left > 0) return;
@@ -151,7 +156,7 @@ export default function StudioConsecutivePreview({
     tick();
     const timer = window.setInterval(tick, 100);
     return () => window.clearInterval(timer);
-  }, [autoAdvance, deadline, index, phase, playTurn, turns.length]);
+  }, [autoAdvance, deadline, enabled, index, phase, playTurn, turns.length]);
 
   const reset = () => {
     stopAudio();
@@ -178,7 +183,7 @@ export default function StudioConsecutivePreview({
   };
 
   const turn = turns[index];
-  const canPlay = Boolean(sourceUrl && turn);
+  const canPlay = Boolean(enabled && sourceUrl && turn);
   const busy = ['playing', 'practice', 'repetition'].includes(phase);
 
   return (
@@ -235,7 +240,7 @@ export default function StudioConsecutivePreview({
           <audio
             ref={audio}
             src={sourceUrl}
-            preload="metadata"
+            preload={enabled ? "metadata" : "none"}
             onTimeUpdate={e => {
               if (activeTurn.current && e.currentTarget.currentTime >= activeTurn.current.end - 0.025) {
                 finishTurn();
