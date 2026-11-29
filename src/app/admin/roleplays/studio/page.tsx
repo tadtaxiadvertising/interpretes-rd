@@ -2434,7 +2434,7 @@ export default function RoleplayStudioPage() {
   };
   const {
     recoveryEnabled, recoveryAvailable, recoveryStatus, resetRecoveryForSource,
-    startRecovery, pauseRecovery, clearRecovery, flushRecovery,
+    startRecovery, pauseRecovery, clearRecovery, flushRecovery, canResumeRecovery, resumeRecovery,
   } = useStudioLocalRecovery({
     audio, duration, segments, excludedTurns, confirmedIds, workspaceTurnId, editorialTopic, activeProductionKeys,
     activeAudioFile, editorRevision: subtitleImportRevision, player,
@@ -2662,6 +2662,8 @@ export default function RoleplayStudioPage() {
           <div className="flex flex-wrap gap-2">
             {!recoveryEnabled && !recoveryAvailable && <button type="button" disabled={!sourceReady || busy || draftBusy || analyzingSilences}
               onClick={() => void startRecovery(false)} className="theme-action-secondary rounded-lg px-3 py-2 text-xs font-semibold">Activar guardado local</button>}
+            {canResumeRecovery && <button type="button" disabled={!sourceReady || busy || draftBusy || analyzingSilences}
+              onClick={resumeRecovery} className="theme-action-primary min-h-11 rounded-lg px-3 py-2 text-xs font-semibold">Reanudar guardado local sin recuperar</button>}
             {!recoveryEnabled && recoveryAvailable && <button type="button" disabled={!sourceReady || busy || draftBusy || analyzingSilences}
               onClick={() => void startRecovery(true)} className="theme-action-primary rounded-lg px-3 py-2 text-xs font-semibold">Recuperar respaldo local</button>}
             {recoveryEnabled && <button type="button" onClick={pauseRecovery}
@@ -3648,6 +3650,19 @@ export default function RoleplayStudioPage() {
               <p className="text-xs text-[var(--text-secondary)]">Esta revisión es editorial; la preparación del paquete mantiene sus validaciones independientes.</p>
             </section>
           )}
+          {segments.length > 0 && <section aria-label="Conservar proyecto antes de asignar" className="space-y-2 rounded-xl border border-[var(--theme-control-border)] bg-[var(--theme-panel)] p-3">
+            <h3 className="text-sm font-semibold text-[var(--foreground)]">Conservar proyecto antes de asignar</h3>
+            <p className="text-xs text-[var(--text-secondary)]">Guarda el proyecto maestro y conserva la grabación original para continuar con otras partes. El JSON no incluye el audio, la transcripción privada ni el historial de deshacer.</p>
+            <div className="flex flex-wrap gap-2">
+              <button type="button" disabled={busy || draftBusy || analyzingSilences} onClick={() => void saveDraft()}
+                className="theme-action-secondary min-h-11 rounded-lg px-3 py-2 text-sm font-semibold">Guardar proyecto maestro (JSON)</button>
+              {recoveryEnabled && <button type="button" disabled={busy || draftBusy || analyzingSilences} onClick={() => { flushRecovery.current?.(); }}
+                className="theme-action-secondary min-h-11 rounded-lg px-3 py-2 text-sm font-semibold">Actualizar respaldo local ahora</button>}
+              {canResumeRecovery && <button type="button" disabled={busy || draftBusy || analyzingSilences} onClick={resumeRecovery}
+                className="theme-action-secondary min-h-11 rounded-lg px-3 py-2 text-sm font-semibold">Reanudar respaldo del proyecto actual</button>}
+            </div>
+            <p role="status" aria-label="Respaldo antes de asignar" className="text-xs text-[var(--text-secondary)]">{recoveryStatus || (recoveryEnabled ? 'Guardado local activo.' : 'Guardado local no activo. Conserva el JSON antes de salir.')}</p>
+          </section>}
           {segments.length > 0 && <StudioTopicPicker value={editorialTopic} onChange={setEditorialTopic} disabled={busy || draftBusy || analyzingSilences}/>}
           <StudioFinalizationPanel
             segmentCount={segments.length} expandedEditor={expandedEditor}
