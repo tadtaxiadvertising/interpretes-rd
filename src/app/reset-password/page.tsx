@@ -2,7 +2,7 @@
 
 import React, { useState } from 'react';
 import { Lock, AlertCircle, Loader2, CheckCircle2, ShieldCheck } from 'lucide-react';
-import { useRouter } from 'next/navigation';
+import Link from 'next/link';
 import Image from 'next/image';
 import { ThemeSwitcher } from '@/components/ThemeSwitcher';
 import { updatePassword } from '@/app/actions/auth';
@@ -11,7 +11,6 @@ export default function ResetPasswordPage() {
   const [error, setError] = useState<string | null>(null);
   const [isLoading, setIsLoading] = useState(false);
   const [isSuccess, setIsSuccess] = useState(false);
-  const router = useRouter();
 
   const handleSubmit = async (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault();
@@ -26,9 +25,6 @@ export default function ResetPasswordPage() {
         setError(result.error);
       } else if (result?.success) {
         setIsSuccess(true);
-        setTimeout(() => {
-          router.push('/login');
-        }, 3000);
       }
     } catch {
       setError('No pudimos actualizar la contraseña. Inténtalo de nuevo.');
@@ -62,11 +58,9 @@ export default function ResetPasswordPage() {
               </div>
               <h2 className="text-2xl font-bold text-white mb-4">¡Contraseña actualizada!</h2>
               <p className="text-gray-400 mb-8">
-                Tu contraseña se actualizó correctamente. Serás redirigido al inicio de sesión.
+                Tu contraseña se actualizó correctamente. Inicia sesión con el correo de tu cuenta para continuar.
               </p>
-              <div className="flex justify-center">
-                <Loader2 size={24} className="text-blue-500 animate-spin" />
-              </div>
+              <Link href="/login" className="inline-flex min-h-11 w-full items-center justify-center rounded-xl bg-blue-600 px-4 py-3 font-semibold text-white hover:bg-blue-500">Iniciar sesión</Link>
             </div>
           ) : (
             <>
@@ -83,7 +77,7 @@ export default function ResetPasswordPage() {
               {error && (
                 <div className="flex items-center gap-3 p-4 rounded-2xl bg-red-500/10 border border-red-500/20 mb-6">
                   <AlertCircle size={18} className="text-red-400 shrink-0" />
-                  <p className="text-sm text-red-300">{error}</p>
+                  <div className="space-y-2"><p role="alert" className="text-sm text-red-300">{error}</p><Link href="/forgot-password" className="inline-block text-sm font-semibold text-blue-300 underline">Solicitar un nuevo enlace</Link></div>
                 </div>
               )}
 
@@ -98,6 +92,9 @@ export default function ResetPasswordPage() {
                       id="password"
                       name="password"
                       type="password"
+                      minLength={8}
+                      maxLength={72}
+                      autoComplete="new-password"
                       required
                       placeholder="••••••••"
                       className="w-full pl-12 pr-4 py-3 bg-white/5 border border-white/10 rounded-xl text-white placeholder-gray-600 focus:outline-none focus:ring-2 focus:ring-blue-500/50 focus:border-blue-500/50 transition-all"
@@ -115,6 +112,9 @@ export default function ResetPasswordPage() {
                       id="confirmPassword"
                       name="confirmPassword"
                       type="password"
+                      minLength={8}
+                      maxLength={72}
+                      autoComplete="new-password"
                       required
                       placeholder="••••••••"
                       className="w-full pl-12 pr-4 py-3 bg-white/5 border border-white/10 rounded-xl text-white placeholder-gray-600 focus:outline-none focus:ring-2 focus:ring-blue-500/50 focus:border-blue-500/50 transition-all"

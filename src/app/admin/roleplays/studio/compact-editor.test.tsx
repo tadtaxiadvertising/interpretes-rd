@@ -1060,9 +1060,18 @@ describe('Audio Studio compact editing', () => {
     expect(HTMLMediaElement.prototype.play).toHaveBeenCalled();
     expect(screen.getByText(/se saltan 00:10.0/)).toBeTruthy();
 
+    audio.currentTime = 29.98;
+    fireEvent.timeUpdate(audio);
+    expect(audio.currentTime).toBeCloseTo(29.98);
+    expect(screen.getByText(/se saltan 00:10.0/)).toBeTruthy();
     audio.currentTime = 30;
     fireEvent.timeUpdate(audio);
     expect(audio.currentTime).toBe(40);
+    audio.currentTime = 59.98;
+    fireEvent.timeUpdate(audio);
+    expect(screen.getByRole('button', {
+      name: 'Preescuchar intervenciones 1 y 2 sin pausa',
+    }).getAttribute('aria-pressed')).toBe('true');
     audio.currentTime = 60;
     fireEvent.timeUpdate(audio);
     expect(screen.getByRole('button', {

@@ -70,5 +70,16 @@ describe('Branded account recovery', () => {
     const data = m.updatePassword.mock.calls[0][0] as FormData;
     expect(data.get('password')).toBe('Nueva-Clave-Segura-123!');
     expect(data.get('confirmPassword')).toBe('Nueva-Clave-Segura-123!');
+    expect(screen.getByRole('link', { name: 'Solicitar un nuevo enlace' }).getAttribute('href')).toBe('/forgot-password');
+  });
+
+  it('offers an explicit login action after password activation', async () => {
+    m.updatePassword.mockResolvedValue({ success: true });
+    render(<ResetPasswordPage />);
+    fireEvent.change(screen.getByLabelText('Nueva contraseña'), { target: { value: 'Nueva-Clave-Segura-123!' } });
+    fireEvent.change(screen.getByLabelText('Confirmar nueva contraseña'), { target: { value: 'Nueva-Clave-Segura-123!' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Actualizar contraseña' }));
+    expect((await screen.findByRole('link', { name: 'Iniciar sesión' })).getAttribute('href')).toBe('/login');
+    expect(m.routerPush).not.toHaveBeenCalled();
   });
 });
