@@ -4,6 +4,7 @@ import { blockingAssignmentStatuses } from '@/lib/roleplay-assignment-ownership'
 
 const mocks = vi.hoisted(() => ({
   activeInterpreters: vi.fn(),
+  openCandidates: vi.fn(),
   findInterpreter: vi.fn(),
   existingSessions: vi.fn(),
   transaction: vi.fn(),
@@ -14,6 +15,7 @@ const mocks = vi.hoisted(() => ({
 vi.mock('@/lib/prisma', () => ({
   default: {
     interpreter: { findMany: mocks.activeInterpreters, findUnique: mocks.findInterpreter },
+    recruitmentCandidate: { findMany: mocks.openCandidates },
     roleplaySession: { findMany: mocks.existingSessions },
     $transaction: mocks.transaction,
   },
@@ -39,9 +41,9 @@ vi.mock('@/lib/api-auth', () => ({ actorFromBearer: vi.fn() }));
 
 import { POST } from './route';
 
-function bulkRequest(count = 1): NextRequest {
+function bulkRequest(count = 1, participantType = 'all-active-interpreters'): NextRequest {
   const form = new FormData();
-  form.set('participantType', 'all-active-interpreters');
+  form.set('participantType', participantType);
   form.set('scenarios', JSON.stringify(Array.from({ length: count }, (_, index) => ({
     title: `Consulta de prueba ${index + 1}`,
     durationLimitSec: 120,
@@ -81,6 +83,7 @@ describe('bulk roleplay creation: avoid unnecessary storage uploads', () => {
     // Keep the authentication mock implementation while clearing call history.
     vi.clearAllMocks();
     mocks.activeInterpreters.mockResolvedValue([{ id: 11 }, { id: 22 }]);
+    mocks.openCandidates.mockResolvedValue([{ id: 31 }, { id: 32 }]);
     mocks.remove.mockResolvedValue({ error: null });
     vi.stubEnv('NEXT_PUBLIC_SUPABASE_URL', '');
     vi.stubEnv('SUPABASE_SERVICE_ROLE_KEY', '');
@@ -229,5 +232,57 @@ describe('bulk roleplay creation: avoid unnecessary storage uploads', () => {
     const response = await POST(bulkRequest());
     expect(response.status, await response.clone().text()).toBe(503);
     expect(mocks.existingSessions.mock.calls[0][0].where.recruitmentCandidateId).toBeNull();
+  });
+  it('skips all candidates with existing drafts or sessions before uploading', async () => {
+    mocks.existingSessions.mockResolvedValue([{ recruitmentCandidateId: 31 }, { recruitmentCandidateId: 32 }]);
+    const response = await POST(bulkRequest(1, 'all-candidates'));
+    expect(response.status, await response.clone().text()).toBe(409);
+    expect((await response.json()).skippedCount).toBe(2);
+    expect(mocks.openCandidates).toHaveBeenCalledWith({
+      where: { applications: { some: { status: { notIn: ['HIRED', 'REJECTED', 'WITHDRAWN', 'EXPIRED'] } } } },
+      select: { id: true }, orderBy: { id: 'asc' },
+    });
+    expect(mocks.existingSessions).toHaveBeenCalledWith({
+      where: { recruitmentCandidateId: { in: [31, 32] }, status: { in: blockingAssignmentStatuses(true) } },
+      select: { recruitmentCandidateId: true },
+    });
+    expect(mocks.activeInterpreters).not.toHaveBeenCalled();
+    expect(mocks.upload).not.toHaveBeenCalled();
+    expect(mocks.transaction).not.toHaveBeenCalled();
+  });
+
+  it('prepares separate candidate-owned sessions and access records sharing one audio upload', async () => {
+    mocks.existingSessions.mockResolvedValue([]);
+    vi.stubEnv('NEXT_PUBLIC_SUPABASE_URL', 'https://storage.example');
+    vi.stubEnv('SUPABASE_SERVICE_ROLE_KEY', 'test-only');
+    mocks.upload.mockResolvedValue({ error: null });
+    const create = vi.fn().mockResolvedValueOnce({ id: 'candidate-31' }).mockResolvedValueOnce({ id: 'candidate-32' });
+    const accessCreate = vi.fn().mockResolvedValue({});
+    const lookup = vi.fn().mockResolvedValueOnce({ id: 31 }).mockResolvedValueOnce({ id: 32 });
+    const tx = {
+      $queryRaw: vi.fn().mockResolvedValue([{ locked: 1 }]),
+      recruitmentCandidate: { findFirst: lookup },
+      roleplaySession: { findFirst: vi.fn().mockResolvedValue(null), create },
+      roleplayAccess: { create: accessCreate },
+    };
+    mocks.transaction.mockImplementationOnce(async (callback) => callback(tx));
+    const response = await POST(bulkRequest(1, 'all-candidates'));
+    expect(response.status, await response.clone().text()).toBe(200);
+    expect((await response.json()).data).toMatchObject({ bulk: true, createdCount: 2, skippedCount: 0, sessionIds: ['candidate-31', 'candidate-32'] });
+    expect(mocks.upload).toHaveBeenCalledOnce();
+    expect(create).toHaveBeenCalledTimes(2);
+    const first = create.mock.calls[0][0].data;
+    const second = create.mock.calls[1][0].data;
+    expect(first).toMatchObject({ recruitmentCandidateId: 31, interpreterId: null, status: 'DRAFT' });
+    expect(second).toMatchObject({ recruitmentCandidateId: 32, interpreterId: null, status: 'DRAFT' });
+    expect(first.baseAudioUrl).toBe(second.baseAudioUrl);
+    expect(accessCreate).toHaveBeenCalledTimes(2);
+    const a = accessCreate.mock.calls[0][0].data;
+    const b = accessCreate.mock.calls[1][0].data;
+    expect(a.sessionId).toBe('candidate-31');
+    expect(b.sessionId).toBe('candidate-32');
+    expect(a.inviteCode).toMatch(/^[A-F0-9]{24}$/);
+    expect(a.inviteCode).not.toBe(b.inviteCode);
+    expect(a.tokenHash).not.toBe(b.tokenHash);
   });
 });
