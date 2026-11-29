@@ -29,7 +29,7 @@ export function planGaplessPair(
   if (values.some(value => !Number.isFinite(value)) ||
       first.start < 0 || first.end > sourceDuration + 0.1 ||
       second.end > sourceDuration + 0.1 ||
-      first.end - first.start < 0.1 || second.end - second.start < 0.1 ||
+      first.end - first.start < 0.1 - 1e-6 || second.end - second.start < 0.1 - 1e-6 ||
       first.speakerRole !== second.speakerRole ||
       first.language !== second.language ||
       first.speakerRole === 'interpreter') return null;
@@ -38,7 +38,7 @@ export function planGaplessPair(
   const selectedSeconds = first.end - first.start + second.end - second.start;
   // Existing contiguous "Unir" handles <= 2 s. The audition is specifically
   // for longer gaps and is limited to a potential 5-minute exported scene.
-  if (skippedSeconds <= 2 || selectedSeconds > 300) return null;
+  if (skippedSeconds <= 2 + 1e-6 || selectedSeconds > 300 + 1e-6) return null;
 
   return {
     first: { start: first.start, end: first.end },
