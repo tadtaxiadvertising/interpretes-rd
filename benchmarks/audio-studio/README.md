@@ -59,3 +59,13 @@ npx playwright test --config benchmarks/audio-studio/playwright.config.ts recove
 ```
 
 El fixture no monta la página completa de Audio Studio ni NewRoleplayForm, no simula HappyScribe y no demuestra creación de sesiones, funcionamiento autenticado ni rendimiento de producción. Complementa, no reemplaza, las pruebas de integración de esas páginas.
+
+## Recorrido del editor completo en Chromium
+
+La entrada `/editor.html` monta RoleplayStudioPage real con sus componentes y estilos. Los alias del banco sustituyen exclusivamente la lectura de preferencias del servidor y next/link; se ejecutan los manejadores reales de los enlaces, pero se impide la navegación a rutas de producción. Se cargan archivos WAV y SRT sintéticos mediante los inputs reales, se clasifican los tres perfiles, se confirman dos cortes, se excluye el intérprete original y se prepara el WAV local. La transferencia se verifica únicamente después de pulsar el enlace real de asignación. Se comprueban los tamaños de los botones en 320 y 390 px y ambos temas, el contenido del manifiesto, el orden de idiomas, los tamaños de audio y la ausencia de peticiones API o externas. Se adjunta un informe sintético por resolución.
+
+```sh
+npx playwright test --config benchmarks/audio-studio/playwright.config.ts editor.spec.ts
+```
+
+No se monta NewRoleplayForm en este recorrido, no se simula la autenticación ni la integración remota de HappyScribe, y no se crea ninguna sesión. Las pruebas se limitan al editor y a su contrato de transferencia; no certifican el despliegue, el rendimiento de un dispositivo físico ni la experiencia autenticada completa.
