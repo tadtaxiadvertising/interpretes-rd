@@ -1,6 +1,6 @@
 'use client';
 
-import React from 'react';
+import React, { useState } from 'react';
 import Link from 'next/link';
 import Image from 'next/image';
 import { usePathname } from 'next/navigation';
@@ -9,6 +9,7 @@ import {
   Users,
   DollarSign,
   ChevronRight,
+  ChevronDown,
   ShieldCheck,
   UserPlus,
   Settings,
@@ -47,26 +48,26 @@ interface MenuItem {
 
 export const adminMenu: MenuItem[] = [
   { icon: LayoutDashboard, label: 'Centro de control', href: '/admin', exact: true, section: 'Resumen' },
-  { icon: Users, label: 'Intérpretes', href: '/interpreters', section: 'Personas' },
-  { icon: UserPlus, label: 'Reclutamiento', href: '/recruitment', section: 'Personas' },
-  { icon: Mic2, label: 'Roleplays', href: '/admin/roleplays', section: 'Operaciones' },
-  { icon: AudioLines, label: 'Estudio de audio', href: '/admin/roleplays/studio', section: 'Operaciones' },
-  { icon: Library, label: 'Biblioteca roleplays', href: '/admin/roleplays/library', section: 'Operaciones' },
-  { icon: Clock, label: 'Producción', href: '/production', section: 'Operaciones' },
-  { icon: Users, label: 'Clientes', href: '/admin/clients', section: 'Operaciones' },
-  { icon: Building2, label: 'Cuentas operativas', href: '/admin/accounts', section: 'Operaciones' },
-  { icon: Briefcase, label: 'Compañías', href: '/admin/companies', section: 'Operaciones' },
-  { icon: Users, label: 'Asignaciones', href: '/admin/assignments', section: 'Operaciones' },
-  { icon: FileText, label: 'Reportes de compañías', href: '/admin/reports', section: 'Operaciones' },
-  { icon: ShieldCheck, label: 'Conciliación', href: '/admin/reconciliation', section: 'Operaciones' },
-  { icon: Briefcase, label: 'Plataformas externas', href: '/admin/platforms', section: 'Operaciones' },
-  { icon: CalendarDays, label: 'Calendario de metas', href: '/admin/calendar', section: 'Operaciones' },
-  { icon: Clock, label: 'Registro manual', href: '/admin/production/manual', section: 'Operaciones' },
+  { icon: Users, label: 'Intérpretes', href: '/interpreters', section: 'Gestión de personal' },
+  { icon: UserPlus, label: 'Reclutamiento', href: '/recruitment', section: 'Gestión de personal' },
+  { icon: Users, label: 'Asignaciones', href: '/admin/assignments', section: 'Gestión de personal' },
+  { icon: Mic2, label: 'Roleplays', href: '/admin/roleplays', section: 'Capacitación y evaluación' },
+  { icon: AudioLines, label: 'Estudio de audio', href: '/admin/roleplays/studio', section: 'Capacitación y evaluación' },
+  { icon: Library, label: 'Biblioteca de roleplays', href: '/admin/roleplays/library', section: 'Capacitación y evaluación' },
+  { icon: Clock, label: 'Control de producción', href: '/production', section: 'Producción' },
+  { icon: Clock, label: 'Registro manual', href: '/admin/production/manual', section: 'Producción' },
+  { icon: CalendarDays, label: 'Calendario de metas', href: '/admin/calendar', section: 'Producción' },
+  { icon: Users, label: 'Clientes', href: '/admin/clients', section: 'Gestión comercial' },
+  { icon: Briefcase, label: 'Compañías', href: '/admin/companies', section: 'Gestión comercial' },
+  { icon: Building2, label: 'Cuentas operativas', href: '/admin/accounts', section: 'Gestión comercial' },
+  { icon: Briefcase, label: 'Plataformas externas', href: '/admin/platforms', section: 'Gestión comercial' },
+  { icon: DollarSign, label: 'Nómina y tarifas', href: '/payroll', section: 'Finanzas y reportes' },
+  { icon: ShieldCheck, label: 'Conciliación', href: '/admin/reconciliation', section: 'Finanzas y reportes' },
+  { icon: FileText, label: 'Reportes de compañías', href: '/admin/reports', section: 'Finanzas y reportes' },
   { icon: ShieldCheck, label: 'Control de calidad (QA)', href: '/qa', section: 'Calidad y cumplimiento' },
   { icon: FileText, label: 'Acuerdos legales', href: '/admin/legal-agreements', section: 'Calidad y cumplimiento' },
-  { icon: DollarSign, label: 'Nómina y tarifas', href: '/payroll', section: 'Finanzas' },
   { icon: MessageSquare, label: 'Mensajería', href: '/admin/messages', section: 'Comunicación' },
-  { icon: SlidersHorizontal, label: 'Configuración del sistema', href: '/settings', section: 'Administración' },
+  { icon: SlidersHorizontal, label: 'Configuración del sistema', href: '/settings', section: 'Administración del sistema' },
 ];
 
 export const interpreterMenu: MenuItem[] = [
@@ -125,7 +126,7 @@ function getActiveIndex(pathname: string, items: MenuItem[]): number {
   let bestLen = 0;
   items.forEach((item, i) => {
     if (item.exact) return; // Skip exact-only items for prefix matching
-    if (pathname.startsWith(item.href) && item.href.length > bestLen) {
+    if ((pathname === item.href || pathname.startsWith(item.href + '/')) && item.href.length > bestLen) {
       bestLen = item.href.length;
       bestIdx = i;
     }
@@ -143,6 +144,7 @@ export function Sidebar({ role, isCollapsed, onToggle, ranking, customMenu, appN
   
   const menuItems = customMenu || defaultMenu;
   const activeIndex = getActiveIndex(pathname, menuItems);
+  const [sectionOverrides, setSectionOverrides] = useState<Record<string, { path: string; open: boolean }>>({});
 
   // Inline ranking data for the sidebar (interpreter only)
   const showRanking = role === 'interpreter' && ranking && !isCollapsed;
@@ -150,7 +152,7 @@ export function Sidebar({ role, isCollapsed, onToggle, ranking, customMenu, appN
   return (
     <aside className={cn(
       "sticky top-0 h-dvh glass border-r border-[var(--border)] z-50 hidden md:flex flex-col transition-all duration-500 ease-in-out",
-      isCollapsed ? "w-20" : "w-64"
+      isCollapsed ? "w-20 shrink-0" : "w-72 shrink-0"
     )}>
       <div className={cn("px-4 py-5 flex items-center border-b border-[var(--border)]", isCollapsed ? "justify-center" : "justify-between")}>
         {isCollapsed && <Image src="/interpretes-rd-logo.webp" alt="Intérpretes RD" width={38} height={38} className="rounded-lg bg-white p-1" />}
@@ -186,14 +188,22 @@ export function Sidebar({ role, isCollapsed, onToggle, ranking, customMenu, appN
             const sections = Array.from(new Set(menuItems.map((item) => item.section || 'General')));
             return sections.map((section) => {
               const sectionItems = menuItems.filter((item) => (item.section || 'General') === section);
+              const containsActive = sectionItems.includes(menuItems[activeIndex]);
+              const override = sectionOverrides[section];
+              const open = isCollapsed || sectionItems.length === 1 || (override?.path === pathname ? override.open : containsActive);
+              const panelId = `admin-menu-section-${sections.indexOf(section)}`;
               return (
-                <div key={section} className="mb-5 last:mb-0">
-                  {!isCollapsed && (
-                    <p className="px-3 mb-2 text-[10px] font-bold uppercase tracking-[0.16em] text-[var(--text-secondary)]">
-                      {section}
-                    </p>
+                <div key={section} className="mb-2 last:mb-0">
+                  {!isCollapsed && sectionItems.length > 1 && (
+                    <button type="button" aria-expanded={open} aria-controls={panelId}
+                      onClick={() => setSectionOverrides((previous) => ({ ...previous, [section]: { path: pathname, open: !open } }))}
+                      className={cn("flex w-full min-h-11 items-center justify-between gap-2 rounded-lg px-3 text-left text-xs font-semibold hover:bg-[var(--theme-hover)] focus-visible:outline-2 focus-visible:outline-[var(--theme-focus)]", containsActive ? "text-[var(--theme-active)]" : "text-[var(--text-secondary)]")}>
+                      <span>{section}</span>
+                      <ChevronDown size={16} aria-hidden="true" className={cn("shrink-0 transition-transform", open && "rotate-180")} />
+                    </button>
                   )}
-                  <div className="space-y-1">
+                  {!isCollapsed && sectionItems.length === 1 && section !== 'Resumen' && <p className="px-3 mb-1 text-[10px] font-semibold uppercase tracking-wide text-[var(--text-secondary)]">{section}</p>}
+                  <div id={panelId} hidden={!open} className={cn("space-y-1", !isCollapsed && sectionItems.length > 1 && "ml-3 border-l border-[var(--border)] pl-2")}>
                     {sectionItems.map((item) => {
                       const Icon = item.icon;
                       const isActive = menuItems.indexOf(item) === activeIndex;
