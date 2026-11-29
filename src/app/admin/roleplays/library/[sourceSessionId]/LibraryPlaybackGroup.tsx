@@ -171,6 +171,51 @@ export default function LibraryPlaybackGroup({ children, scenarios = [], renewal
       }
     }
   };
+  // Shortcuts are intentionally scoped to this explicitly focused panel.
+  // Native audio controls, form fields and the rest of the page keep their keys.
+  const handleReviewShortcut = (event: React.KeyboardEvent<HTMLDivElement>) => {
+    if (event.target !== event.currentTarget || event.repeat || event.nativeEvent.isComposing ||
+        event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+    if (![' ', 'ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'].includes(event.key)) return;
+    event.preventDefault();
+    if (event.key === 'ArrowUp' || event.key === 'ArrowDown') {
+      const next = selected + (event.key === 'ArrowUp' ? -1 : 1);
+      if (next < 0 || next >= scenarios.length) return;
+      stopSequence();
+      for (const audio of group.current?.querySelectorAll('audio') ?? []) {
+        if (!audio.paused) audio.pause();
+      }
+      setSelected(next);
+      setListeningMessage('');
+      return;
+    }
+    if (!playable(selected) || renewalRequests.current.has(selected)) return;
+    const section = group.current;
+    const audio = section?.querySelector<HTMLAudioElement>('audio[data-scenario-index="' + selected + '"]');
+    if (!section || !audio) return;
+    if (event.key === ' ') {
+      if (!audio.paused) {
+        stopSequence();
+        audio.pause();
+        return;
+      }
+      const attempt = ++playbackAttempt.current;
+      activeAudio.current = audio;
+      const blocked = () => {
+        if (group.current !== section || playbackAttempt.current !== attempt || activeAudio.current !== audio) return;
+        stopSequence();
+        setListeningMessage('No se pudo iniciar el audio. Pulsa reproducir para intentarlo de nuevo.');
+      };
+      try {
+        applyReviewPlaybackRate(audio, playbackRateRef.current);
+        void audio.play().catch(blocked);
+      } catch { blocked(); }
+      return;
+    }
+    if (Number.isFinite(audio.duration) && audio.duration > 0 && Number.isFinite(audio.currentTime)) {
+      audio.currentTime = Math.max(0, Math.min(audio.duration, audio.currentTime + (event.key === 'ArrowLeft' ? -5 : 5)));
+    }
+  };
   const nextPending = pending.find(index => index > selected) ?? pending[0];
   const toggle = (index: number, value: boolean) => {
     if (!playable(index)) return;
@@ -212,7 +257,11 @@ export default function LibraryPlaybackGroup({ children, scenarios = [], renewal
       onPlayCapture={event => {
         const current = event.target;
         if (!(current instanceof HTMLAudioElement)) return;
-        if (mediaIndex(current) !== undefined) applyReviewPlaybackRate(current, playbackRateRef.current);
+        const index = mediaIndex(current);
+        if (index !== undefined) {
+          applyReviewPlaybackRate(current, playbackRateRef.current);
+          setSelected(index);
+        }
         if (activeAudio.current !== current) playbackAttempt.current++;
         activeAudio.current = current;
         if (consecutiveEnabled.current) setListeningMessage('');
@@ -300,6 +349,12 @@ export default function LibraryPlaybackGroup({ children, scenarios = [], renewal
             </button>
             <p className="text-xs text-[var(--text-secondary)]">Pulsa reproducir en un escenario para empezar. Se detiene ante un audio no disponible o al terminar; no confirma la revisión editorial.</p>
             {consecutive && <button type="button" onClick={stopListening} className="theme-action-secondary min-h-11 rounded-lg px-3 py-2 text-sm font-semibold">Detener escucha consecutiva</button>}
+            <div tabIndex={0} role="group" aria-label="Atajos de escucha" aria-keyshortcuts="Space ArrowLeft ArrowRight ArrowUp ArrowDown" onKeyDown={handleReviewShortcut}
+              className="rounded-lg border border-[var(--theme-control-border)] p-3 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--theme-focus)]">
+              <p className="text-sm font-semibold text-[var(--foreground)]">Atajos de escucha</p>
+              <p aria-live="polite" className="mt-1 text-sm text-[var(--text-secondary)]">Escenario {selected + 1}: {scenarios[selected]?.title}{!playable(selected) ? ' — Audio no disponible' : ''}</p>
+              <p className="mt-1 text-xs text-[var(--text-secondary)]">Con el foco en este panel: Espacio reproduce o pausa; ← / → retrocede o avanza 5 segundos; ↑ / ↓ cambia de escenario sin reproducirlo.</p>
+            </div>
             {listeningMessage && <p aria-live="polite" className="text-sm text-[var(--text-secondary)]">{listeningMessage}</p>}
           </div>
           <div className="space-y-2 rounded-lg border border-[var(--theme-control-border)] p-3">
