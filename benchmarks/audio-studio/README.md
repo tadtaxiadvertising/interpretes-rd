@@ -68,4 +68,4 @@ La entrada `/editor.html` monta RoleplayStudioPage real con sus componentes y es
 npx playwright test --config benchmarks/audio-studio/playwright.config.ts editor.spec.ts
 ```
 
-No se monta NewRoleplayForm en este recorrido, no se simula la autenticación ni la integración remota de HappyScribe, y no se crea ninguna sesión. Las pruebas se limitan al editor y a su contrato de transferencia; no certifican el despliegue, el rendimiento de un dispositivo físico ni la experiencia autenticada completa.
+Tras verificar el paquete, el fixture monta NewRoleplayForm real en el mismo documento con un intérprete sintético, sustituyendo únicamente la navegación y las props del servidor. Comprueba la importación, consumo de la referencia temporal, dos escenarios listos, foco del destinatario y selección por búsqueda sin acentos. No pulsa Crear roleplay, no simula la autenticación ni HappyScribe y no crea sesiones. No certifica el despliegue, un dispositivo físico ni la experiencia autenticada completa.

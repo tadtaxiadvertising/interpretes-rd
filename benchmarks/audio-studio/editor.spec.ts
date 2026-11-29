@@ -86,8 +86,24 @@ test.describe('complete isolated editor',()=>{
       await link.tap();
       const result=await page.evaluate(t=>window.inspectEditorTransfer(t),token);
       expect(result).toEqual({count:2,languages:['en','es'],sizes:[32044,32044],privateTextInManifest:false});
+      // Mount the real receiving form within the same browser document.
+      await page.evaluate(t=>window.mountEditorAssignment(t),token);
+      await expect(page.getByText('Paquete de Audio Studio verificado. Selecciona el destinatario y revisa los escenarios antes de crear.')).toBeVisible();
+      const summary=page.getByRole('region',{name:'Resumen de asignación'});
+      await expect(summary).toContainText('Sin seleccionar');
+      await expect(summary).toContainText('2 de 2');
+      expect(await page.evaluate(t=>window.inspectEditorTransfer(t),token)).toBeNull();
+      await expect(page.getByText('Todavía no se ha creado ninguna sesión.',{exact:false})).toBeVisible();
+      await page.getByRole('button',{name:'Elegir destinatario',exact:true}).tap();
+      await expect(page.getByRole('heading',{name:'¿A quién se asignará?'})).toBeFocused();
+      await page.getByLabel('Buscar intérprete').fill('interprete de prueba');
+      await page.getByRole('button',{name:'Seleccionar a Intérprete de prueba'}).tap();
+      await expect(summary).toContainText('Intérprete de prueba · Intérprete');
+      await expect(summary).toContainText('2 de 2');
+      await expect(page.getByRole('button',{name:'Revisar destinatario',exact:true})).toBeVisible();
+      // Never press Crear roleplay: this is a pre-publication journey.
       expect(requests).toHaveLength(0);
-      await testInfo.attach('editor-transfer.json',{body:JSON.stringify({width,...result,cancelledTransferPreserved:true,blockedRequests:requests.length},null,2),contentType:'application/json'});
+      await testInfo.attach('editor-transfer.json',{body:JSON.stringify({width,...result,cancelledTransferPreserved:true,assignmentImportVerified:true,recipientSelected:true,blockedRequests:requests.length},null,2),contentType:'application/json'});
     });
   }
 });
