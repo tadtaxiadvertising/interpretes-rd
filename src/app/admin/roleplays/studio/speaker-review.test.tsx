@@ -839,6 +839,41 @@ describe('Roleplay Studio waveforms and bilingual speaker editing', () => {
     expect(player.play).not.toHaveBeenCalled();
   });
 
+  it('navigates to the nearest pending neighbor of a confirmed focused turn', () => {
+    const player = selectAudio(180);
+    for (let i = 0; i < 4; i++) fireEvent.click(screen.getByRole('button',{name:/Añadir fragmento/i}));
+    fireEvent.click(screen.getByRole('button',{name:'Modo enfoque'}));
+    const selector = screen.getByLabelText('Ir a intervención') as HTMLSelectElement;
+    const secondId = selector.options[1].value;
+    const thirdId = selector.options[2].value;
+    fireEvent.change(selector,{target:{value:secondId}});
+    chooseProfile('doctor');
+    fireEvent.click(screen.getByRole('button',{name:'Confirmar y avanzar'}));
+    fireEvent.change(selector,{target:{value:secondId}});
+    fireEvent.click(screen.getByRole('button',{name:'Ir al siguiente pendiente'}));
+    expect(selector.value).toBe(thirdId);
+    expect(document.activeElement?.id).toBe('studio-intervention-'+thirdId);
+    expect(player.play).not.toHaveBeenCalled();
+  });
+
+  it('returns focus to the review heading when confirming the last filtered turn', () => {
+    const player = selectAudio();
+    for (let i = 0; i < 2; i++) fireEvent.click(screen.getByRole('button',{name:/Añadir fragmento/i}));
+    fireEvent.click(screen.getByRole('searchbox',{name:'Buscar intervenciones'}));
+    fireEvent.change(screen.getByRole('searchbox',{name:'Buscar intervenciones'}),{target:{value:'Intervención 1'}});
+    fireEvent.click(screen.getByRole('button',{name:'Modo enfoque'}));
+    // Keep the filtered title stable when classification updates a generated title.
+    fireEvent.click(screen.getByRole('button',{name:'Ajustes avanzados'}));
+    fireEvent.change(screen.getByLabelText('Título'),{target:{value:'Intervención 1 personalizada'}});
+    chooseProfile('doctor');
+    fireEvent.click(screen.getByRole('checkbox',{name:'Sin confirmar (2)'}));
+    fireEvent.click(screen.getByRole('button',{name:'Confirmar y avanzar'}));
+    expect(document.activeElement?.id).toBe('studio-turns-heading');
+    expect(screen.getByText(/hay 1 pendientes fuera de los filtros/)).toBeTruthy();
+    expect(screen.queryByRole('button',{name:'Confirmar y avanzar'})).toBeNull();
+    expect(player.play).not.toHaveBeenCalled();
+  });
+
   it('respects filtered pending turns when navigating backwards', () => {
     selectAudio();
     for (let i = 0; i < 3; i++) {
