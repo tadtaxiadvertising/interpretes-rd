@@ -1422,6 +1422,46 @@ describe('Audio Studio clip review player', () => {
     expect(screen.queryByRole('button', { name: 'Cancelar importación conjunta' })).toBeNull();
   });
 
+  it('retries only SRT after an interrupted combined import, even after renewing the catalog selection', async () => {
+    const itemId = 'a'.repeat(32);
+    let transcriptAttempts = 0;
+    const fetcher = vi.fn(async (url: RequestInfo | URL, init?: RequestInit) => {
+      if (init?.method === 'POST') {
+        if (String(url).endsWith('/media')) return new Response(new Uint8Array([0x49,0x44,0x33,0x03,0x00]), {
+          status: 200, headers: { 'Content-Type': 'audio/mpeg' },
+        });
+        transcriptAttempts++;
+        return transcriptAttempts === 1
+          ? Response.json({success:false,error:'SRT no disponible'},{status:503})
+          : Response.json({success:true,data:{content:'1\n00:00:00,000 --> 00:00:05,000\nDoctor: Hello'}});
+      }
+      return Response.json({success:true,data:[{id:itemId,name:'Practice.mp3',state:'automatic_done',
+        language:'en-US',durationSeconds:90,createdAt:null,folder:null}],mediaImportEnabled:true});
+    });
+    vi.stubGlobal('fetch',fetcher);
+    const {container} = render(<RoleplayStudioPage/>);
+    await act(async()=>{fireEvent.click(screen.getByRole('button',{name:'Actualizar biblioteca'}));});
+    await act(async()=>{fireEvent.click(screen.getByRole('button',{name:'Importar audio y transcripción'}));});
+    const player = container.querySelector('audio')!;
+    const source = player.getAttribute('src');
+    expect(screen.getByRole('button',{name:'Continuar con la transcripción'})).toHaveProperty('disabled',true);
+    Object.defineProperty(player,'duration',{configurable:true,value:90});
+    await act(async()=>{fireEvent.loadedMetadata(player);});
+    expect(screen.getByRole('alert').textContent).toContain('SRT no disponible');
+    await act(async()=>{fireEvent.click(screen.getByRole('button',{name:'Renovar selección'}));});
+    await act(async()=>{fireEvent.click(screen.getByRole('button',{name:'Continuar con la transcripción'}));});
+    expect(fetcher.mock.calls.filter(([,init])=>init?.method==='POST').map(([url])=>url)).toEqual([
+      '/api/admin/happyscribe/media','/api/admin/happyscribe/transcriptions','/api/admin/happyscribe/transcriptions',
+    ]);
+    expect(player.getAttribute('src')).toBe(source);
+    expect(screen.queryByText('SRT no disponible')).toBeNull();
+    // A local replacement never inherits the provider association, even with the same filename.
+    vi.spyOn(window,'confirm').mockReturnValue(true);
+    fireEvent.change(screen.getByLabelText(/Grabación original MP3/i),{target:{files:[new File(['ID3'],'Practice.mp3',{type:'audio/mpeg'})]}});
+    expect(screen.getByRole('button',{name:'Importar audio y transcripción'})).toBeTruthy();
+    expect(screen.queryByRole('button',{name:'Continuar con la transcripción'})).toBeNull();
+  });
+
   it('imports the original HappyScribe MP3 directly into the Audio Studio source', async () => {
     const itemId = 'a'.repeat(32);
     const fetcher = vi.fn(async (_url: RequestInfo | URL, init?: RequestInit) => {
