@@ -11,19 +11,28 @@ const invalidWav = () => new Error('Se requiere WAV RIFF PCM de 16 bits, mono o 
 
 /** Skip auxiliary chunks without reading their contents, including odd-byte padding.
  * Bound metadata traversal; reject duplicate fmt/data, truncated or ambiguous RIFF. */
-async function inspectSource(source: File): Promise<WavHeader> {
+async function inspectSource(source: File, signal: AbortSignal): Promise<WavHeader> {
+  signal.throwIfAborted();
+  // Check before and after every bounded read. Native Blob reads already in
+  // flight cannot be cancelled, but no subsequent chunk should be read.
+  const read = async (start: number, end: number) => {
+    signal.throwIfAborted();
+    const bytes = await source.slice(start, end).arrayBuffer();
+    signal.throwIfAborted();
+    return new DataView(bytes);
+  };
   if (!/\.wav$/i.test(source.name) || source.size < HEADER || source.size > 0xffffffff+8) throw invalidWav();
-  const root=new DataView(await source.slice(0,12).arrayBuffer());
+  const root=await read(0,12);
   if(tag(root,0)!=='RIFF'||tag(root,8)!=='WAVE'||root.getUint32(4,true)!==source.size-8)throw invalidWav();
   let offset=12, count=0, format:DataView|null=null, dataOffset=-1, dataBytes=0;
   while(offset<source.size){
     if(++count>128 || offset+8>source.size)throw invalidWav();
-    const chunk=new DataView(await source.slice(offset,offset+8).arrayBuffer());
+    const chunk=await read(offset,offset+8);
     const name=tag(chunk,0), size=chunk.getUint32(4,true), body=offset+8, next=body+size+(size%2);
     if(next>source.size)throw invalidWav();
     if(name==='fmt '){
       if(format||size!==16)throw invalidWav();
-      format=new DataView(await source.slice(body,body+16).arrayBuffer());
+      format=await read(body,body+16);
     }else if(name==='data'){
       if(!format||dataOffset!==-1||size===0)throw invalidWav();
       dataOffset=body;dataBytes=size;
@@ -79,7 +88,7 @@ export async function planLocalWavParts<T extends StudioDraftSegment & {id:strin
 ): Promise<LocalWavPart<T>[]> {
   signal.throwIfAborted();
   if (!turns.length || turns.length>STUDIO_MAX_EDITOR_SEGMENTS) throw new Error('Cantidad de intervenciones no válida.');
-  const info=await inspectSource(source);
+  const info=await inspectSource(source,signal);
   signal.throwIfAborted();
   const parts:LocalWavPart<T>[]=[];
   let selected:T[]=[], entries:ReturnType<typeof manifestEntry>[]=[], frames=0, bytes=0, lastEnd=0, first=1;
@@ -118,7 +127,7 @@ export async function prepareLocalWavAssignment(
   signal.throwIfAborted();
   if (!/\.wav$/i.test(source.name) || source.size<HEADER || source.size>0xffffffff+8 ||
       turns.length<1 || turns.length>ROLEPLAY_STUDIO_PACKAGE_MAX_SCENARIOS) throw new Error('Selecciona un WAV y una parte de hasta 25 intervenciones.');
-  const info=await inspectSource(source);
+  const info=await inspectSource(source,signal);
   const {view,rate,alignment,dataOffset}=info;
   signal.throwIfAborted();
   let lastEnd=0, totalFrames=0, totalBytes=0;
