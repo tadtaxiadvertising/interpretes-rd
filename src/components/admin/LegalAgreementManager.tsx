@@ -6,6 +6,19 @@ import { approveLegalAgreementDraft, getLegalAgreementAdminData, publishLegalAgr
 type Agreement = { id: string; version: string; title: string; content: string; contentHash?: string; publishedAt?: Date | null; updatedAt?: Date; legalReviewedAt?: Date | null; legalReviewedBy?: string | null };
 type Data = { published: Agreement | null; drafts: Agreement[]; acceptances: number };
 
+const AGREEMENT_DATE_FORMAT = new Intl.DateTimeFormat('es-DO', {
+  dateStyle: 'short',
+  timeStyle: 'short',
+  timeZone: 'America/Santo_Domingo',
+});
+
+/** Deterministic server/client formatting: no implicit locale or host timezone. */
+export function formatAgreementDate(value: Date | string | null | undefined): string {
+  if (!value) return '—';
+  const date = value instanceof Date ? value : new Date(value);
+  return Number.isFinite(date.getTime()) ? AGREEMENT_DATE_FORMAT.format(date) : '—';
+}
+
 export default function LegalAgreementManager({ initialData, initialError }: { initialData: Data | null; initialError?: string }) {
   const [data, setData] = useState<Data | null>(initialData);
   const [editingId, setEditingId] = useState<string | undefined>();
@@ -125,7 +138,7 @@ export default function LegalAgreementManager({ initialData, initialError }: { i
           {data?.published ? <>
             <p className="mt-3 font-medium">{data.published.title} · v{data.published.version}</p>
             <p className="mt-1 break-all text-xs text-[var(--text-tertiary)]">SHA-256: {data.published.contentHash || 'No disponible'}</p>
-            <p className="mt-1 text-xs text-[var(--text-secondary)]">Publicada: {data.published.publishedAt ? new Date(data.published.publishedAt).toLocaleString() : '—'}</p>
+            <p className="mt-1 text-xs text-[var(--text-secondary)]">Publicada: {formatAgreementDate(data.published.publishedAt)}</p>
           </> : <p className="mt-3 text-sm text-[var(--theme-warning)]">No se encontró una versión publicada.</p>}
         </div>
         <div className="rounded-2xl border border-[var(--border)] bg-[var(--theme-panel)] p-5">
@@ -165,7 +178,7 @@ export default function LegalAgreementManager({ initialData, initialError }: { i
             <p className="font-medium">{draft.title}</p>
             <p className="text-xs text-[var(--text-secondary)]">Versión {draft.version}</p>
             {draft.legalReviewedAt && draft.legalReviewedBy
-              ? <p className="text-xs text-[var(--theme-success)]">Revisión registrada por {draft.legalReviewedBy} · {new Date(draft.legalReviewedAt).toLocaleString()}</p>
+              ? <p className="text-xs text-[var(--theme-success)]">Revisión registrada por {draft.legalReviewedBy} · {formatAgreementDate(draft.legalReviewedAt)}</p>
               : <p className="text-xs text-[var(--theme-warning)]">Pendiente de revisión jurídica</p>}
             <button type="button" disabled={busy} onClick={() => editDraft(draft)} className="theme-action-secondary w-full rounded-lg px-3 py-2 text-sm">Editar borrador</button>
             <button type="button" disabled={busy} onClick={() => approve(draft.id)} className="w-full rounded-lg border border-blue-400/30 px-3 py-2 text-sm font-semibold text-[var(--theme-link)] hover:bg-blue-500/10 disabled:opacity-50">Registrar revisión jurídica</button>

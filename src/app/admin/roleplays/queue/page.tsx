@@ -3,6 +3,7 @@ import { Loader2, Filter, Search, ArrowUpDown, ChevronLeft, ChevronRight, AlertT
 import Link from 'next/link';
 import { cn, formatDate } from '@/lib/utils';
 import prisma from '@/lib/prisma';
+import { safeServerErrorCategory } from '@/lib/security/safe-server-error';
 
 export const dynamic = 'force-dynamic';
 
@@ -32,6 +33,22 @@ interface QueueFilters {
 }
 
 async function getQueueData(filters: QueueFilters = {}) {
+  try {
+    return await loadQueueData(filters);
+  } catch (error) {
+    // Never log raw Prisma/storage errors: they can contain credentials or signed URLs.
+    console.error('[ADMIN ROLEPLAY QUEUE] Failed to load evaluation queue:', safeServerErrorCategory(error));
+    return {
+      sessions: [],
+      total: 0,
+      totalPages: 0,
+      stats: {} as Record<string, number>,
+      error: 'No se pudo cargar la cola de evaluación. Comprueba la conexión con la base de datos e inténtalo de nuevo.',
+    };
+  }
+}
+
+async function loadQueueData(filters: QueueFilters = {}) {
   const page = filters.page || 1;
   const pageSize = filters.pageSize || 20;
   const skip = (page - 1) * pageSize;
@@ -93,10 +110,20 @@ async function getQueueData(filters: QueueFilters = {}) {
     total,
     totalPages: Math.ceil(total / pageSize),
     stats,
+    error: null as string | null,
   };
 }
 
 async function getEvaluators() {
+  try {
+    return await loadEvaluators();
+  } catch (error) {
+    console.error('[ADMIN ROLEPLAY QUEUE] Failed to load evaluators:', safeServerErrorCategory(error));
+    return [];
+  }
+}
+
+async function loadEvaluators() {
   return prisma.rbacUser.findMany({
     where: { role: { in: ['ADMIN', 'HOLDER'] } },
     select: { id: true, name: true, email: true },
@@ -110,7 +137,7 @@ export default async function AdminRoleplayQueuePage({
   searchParams: Promise<QueueFilters>;
 }) {
   const params = await searchParams;
-  const [{ sessions, total, totalPages, stats }, evaluators] = await Promise.all([
+  const [{ sessions, total, totalPages, stats, error }, evaluators] = await Promise.all([
     getQueueData(params),
     getEvaluators(),
   ]);
@@ -144,6 +171,12 @@ export default async function AdminRoleplayQueuePage({
           </Link>
         </div>
       </header>
+
+      {error && (
+        <div role="alert" className="rounded-2xl border border-[var(--theme-warning)]/30 bg-[var(--theme-warning)]/10 p-4 text-sm text-[var(--theme-warning)]">
+          {error}
+        </div>
+      )}
 
       {/* Stats Cards */}
       <div className="grid grid-cols-2 md:grid-cols-5 gap-4">
