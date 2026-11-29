@@ -3,6 +3,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import RoleplayStudioPage from './page';
 import { createLongMediaDraft } from '@/lib/roleplay-studio/long-media';
+import * as localMp3 from '@/lib/roleplay-studio/local-mp3-assignment';
+import * as localWav from '@/lib/roleplay-studio/local-wav-assignment';
 
 vi.mock('next/link', () => ({
   default: ({ href, children, ...props }: { href: string; children: React.ReactNode }) =>
@@ -544,6 +546,35 @@ describe('Audio Studio clip review player', () => {
     fireEvent.loadedMetadata(replacementPlayer);
     expect((screen.getByRole('radio', { name: /Local \(predeterminado\)/i }) as HTMLInputElement).checked).toBe(true);
     expect(fetcher).not.toHaveBeenCalled();
+  });
+
+  it('uses only the active export mode partition and skips WAV planning in server mode', async () => {
+    const convert = vi.spyOn(localMp3,'decodeLocalMp3ForAssignment').mockResolvedValue(new File(['wav'],'converted.wav',{type:'audio/wav'}));
+    const plan = vi.spyOn(localWav,'planLocalWavParts').mockImplementation(async (_source, turns) =>
+      turns.map((turn,index)=>({key:JSON.stringify([turn.id]),number:index+1,first:index+1,last:index+1,seconds:turn.end-turn.start,turns:[turn],bytes:10*1024*1024})));
+    const fetcher = vi.fn((_url: RequestInfo | URL, _options?: RequestInit) => Promise.resolve(Response.json({success:false})));
+    vi.stubGlobal('fetch',fetcher);
+    const {container} = render(<RoleplayStudioPage/>);
+    fireEvent.change(screen.getByLabelText(/Grabación original MP3/i),{target:{files:[new File(['ID3'],'mode-test.mp3',{type:'audio/mpeg'})]}});
+    const player = container.querySelector('audio')!;
+    Object.defineProperty(player,'duration',{configurable:true,value:90});
+    fireEvent.loadedMetadata(player);
+    for (let i=0;i<2;i++) fireEvent.click(screen.getByRole('button',{name:/Añadir fragmento/i}));
+    await act(async()=>{fireEvent.click(screen.getByRole('button',{name:/Habilitar procesamiento local MP3/i}));});
+    await waitFor(()=>expect(screen.getByRole('button',{name:'Preparar parte 1 en WAV local'})).toHaveProperty('disabled',false));
+    expect(plan).toHaveBeenCalledTimes(1);
+    selectServerZip();
+    expect(screen.getByRole('button',{name:'Preparar para asignación'})).toHaveProperty('disabled',false);
+    expect(screen.queryByRole('combobox',{name:'Parte del roleplay'})).toBeNull();
+    expect(screen.queryByText(/paquetes compatibles/)).toBeNull();
+    fireEvent.change(screen.getAllByLabelText('Título')[0],{target:{value:'Título revisado'}});
+    await act(async()=>{await new Promise(resolve=>setTimeout(resolve,200));});
+    expect(plan).toHaveBeenCalledTimes(1);
+    fireEvent.click(screen.getByRole('radio',{name:/Local \(predeterminado\)/i}));
+    await waitFor(()=>expect(screen.getByRole('button',{name:'Preparar parte 1 en WAV local'})).toHaveProperty('disabled',false));
+    expect(plan).toHaveBeenCalledTimes(2);
+    expect(convert).toHaveBeenCalledTimes(1);
+    expect(fetcher.mock.calls.filter(([,options])=>options?.method==='POST')).toHaveLength(0);
   });
 
   it('still downloads a ZIP when the audio and edits remain unchanged', async () => {

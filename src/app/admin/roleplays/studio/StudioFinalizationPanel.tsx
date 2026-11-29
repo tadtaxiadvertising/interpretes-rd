@@ -149,7 +149,7 @@ export default function StudioFinalizationPanel({
         <p className="text-xs text-[var(--text-secondary)]">{localOnly ? 'WAV PCM de 16 bits compatible o MP3 corto convertido localmente: se preparan los cortes sin subir el original, hasta 16 MiB por transferencia. Los cortes se subirán únicamente al crear el roleplay.' : 'Se procesará el MP3 en el servidor según la opción autorizada.'} El paquete pasará temporalmente al formulario de esta pestaña; guarda el proyecto original antes de salir. No se creará ninguna sesión hasta confirmar el destinatario.</p>
         {convertedMp3Bytes !== null && (
           <div className="flex flex-wrap items-center gap-2 text-xs text-[var(--text-secondary)]">
-            <span>Copia WAV temporal: {(convertedMp3Bytes/(1024*1024)).toFixed(2)} MiB. Se conserva para preparar otras partes sin reconvertir.</span>
+            <span>Copia WAV temporal: {(convertedMp3Bytes/(1024*1024)).toFixed(2)} MiB. {localOnly ? 'Se conserva para preparar otras partes sin reconvertir.' : 'No se utiliza en modo servidor; puedes liberarla o conservarla para volver al modo local.'}</span>
             <button type="button" onClick={onReleaseMp3} disabled={busy || draftBusy || analyzingSilences}
               className="rounded-lg theme-action-secondary px-3 py-2 font-semibold disabled:opacity-50">Liberar copia WAV temporal</button>
           </div>
@@ -175,7 +175,7 @@ export default function StudioFinalizationPanel({
               className="min-h-11 w-full rounded-xl theme-action-primary px-4 py-2 sm:min-h-0 sm:w-auto font-semibold disabled:opacity-50">Habilitar procesamiento local MP3 (WAV 24 kHz)</button>}
             {wavSource && <button type="button" onClick={onPrepareLocal}
               disabled={preparationBlocked || !segmentCount || !currentWavPlan || Boolean(currentWavPlan.issue) || !currentWavPlan.parts.length || (currentWavPlan.parts.length > 1 && !selectedPublicationPart)}
-              className="min-h-11 w-full rounded-xl theme-action-primary px-4 py-2 sm:min-h-0 sm:w-auto font-semibold disabled:opacity-50">{currentWavPlan && currentWavPlan.parts.length > 1 && selectedPublicationPart ? `Preparar parte ${selectedPublicationPart.number} en WAV local` : 'Preparar WAV local para asignación'}</button>}
+              className={`min-h-11 w-full rounded-xl px-4 py-2 sm:min-h-0 sm:w-auto font-semibold disabled:opacity-50 ${localPlanRecommended ? 'theme-action-secondary' : 'theme-action-primary'}`}>{currentWavPlan && currentWavPlan.parts.length > 1 && selectedPublicationPart ? `Preparar parte ${selectedPublicationPart.number} en WAV local` : 'Preparar WAV local para asignación'}</button>}
           </div>
         ) : <button type="button" onClick={onPrepareServer}
             disabled={preparationBlocked || !segmentCount || needsParts}
