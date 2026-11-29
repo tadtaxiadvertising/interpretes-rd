@@ -47,3 +47,15 @@ Los límites de aceptación son funcionales y deterministas; no se impone un pre
 La ejecución [46257841317](https://github.com/tadtaxiadvertising/interpretes-rd/actions/runs/46257841317), commit `f07c5f0b99d358bd4b4aa4dcb60694d29d6e09af`, superó las nueve pruebas del banco aislado. Los valores del registro `LIBRARY_BROWSER_PERFORMANCE` quedan preservados en [library-baseline-2026-11-29.json](./library-baseline-2026-11-29.json).
 
 Se observaron cero solicitudes iniciales, una respuesta PCM de 480044 bytes para el escenario 0 y cero solicitudes externas. Las lecturas de heap JS fueron 5036288 y 7502228 bytes. Los tiempos acumulados de tareas, scripts, layout y estilos fueron 294.188, 30.99, 9.547 y 9.922 ms, respectivamente. Son observaciones de una ejecución, no umbrales de aceptación. Repetir con la misma versión del navegador, runner, resolución y procedimiento antes de evaluar dispersión; no convertir estas cifras en ahorro de transferencia, consumo de memoria nativa o coste de producción.
+
+## Recuperación y transferencia local
+
+La entrada `/recovery.html` monta el hook real de recuperación local con controles de prueba, dos intervenciones sintéticas y un WAV PCM16 mono de 10 segundos. Comprueba el opt-in, pausa, reanudación sin recuperar una versión antigua, actualización explícita, recarga y recuperación de las confirmaciones. Una segunda pestaña modifica el respaldo para comprobar que la reanudación no lo sobrescribe.
+
+La prueba usa los módulos reales de planificación WAV, preparación, transferencia temporal y validación de manifiesto. Comprueba orden, idioma, tamaños, coincidencia entre presupuesto y archivos generados, SHA-256, rechazo de una alteración de igual tamaño y consumo explícito de la transferencia tras verificarla. No usa grabaciones reales ni llama a la API de creación. El informe adjunto `studio-recovery-handoff.json` recoge exclusivamente datos sintéticos.
+
+```sh
+npx playwright test --config benchmarks/audio-studio/playwright.config.ts recovery.spec.ts
+```
+
+El fixture no monta la página completa de Audio Studio ni NewRoleplayForm, no simula HappyScribe y no demuestra creación de sesiones, funcionamiento autenticado ni rendimiento de producción. Complementa, no reemplaza, las pruebas de integración de esas páginas.
