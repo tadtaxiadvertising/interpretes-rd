@@ -45,6 +45,14 @@ describe('controlled intervention editor',()=>{
     expect(props.update).toHaveBeenCalledWith('turn-a',{start:2});
     expect(props.previewSegment).not.toHaveBeenCalled();
   });
+  it('keeps focused profile controls before the private reference without duplicating them',()=>{
+    setup({caption:'Referencia privada extensa '.repeat(80)});
+    const profile=screen.getByRole('group',{name:'Perfil de intervención 3'});
+    const reference=screen.getByText(/Referencia privada extensa/);
+    expect(profile.compareDocumentPosition(reference) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(profile.querySelectorAll('button')).toHaveLength(3);
+    expect(screen.getAllByRole('group',{name:'Perfil de intervención 3'})).toHaveLength(1);
+  });
   it('offers exactly three profiles in compact view and assigns English to interpreter',()=>{
     const {props}=setup({compactRows:true,expandedSegmentId:null,segment:{...segment,speakerRole:'unknown',language:'unknown'}});
     expect(screen.getByRole('group',{name:'Perfil de intervención 3'}).querySelectorAll('button')).toHaveLength(3);
