@@ -1,6 +1,7 @@
 'use client';
 
 import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
+import LibraryPlaybackTimeline from './LibraryPlaybackTimeline';
 
 type Scenario = { title: string; available: boolean; reviewCount?: number };
 
@@ -412,6 +413,7 @@ export default function LibraryPlaybackGroup({ children, scenarios = [], renewal
             <p className="min-w-0 truncate text-sm font-semibold text-[var(--foreground)]" title={scenarios[selected]?.title}>Escenario {selected + 1} de {scenarios.length} · {scenarios[selected]?.title}</p>
             <span className="shrink-0 text-xs tabular-nums text-[var(--text-secondary)]">{playbackRate}×</span>
           </div>
+          <LibraryPlaybackTimeline key={selected} group={group} index={selected} enabled={selectedPlayable} onSeekEnd={stopSequence} />
           <div className="grid grid-cols-5 gap-1 sm:gap-2">
             <button type="button" disabled={selected === 0} aria-label="Escenario anterior" onClick={() => runListeningAction('ArrowUp')} className="theme-action-secondary min-h-11 min-w-0 rounded-lg px-1 text-sm font-semibold disabled:opacity-50">←</button>
             <button type="button" disabled={!selectedPlayable} aria-label="Retroceder 5 segundos" onClick={() => runListeningAction('ArrowLeft')} className="theme-action-secondary min-h-11 min-w-0 rounded-lg px-1 text-sm font-semibold disabled:opacity-50">−5 s</button>
