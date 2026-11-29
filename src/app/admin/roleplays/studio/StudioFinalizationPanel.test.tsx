@@ -59,6 +59,26 @@ describe('Studio finalization presentation',()=>{
     expect(fireEvent.click(handoff)).toBe(false);
     expect(props.onContinue).toHaveBeenCalledOnce();
   });
+  it('preserves a prepared part when switching is declined in either selector',()=>{
+    const {props}=setup({selectedPublicationPart:parts[2],readyAssignment:{token:'opaque-token',partKey:'c'}});
+    const confirm=vi.spyOn(window,'confirm').mockReturnValue(false);
+    try {
+      const select=screen.getByRole('combobox',{name:'Parte del roleplay'});
+      fireEvent.change(select,{target:{value:'b'}});
+      expect(select).toHaveProperty('value','c');
+      fireEvent.click(screen.getByRole('button',{name:'Seleccionar parte 1'}));
+      expect(confirm).toHaveBeenCalledTimes(2);
+      expect(props.onSelectPart).not.toHaveBeenCalled();
+      expect(screen.getByRole('link',{name:'Continuar a asignación'})).toBeTruthy();
+      fireEvent.click(screen.getByRole('button',{name:'Seleccionar parte 3'}));
+      expect(confirm).toHaveBeenCalledTimes(2);
+      confirm.mockReturnValue(true);
+      fireEvent.click(screen.getByRole('button',{name:'Seleccionar parte 2'}));
+      expect(props.onSelectPart).toHaveBeenCalledExactlyOnceWith('b');
+      expect(props.onPrepareLocal).not.toHaveBeenCalled();
+      expect(props.onContinue).not.toHaveBeenCalled();
+    } finally {confirm.mockRestore();}
+  });
   it('puts direct preparation before optional download and desktop instructions',()=>{
     const {props}=setup({segmentCount:1, expandedEditor:false, publicationPlan:{parts:[parts[0]],issue:null},
       currentWavPlan:{parts:[{key:'a',bytes:1024}],issue:null}});
