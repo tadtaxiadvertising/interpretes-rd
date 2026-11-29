@@ -39,6 +39,9 @@ ENV NODE_OPTIONS="--max-old-space-size=2048"
 
 RUN node scripts/ci/assert-build-memory.mjs
 RUN npm run build
+# Apply the CI-validated check to every Docker build, including Easypanel.
+# Compare only this build and its standalone artifact; never log keys.
+RUN node scripts/ci/inspect-server-actions.mjs --verify-package . .next/standalone
 
 FROM node:22-alpine AS runner
 RUN apk add --no-cache libc6-compat openssl curl
