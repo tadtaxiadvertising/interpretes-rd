@@ -1,17 +1,11 @@
 'use client';
 
-import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
+import { createContext, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import LibraryPlaybackTimeline from './LibraryPlaybackTimeline';
 
-type Scenario = { title: string; available: boolean; reviewCount?: number };
-const REVIEW_FILTERS = [
-  { id: 'all', label: 'Todos' },
-  { id: 'pending', label: 'Pendientes' },
-  { id: 'checked', label: 'Comprobados' },
-  { id: 'advisory', label: 'Con avisos' },
-  { id: 'audio', label: 'Problemas de audio' },
-] as const;
-type ReviewFilter = (typeof REVIEW_FILTERS)[number]['id'];
+import { deriveLibraryReviewState, resolveLibraryReviewSelection, REVIEW_FILTERS, type LibraryReviewScenario, type ReviewFilter } from '@/lib/roleplay-library-review-state';
+
+const EMPTY_SCENARIOS: readonly LibraryReviewScenario[] = [];
 
 const REVIEW_PLAYBACK_RATES = [0.75, 1, 1.25, 1.5, 2] as const;
 type ReviewPlaybackRate = (typeof REVIEW_PLAYBACK_RATES)[number];
@@ -28,10 +22,9 @@ function focusScenario(section: HTMLElement | null, index: number) {
   article.scrollIntoView({ block: 'start', behavior: 'instant' });
 }
 
+const VisibilityContext = createContext<{ selected: number; individual: boolean; matching: ReadonlySet<number> } | null>(null);
+
 const ReviewContext = createContext<{
-  selected: number;
-  individual: boolean;
-  matching: ReadonlySet<number>;
   checked: ReadonlySet<number>;
   failed: ReadonlySet<number>;
   retry: (index: number) => void;
@@ -45,7 +38,7 @@ const ReviewContext = createContext<{
 /** Keep all native players mounted, including renewed URLs and saved positions.
  * Hidden cards are removed from the accessibility tree and keyboard navigation. */
 export function LibraryScenarioVisibility({ index, children }: { index: number; children: ReactNode }) {
-  const review = useContext(ReviewContext);
+  const review = useContext(VisibilityContext);
   return <div hidden={Boolean(review && (!review.matching.has(index) || (review.individual && review.selected !== index)))}>{children}</div>;
 }
 
@@ -82,7 +75,7 @@ export function LibraryScenarioReviewCheck({ index, available }: { index: number
 
 /** Coordinate native controls within this review only. Consecutive playback
  * requires explicit opt-in and a user-started audio; never certify review. */
-export default function LibraryPlaybackGroup({ children, scenarios = [], renewal }: { children: ReactNode; scenarios?: readonly Scenario[]; renewal?: { sourceSessionId: string; fingerprint: string } }) {
+export default function LibraryPlaybackGroup({ children, scenarios = EMPTY_SCENARIOS, renewal }: { children: ReactNode; scenarios?: readonly LibraryReviewScenario[]; renewal?: { sourceSessionId: string; fingerprint: string } }) {
   const group = useRef<HTMLElement>(null);
   const summary = useRef<HTMLElement>(null);
   const [requestedSelected, setSelected] = useState(0);
@@ -118,24 +111,17 @@ export default function LibraryPlaybackGroup({ children, scenarios = [], renewal
       }
     };
   }, []);
-  const playable = (index: number) => Boolean(scenarios[index]?.available && !failed.has(index));
-  const availableCount = scenarios.filter((_, index) => playable(index)).length;
-  const finishedCount = scenarios.filter((_, index) => playable(index) && finished.has(index)).length;
-  const checkedCount = scenarios.filter((_, index) => playable(index) && checked.has(index)).length;
-  const pending = scenarios.flatMap((_, index) => playable(index) && !checked.has(index) ? [index] : []);
-  const failedIndices = scenarios.flatMap((scenario, index) => scenario.available && failed.has(index) ? [index] : []);
-  const matches = (category: ReviewFilter, index: number) => {
-    if (category === 'pending') return playable(index) && !checked.has(index);
-    if (category === 'checked') return playable(index) && checked.has(index);
-    if (category === 'advisory') return (scenarios[index]?.reviewCount ?? 0) > 0;
-    if (category === 'audio') return !playable(index);
-    return true;
-  };
-  const matchingIndices = scenarios.flatMap((_, index) => matches(filter, index) ? [index] : []);
-  const matching = new Set(matchingIndices);
-  const selected = matching.has(requestedSelected) ? requestedSelected : (matchingIndices[0] ?? -1);
-  const previousIndex = matchingIndices.filter(index => index < selected).at(-1);
-  const followingIndex = matchingIndices.find(index => index > selected);
+  const reviewState = useMemo(() => deriveLibraryReviewState(scenarios, checked, failed, finished), [scenarios, checked, failed, finished]);
+  const { indices, playableIndices, failedIndices, finishedCount } = reviewState;
+  const playable = (index: number) => playableIndices.has(index);
+  const availableCount = playableIndices.size;
+  const checkedCount = indices.checked.length;
+  const pending = indices.pending;
+  const matchingIndices = indices[filter];
+  const matching = useMemo(() => new Set(matchingIndices), [matchingIndices]);
+  const { selected, previousIndex, followingIndex } = resolveLibraryReviewSelection(matchingIndices, requestedSelected);
+  const visibleSelected = individual ? selected : -1;
+  const visibility = useMemo(() => ({ selected: visibleSelected, individual, matching }), [individual, visibleSelected, matching]);
   const mediaIndex = (target: EventTarget | null) => {
     if (!(target instanceof HTMLAudioElement)) return undefined;
     const value = target.dataset.scenarioIndex;
@@ -174,7 +160,7 @@ export default function LibraryPlaybackGroup({ children, scenarios = [], renewal
     }
     setPlayingIndex(null);
     setListeningMessage('');
-    const nextSelection = scenarios.flatMap((_, index) => matches(next, index) ? [index] : []);
+    const nextSelection = indices[next];
     setSelected(nextSelection.includes(selected) ? selected : (nextSelection[0] ?? -1));
     setFilter(next);
   };
@@ -326,7 +312,7 @@ export default function LibraryPlaybackGroup({ children, scenarios = [], renewal
       return next;
     });
   };
-  const reviewIndices = scenarios.flatMap((scenario, index) => (scenario.reviewCount ?? 0) > 0 ? [index] : []);
+  const reviewIndices = indices.advisory;
 
   useEffect(() => {
     if (requestedFocus.current !== selected) return;
@@ -495,7 +481,7 @@ export default function LibraryPlaybackGroup({ children, scenarios = [], renewal
             <div role="group" aria-label="Filtros de revisión" className="flex flex-wrap gap-2">
               {REVIEW_FILTERS.map(option => <button key={option.id} type="button" aria-pressed={filter === option.id}
                 onClick={() => changeFilter(option.id)} className={`min-h-11 rounded-lg px-3 py-2 text-xs font-semibold ${filter === option.id ? 'theme-action-primary' : 'theme-action-secondary'}`}>
-                {option.label} ({scenarios.filter((_, index) => matches(option.id, index)).length})
+                {option.label} ({indices[option.id].length})
               </button>)}
             </div>
             <p aria-live="polite" className="text-xs text-[var(--text-secondary)]">{matchingIndices.length} de {scenarios.length} escenarios coinciden. El progreso general no cambia con los filtros.</p>
@@ -579,7 +565,9 @@ export default function LibraryPlaybackGroup({ children, scenarios = [], renewal
       )}
       <p className="text-sm text-[var(--text-secondary)]">Al reproducir otro escenario se pausa el anterior. Puedes continuar desde donde lo dejaste.</p>
       {matchingIndices.length === 0 && scenarios.length > 0 && <p className="rounded-lg border border-[var(--border)] p-4 text-sm text-[var(--text-secondary)]">No hay escenarios con este filtro. Selecciona Todos para volver a la lista completa.</p>}
-      <ReviewContext.Provider value={{ selected, individual, matching, checked, failed, retry, renew: renewal ? renew : undefined, renewing, renewalMessages, toggle, advance }}>{children}</ReviewContext.Provider>
+      <VisibilityContext.Provider value={visibility}>
+      <ReviewContext.Provider value={{ checked, failed, retry, renew: renewal ? renew : undefined, renewing, renewalMessages, toggle, advance }}>{children}</ReviewContext.Provider>
+      </VisibilityContext.Provider>
     </section>
   );
 }
