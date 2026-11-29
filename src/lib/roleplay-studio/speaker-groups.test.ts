@@ -1,5 +1,5 @@
-import { describe, expect, it } from 'vitest';
-import { sourceSpeakerGroup, propagateSpeakerProfile, summarizeSourceSpeakerGroups } from './speaker-groups';
+import { describe, expect, it, vi } from 'vitest';
+import { sourceSpeakerGroup, propagateSpeakerProfile, summarizeSourceSpeakerGroups, inspectSpeakerProfilePropagation } from './speaker-groups';
 import { createStudioDraft } from './draft';
 import type { StudioDraftSegment } from './draft';
 
@@ -69,6 +69,30 @@ describe('source speaker grouping', () => {
     expect(propagateSpeakerProfile([turn(1,{speakerRole:'doctor',language:'unknown'}),turn(2)],'1').changed).toBe(0);
     expect(propagateSpeakerProfile([turn(1,{speakerRole:'doctor',language:'es'}),turn(2)],'1').changed).toBe(0);
     expect(propagateSpeakerProfile(input,'1',{visibleIds:new Set(['2'])}).changed).toBe(0);
+  });
+
+  it('previews exactly the affected turns without reading titles or sorting their timing', () => {
+    const input = [
+      turn(1,{speakerRole:'doctor',language:'en'}),
+      turn(2), turn(3), turn(4), turn(5,{language:'es'}),
+      turn(6,{speakerRole:'interpreter',language:'en'}),
+      turn(7,{speakerRole:'doctor',language:'en'}),
+      turn(8,{sourceSpeakerGroup:'speaker 2'}),
+    ];
+    const options = { visibleIds: new Set(['1','2','4','5','6','7','8']), protectedIds: new Set(['4']) };
+    const titleRead = vi.fn(() => 'Intervención 2');
+    const startRead = vi.fn(() => 5);
+    Object.defineProperty(input[1],'title',{configurable:true,get:titleRead});
+    Object.defineProperty(input[1],'start',{configurable:true,get:startRead});
+    const preview = inspectSpeakerProfilePropagation(input,'1',options);
+    expect([...preview.eligibleIds]).toEqual(['2']);
+    expect(preview).toMatchObject({hidden:1,protected:1,incompatible:2});
+    expect(titleRead).not.toHaveBeenCalled();
+    expect(startRead).not.toHaveBeenCalled();
+    const result = propagateSpeakerProfile(input,'1',options);
+    expect(result.changed).toBe(preview.eligibleIds.size);
+    expect(result.turns.filter((turn,index)=>turn!==input[index]).map(turn=>turn.id)).toEqual([...preview.eligibleIds]);
+    expect(inspectSpeakerProfilePropagation(input,'6',options).eligibleIds.size).toBe(0);
   });
 
   it('summarizes numbered voice groups independently and excludes personal labels', () => {
