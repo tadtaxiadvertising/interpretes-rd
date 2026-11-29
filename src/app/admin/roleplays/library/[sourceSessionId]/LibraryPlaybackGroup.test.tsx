@@ -699,6 +699,77 @@ describe('library preview playback', () => {
     expect((screen.getByRole('checkbox') as HTMLInputElement).checked).toBe(true);
   });
 
+  it('does not advance the consecutive queue on a deliberate five-second or native seek to the end', async () => {
+    render(<LibraryPlaybackGroup scenarios={[
+      {title:'First',available:true},{title:'Second',available:true},
+    ]}>
+      <audio data-scenario-index="0" aria-label="First"/>
+      <audio data-scenario-index="1" aria-label="Second"/>
+    </LibraryPlaybackGroup>);
+    const first = mockAudio('First');
+    const second = mockAudio('Second');
+    Object.defineProperty(first.audio,'duration',{configurable:true,value:30});
+    openListeningSettings();
+    fireEvent.click(screen.getByRole('button',{name:/Escuchar escenarios consecutivamente/}));
+    await first.play();
+    first.audio.currentTime = 28;
+    fireEvent.click(screen.getByRole('button',{name:'Avanzar 5 segundos'}));
+    expect(first.audio.currentTime).toBe(30);
+    fireEvent.ended(first.audio);
+    expect(second.play).not.toHaveBeenCalled();
+    first.audio.currentTime = 0;
+    await first.play();
+    first.audio.currentTime = 30;
+    fireEvent.seeking(first.audio);
+    fireEvent.ended(first.audio);
+    expect(second.play).not.toHaveBeenCalled();
+    first.audio.currentTime = 0;
+    await first.play();
+    fireEvent.pause(first.audio);
+    fireEvent.ended(first.audio);
+    expect(second.play).not.toHaveBeenCalled();
+    await first.play();
+    Object.defineProperty(first.audio,'ended',{configurable:true,value:true});
+    fireEvent.pause(first.audio);
+    fireEvent.ended(first.audio);
+    expect(second.play).toHaveBeenCalledOnce();
+  });
+
+  it('returns focus to the review summary when recovering an audio removes its card from the error filter', () => {
+    render(<LibraryPlaybackGroup scenarios={[
+      {title:'First',available:true},{title:'Second',available:true},
+    ]}>
+      <LibraryScenarioVisibility index={0}>
+        <article id="library-scenario-1" tabIndex={-1} aria-label="First scenario">
+          <audio data-scenario-index="0" aria-label="First"/>
+          <LibraryScenarioReviewCheck index={0} available/>
+        </article>
+      </LibraryScenarioVisibility>
+      <LibraryScenarioVisibility index={1}>
+        <article id="library-scenario-2" tabIndex={-1} aria-label="Second scenario">
+          <audio data-scenario-index="1" aria-label="Second"/>
+          <LibraryScenarioReviewCheck index={1} available/>
+        </article>
+      </LibraryScenarioVisibility>
+    </LibraryPlaybackGroup>);
+    const first = mockAudio('First');
+    const second = mockAudio('Second');
+    fireEvent.error(first.audio);
+    fireEvent.click(screen.getByRole('button',{name:'Problemas de audio (1)'}));
+    const retry = screen.getByRole('button',{name:'Reintentar carga del audio'});
+    retry.focus();
+    expect(document.activeElement).toBe(retry);
+    fireEvent.canPlay(first.audio);
+    expect(screen.queryAllByRole('article')).toHaveLength(0);
+    expect(document.activeElement).toBe(screen.getByRole('navigation',{name:'Navegación de escenarios'}));
+    expect(screen.getByText('Audio recuperado. Búscalo en Pendientes para volver a comprobarlo.')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button',{name:'Pendientes (2)'}));
+    expect(screen.getAllByRole('article')).toHaveLength(2);
+    expect((screen.getByRole('checkbox',{name:'Comprobación editorial del escenario 1'}) as HTMLInputElement).checked).toBe(false);
+    expect(first.play).not.toHaveBeenCalled();
+    expect(second.play).not.toHaveBeenCalled();
+  });
+
   it('pauses active playback on unmount and leaves idle controls untouched', async () => {
     const { unmount } = render(<LibraryPlaybackGroup>
       <audio aria-label="First"/>
