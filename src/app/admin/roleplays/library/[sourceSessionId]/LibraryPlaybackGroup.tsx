@@ -8,6 +8,9 @@ const ReviewContext = createContext<{
   checked: ReadonlySet<number>;
   failed: ReadonlySet<number>;
   retry: (index: number) => void;
+  renew?: (index: number) => void;
+  renewing: ReadonlySet<number>;
+  renewalMessages: ReadonlyMap<number, string>;
   toggle: (index: number, value: boolean) => void;
   advance: (index: number) => void;
 } | null>(null);
@@ -28,8 +31,10 @@ export function LibraryScenarioReviewCheck({ index, available }: { index: number
       </label>
       {failed && <div className="mb-2 space-y-2 rounded-lg border border-[var(--theme-control-border)] p-3">
         <p role="alert" className="text-sm text-[var(--theme-warning)]">No se pudo cargar o reproducir este audio. La comprobación manual queda pendiente.</p>
-        <button type="button" onClick={() => review.retry(index)} className="theme-action-secondary min-h-11 rounded-lg px-3 py-2 text-sm font-semibold">Reintentar carga del audio</button>
-        <p className="text-xs text-[var(--text-secondary)]">Si el enlace caducó, vuelve a abrir la plantilla para obtener otro. La revisión manual es temporal.</p>
+        <button type="button" disabled={review.renewing.has(index)} onClick={() => review.retry(index)} className="theme-action-secondary min-h-11 rounded-lg px-3 py-2 text-sm font-semibold">Reintentar carga del audio</button>
+        {review.renew && <button type="button" disabled={review.renewing.has(index)} onClick={() => review.renew?.(index)} className="theme-action-secondary ml-2 min-h-11 rounded-lg px-3 py-2 text-sm font-semibold disabled:opacity-50">{review.renewing.has(index) ? 'Renovando enlace…' : 'Renovar enlace de audio'}</button>}
+        {review.renewalMessages.get(index) && <p aria-live="polite" className="text-xs text-[var(--text-secondary)]">{review.renewalMessages.get(index)}</p>}
+        <p className="text-xs text-[var(--text-secondary)]">{review.renew ? 'Si el enlace caducó, renueva solo este audio. Las otras comprobaciones se conservan.' : 'Si el enlace caducó, vuelve a abrir la plantilla para obtener otro. La revisión manual es temporal.'}</p>
       </div>}
       {playable ? (
         <button type="button" onClick={() => review.advance(index)}
@@ -43,17 +48,23 @@ export function LibraryScenarioReviewCheck({ index, available }: { index: number
 
 /** Coordinate native controls within this review only. Never autoplay or
  * rewind another scenario, and leave unrelated media outside the group alone. */
-export default function LibraryPlaybackGroup({ children, scenarios = [] }: { children: ReactNode; scenarios?: readonly Scenario[] }) {
+export default function LibraryPlaybackGroup({ children, scenarios = [], renewal }: { children: ReactNode; scenarios?: readonly Scenario[]; renewal?: { sourceSessionId: string; fingerprint: string } }) {
   const group = useRef<HTMLElement>(null);
   const summary = useRef<HTMLElement>(null);
   const [selected, setSelected] = useState(0);
   const [finished, setFinished] = useState<ReadonlySet<number>>(() => new Set());
   const [checked, setChecked] = useState<ReadonlySet<number>>(() => new Set());
   const [failed, setFailed] = useState<ReadonlySet<number>>(() => new Set());
+  const renewalRequests = useRef(new Map<number, AbortController>());
+  const [renewing, setRenewing] = useState<ReadonlySet<number>>(() => new Set());
+  const [renewalMessages, setRenewalMessages] = useState<ReadonlyMap<number, string>>(() => new Map());
   useEffect(() => {
     const section = group.current;
     if (!section) return;
+    const requests = renewalRequests.current;
     return () => {
+      for (const controller of requests.values()) controller.abort();
+      requests.clear();
       for (const audio of section.querySelectorAll('audio')) {
         if (!audio.paused) audio.pause();
       }
@@ -75,6 +86,45 @@ export default function LibraryPlaybackGroup({ children, scenarios = [] }: { chi
   const retry = (index: number) => {
     if (!failed.has(index)) return;
     group.current?.querySelector<HTMLAudioElement>('audio[data-scenario-index="' + index + '"]')?.load();
+  };
+  const renew = async (index: number) => {
+    if (!renewal || !failed.has(index) || renewalRequests.current.has(index)) return;
+    const section = group.current;
+    const audio = section?.querySelector<HTMLAudioElement>('audio[data-scenario-index="' + index + '"]');
+    if (!section || !audio) return;
+    const controller = new AbortController();
+    renewalRequests.current.set(index, controller);
+    setRenewing(previous => new Set([...previous, index]));
+    setRenewalMessages(previous => new Map(previous).set(index, ''));
+    const timer = setTimeout(() => controller.abort(), 15000);
+    const current = () => renewalRequests.current.get(index) === controller &&
+      group.current === section && section.contains(audio);
+    try {
+      const response = await fetch('/api/admin/roleplays/library/preview', {
+        method: 'POST', credentials: 'same-origin', cache: 'no-store',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ ...renewal, index }), signal: controller.signal,
+      });
+      const body = await response.json();
+      const url = body?.data?.audioUrl;
+      if (!response.ok || body?.success !== true || typeof url !== 'string' || new URL(url).protocol !== 'https:') throw new Error();
+      if (!current() || controller.signal.aborted) return;
+      setFailed(previous => new Set([...previous, index]));
+      setChecked(previous => new Set([...previous].filter(value => value !== index)));
+      setFinished(previous => new Set([...previous].filter(value => value !== index)));
+      if (!audio.paused) audio.pause();
+      audio.src = url;
+      audio.load();
+      setRenewalMessages(previous => new Map(previous).set(index, 'Enlace renovado. Comprueba el audio de nuevo.'));
+    } catch {
+      if (current()) setRenewalMessages(previous => new Map(previous).set(index, 'No se pudo renovar el enlace. Inténtalo de nuevo o vuelve a la biblioteca si cambió la plantilla.'));
+    } finally {
+      clearTimeout(timer);
+      if (current()) {
+        renewalRequests.current.delete(index);
+        setRenewing(previous => new Set([...previous].filter(value => value !== index)));
+      }
+    }
   };
   const nextPending = pending.find(index => index > selected) ?? pending[0];
   const toggle = (index: number, value: boolean) => {
@@ -177,7 +227,7 @@ export default function LibraryPlaybackGroup({ children, scenarios = [] }: { chi
         </nav>
       )}
       <p className="text-sm text-[var(--text-secondary)]">Al reproducir otro escenario se pausa el anterior. Puedes continuar desde donde lo dejaste.</p>
-      <ReviewContext.Provider value={{ checked, failed, retry, toggle, advance }}>{children}</ReviewContext.Provider>
+      <ReviewContext.Provider value={{ checked, failed, retry, renew: renewal ? renew : undefined, renewing, renewalMessages, toggle, advance }}>{children}</ReviewContext.Provider>
     </section>
   );
 }
