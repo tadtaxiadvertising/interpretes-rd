@@ -103,6 +103,10 @@ export default function RoleplayStudioPage() {
   const [expandedEditor, setExpandedEditor] = useState(false);
   const [publicationPartKey, setPublicationPartKey] = useState('');
   const [editorialTopic, setEditorialTopic] = useState<StudioTopicSelection>({ topic: '', subtopic: '' });
+  const [allowServerZipExport, setAllowServerZipExport] = useState(false);
+  const sourceRequiresLocal = audio !== null && usesLocalLongMode(audio, duration);
+  const hasCompound = segments.some(segment => segment.ranges !== undefined);
+  const localOnly = audio !== null && (sourceRequiresLocal || hasCompound || !allowServerZipExport);
   const genericPublicationPlan = useMemo(() => planStudioPublicationParts(segments, duration), [segments, duration]);
   const [wavPlan, setWavPlan] = useState<{ source: File; cuts: Segment[]; parts: LocalWavPart<Segment>[]; issue: string | null } | null>(null);
   const [convertedMp3, setConvertedMp3] = useState<{ original: File; wav: File } | null>(null);
@@ -110,10 +114,14 @@ export default function RoleplayStudioPage() {
   const localWavSource = audio && /\.wav$/i.test(audio.name) ? audio :
     convertedMp3 && convertedMp3.original === audio ? convertedMp3.wav : null;
   const wavSource = localWavSource !== null;
-  const currentWavPlan = wavPlan && wavPlan.source === localWavSource && wavPlan.cuts === segments ? wavPlan : null;
+  const currentWavPlan = localOnly && wavPlan && wavPlan.source === localWavSource && wavPlan.cuts === segments ? wavPlan : null;
   useEffect(() => { setConvertedMp3(null); }, [audio]);
   useEffect(() => {
     if (!localWavSource || !duration || !segments.length) { setWavPlan(null); return; }
+    // The server MP3 route uses its own duration/count plan. Do not calculate
+    // local WAV byte partitions unless the local route is selected.
+    if (!localOnly) return;
+    if (wavPlan?.source === localWavSource && wavPlan.cuts === segments) return;
     const controller = new AbortController();
     const timer = window.setTimeout(() => {
       void planLocalWavParts(localWavSource, segments, controller.signal).then(parts => {
@@ -124,7 +132,7 @@ export default function RoleplayStudioPage() {
       });
     }, 150);
     return () => { window.clearTimeout(timer); controller.abort(); };
-  }, [localWavSource, duration, segments]);
+  }, [localWavSource, duration, segments, localOnly, wavPlan]);
   const publicationPlan = currentWavPlan && !currentWavPlan.issue ? currentWavPlan : genericPublicationPlan;
   useEffect(() => {
     if (currentWavPlan && !currentWavPlan.issue && currentWavPlan.parts.length > 1 &&
@@ -139,7 +147,6 @@ export default function RoleplayStudioPage() {
   const [draftBusy, setDraftBusy] = useState(false);
   const [analyzingSilences, setAnalyzingSilences] = useState(false);
   const [serverConsent, setServerConsent] = useState(false);
-  const [allowServerZipExport, setAllowServerZipExport] = useState(false);
   const [productionKeys, setProductionKeys] = useState<{ source: File; cuts: Segment[]; mode: 'wav' | 'mp3'; keys: Map<string, string> } | null>(null);
   const [assignmentPackage, setAssignmentPackage] = useState<({ token: string; revision: number; source: File; cuts: Segment[]; partKey?: string } & ({ file: File; files?: never } | { files: File[]; file?: never })) | null>(null);
   const [localVadSnapshot, setLocalVadSnapshot] = useState<LocalVadSnapshot | null>(null);
@@ -1980,9 +1987,6 @@ export default function RoleplayStudioPage() {
   };
   useEffect(() => { continueCombinedImport.current(); }, [audio, duration, waitingCombinedMetadata]);
 
-  const sourceRequiresLocal = audio !== null && usesLocalLongMode(audio, duration);
-  const hasCompound = segments.some(segment => segment.ranges !== undefined);
-  const localOnly = audio !== null && (sourceRequiresLocal || hasCompound || !allowServerZipExport);
   const productionMode = localOnly ? 'wav' : 'mp3';
   const activeProductionKeys = productionKeys && productionKeys.source === audio && productionKeys.cuts === segments &&
     productionKeys.mode === productionMode ? productionKeys.keys : null;
@@ -3624,6 +3628,8 @@ export default function RoleplayStudioPage() {
               exportAbort.current = null;
               setBusy(false);
               setDraftBusy(false);
+              setAssignmentPackage(null);
+              setPublicationPartKey('');
               setAllowServerZipExport(mode === 'server');
               setError('');
               setNotice(mode === 'server' ? 'Modo servidor seleccionado: al exportar, el MP3 se enviará para generar el ZIP.' : 'Modo local: prepara los cortes en el navegador si el formato es compatible o guarda el JSON para usar el exportador de escritorio.');
