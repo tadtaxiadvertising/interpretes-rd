@@ -58,3 +58,19 @@ export function nextUnconfirmedTurn<T extends { id: string }>(
   return [...visible.slice(index + 1), ...visible.slice(0, Math.max(0, index))]
     .find(turn => turn.id !== activeId && !confirmed.has(turn.id));
 }
+
+/** Find the nearest pending visible turn in the requested direction, wrapping
+ * once. An already-confirmed active turn still anchors chronological navigation.
+ * An absent anchor starts at the appropriate end of the filtered queue. */
+export function adjacentPendingTurn<T extends { id: string }>(
+  visible: readonly T[], activeId: string | undefined, pendingIds: ReadonlySet<string>, direction: -1 | 1,
+): T | undefined {
+  const index = visible.findIndex(turn => turn.id === activeId);
+  if (!visible.length) return undefined;
+  const anchor = index < 0 ? (direction === 1 ? -1 : 0) : index;
+  for (let step = 1; step <= visible.length; step++) {
+    const turn = visible[(anchor + direction * step + visible.length) % visible.length];
+    if (pendingIds.has(turn.id)) return turn;
+  }
+  return undefined;
+}
