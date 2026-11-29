@@ -10,6 +10,7 @@ import { readRoleplayStorageBudgetAudit } from './roleplay-storage-budget-audit'
 import { readRoleplayStorageRetentionReview } from './roleplay-storage-retention-review';
 import { readRoleplayDirectRolloutReadiness } from './roleplay-direct-rollout-readiness';
 import { verifyRoleplayAtomicRollout } from './verify-roleplay-atomic-rollout';
+import { verifyRoleplayCandidateUniqueness } from './verify-roleplay-candidate-uniqueness-postgres';
 
 // ONLY a fresh, disposable PostgreSQL database on the isolated CI service.
 // Never run against production, a shared DB or a remote hostname.
@@ -97,6 +98,7 @@ async function main(): Promise<void> {
     second = new Client({ connectionString: temp.toString() });
     await first.connect();
     await second.connect();
+    await verifyRoleplayCandidateUniqueness(first, second);
     await verifyRoleplayAtomicRollout(first);
 
     const sql = await readFile(resolve(
