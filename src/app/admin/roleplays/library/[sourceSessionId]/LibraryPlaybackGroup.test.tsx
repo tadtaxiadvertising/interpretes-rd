@@ -355,6 +355,106 @@ describe('library preview playback', () => {
     expect(second.play).toHaveBeenCalledOnce();
   });
 
+  it('sets a review-wide speed without seeking, playing or altering other media or checks', async () => {
+    render(<>
+      <audio aria-label="Outside"/>
+      <LibraryPlaybackGroup scenarios={[
+        {title:'First',available:true},{title:'Second',available:true},
+      ]}>
+        <audio data-scenario-index="0" aria-label="First"/>
+        <LibraryScenarioReviewCheck index={0} available/>
+        <audio data-scenario-index="1" aria-label="Second"/>
+        <LibraryScenarioReviewCheck index={1} available/>
+      </LibraryPlaybackGroup>
+    </>);
+    const first = mockAudio('First');
+    const second = mockAudio('Second');
+    const outside = mockAudio('Outside');
+    const rate = screen.getByLabelText('Velocidad de reproducción') as HTMLSelectElement;
+    const checks = screen.getAllByRole('checkbox') as HTMLInputElement[];
+    expect(rate.value).toBe('1');
+    expect([...rate.options].map(option => option.value)).toEqual(['0.75','1','1.25','1.5','2']);
+    fireEvent.click(checks[0]);
+    first.audio.currentTime = 8;
+    second.audio.currentTime = 3;
+    fireEvent.change(rate,{target:{value:'1.5'}});
+    expect(first.audio.playbackRate).toBe(1.5);
+    expect(second.audio.defaultPlaybackRate).toBe(1.5);
+    expect(first.audio.currentTime).toBe(8);
+    expect(second.audio.currentTime).toBe(3);
+    expect(outside.audio.playbackRate).toBe(1);
+    expect(checks[0].checked).toBe(true);
+    expect(first.play).not.toHaveBeenCalled();
+    expect(second.play).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button',{name:/Escuchar escenarios consecutivamente/}));
+    await first.play();
+    second.audio.playbackRate = 1;
+    fireEvent.ended(first.audio);
+    expect(second.play).toHaveBeenCalledOnce();
+    expect(second.audio.playbackRate).toBe(1.5);
+    expect(checks[1].checked).toBe(false);
+    first.audio.playbackRate = 1;
+    fireEvent.loadedMetadata(first.audio);
+    expect(first.audio.playbackRate).toBe(1.5);
+    fireEvent.click(screen.getByRole('button',{name:'Restablecer 1×'}));
+    expect(rate.value).toBe('1');
+    expect(first.audio.playbackRate).toBe(1);
+    expect(second.audio.playbackRate).toBe(1);
+    expect(second.pause).not.toHaveBeenCalled();
+    expect(checks[0].checked).toBe(true);
+  });
+
+  it('scopes shortcuts to the focused listening panel and never confirms review', async () => {
+    render(<>
+      <input aria-label="Outside text"/>
+      <LibraryPlaybackGroup scenarios={[
+        {title:'First',available:true},{title:'Second',available:true},{title:'Missing',available:false},
+      ]}>
+        <audio data-scenario-index="0" aria-label="First"/>
+        <LibraryScenarioReviewCheck index={0} available/>
+        <audio data-scenario-index="1" aria-label="Second"/>
+        <LibraryScenarioReviewCheck index={1} available/>
+      </LibraryPlaybackGroup>
+    </>);
+    const first = mockAudio('First');
+    const second = mockAudio('Second');
+    Object.defineProperty(first.audio,'duration',{configurable:true,value:12});
+    first.audio.currentTime = 3;
+    const panel = screen.getByRole('group',{name:'Atajos de escucha'});
+    const select = screen.getByLabelText('Ir a escenario') as HTMLSelectElement;
+    fireEvent.keyDown(screen.getByLabelText('Outside text'),{key:' '});
+    fireEvent.keyDown(first.audio,{key:'ArrowRight'});
+    expect(first.play).not.toHaveBeenCalled();
+    expect(first.audio.currentTime).toBe(3);
+    panel.focus();
+    fireEvent.keyDown(panel,{key:'ArrowLeft'});
+    expect(first.audio.currentTime).toBe(0);
+    fireEvent.keyDown(panel,{key:'ArrowRight'});
+    expect(first.audio.currentTime).toBe(5);
+    fireEvent.keyDown(panel,{key:'ArrowRight',ctrlKey:true});
+    expect(first.audio.currentTime).toBe(5);
+    first.audio.currentTime = 10;
+    fireEvent.keyDown(panel,{key:'ArrowRight'});
+    expect(first.audio.currentTime).toBe(12);
+    fireEvent.keyDown(panel,{key:' '});
+    expect(first.play).toHaveBeenCalledOnce();
+    fireEvent.keyDown(panel,{key:' '});
+    expect(first.pause).toHaveBeenCalledOnce();
+    fireEvent.keyDown(panel,{key:'ArrowDown'});
+    expect(select.value).toBe('1');
+    expect(second.play).not.toHaveBeenCalled();
+    fireEvent.keyDown(panel,{key:' '});
+    expect(second.play).toHaveBeenCalledOnce();
+    fireEvent.keyDown(panel,{key:'ArrowDown'});
+    expect(second.pause).toHaveBeenCalledOnce();
+    expect(select.value).toBe('2');
+    fireEvent.keyDown(panel,{key:' '});
+    fireEvent.keyDown(panel,{key:'ArrowDown'});
+    expect(select.value).toBe('2');
+    expect(document.activeElement).toBe(panel);
+    expect(screen.getAllByRole('checkbox').every(input => !(input as HTMLInputElement).checked)).toBe(true);
+  });
+
   it('pauses active playback on unmount and leaves idle controls untouched', async () => {
     const { unmount } = render(<LibraryPlaybackGroup>
       <audio aria-label="First"/>
