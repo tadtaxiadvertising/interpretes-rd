@@ -111,6 +111,11 @@ describe('Admin roleplay import concurrency', () => {
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Crear roleplay' })); });
     expect(request).toHaveBeenCalledTimes(1);
     expect(screen.getByText('¡Roleplay creado correctamente!')).toBeTruthy();
+    const continuation = screen.getByRole('region',{name:'Continuar proyecto de Audio Studio'});
+    expect(continuation.textContent).toContain('Si activaste el respaldo local');
+    expect(continuation.textContent).toContain('El paquete temporal no conserva el proyecto maestro');
+    expect(screen.getByRole('link',{name:'Volver a Audio Studio'}).getAttribute('href')).toBe('/admin/roleplays/studio');
+    expect(productionStatus(key)).toBe('created');
   });
 
   it('does not prompt for prior production on the first tracked assignment', async () => {

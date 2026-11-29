@@ -903,6 +903,11 @@ export default function NewRoleplayForm({ interpreters, candidates, initialCandi
         {editorialTopicsEnabled && success.sessionId && success.topic && <PublishedRoleplayTopic sessionId={success.sessionId} selection={success.topic}/>}
         {transferredTopic && (!editorialTopicsEnabled || !success.sessionId) && <p className="mb-4 text-sm text-[var(--text-secondary)]">La sesión está creada. La categoría no se guardó automáticamente; puedes clasificarla en la biblioteca cuando esté habilitada la edición temática.</p>}
         {productionBackupWarning && <p role="status" className="mb-4 text-sm text-[var(--theme-warning)]">La creación está confirmada, pero el respaldo local cambió o no se pudo actualizar. Consulta las sesiones existentes antes de repetirla.</p>}
+        {importedTransfer && <section aria-label="Continuar proyecto de Audio Studio" className="mb-4 space-y-2 rounded-xl border border-[var(--border)] bg-[var(--theme-surface-muted)] p-4 text-left text-sm">
+          <h3 className="font-semibold text-[var(--foreground)]">¿El proyecto tiene más partes?</h3>
+          <p className="text-[var(--text-secondary)]">Si activaste el respaldo local antes de asignar, vuelve a Audio Studio, selecciona la misma grabación y recupera el proyecto. Consulta su seguimiento de producción antes de preparar otra parte.</p>
+          <p className="text-xs text-[var(--text-secondary)]">El paquete temporal no conserva el proyecto maestro ni los archivos de audio al salir del editor. Si guardaste un JSON de proyecto, úsalo junto con la grabación original. Una creación confirmada no implica que todos los destinatarios hayan recibido el ejercicio.</p>
+        </section>}
         <div className="mb-6 p-4 bg-[var(--theme-surface-muted)] rounded-xl">
           <input 
             type="text" 
@@ -918,7 +923,7 @@ export default function NewRoleplayForm({ interpreters, candidates, initialCandi
           >
             Copiar enlace
           </button>
-          {importedTransfer && <Link href="/admin/roleplays/studio" className="px-6 py-3 theme-action-secondary rounded-xl font-bold">Volver a Audio Studio</Link>}
+          {importedTransfer && <Link href="/admin/roleplays/studio" prefetch={false} className="px-6 py-3 theme-action-secondary rounded-xl font-bold">Volver a Audio Studio</Link>}
           <Link 
             href="/admin/roleplays"
             className="px-6 py-3 bg-[var(--theme-surface-muted)] hover:bg-[var(--theme-hover)] text-[var(--foreground)] rounded-xl font-bold transition-colors"
