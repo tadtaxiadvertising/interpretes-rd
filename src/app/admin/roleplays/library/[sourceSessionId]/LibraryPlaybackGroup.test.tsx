@@ -608,6 +608,51 @@ describe('library preview playback', () => {
     expect((screen.getByRole('checkbox',{name:'Comprobación editorial del escenario 1'}) as HTMLInputElement).checked).toBe(true);
   });
 
+  it('filters review without changing global checks and navigates only matching scenarios', async () => {
+    render(<LibraryPlaybackGroup scenarios={[
+      {title:'First',available:true,reviewCount:1},
+      {title:'Second',available:true},
+      {title:'Third',available:true,reviewCount:2},
+      {title:'Missing',available:false},
+    ]}>
+      {['First','Second','Third','Missing'].map((title,index) =>
+        <LibraryScenarioVisibility key={index} index={index}>
+          <article id={'library-scenario-' + (index+1)} tabIndex={-1} aria-label={title + ' scenario'}>
+            {index < 3 && <audio data-scenario-index={index} aria-label={title}/>}
+            <LibraryScenarioReviewCheck index={index} available={index < 3}/>
+          </article>
+        </LibraryScenarioVisibility>
+      )}
+    </LibraryPlaybackGroup>);
+    const first = mockAudio('First');
+    const second = mockAudio('Second');
+    const third = mockAudio('Third');
+    fireEvent.click(screen.getByRole('checkbox',{name:'Comprobación editorial del escenario 1'}));
+    await second.play();
+    second.audio.currentTime = 9;
+    fireEvent.click(screen.getByRole('button',{name:'Con avisos (2)'}));
+    expect(second.pause).toHaveBeenCalledOnce();
+    expect(screen.getAllByRole('article').map(article => article.getAttribute('aria-label'))).toEqual(['First scenario','Third scenario']);
+    fireEvent.click(screen.getByRole('button',{name:'Escenario siguiente'}));
+    expect((screen.getByLabelText('Ir a escenario') as HTMLSelectElement).value).toBe('2');
+    expect(third.play).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button',{name:'Comprobados (1)'}));
+    expect(screen.getAllByRole('article')).toHaveLength(1);
+    fireEvent.click(screen.getByRole('checkbox',{name:'Comprobación editorial del escenario 1'}));
+    expect(screen.queryAllByRole('article')).toHaveLength(0);
+    expect((screen.getByRole('button',{name:'Reproducir escenario'}) as HTMLButtonElement).disabled).toBe(true);
+    fireEvent.click(screen.getByRole('button',{name:'Problemas de audio (1)'}));
+    expect(screen.getByRole('article',{name:'Missing scenario'})).toBeTruthy();
+    fireEvent.error(third.audio);
+    expect(screen.getByRole('article',{name:'Third scenario'})).toBeTruthy();
+    fireEvent.click(screen.getByRole('button',{name:'Todos (4)'}));
+    expect(screen.getAllByRole('article')).toHaveLength(4);
+    expect(screen.getByLabelText('Second')).toBe(second.audio);
+    expect(second.audio.currentTime).toBe(9);
+    expect(screen.getByText('0 de 4 escenarios con comprobación editorial manual.')).toBeTruthy();
+    expect(first.play).not.toHaveBeenCalled();
+  });
+
   it('pauses active playback on unmount and leaves idle controls untouched', async () => {
     const { unmount } = render(<LibraryPlaybackGroup>
       <audio aria-label="First"/>

@@ -4,6 +4,14 @@ import { createContext, useContext, useEffect, useRef, useState, type ReactNode 
 import LibraryPlaybackTimeline from './LibraryPlaybackTimeline';
 
 type Scenario = { title: string; available: boolean; reviewCount?: number };
+const REVIEW_FILTERS = [
+  { id: 'all', label: 'Todos' },
+  { id: 'pending', label: 'Pendientes' },
+  { id: 'checked', label: 'Comprobados' },
+  { id: 'advisory', label: 'Con avisos' },
+  { id: 'audio', label: 'Problemas de audio' },
+] as const;
+type ReviewFilter = (typeof REVIEW_FILTERS)[number]['id'];
 
 const REVIEW_PLAYBACK_RATES = [0.75, 1, 1.25, 1.5, 2] as const;
 type ReviewPlaybackRate = (typeof REVIEW_PLAYBACK_RATES)[number];
@@ -23,6 +31,7 @@ function focusScenario(section: HTMLElement | null, index: number) {
 const ReviewContext = createContext<{
   selected: number;
   individual: boolean;
+  matching: ReadonlySet<number>;
   checked: ReadonlySet<number>;
   failed: ReadonlySet<number>;
   retry: (index: number) => void;
@@ -37,7 +46,7 @@ const ReviewContext = createContext<{
  * Hidden cards are removed from the accessibility tree and keyboard navigation. */
 export function LibraryScenarioVisibility({ index, children }: { index: number; children: ReactNode }) {
   const review = useContext(ReviewContext);
-  return <div hidden={Boolean(review?.individual && review.selected !== index)}>{children}</div>;
+  return <div hidden={Boolean(review && (!review.matching.has(index) || (review.individual && review.selected !== index)))}>{children}</div>;
 }
 
 /** Explicit, reversible, session-local check; never inferred from playback. */
@@ -76,7 +85,8 @@ export function LibraryScenarioReviewCheck({ index, available }: { index: number
 export default function LibraryPlaybackGroup({ children, scenarios = [], renewal }: { children: ReactNode; scenarios?: readonly Scenario[]; renewal?: { sourceSessionId: string; fingerprint: string } }) {
   const group = useRef<HTMLElement>(null);
   const summary = useRef<HTMLElement>(null);
-  const [selected, setSelected] = useState(0);
+  const [requestedSelected, setSelected] = useState(0);
+  const [filter, setFilter] = useState<ReviewFilter>('all');
   const [individual, setIndividual] = useState(false);
   const requestedFocus = useRef<number | null>(null);
   const [playingIndex, setPlayingIndex] = useState<number | null>(null);
@@ -113,6 +123,18 @@ export default function LibraryPlaybackGroup({ children, scenarios = [], renewal
   const checkedCount = scenarios.filter((_, index) => playable(index) && checked.has(index)).length;
   const pending = scenarios.flatMap((_, index) => playable(index) && !checked.has(index) ? [index] : []);
   const failedIndices = scenarios.flatMap((scenario, index) => scenario.available && failed.has(index) ? [index] : []);
+  const matches = (category: ReviewFilter, index: number) => {
+    if (category === 'pending') return playable(index) && !checked.has(index);
+    if (category === 'checked') return playable(index) && checked.has(index);
+    if (category === 'advisory') return (scenarios[index]?.reviewCount ?? 0) > 0;
+    if (category === 'audio') return !playable(index);
+    return true;
+  };
+  const matchingIndices = scenarios.flatMap((_, index) => matches(filter, index) ? [index] : []);
+  const matching = new Set(matchingIndices);
+  const selected = matching.has(requestedSelected) ? requestedSelected : (matchingIndices[0] ?? -1);
+  const previousIndex = matchingIndices.filter(index => index < selected).at(-1);
+  const followingIndex = matchingIndices.find(index => index > selected);
   const mediaIndex = (target: EventTarget | null) => {
     if (!(target instanceof HTMLAudioElement)) return undefined;
     const value = target.dataset.scenarioIndex;
@@ -142,6 +164,17 @@ export default function LibraryPlaybackGroup({ children, scenarios = [], renewal
       stopSequence();
       setPlayingIndex(null);
     }
+  };
+  const changeFilter = (next: ReviewFilter) => {
+    if (next === filter) return;
+    stopSequence();
+    for (const audio of group.current?.querySelectorAll('audio') ?? []) {
+      if (!audio.paused) audio.pause();
+    }
+    setPlayingIndex(null);
+    setListeningMessage('');
+    if (selected >= 0) setSelected(selected);
+    setFilter(next);
   };
   const selectScenario = (index: number) => {
     if (!Number.isInteger(index) || index < 0 || index >= scenarios.length) return;
@@ -214,8 +247,8 @@ export default function LibraryPlaybackGroup({ children, scenarios = [], renewal
   // One set of playback actions for touch controls and focused keyboard shortcuts.
   const runListeningAction = (key: string) => {
     if (key === 'ArrowUp' || key === 'ArrowDown') {
-      const next = selected + (key === 'ArrowUp' ? -1 : 1);
-      if (next < 0 || next >= scenarios.length) return;
+      const next = key === 'ArrowUp' ? previousIndex : followingIndex;
+      if (next === undefined) return;
       stopSequence();
       for (const audio of group.current?.querySelectorAll('audio') ?? []) {
         if (!audio.paused) audio.pause();
@@ -225,7 +258,7 @@ export default function LibraryPlaybackGroup({ children, scenarios = [], renewal
       setListeningMessage('');
       return;
     }
-    if (!playable(selected) || renewalRequests.current.has(selected)) return;
+    if (!matching.has(selected) || !playable(selected) || renewalRequests.current.has(selected)) return;
     const section = group.current;
     const audio = section?.querySelector<HTMLAudioElement>('audio[data-scenario-index="' + selected + '"]');
     if (!section || !audio) return;
@@ -260,10 +293,20 @@ export default function LibraryPlaybackGroup({ children, scenarios = [], renewal
     event.preventDefault();
     runListeningAction(event.key);
   };
-  const selectedPlayable = playable(selected) && !renewing.has(selected);
+  const selectedPlayable = matching.has(selected) && playable(selected) && !renewing.has(selected);
   const nextPending = pending.find(index => index > selected) ?? pending[0];
   const toggle = (index: number, value: boolean) => {
     if (!playable(index)) return;
+    // An explicit check can remove a card from the active filter.
+    if ((filter === 'pending' && value) || (filter === 'checked' && !value)) {
+      stopSequence();
+      const audio = group.current?.querySelector<HTMLAudioElement>('audio[data-scenario-index="' + index + '"]');
+      if (audio && !audio.paused) audio.pause();
+      setPlayingIndex(previous => previous === index ? null : previous);
+      if (group.current?.querySelector('#library-scenario-' + (index + 1))?.contains(document.activeElement)) {
+        summary.current?.focus({ preventScroll: true });
+      }
+    }
     setChecked(previous => {
       const next = new Set(previous);
       if (value) next.add(index); else next.delete(index);
@@ -276,11 +319,12 @@ export default function LibraryPlaybackGroup({ children, scenarios = [], renewal
     if (requestedFocus.current !== selected) return;
     requestedFocus.current = null;
     focusScenario(group.current, selected);
-  }, [selected, individual]);
+  }, [selected, individual, filter]);
   const jump = (index: number) => {
     stopSequence();
+    if (!matching.has(index)) changeFilter('all');
     selectScenario(index);
-    if (individual && index !== selected) {
+    if (!matching.has(index) || (individual && index !== selected)) {
       requestedFocus.current = index;
     } else {
       focusScenario(group.current, index);
@@ -288,7 +332,7 @@ export default function LibraryPlaybackGroup({ children, scenarios = [], renewal
   };
   const advance = (index: number) => {
     if (!playable(index)) return;
-    const remaining = pending.filter(candidate => candidate !== index);
+    const remaining = pending.filter(candidate => candidate !== index && matching.has(candidate));
     const next = remaining.find(candidate => candidate > index) ?? remaining[0];
     toggle(index, true);
     stopSequence();
@@ -313,6 +357,7 @@ export default function LibraryPlaybackGroup({ children, scenarios = [], renewal
         if (!(current instanceof HTMLAudioElement)) return;
         const index = mediaIndex(current);
         if (index !== undefined) {
+          if (!matching.has(index) || (individual && index !== selected && activeAudio.current !== current)) { current.pause(); return; }
           applyReviewPlaybackRate(current, playbackRateRef.current);
           setSelected(index);
           setPlayingIndex(index);
@@ -364,6 +409,10 @@ export default function LibraryPlaybackGroup({ children, scenarios = [], renewal
           return;
         }
         const next = group.current?.querySelector<HTMLAudioElement>('audio[data-scenario-index="' + nextIndex + '"]');
+        if (!matching.has(nextIndex)) {
+          setListeningMessage('Escucha detenida: el siguiente escenario no coincide con el filtro.');
+          return;
+        }
         if (!playable(nextIndex) || renewalRequests.current.has(nextIndex) || !next) {
           setListeningMessage('Escucha detenida: el siguiente escenario no tiene audio disponible.');
           return;
@@ -413,7 +462,7 @@ export default function LibraryPlaybackGroup({ children, scenarios = [], renewal
             <div tabIndex={0} role="group" aria-label="Atajos de escucha" aria-keyshortcuts="Space ArrowLeft ArrowRight ArrowUp ArrowDown" onKeyDown={handleReviewShortcut}
               className="rounded-lg border border-[var(--theme-control-border)] p-3 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--theme-focus)]">
               <p className="text-sm font-semibold text-[var(--foreground)]">Atajos de escucha</p>
-              <p aria-live="polite" className="mt-1 text-sm text-[var(--text-secondary)]">Escenario {selected + 1}: {scenarios[selected]?.title}{!playable(selected) ? ' — Audio no disponible' : ''}</p>
+              <p aria-live="polite" className="mt-1 text-sm text-[var(--text-secondary)]">{selected < 0 ? 'Sin coincidencias' : 'Escenario ' + (selected + 1) + ': ' + scenarios[selected]?.title + (!playable(selected) ? ' — Audio no disponible' : '')}</p>
               <p className="mt-1 text-xs text-[var(--text-secondary)]">Con el foco en este panel: Espacio reproduce o pausa; ← / → retrocede o avanza 5 segundos; ↑ / ↓ cambia de escenario sin reproducirlo.</p>
             </div>
             {listeningMessage && <p aria-live="polite" className="text-sm text-[var(--text-secondary)]">{listeningMessage}</p>}
@@ -440,31 +489,42 @@ export default function LibraryPlaybackGroup({ children, scenarios = [], renewal
               <button type="button" onClick={() => { setSelected(reviewIndices[0]); jump(reviewIndices[0]); }} className="theme-action-secondary min-h-11 rounded-lg px-3 py-2 text-sm font-semibold">Ver primer aviso</button>
             </div>
           )}
+          <div className="space-y-2 border-t border-[var(--border)] pt-3">
+            <p className="text-sm font-semibold text-[var(--foreground)]">Filtrar revisión</p>
+            <div role="group" aria-label="Filtros de revisión" className="flex flex-wrap gap-2">
+              {REVIEW_FILTERS.map(option => <button key={option.id} type="button" aria-pressed={filter === option.id}
+                onClick={() => changeFilter(option.id)} className={`min-h-11 rounded-lg px-3 py-2 text-xs font-semibold ${filter === option.id ? 'theme-action-primary' : 'theme-action-secondary'}`}>
+                {option.label} ({scenarios.filter((_, index) => matches(option.id, index)).length})
+              </button>)}
+            </div>
+            <p aria-live="polite" className="text-xs text-[var(--text-secondary)]">{matchingIndices.length} de {scenarios.length} escenarios coinciden. El progreso general no cambia con los filtros.</p>
+          </div>
           <div className="flex flex-wrap items-end gap-2">
             <div className="min-w-0 flex-1">
               <label htmlFor="library-scenario-select" className="mb-1 block text-sm font-semibold text-[var(--foreground)]">Ir a escenario</label>
-              <select id="library-scenario-select" value={selected} onChange={event => selectScenario(Number(event.target.value))}
+              <select id="library-scenario-select" disabled={selected < 0} value={selected} onChange={event => selectScenario(Number(event.target.value))}
                 className="min-h-11 w-full rounded-lg border border-[var(--theme-control-border)] bg-[var(--theme-control-bg)] px-3 py-2 text-base text-[var(--theme-control-text)] focus-visible:outline-2 focus-visible:outline-[var(--theme-focus)] focus-visible:outline-offset-2">
-                {scenarios.map((scenario, index) => <option key={index} value={index}>{index + 1}. {scenario.title}{failed.has(index) ? ' — Error de audio' : !scenario.available ? ' — Sin audio' : finished.has(index) ? ' — Llegó al final' : ''}{(scenario.reviewCount ?? 0) > 0 ? ' — Revisar metadatos' : ''}{playable(index) && checked.has(index) ? ' — Comprobado manualmente' : ''}</option>)}
+                {selected < 0 && <option value={-1}>Sin coincidencias</option>}
+                {scenarios.map((scenario, index) => matching.has(index) && <option key={index} value={index}>{index + 1}. {scenario.title}{failed.has(index) ? ' — Error de audio' : !scenario.available ? ' — Sin audio' : finished.has(index) ? ' — Llegó al final' : ''}{(scenario.reviewCount ?? 0) > 0 ? ' — Revisar metadatos' : ''}{playable(index) && checked.has(index) ? ' — Comprobado manualmente' : ''}</option>)}
               </select>
             </div>
-            <button type="button" onClick={() => jump(selected)} className="theme-action-secondary min-h-11 rounded-lg px-4 py-2 text-sm font-semibold">Ir</button>
+            <button type="button" disabled={selected < 0} onClick={() => jump(selected)} className="theme-action-secondary min-h-11 rounded-lg px-4 py-2 text-sm font-semibold">Ir</button>
           </div>
         </nav>
       )}
       {scenarios.length > 0 && (
         <div aria-label="Controles rápidos de reproducción" role="group" className="sticky top-0 z-20 space-y-2 rounded-xl border border-[var(--theme-control-border)] bg-[var(--theme-panel)] p-2 shadow-md sm:p-3">
           <div className="flex min-w-0 items-center justify-between gap-2">
-            <p className="min-w-0 truncate text-sm font-semibold text-[var(--foreground)]" title={scenarios[selected]?.title}>Escenario {selected + 1} de {scenarios.length} · {scenarios[selected]?.title}</p>
+            <p className="min-w-0 truncate text-sm font-semibold text-[var(--foreground)]" title={scenarios[selected]?.title}>{selected < 0 ? 'Sin coincidencias' : 'Escenario ' + (selected + 1) + ' de ' + scenarios.length + ' · ' + scenarios[selected]?.title}</p>
             <span className="shrink-0 text-xs tabular-nums text-[var(--text-secondary)]">{playbackRate}×</span>
           </div>
           <LibraryPlaybackTimeline key={selected} group={group} index={selected} enabled={selectedPlayable} onSeekEnd={stopSequence} />
           <div className="grid grid-cols-5 gap-1 sm:gap-2">
-            <button type="button" disabled={selected === 0} aria-label="Escenario anterior" onClick={() => runListeningAction('ArrowUp')} className="theme-action-secondary min-h-11 min-w-0 rounded-lg px-1 text-sm font-semibold disabled:opacity-50">←</button>
+            <button type="button" disabled={previousIndex === undefined} aria-label="Escenario anterior" onClick={() => runListeningAction('ArrowUp')} className="theme-action-secondary min-h-11 min-w-0 rounded-lg px-1 text-sm font-semibold disabled:opacity-50">←</button>
             <button type="button" disabled={!selectedPlayable} aria-label="Retroceder 5 segundos" onClick={() => runListeningAction('ArrowLeft')} className="theme-action-secondary min-h-11 min-w-0 rounded-lg px-1 text-sm font-semibold disabled:opacity-50">−5 s</button>
             <button type="button" disabled={!selectedPlayable} aria-label={playingIndex === selected ? 'Pausar escenario' : 'Reproducir escenario'} onClick={() => runListeningAction(' ')} className="theme-action-primary min-h-11 min-w-0 rounded-lg px-1 text-sm font-semibold disabled:opacity-50">{playingIndex === selected ? 'Ⅱ' : '▶'}</button>
             <button type="button" disabled={!selectedPlayable} aria-label="Avanzar 5 segundos" onClick={() => runListeningAction('ArrowRight')} className="theme-action-secondary min-h-11 min-w-0 rounded-lg px-1 text-sm font-semibold disabled:opacity-50">+5 s</button>
-            <button type="button" disabled={selected >= scenarios.length - 1} aria-label="Escenario siguiente" onClick={() => runListeningAction('ArrowDown')} className="theme-action-secondary min-h-11 min-w-0 rounded-lg px-1 text-sm font-semibold disabled:opacity-50">→</button>
+            <button type="button" disabled={followingIndex === undefined} aria-label="Escenario siguiente" onClick={() => runListeningAction('ArrowDown')} className="theme-action-secondary min-h-11 min-w-0 rounded-lg px-1 text-sm font-semibold disabled:opacity-50">→</button>
           </div>
           <div className="flex flex-wrap items-center justify-between gap-1">
             <button type="button" onClick={() => jump(selected)} className="min-h-11 rounded-lg px-2 text-xs font-semibold text-[var(--theme-link)] hover:underline">Ver escenario</button>
@@ -479,7 +539,8 @@ export default function LibraryPlaybackGroup({ children, scenarios = [], renewal
         </div>
       )}
       <p className="text-sm text-[var(--text-secondary)]">Al reproducir otro escenario se pausa el anterior. Puedes continuar desde donde lo dejaste.</p>
-      <ReviewContext.Provider value={{ selected, individual, checked, failed, retry, renew: renewal ? renew : undefined, renewing, renewalMessages, toggle, advance }}>{children}</ReviewContext.Provider>
+      {matchingIndices.length === 0 && scenarios.length > 0 && <p className="rounded-lg border border-[var(--border)] p-4 text-sm text-[var(--text-secondary)]">No hay escenarios con este filtro. Selecciona Todos para volver a la lista completa.</p>}
+      <ReviewContext.Provider value={{ selected, individual, matching, checked, failed, retry, renew: renewal ? renew : undefined, renewing, renewalMessages, toggle, advance }}>{children}</ReviewContext.Provider>
     </section>
   );
 }
