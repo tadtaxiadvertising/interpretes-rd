@@ -250,6 +250,7 @@ export default function RoleplayStudioPage() {
   const [advancedTurnId, setAdvancedTurnId] = useState<string | null>(null);
   const [immersiveMode, setImmersiveMode] = useState(false);
   const [workspaceTab, setWorkspaceTab] = useState<'edit' | 'finish'>('edit');
+  const [finalizationFocusRequested, setFinalizationFocusRequested] = useState(false);
   const workspaceContent = useRef<HTMLDivElement>(null);
   const workspaceExit = useRef<HTMLButtonElement>(null);
   const workspaceEnter = useRef<HTMLButtonElement>(null);
@@ -2430,6 +2431,20 @@ export default function RoleplayStudioPage() {
     if (!workspaceActive && wasWorkspaceActive.current) workspaceEnter.current?.focus({ preventScroll: true });
     wasWorkspaceActive.current = workspaceActive;
   }, [workspaceActive]);
+  const openFinalization = () => {
+    stopPreview();
+    stopPairPreview();
+    setWorkspaceTab('finish');
+    setFinalizationFocusRequested(true);
+  };
+  useEffect(() => {
+    if (!finalizationFocusRequested) return;
+    setFinalizationFocusRequested(false);
+    const target = document.getElementById('studio-export');
+    if (!target || target.closest('[hidden], [inert]')) return;
+    target.focus({ preventScroll: true });
+    if (!workspaceActive) target.scrollIntoView?.({ block: 'start' });
+  }, [finalizationFocusRequested, workspaceActive, workspaceTab]);
   const cardActions = useStudioCardActions({
     seekAudio, splitAtPlayhead, mergeWithNext, separateCompound,
     previewPairWithoutGap, previewSegment, removeIntervention, update,
@@ -3093,7 +3108,10 @@ export default function RoleplayStudioPage() {
       {audio && duration > 0 && (
         <section id="studio-turns" tabIndex={-1} className={`min-w-0 scroll-mt-6 rounded-2xl border border-[var(--border)] bg-[var(--theme-panel)] p-3 sm:p-4 ${workspaceActive ? 'space-y-2 lg:flex lg:h-[calc(100dvh-9rem)] lg:min-h-0 lg:flex-col lg:overflow-hidden' : 'space-y-3'}`}>
           {workspaceActive && (
-            <StudioWorkspaceHeader stage={workspaceTab} onStageChange={setWorkspaceTab}
+            <StudioWorkspaceHeader stage={workspaceTab} onStageChange={stage => {
+              if (stage === 'finish') openFinalization();
+              else setWorkspaceTab('edit');
+            }}
               onExit={() => setImmersiveMode(false)} exitRef={workspaceExit}/>
           )}
           {!workspaceActive && (
@@ -3253,6 +3271,13 @@ export default function RoleplayStudioPage() {
               onSkip={seconds => seekAudio((player.current?.currentTime ?? playhead) + seconds)}
               onSeek={seekAudio}
             />
+          )}
+          {focusMode && (!workspaceActive || workspaceTab === 'edit') && segments.length > 0 &&
+            !issueTurns.length && !readyUnconfirmedCount && !reviewCues.length && (
+            <button type="button" disabled={busy || draftBusy || analyzingSilences} onClick={openFinalization}
+              className="theme-action-primary min-h-11 shrink-0 self-start rounded-lg px-4 py-2 text-sm font-semibold disabled:opacity-50">
+              Revisión completa · Ir a finalizar
+            </button>
           )}
           <div ref={workspaceContent} className={workspaceActive ? 'min-h-0 space-y-3 lg:flex-1 lg:overflow-y-auto lg:overscroll-contain lg:pr-1' : 'space-y-3'}>
           {workspaceActive && error && <p role="alert" className="rounded-lg border border-red-500/30 bg-red-500/10 p-3 text-sm text-[var(--theme-danger)]">{error}</p>}
@@ -3523,6 +3548,7 @@ export default function RoleplayStudioPage() {
               sourceDuration={duration}
               segments={segments}
               interruptRevision={editorPlaybackRevision}
+              enabled={!workspaceActive || workspaceTab === 'finish'}
               onStart={pauseEditorialAudio}
             />
           )}

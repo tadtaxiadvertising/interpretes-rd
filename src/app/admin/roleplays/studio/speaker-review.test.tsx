@@ -657,6 +657,25 @@ describe('Roleplay Studio waveforms and bilingual speaker editing', () => {
     expect(player.play).not.toHaveBeenCalled();
   });
 
+  it('offers direct finalization only after global editorial completion without preparing a package', () => {
+    const player = selectAudio();
+    fireEvent.click(screen.getByRole('button',{name:/Añadir fragmento/i}));
+    fireEvent.click(screen.getByRole('button',{name:'Abrir escritorio de edición'}));
+    const label = 'Revisión completa · Ir a finalizar';
+    expect(screen.queryByRole('button',{name:label})).toBeNull();
+    chooseProfile('doctor');
+    expect(screen.queryByRole('button',{name:label})).toBeNull();
+    fireEvent.click(screen.getByRole('button',{name:'Confirmar y avanzar'}));
+    fireEvent.click(screen.getByRole('button',{name:label}));
+    expect(document.activeElement?.id).toBe('studio-export');
+    expect(screen.getByRole('button',{name:'Finalizar'}).getAttribute('aria-pressed')).toBe('true');
+    expect(screen.getByRole('region',{name:'Calidad antes de publicar'})).toBeTruthy();
+    expect(screen.queryByRole('link',{name:'Continuar a asignación'})).toBeNull();
+    expect(player.play).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button',{name:'Editar'}));
+    expect(screen.getByRole('status',{name:'Confirmaciones editoriales'}).textContent).toContain('1/1');
+  });
+
   it('shows global finalization quality and returns directly to the affected cut without playing', () => {
     const player = selectAudio();
     for (let i = 0; i < 3; i++) fireEvent.click(screen.getByRole('button', { name: /Añadir fragmento/i }));
