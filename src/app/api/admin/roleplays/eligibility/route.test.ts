@@ -6,6 +6,7 @@ vi.mock('@/lib/api-auth', () => ({ actorFromBearer: vi.fn() }));
 vi.mock('@/lib/prisma', () => ({
   default: {
     interpreter: { findMany: vi.fn() },
+    recruitmentCandidate: { findMany: vi.fn() },
     roleplaySession: { findMany: vi.fn() },
   },
 }));
@@ -127,5 +128,28 @@ describe('GET /api/admin/roleplays/eligibility', () => {
     } finally {
       log.mockRestore();
     }
+  });
+  it('counts only candidate-owned blocking sessions for the open application preview', async () => {
+    vi.mocked(prisma.recruitmentCandidate.findMany).mockResolvedValue([{ id: 31 }, { id: 32 }, { id: 33 }] as never);
+    vi.mocked(prisma.roleplaySession.findMany).mockResolvedValue([{ recruitmentCandidateId: 31 }, { recruitmentCandidateId: 31 }] as never);
+    const response = await GET(new Request('http://localhost/api/admin/roleplays/eligibility?participantType=all-candidates'));
+    expect(response.status).toBe(200);
+    expect((await response.json()).data).toEqual({ activeCount: 3, eligibleCount: 2, skippedCount: 1 });
+    expect(prisma.interpreter.findMany).not.toHaveBeenCalled();
+    expect(prisma.recruitmentCandidate.findMany).toHaveBeenCalledWith({
+      where: { applications: { some: { status: { notIn: ['HIRED', 'REJECTED', 'WITHDRAWN', 'EXPIRED'] } } } },
+      select: { id: true }, orderBy: { id: 'asc' },
+    });
+    expect(prisma.roleplaySession.findMany).toHaveBeenCalledWith({
+      where: { recruitmentCandidateId: { in: [31, 32, 33] }, status: { in: expect.arrayContaining(['DRAFT', 'INVITED', 'PASSED']) } },
+      select: { recruitmentCandidateId: true },
+    });
+  });
+
+  it('does not read candidates when admin authentication fails', async () => {
+    vi.mocked(validateAction).mockResolvedValue({ error: 'Forbidden' } as never);
+    const response = await GET(new Request('http://localhost/api/admin/roleplays/eligibility?participantType=all-candidates'));
+    expect(response.status).toBe(403);
+    expect(prisma.recruitmentCandidate.findMany).not.toHaveBeenCalled();
   });
 });

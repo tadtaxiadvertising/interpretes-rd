@@ -41,3 +41,14 @@ export function blockingAssignmentStatuses(includeDraft: boolean): RoleplayStatu
     (status) => includeDraft || status !== 'DRAFT',
   );
 }
+
+/** Bulk candidate preparation is intentionally limited to open applications.
+ * Individual administrative assignment remains available for the directory.
+ * Preparing an exercise never advances the recruitment stage or enables login. */
+export function bulkCandidateEligibilityScope(): Prisma.RecruitmentCandidateWhereInput {
+  return { applications: { some: { status: { notIn: ['HIRED', 'REJECTED', 'WITHDRAWN', 'EXPIRED'] } } } };
+}
+
+export function candidateAssignmentBatchScope(candidateIds: readonly number[]): Prisma.RoleplaySessionWhereInput {
+  return { recruitmentCandidateId: { in: [...candidateIds] } };
+}

@@ -6,6 +6,7 @@ import Image from 'next/image';
 import { usePathname } from 'next/navigation';
 import {
   LayoutDashboard,
+  Activity,
   Users,
   DollarSign,
   ChevronRight,
@@ -53,9 +54,12 @@ interface MenuItem {
 export const adminMenu: MenuItem[] = [
   { icon: LayoutDashboard, label: 'Centro de control', href: '/admin', exact: true, section: 'Resumen' },
   { icon: Users, label: 'Intérpretes', href: '/interpreters', section: 'Gestión de personal' },
+  { icon: Activity, label: 'Intérpretes en vivo', href: '/admin/monitoring', section: 'Gestión de personal' },
   { icon: UserPlus, label: 'Reclutamiento', href: '/recruitment', section: 'Gestión de personal' },
   { icon: Users, label: 'Asignaciones', href: '/admin/assignments', section: 'Gestión de personal' },
   { icon: Mic2, label: 'Roleplays', href: '/admin/roleplays', section: 'Capacitación y evaluación' },
+  { icon: UserPlus, label: 'Crear y asignar roleplay', href: '/admin/roleplays/new', section: 'Capacitación y evaluación' },
+  { icon: ShieldCheck, label: 'Cola de evaluaciones', href: '/admin/roleplays/queue', section: 'Capacitación y evaluación' },
   { icon: AudioLines, label: 'Estudio de audio', href: '/admin/roleplays/studio', section: 'Capacitación y evaluación' },
   { icon: Library, label: 'Biblioteca de roleplays', href: '/admin/roleplays/library', section: 'Capacitación y evaluación' },
   { icon: Clock, label: 'Control de producción', href: '/production', section: 'Producción' },
@@ -88,9 +92,12 @@ const adminSectionIcons: Record<string, React.ElementType> = {
 const adminSearchAliases: Record<string, string> = {
   '/admin': 'inicio panel dashboard resumen',
   '/interpreters': 'personal empleados equipo interpretes',
+  '/admin/monitoring': 'monitoreo monitor tiempo real presencia conectados online llamadas estados',
   '/recruitment': 'postulantes candidatos solicitudes contratación empleo',
   '/admin/assignments': 'asignar intérprete cuenta',
   '/admin/roleplays': 'simulaciones prácticas evaluación capacitación',
+  '/admin/roleplays/new': 'asignación masiva crear ejercicios',
+  '/admin/roleplays/queue': 'revisión qa sesiones pendientes puntuaciones',
   '/admin/roleplays/studio': 'grabación crear editar audios audio studio',
   '/admin/roleplays/library': 'catálogo guiones escenarios prácticas',
   '/production': 'minutos rendimiento actividad horas',

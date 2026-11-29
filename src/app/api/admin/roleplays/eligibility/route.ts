@@ -3,7 +3,7 @@ import { safeServerErrorCategory } from '@/lib/security/safe-server-error';
 import prisma from '@/lib/prisma';
 import { validateAction } from '@/lib/auth/actions';
 import { actorFromBearer } from '@/lib/api-auth';
-import { blockingAssignmentStatuses, interpreterAssignmentBatchScope } from '@/lib/roleplay-assignment-ownership';
+import { blockingAssignmentStatuses, bulkCandidateEligibilityScope, candidateAssignmentBatchScope, interpreterAssignmentBatchScope } from '@/lib/roleplay-assignment-ownership';
 
 /**
  * Advisory, read-only preview for a mass assignment. POST remains the
@@ -26,6 +26,25 @@ export async function GET(req: Request) {
       if (!bearer || bearer.role !== 'admin' || bearer.userId !== auth.user.userId) {
         return privateRoleplayResponse({ success: false, error: 'Forbidden' }, { status: 403 });
       }
+    }
+
+    const type = new URL(req.url).searchParams.get('participantType');
+    if (type !== null && type !== 'all-active-interpreters' && type !== 'all-candidates') {
+      return privateRoleplayResponse({ success: false, error: 'Tipo de asignación inválido.' }, { status: 400 });
+    }
+    if (type === 'all-candidates') {
+      const candidates = await prisma.recruitmentCandidate.findMany({
+        where: bulkCandidateEligibilityScope(), select: { id: true }, orderBy: { id: 'asc' },
+      });
+      const existing = candidates.length ? await prisma.roleplaySession.findMany({
+        where: { ...candidateAssignmentBatchScope(candidates.map(({ id }) => id)), status: { in: blockingAssignmentStatuses(true) } },
+        select: { recruitmentCandidateId: true },
+      }) : [];
+      const blockedIds = new Set(existing.map(row => row.recruitmentCandidateId));
+      const skippedCount = candidates.filter(({ id }) => blockedIds.has(id)).length;
+      return privateRoleplayResponse({ success: true, data: {
+        activeCount: candidates.length, eligibleCount: candidates.length - skippedCount, skippedCount,
+      } }, { headers: { 'Cache-Control': 'private, no-store' } });
     }
 
     const interpreters = await prisma.interpreter.findMany({
@@ -66,7 +85,7 @@ export async function GET(req: Request) {
   } catch (error) {
     console.error('Get Roleplay Eligibility Error:', safeServerErrorCategory(error));
     return privateRoleplayResponse(
-      { success: false, error: 'No fue posible calcular la elegibilidad de intérpretes.' },
+      { success: false, error: 'No fue posible calcular la elegibilidad de los destinatarios.' },
       { status: 500, headers: { 'Cache-Control': 'private, no-store' } },
     );
   }

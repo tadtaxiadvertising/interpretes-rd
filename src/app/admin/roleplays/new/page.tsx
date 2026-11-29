@@ -3,6 +3,8 @@ import { readCreationPilotConfig } from '@/lib/roleplay/creation-pilot-config';
 import React from 'react';
 import { ArrowLeft } from 'lucide-react';
 import Link from 'next/link';
+import { redirect } from 'next/navigation';
+import { getCurrentActor } from '@/lib/auth/current-actor';
 import prisma from '@/lib/prisma';
 import NewRoleplayForm from './NewRoleplayForm';
 import { getReusableRoleplayAudio, getRoleplaySnapshotHash } from '@/lib/roleplay-library';
@@ -27,27 +29,30 @@ async function getInterpreters() {
   }
 }
 
-async function getCandidates(candidateId?: number) {
+async function getCandidates() {
   try {
     const candidates = await prisma.recruitmentCandidate.findMany({
-      where: candidateId
-        ? { OR: [{ applications: { some: { status: 'APPLIED' } } }, { id: candidateId }] }
-        : { applications: { some: { status: 'APPLIED' } } },
+      // Every candidate is individually selectable, irrespective of stage.
+      // Bulk assignment independently checks open applications on the server.
       select: { id: true, name: true, email: true, applications: { orderBy: { createdAt: 'desc' }, take: 1, select: { status: true } } },
-      orderBy: { fechaPostulacion: 'desc' },
-      take: 500,
+      orderBy: [{ fechaPostulacion: 'desc' }, { id: 'desc' }],
     });
-    // Two bounded local lookups, not a per-candidate Auth Admin call. These
+    // Bounded batches of local lookups, not per-candidate Auth Admin calls. These
     // records are indicators only; they cannot prove a working login.
     let accountEmails: Set<string> | null = null;
     if (candidates.length) {
       try {
         const emails = [...new Set(candidates.map(candidate => candidate.email.toLowerCase().trim()))];
-        const [profiles, localUsers] = await Promise.all([
-          prisma.userProfile.findMany({ where: { email: { in: emails } }, select: { email: true } }),
-          prisma.rbacUser.findMany({ where: { email: { in: emails } }, select: { email: true } }),
-        ]);
-        accountEmails = new Set([...profiles, ...localUsers].map(record => record.email));
+        const found = new Set<string>();
+        for (let offset = 0; offset < emails.length; offset += 500) {
+          const batch = emails.slice(offset, offset + 500);
+          const [profiles, localUsers] = await Promise.all([
+            prisma.userProfile.findMany({ where: { email: { in: batch } }, select: { email: true } }),
+            prisma.rbacUser.findMany({ where: { email: { in: batch } }, select: { email: true } }),
+          ]);
+          for (const record of [...profiles, ...localUsers]) found.add(record.email.toLowerCase().trim());
+        }
+        accountEmails = found;
       } catch {
         // An unavailable account lookup must not hide candidates or imply readiness.
       }
@@ -68,6 +73,10 @@ export default async function NewRoleplayPage({
 }: {
   searchParams: Promise<RoleplayLibraryContext & { candidateId?: string; sourceSessionId?: string; studioTransfer?: string }>;
 }) {
+  // Layouts and pages can render in parallel: authorize before loading the directory.
+  const actor = await getCurrentActor();
+  if (!actor || !actor.profileId) redirect('/login');
+  if (actor.role !== 'admin') redirect('/dashboard');
   const context = await searchParams;
   const { candidateId, sourceSessionId, studioTransfer } = context;
   const libraryReturnHref = roleplayLibraryReturnHref(context);
@@ -75,7 +84,7 @@ export default async function NewRoleplayPage({
   const parsedCandidateId = candidateId && /^\d+$/.test(candidateId) ? Number(candidateId) : undefined;
   const [interpreters, candidates] = await Promise.all([
     getInterpreters(),
-    getCandidates(parsedCandidateId),
+    getCandidates(),
   ]);
   const initialCandidateId = parsedCandidateId && candidates.some((candidate) => candidate.id === parsedCandidateId)
     ? parsedCandidateId

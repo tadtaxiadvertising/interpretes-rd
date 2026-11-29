@@ -8,7 +8,7 @@ import prisma from '@/lib/prisma';
 import { validateAction } from '@/lib/auth/actions';
 import { actorFromBearer } from '@/lib/api-auth';
 import { z } from 'zod';
-import { createHash, randomUUID } from 'crypto';
+import { createHash, randomBytes, randomUUID } from 'crypto';
 import { ROLEPLAY_MAX_SCENARIOS, ROLEPLAY_RESPONSE_MAX_DURATION_SEC, ROLEPLAY_MULTIPART_MAX_SCENARIOS, ROLEPLAY_ADMIN_AUDIO_MAX_BYTES, ROLEPLAY_MULTIPART_MAX_BYTES } from '@/lib/roleplay-limits';
 import { getReusableBaseAudioPath, getReusableRoleplayAudio, getRoleplaySnapshotHash } from '@/lib/roleplay-library';
 import { sha256RoleplayFile } from '@/lib/roleplay-streaming-checksum';
@@ -21,7 +21,7 @@ import { getAdminRoleplayAudioExtension } from '@/lib/roleplay/admin-audio-exten
 import { isParsedMultipartFile } from '@/lib/roleplay/parsed-multipart-file';
 import { MultipartBodyIdleTimeoutError, MultipartBodyTooLargeError, readBoundedMultipartFormData } from '@/lib/roleplay-studio/bounded-multipart';
 import {
-  blockingAssignmentStatuses, candidateAssignmentScope, interpreterAssignmentBatchScope,
+  blockingAssignmentStatuses, bulkCandidateEligibilityScope, candidateAssignmentBatchScope, candidateAssignmentScope, interpreterAssignmentBatchScope,
   interpreterAssignmentScope,
 } from '@/lib/roleplay-assignment-ownership';
 
@@ -228,7 +228,8 @@ export async function POST(req: NextRequest) {
       return privateRoleplayJson({ success: false, error: 'Missing required fields' }, { status: 400 });
     }
 
-    const isBulk = participantType === 'all-active-interpreters';
+    const isCandidateBulk = participantType === 'all-candidates';
+    const isBulk = participantType === 'all-active-interpreters' || isCandidateBulk;
     if (participantType !== 'interpreter' && participantType !== 'candidate' && !isBulk) {
       return privateRoleplayJson({ success: false, error: 'Invalid participant type' }, { status: 400 });
     }
@@ -507,31 +508,32 @@ export async function POST(req: NextRequest) {
       // Bulk creation uploads each scenario audio once, then reuses the same
       // immutable public asset URLs for every active interpreter session.
       stage = 'bulk-eligibility';
-      const activeInterpreters = await db.interpreter.findMany({
-        where: { status: 'Activo' },
-        select: { id: true },
-        orderBy: { id: 'asc' },
-      });
+      const activeInterpreters = isCandidateBulk
+        ? await db.recruitmentCandidate.findMany({ where: bulkCandidateEligibilityScope(), select: { id: true }, orderBy: { id: 'asc' } })
+        : await db.interpreter.findMany({
+            where: { status: 'Activo' }, select: { id: true }, orderBy: { id: 'asc' },
+          });
       if (activeInterpreters.length === 0) {
-        return privateRoleplayJson({ success: false, error: 'No active interpreters found' }, { status: 400 });
+        return privateRoleplayJson({ success: false, error: isCandidateBulk ? 'No hay candidatos con postulaciones abiertas.' : 'No active interpreters found' }, { status: 400 });
       }
 
       // Avoid uploading up to 25 audio objects when there is nobody to
       // assign. Use exactly the candidate-safe ownership/status predicate of
       // the eligibility preview. This read is only an optimization: the final
       // per-interpreter advisory locks below remain authoritative.
-      const blockingSessions = await db.roleplaySession.findMany({
-        where: {
-          ...interpreterAssignmentBatchScope(activeInterpreters.map(({ id }) => id)),
-          status: { in: blockingAssignmentStatuses(true) },
-        },
-        select: { interpreterId: true },
-      });
-      const occupiedIds = new Set(blockingSessions.map(({ interpreterId }) => interpreterId));
+      const occupiedIds = isCandidateBulk
+        ? new Set((await db.roleplaySession.findMany({
+            where: { ...candidateAssignmentBatchScope(activeInterpreters.map(({ id }) => id)), status: { in: blockingAssignmentStatuses(true) } },
+            select: { recruitmentCandidateId: true },
+          })).map((row) => row.recruitmentCandidateId))
+        : new Set((await db.roleplaySession.findMany({
+            where: { ...interpreterAssignmentBatchScope(activeInterpreters.map(({ id }) => id)), status: { in: blockingAssignmentStatuses(true) } },
+            select: { interpreterId: true },
+          })).map((row) => row.interpreterId));
       if (activeInterpreters.every(({ id }) => occupiedIds.has(id))) {
         return privateRoleplayJson({
           success: false,
-          error: 'All active interpreters already have a draft or existing roleplay session',
+          error: isCandidateBulk ? 'Todos los candidatos elegibles ya tienen una sesión o borrador.' : 'All active interpreters already have a draft or existing roleplay session',
           skippedCount: activeInterpreters.length,
         }, { status: 409 });
       }
@@ -584,6 +586,14 @@ export async function POST(req: NextRequest) {
       audioCommitMayHaveStarted = true;
       stage = 'bulk-publication';
       const bulkResult = await db.$transaction(async (tx) => {
+        // Match the individual candidate path's participant-before-library lock
+        // order. All candidate IDs are sorted, preventing overlapping batches
+        // from taking the same locks in opposite order.
+        if (isCandidateBulk) {
+          for (const candidate of activeInterpreters) {
+            await tx.$queryRaw`SELECT 1 AS locked FROM (SELECT pg_advisory_xact_lock(hashtextextended(${`roleplay:candidate:${candidate.id}`}, 0))) AS acquired_lock`;
+          }
+        }
         if (useLibrary) {
           const fingerprint = rawLibraryFingerprint as string;
           // PostgreSQL advisory locks return void; project an integer for Prisma.
@@ -597,19 +607,20 @@ export async function POST(req: NextRequest) {
             throw new Error('Roleplay library snapshot archived during assignment');
           }
         }
-        const created: Array<{ id: string; interpreterId: number }> = [];
+        const created: Array<{ id: string; interpreterId: number | null }> = [];
         let skippedCount = 0;
         for (const interpreter of activeInterpreters) {
           // A transaction-scoped advisory lock serializes bulk and individual
           // assignments for this interpreter without requiring a schema change.
-          await tx.$queryRaw`SELECT 1 AS locked FROM (SELECT pg_advisory_xact_lock(hashtextextended(${`roleplay:interpreter:${interpreter.id}`}, 0))) AS acquired_lock`;
-          const stillActive = await tx.interpreter.findFirst({
-            where: { id: interpreter.id, status: 'Activo' },
-            select: { id: true },
-          });
+          if (!isCandidateBulk) {
+            await tx.$queryRaw`SELECT 1 AS locked FROM (SELECT pg_advisory_xact_lock(hashtextextended(${`roleplay:interpreter:${interpreter.id}`}, 0))) AS acquired_lock`;
+          }
+          const stillActive = isCandidateBulk
+            ? await tx.recruitmentCandidate.findFirst({ where: { id: interpreter.id, ...bulkCandidateEligibilityScope() }, select: { id: true } })
+            : await tx.interpreter.findFirst({ where: { id: interpreter.id, status: 'Activo' }, select: { id: true } });
           const existing = stillActive ? await tx.roleplaySession.findFirst({
             where: {
-              ...interpreterAssignmentScope(interpreter.id),
+              ...(isCandidateBulk ? candidateAssignmentScope(interpreter.id) : interpreterAssignmentScope(interpreter.id)),
               status: { in: blockingAssignmentStatuses(true) },
             },
             select: { id: true },
@@ -632,8 +643,10 @@ export async function POST(req: NextRequest) {
                   expectedKeys: scenario.expectedKeys ?? [],
                 }));
           const sessionData = {
-            interpreterId: interpreter.id, recruitmentCandidateId: null,
-            baseAudioUrl: audioUrls[0], baseAudioPath: firstBaseAudioPath, status: 'INVITED' as const,
+            interpreterId: isCandidateBulk ? null : interpreter.id,
+            recruitmentCandidateId: isCandidateBulk ? interpreter.id : null,
+            baseAudioUrl: audioUrls[0], baseAudioPath: firstBaseAudioPath,
+            status: isCandidateBulk ? 'DRAFT' as const : 'INVITED' as const,
           };
           const session = requiresOpening
             ? await insertOpeningRequiredSession(tx, sessionData)
@@ -646,10 +659,22 @@ export async function POST(req: NextRequest) {
               where: { id: session.id }, data: { scenarios: { create: scenarioRows } },
             });
           }
-          created.push({ id: session.id, interpreterId: interpreter.id });
+          if (isCandidateBulk) {
+            // Same invitation contract as individual candidate creation:
+            // distinct high-entropy access credentials and no email dispatch.
+            await tx.roleplayAccess.create({
+              data: {
+                sessionId: session.id,
+                tokenHash: createHash('sha256').update(randomBytes(32).toString('hex')).digest('hex'),
+                inviteCode: randomBytes(12).toString('hex').toUpperCase(),
+                expiresAt: new Date(Date.now() + 7 * 24 * 60 * 60 * 1000),
+              },
+            });
+          }
+          created.push({ id: session.id, interpreterId: isCandidateBulk ? null : interpreter.id });
         }
         return { created, skippedCount };
-      });
+      }, isCandidateBulk ? { timeout: 60_000 } : undefined);
       stage = 'bulk-post-commit';
       if (bulkResult.created.length === 0) {
         if (uploadedPaths.length > 0 && supabaseAdmin) {
@@ -658,12 +683,12 @@ export async function POST(req: NextRequest) {
         }
         return privateRoleplayJson({
           success: false,
-          error: 'All active interpreters already have a draft or existing roleplay session',
+          error: isCandidateBulk ? 'Todos los candidatos elegibles ya tienen una sesión o borrador.' : 'All active interpreters already have a draft or existing roleplay session',
           skippedCount: bulkResult.skippedCount,
         }, { status: 409 });
       }
 
-      await notifyRoleplayAssignments(bulkResult.created);
+      if (!isCandidateBulk) await notifyRoleplayAssignments(bulkResult.created.flatMap((session) => session.interpreterId === null ? [] : [{ id: session.id, interpreterId: session.interpreterId }]));
       revalidateCommittedRoleplayViews(revalidatePath);
       return privateRoleplayJson({
         success: true,
