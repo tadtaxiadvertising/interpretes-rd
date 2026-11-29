@@ -69,3 +69,5 @@ npx playwright test --config benchmarks/audio-studio/playwright.config.ts editor
 ```
 
 Tras verificar el paquete, el fixture monta NewRoleplayForm real en el mismo documento con un intérprete sintético, sustituyendo únicamente la navegación y las props del servidor. Comprueba la importación, consumo de la referencia temporal, dos escenarios listos, foco del destinatario y selección por búsqueda sin acentos. No pulsa Crear roleplay, no simula la autenticación ni HappyScribe y no crea sesiones. No certifica el despliegue, un dispositivo físico ni la experiencia autenticada completa.
+
+El mismo recorrido también comprueba dos casos de pérdida de la referencia antes de importar: avanzar el reloj del navegador más allá de los cinco minutos de vigencia y recargar el documento real. En ambos casos se verifica que el formulario no importe escenarios ni seleccione destinatarios, que ofrezca recuperar el proyecto y consultar sesiones existentes en otra pestaña, y que la entrada manual de archivos siga disponible. No se realiza una importación manual ni se navega a las rutas de producción.
