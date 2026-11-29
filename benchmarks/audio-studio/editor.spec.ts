@@ -23,16 +23,18 @@ test.describe('complete isolated editor',()=>{
     {width:390,mode:'expired'},
     {width:390,mode:'reload'},
     {width:390,mode:'keyed'},
+    {width:390,mode:'keyed-reload'},
   ] as const;
   for(const {width,mode} of journeys){
     test(`classifies and transfers reviewed cuts at ${width}px (${mode})`,async({page,context},testInfo)=>{
+      const keyedMode=mode==='keyed'||mode==='keyed-reload';
       const requests:string[]=[];
       const publicationKeys:string[]=[];
       const receiptKeys:string[]=[];
       await context.route('**/*',async route=>{
         const request=route.request();
         const url=new URL(request.url());
-        if(mode==='keyed'&&url.origin==='http://127.0.0.1:4178'&&request.method()==='POST'){
+        if(keyedMode&&url.origin==='http://127.0.0.1:4178'&&request.method()==='POST'){
           if(url.pathname==='/api/admin/roleplays'){
             publicationKeys.push(request.headers()['idempotency-key']??'');
             await route.fulfill({status:503,contentType:'application/json',body:JSON.stringify({success:false})});
@@ -40,6 +42,10 @@ test.describe('complete isolated editor',()=>{
           }
           if(url.pathname==='/api/admin/roleplays/creation-receipt'){
             receiptKeys.push(request.postDataJSON().requestKey);
+            if(mode==='keyed-reload'&&receiptKeys.length===1){
+              await route.fulfill({status:403,contentType:'application/json',body:JSON.stringify({success:false})});
+              return;
+            }
             const data=receiptKeys.length===1?{status:'NOT_FOUND'}:{
               status:'COMPLETED',createdCount:1,skippedCount:0,
               scenarioCount:receiptKeys.length===2?1:2,sessionIds:['synthetic-session-101'],
@@ -186,7 +192,7 @@ test.describe('complete isolated editor',()=>{
         return;
       }
       // Mount the real receiving form within the same browser document.
-      await page.evaluate(({token,keyed})=>window.mountEditorAssignment(token,keyed),{token,keyed:mode==='keyed'});
+      await page.evaluate(({token,keyed})=>window.mountEditorAssignment(token,keyed),{token,keyed:keyedMode});
       await expect(page.getByText('Paquete de Audio Studio verificado. Selecciona el destinatario y revisa los escenarios antes de crear.')).toBeVisible();
       const summary=page.getByRole('region',{name:'Resumen de asignación'});
       await expect(summary).toContainText('Sin seleccionar');
@@ -200,7 +206,7 @@ test.describe('complete isolated editor',()=>{
       await expect(summary).toContainText('Intérprete de prueba · Intérprete');
       await expect(summary).toContainText('2 de 2');
       await expect(page.getByRole('button',{name:'Revisar destinatario',exact:true})).toBeVisible();
-      if(mode==='keyed'){
+      if(keyedMode){
         // All publication and receipt requests are intercepted locally above.
         await page.getByRole('button',{name:'Crear roleplay',exact:true}).tap();
         const recovery=page.getByRole('region',{name:'Recuperación de creación'});
@@ -211,8 +217,35 @@ test.describe('complete isolated editor',()=>{
         expect(publicationKeys[0]).toMatch(/^[a-f0-9-]{36}$/);
         expect(reference).toBe('rp1:'+publicationKeys[0]+':2');
         const check=recovery.getByRole('button',{name:'Consultar resultado sin reenviar audios'});
-        await check.tap();
-        await expect(recovery).toContainText('Esto no demuestra que la creación haya fallado.');
+        if(mode==='keyed-reload'){
+          // Keep only the explicitly saved reference outside the document.
+          // Reload and mount a fresh form with creation paused but receipts enabled.
+          page.once('dialog',dialog=>dialog.accept());
+          await page.reload();
+          await page.waitForFunction(()=>typeof window.mountEditorAssignment==='function');
+          await page.evaluate(()=>window.mountEditorAssignment('',false,true));
+          await expect(summary).toContainText('0 de 1');
+          await expect(summary).toContainText('Sin seleccionar');
+          await expect(recovery).toHaveCount(0);
+          expect(await page.evaluate(t=>window.inspectEditorTransfer(t),token)).toBeNull();
+          await page.getByText('Recuperar una creación anterior',{exact:true}).tap();
+          await expect(page.getByText('La creación con clave está pausada.',{exact:false})).toBeVisible();
+          const input=page.getByLabel('Referencia de recuperación',{exact:true});
+          await input.fill('rp1:invalid:2');
+          await page.getByRole('button',{name:'Recuperar intento anterior'}).tap();
+          await expect(page.getByText('Introduce una referencia de recuperación válida.')).toBeVisible();
+          expect(receiptKeys).toHaveLength(0);
+          await input.fill(reference);
+          await page.getByRole('button',{name:'Recuperar intento anterior'}).tap();
+          await expect(recovery).toContainText('No tienes acceso a la consulta del recibo.');
+          await expect(page.getByRole('button',{name:'Crear roleplay',exact:true})).toBeDisabled();
+          await expect(page.getByLabel('Buscar intérprete')).toBeDisabled();
+          await expect(summary).toContainText('0 de 1');
+          await expect(summary).toContainText('Sin seleccionar');
+        }else{
+          await check.tap();
+          await expect(recovery).toContainText('Esto no demuestra que la creación haya fallado.');
+        }
         await expect(recovery.getByLabel('Referencia del intento')).toHaveValue(reference);
         await check.tap();
         await expect(recovery).toContainText('El recibo requiere revisión.');
@@ -225,7 +258,7 @@ test.describe('complete isolated editor',()=>{
         expect(publicationKeys).toHaveLength(1);
         expect(receiptKeys).toEqual([publicationKeys[0],publicationKeys[0],publicationKeys[0]]);
         expect(requests).toHaveLength(0);
-        await testInfo.attach('editor-receipt.json',{body:JSON.stringify({publicationAttempts:publicationKeys.length,receiptQueries:receiptKeys.length,sameReference:true,mismatchedReceiptRejected:true,simulatedRecoveryConfirmed:true,unexpectedRequests:requests.length},null,2),contentType:'application/json'});
+        await testInfo.attach('editor-receipt.json',{body:JSON.stringify({publicationAttempts:publicationKeys.length,receiptQueries:receiptKeys.length,sameReference:true,reloaded:mode==='keyed-reload',mismatchedReceiptRejected:true,simulatedRecoveryConfirmed:true,unexpectedRequests:requests.length},null,2),contentType:'application/json'});
         return;
       }
       // The normal journey stops before publication.
