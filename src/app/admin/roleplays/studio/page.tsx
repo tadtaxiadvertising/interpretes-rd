@@ -1516,24 +1516,63 @@ export default function RoleplayStudioPage() {
     }
   };
 
-  const enableLocalMp3 = async () => {
-    if (!audio || !localMp3Eligible || busy || draftBusy || analyzingSilences || exportAbort.current) return;
+  const enableLocalMp3 = async (prepareReviewed = false) => {
+    if (!audio || !localOnly || !localMp3Eligible || wavSource || busy || draftBusy || analyzingSilences || exportAbort.current) return;
+    if (prepareReviewed && (!segments.length || reviewCues.length || issueTurns.length ||
+        confirmedIds.size !== segments.length || genericPublicationPlan.issue ||
+        genericPublicationPlan.parts.length !== 1)) return;
     const source = audio;
+    const cuts = segments;
+    const editorRevision = subtitleImportRevision.current;
     const operation = ++exportRevision.current;
     const controller = new AbortController();
     exportAbort.current = controller;
+    const current = () => operation === exportRevision.current &&
+      editorRevision === subtitleImportRevision.current && !controller.signal.aborted;
     setBusy(true);
     setError('');
     setNotice('Preparando conversión local MP3 a WAV de 24 kHz. Si se están calculando las ondas, espera a que termine esa decodificación.');
     setAssignmentPackage(null);
     try {
       const wav = await decodeLocalMp3ForAssignment(source, duration, controller.signal);
-      if (operation !== exportRevision.current || controller.signal.aborted) return;
+      if (!current()) return;
+      if (!prepareReviewed) {
+        setConvertedMp3({ original: source, wav });
+        setNotice('Audio local listo. Escucha y revisa los cortes antes de asignar.');
+        return;
+      }
+      // Plan once against the exact reviewed snapshot; publish conversion and
+      // plan together so the background WAV planner does not repeat the work.
+      setNotice('Comprobando el presupuesto de transferencia local.');
+      let parts: LocalWavPart<Segment>[];
+      try {
+        parts = await planLocalWavParts(wav, cuts, controller.signal);
+      } catch (cause) {
+        if (!current()) return;
+        const issue = cause instanceof Error ? cause.message : 'No se pudo calcular el tamaño WAV.';
+        setWavPlan({ source: wav, cuts, parts: [], issue });
+        setConvertedMp3({ original: source, wav });
+        setNotice('');
+        setError(issue);
+        return;
+      }
+      if (!current()) return;
+      setWavPlan({ source: wav, cuts, parts, issue: null });
       setConvertedMp3({ original: source, wav });
-      setNotice('Audio local listo. Escucha y revisa los cortes antes de asignar.');
+      if (parts.length !== 1) {
+        setNotice('Audio local listo. Selecciona y prepara una parte compatible; no se ha generado ningún paquete.');
+        return;
+      }
+      const files = await prepareLocalWavAssignment(wav, parts[0].turns, controller.signal,
+        (done,total) => { if (current()) setNotice(`Preparando audio local: ${done}/${total}.`); });
+      if (!current()) return;
+      setAssignmentPackage({ token: crypto.randomUUID(), files, revision: editorRevision, source, cuts });
+      setNotice('Cortes WAV listos. El original no se ha enviado al servidor. Guarda el proyecto antes de continuar a asignación.');
     } catch (cause) {
-      if (operation === exportRevision.current && !controller.signal.aborted)
-        setError(cause instanceof Error ? cause.message : 'No se pudo convertir el MP3 local.');
+      if (current()) {
+        setNotice('');
+        setError(cause instanceof Error ? cause.message : 'No se pudo preparar el MP3 local.');
+      }
     } finally {
       if (operation === exportRevision.current) {
         exportAbort.current = null;
@@ -3635,6 +3674,9 @@ export default function RoleplayStudioPage() {
               setNotice(mode === 'server' ? 'Modo servidor seleccionado: al exportar, el MP3 se enviará para generar el ZIP.' : 'Modo local: prepara los cortes en el navegador si el formato es compatible o guarda el JSON para usar el exportador de escritorio.');
             }}
             onReleaseMp3={releaseLocalMp3} onEnableMp3={() => void enableLocalMp3()}
+            onPrepareReviewedMp3={!issueTurns.length && !readyUnconfirmedCount && !reviewCues.length &&
+              segments.length > 0 && !genericPublicationPlan.issue && genericPublicationPlan.parts.length === 1
+              ? () => void enableLocalMp3(true) : undefined}
             onPrepareLocal={() => void prepareLocalAssignment(currentWavPlan && currentWavPlan.parts.length > 1 ? selectedPublicationPart : undefined)}
             onPrepareServer={() => void exportPackage(undefined, 'assignment')}
             onDownload={() => void exportPackage()}

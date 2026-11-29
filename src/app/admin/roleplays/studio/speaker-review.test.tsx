@@ -537,7 +537,7 @@ describe('Roleplay Studio waveforms and bilingual speaker editing', () => {
     expect(screen.getByText('Intervención 2 de 2 · 2 de 2 visibles')).toBeTruthy();
   });
 
-  it('prioritizes private captions and classification, with advanced controls collapsed per turn', async () => {
+  it('prioritizes classification before private captions, with advanced controls collapsed per turn', async () => {
     const player = selectAudio();
     const subtitle = new File(['mock'], 'review.srt', { type: 'text/plain' });
     Object.defineProperty(subtitle, 'text', { value: async () => [
@@ -554,7 +554,7 @@ describe('Roleplay Studio waveforms and bilingual speaker editing', () => {
     fireEvent.change(selector, { target: { value: selector.options[0].value } });
     const profile = profileGroup();
     expect(profile.closest('[hidden]')).toBeNull();
-    expect(screen.getByText('Doctor: Hello').compareDocumentPosition(profile) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(profile.compareDocumentPosition(screen.getByText('Doctor: Hello')) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(screen.queryByRole('button', { name: 'Marcar inicio actual' })).toBeNull();
     expect(screen.getByLabelText('Título').closest('[hidden]')).not.toBeNull();
     fireEvent.click(screen.getByRole('button', { name: 'Ajustes avanzados' }));
