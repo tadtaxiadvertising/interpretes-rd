@@ -31,10 +31,10 @@ export async function GET(req: Request, { params }: { params: Promise<{ id: stri
 ### 2. Middleware & Auth Integration
 
 - **Current State**: `src/middleware.ts` refreshes Supabase sessions only when a Supabase cookie is present, then applies a coarse edge gate to protected page prefixes and non-public `/api/*` routes. Historical `/portal-rbac` routes are not part of this app: `src/app` has no such directory and the middleware has no `RBAC_PREFIX`.
-- **Logic**: 
+- **Logic**:
   1. Health check and CORS preflight run before any auth I/O; the matcher excludes static assets.
-  2. `updateSession(req)` from Supabase runs only when a Supabase cookie exists. A refresh failure is logged and continues with `NextResponse.next()`; protected routes are still redirected later when no valid session remains.
-  3. The edge gate accepts a refreshed Supabase session, an Auth.js session cookie (`authjs.session-token`/`next-auth.session-token` or `__Secure-` variant), or a verified Supabase Bearer token.
+  2. `updateSession(req)` from Supabase runs only when a Supabase cookie exists and the request is not an explicit API Bearer call. A refresh failure is logged without raw error details and continues; protected routes are still redirected later when no valid session remains.
+  3. The edge gate accepts a refreshed Supabase session, an Auth.js session cookie (`authjs.session-token`/`next-auth.session-token` or `__Secure-` variant), or a verified Supabase Bearer token. An explicit Bearer header never falls back to a browser cookie.
   4. Role and ownership authorization remains in Server Components/Actions and API route handlers.
 - **Do NOT** remove this edge gate without replacing it; route handlers still depend on it as the first authentication boundary.
 
@@ -211,7 +211,7 @@ For Prisma/schema changes:
 6. full tests;
 7. build.
 
-For deployment failures, do not guess from the UI. Inspect the exact CI/Vercel/Easypanel status and error if available.
+For deployment failures, do not guess from the UI. Inspect the exact CI/Easypanel status and error if available.
 
 ## Production gates
 
@@ -251,13 +251,16 @@ Verify these exact cases:
 
 Before claiming production readiness, explicitly re-check these repository-specific risks:
 
-1. **BLOQUEO EXTERNO**: el estado real de Vercel/Easypanel para `main` no se pudo reverificar en este entorno; mantener P0 hasta comprobarlo con acceso autorizado.
-2. **RESUELTO**: `src/lib/identity/resolve-user.ts` usa el vocabulario canónico (`DRAFT/INVITED/STARTED/IN_PROGRESS/SUBMITTED/UNDER_REVIEW/EVALUATED/PASSED/FAILED/EXPIRED/CANCELLED`) y lanza error ante un estado desconocido. Cobertura en `src/lib/identity/__tests__/roleplay-state.test.ts`.
+1. **EASYPANEL VERIFICADO (2026-11-29)**: el MCP de Easypanel es la única plataforma de despliegue en uso. En el proyecto `database`, `interpreters`, `interpreters-api` y `roleplay-audio-worker` están habilitados con contenedores activos y los tres apuntan a `main` en `90ffba94` (merge del PR #1385). El historial de acciones muestra despliegues manuales del usuario `ajr199417@gmail.com` en Easypanel entre las 22:08 y 22:10; los jobs de deploy de GitHub siguen `skipped` por el congelamiento (punto 6). Tras cada despliegue del frontend, una pestaña con el bundle anterior puede fallar con `Failed to find Server Action ... older or newer deployment`: es un cliente obsoleto; recargar invalidando caché. No reactivar los jobs de GitHub ni asumir que un despliegue manual ajeno fue autorizado para esta sesión.
+2. **RESUELTO**: `src/lib/identity/resolve-user.ts` usa el vocabulario canónico (`DRAFT/INVITED/STARTED/IN_PROGRESS/SUBMITTED/UNDER_REVIEW/EVALUATED/PASSED/FAILED/EXPIRED/CANCELLED`) y lanza error ante un estado desconocido; el legado `PENDING` sólo se menciona en un comentario de migración. Cobertura: `src/lib/identity/__tests__/roleplay-state.test.ts` y `entry-routing-matrix.test.ts` (93/93 pruebas dirigidas PASS en este árbol).
 3. **VERIFICADO**: el fallback por correo usa `interpreter.emailCorporativo` sólo cuando no existe un `interpreterId` autoritativo; nunca usa nombre ni sobrescribe un vínculo existente. Debe permanecer como reparación temporal de migración.
 4. **VERIFICADO**: `checkSessionAccess` exige `identity.candidateId === session.recruitmentCandidateId` y la cookie de sesión; las rutas de invitación validan/consumen el token por hash.
 5. **RESUELTO**: no existe ruta `/entry` ni grupo `(entry)`; `src/app/page.tsx` llama directamente a `resolveDestination(identity)`. La matriz de enrutamiento se prueba en `src/lib/identity/__tests__/entry-routing-matrix.test.ts`.
-6. **CONGELADO**: `.github/workflows/deploy.yml` conserva validación/CI, pero los tres jobs de deploy están desactivados por código (`if: ${{ false }}`) durante el incidente de Easypanel; no rehabilitarlos sin acceso productivo verificado. Las guardas de webhook siguen fallando (`exit 1`) si se reactivan sin secreto.
+6. **CONGELADO**: `.github/workflows/deploy.yml` conserva validación/CI, pero los tres jobs de deploy están desactivados por código (`if: ${{ false }}`) durante el incidente de Easypanel; no rehabilitarlos sin acceso productivo verificado. Las guardas de webhook siguen fallando (`exit 1`) si se reactivan sin secreto. El congelamiento aplica a GitHub Actions; no impide los despliegues manuales que el usuario inicia desde la UI de Easypanel (registrados el 2026-11-29 a las 22:08–22:10).
 7. **RESUELTO**: la auditoría de audio huérfano es read-only (`scripts/audit_orphan_audio.ts` rechaza argumentos y usa `src/lib/roleplay/orphan-mp3-inventory.ts`); `.github/workflows/orphan-audio-cleanup.yml` está desactivado y sin `schedule`. No reintroducir `--delete`, inputs de borrado ni un helper paralelo durante el congelamiento.
+8. **RESUELTO (2026-11-29, autorizado)**: `interpreters-api` tenía `build.file = Dockerfile` (frontend Next.js) en vez de `Dockerfile.api`. Se cambió a `Dockerfile.api` con contexto raíz y se redesplegó (`forceRebuild=true`). Verificación: `/health` → `{"status":"ok","service":"interpreters-api"}`, `/ready` → 200 `{"status":"ready"}`, `/api/version` → `{service:"interpreters-api", buildId:"15ebd616…"}`, un solo contenedor activo. Después el usuario desplegó manualmente los tres servicios en `90ffba94` (PR #1385); el backend sigue sirviendo Express con `/health` y `/ready` 200. No se rehabilitaron los jobs de deploy de GitHub.
+9. **P1 CORREGIDO EN RAMA TEMPORAL (2026-11-29, pendiente de merge/deploy)**: `/admin/roleplays/queue` devolvía 500 reproducible ("No se pudo cargar el administrador", digests `3523511596`/`2965854956`). Las consultas Prisma se reprodujeron en modo read-only y son válidas (`findMany`, `count`, `groupBy`, `rbacUser.findMany` OK con el cliente 7.10.1); la causa exacta sigue **BLOQUEADA** sin logs del servidor (`queryServiceLogs` 400, UI de Easypanel requiere login). Se aplicó el primer paso seguro: `getQueueData`/`getEvaluators` degradan con `safeServerErrorCategory` y `role="alert"`, sin exponer mensajes/stacks. Cobertura: `src/app/admin/roleplays/queue/page.error-privacy.test.tsx` (4 pruebas). No declarar resuelto en producción hasta desplegar y repetir el smoke.
+10. **P2 CORREGIDO EN RAMA TEMPORAL (2026-11-29, pendiente de merge/deploy)**: `/admin/legal-agreements` producía `Minified React error #418` por `new Date(...).toLocaleString()` sin locale/zona en `src/components/admin/LegalAgreementManager.tsx`. Se centralizó `formatAgreementDate` con `es-DO` y `America/Santo_Domingo`, con fallback para fechas inválidas. Cobertura: `src/components/admin/LegalAgreementManager.date.test.tsx` (3 pruebas). Quedan patrones similares en otros componentes (P3). El resto de rutas administrativas (23 en total) cargaron 200 sin errores de consola; ver detalles y mejoras P3 en `.opencode/improvement-state.md`.
 
 ## Change-loop contract
 
