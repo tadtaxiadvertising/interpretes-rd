@@ -27,6 +27,7 @@ export function MobileBottomNav({ role }: MobileBottomNavProps) {
   const [showMore, setShowMore] = useState(false);
   const [query, setQuery] = useState('');
   const searchRef = useRef<HTMLInputElement>(null);
+  const closePanelRef = useRef<HTMLButtonElement>(null);
   const moreButtonRef = useRef<HTMLButtonElement>(null);
   const firstMoreLinkRef = useRef<HTMLAnchorElement>(null);
   const isAdmin = role === 'admin';
@@ -51,7 +52,7 @@ export function MobileBottomNav({ role }: MobileBottomNavProps) {
 
   useEffect(() => {
     if (!showMore) return;
-    if (isAdmin) searchRef.current?.focus();
+    if (isAdmin) closePanelRef.current?.focus({ preventScroll: true });
     else firstMoreLinkRef.current?.focus();
   }, [showMore, isAdmin]);
 
@@ -101,6 +102,7 @@ export function MobileBottomNav({ role }: MobileBottomNavProps) {
               <h2 className="text-sm font-bold text-[var(--foreground)]">Todas las secciones</h2>
               <button
                 type="button"
+                ref={closePanelRef}
                 aria-label="Cerrar secciones"
                 onClick={closeMore}
                 className="flex h-9 w-9 items-center justify-center rounded-lg text-[var(--text-secondary)] hover:bg-[var(--theme-hover)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--theme-focus)]"
