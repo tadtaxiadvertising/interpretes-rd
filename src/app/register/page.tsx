@@ -31,7 +31,7 @@ export default function RegisterPage() {
       if (result?.success) {
         setRequested(true);
       } else {
-        setError(result.error || 'No pudimos preparar tu acceso.');
+        setError(result && 'error' in result && result.error ? result.error : 'No pudimos preparar tu acceso.');
       }
     } catch {
       setError('No pudimos preparar tu acceso. Inténtalo de nuevo.');
