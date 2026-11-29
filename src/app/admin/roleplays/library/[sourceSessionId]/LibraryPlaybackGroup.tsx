@@ -174,7 +174,8 @@ export default function LibraryPlaybackGroup({ children, scenarios = [], renewal
     }
     setPlayingIndex(null);
     setListeningMessage('');
-    if (selected >= 0) setSelected(selected);
+    const nextSelection = scenarios.flatMap((_, index) => matches(next, index) ? [index] : []);
+    setSelected(nextSelection.includes(selected) ? selected : (nextSelection[0] ?? -1));
     setFilter(next);
   };
   const selectScenario = (index: number) => {
@@ -284,7 +285,15 @@ export default function LibraryPlaybackGroup({ children, scenarios = [], renewal
       return;
     }
     if (Number.isFinite(audio.duration) && audio.duration > 0 && Number.isFinite(audio.currentTime)) {
-      audio.currentTime = Math.max(0, Math.min(audio.duration, audio.currentTime + (key === 'ArrowLeft' ? -5 : 5)));
+      const position = Math.max(0, Math.min(audio.duration, audio.currentTime + (key === 'ArrowLeft' ? -5 : 5)));
+      // Match timeline seeking: explicitly moving to the end is not a
+      // request to start another scenario.
+      if (position >= audio.duration) stopSequence();
+      try {
+        audio.currentTime = position;
+      } catch {
+        setListeningMessage('No se pudo cambiar la posición. Usa los controles del audio.');
+      }
     }
   };
   const handleReviewShortcut = (event: React.KeyboardEvent<HTMLDivElement>) => {
@@ -296,6 +305,11 @@ export default function LibraryPlaybackGroup({ children, scenarios = [], renewal
   };
   const selectedPlayable = matching.has(selected) && playable(selected) && !renewing.has(selected);
   const nextPending = pending.find(index => index > selected) ?? pending[0];
+  const preserveFocusBeforeHide = (index: number) => {
+    if (group.current?.querySelector('#library-scenario-' + (index + 1))?.contains(document.activeElement)) {
+      summary.current?.focus({ preventScroll: true });
+    }
+  };
   const toggle = (index: number, value: boolean) => {
     if (!playable(index)) return;
     // An explicit check can remove a card from the active filter.
@@ -304,9 +318,7 @@ export default function LibraryPlaybackGroup({ children, scenarios = [], renewal
       const audio = group.current?.querySelector<HTMLAudioElement>('audio[data-scenario-index="' + index + '"]');
       if (audio && !audio.paused) audio.pause();
       setPlayingIndex(previous => previous === index ? null : previous);
-      if (group.current?.querySelector('#library-scenario-' + (index + 1))?.contains(document.activeElement)) {
-        summary.current?.focus({ preventScroll: true });
-      }
+      preserveFocusBeforeHide(index);
     }
     setChecked(previous => {
       const next = new Set(previous);
@@ -372,12 +384,21 @@ export default function LibraryPlaybackGroup({ children, scenarios = [], renewal
       }}
       onPauseCapture={event => {
         const index = mediaIndex(event.target);
-        if (index !== undefined) setPlayingIndex(previous => previous === index ? null : previous);
+        if (index !== undefined) {
+          setPlayingIndex(previous => previous === index ? null : previous);
+          // A natural ending can dispatch pause before ended. Preserve that
+          // chain, but a manual native pause must not advance it.
+          if (event.target instanceof HTMLAudioElement && !event.target.ended && activeAudio.current === event.target) stopSequence();
+        }
       }}
       onErrorCapture={event => {
         const index = mediaIndex(event.target);
         if (index === undefined) return;
         setPlayingIndex(previous => previous === index ? null : previous);
+        if (filter === 'pending' || filter === 'checked') {
+          preserveFocusBeforeHide(index);
+          if (index === selected) setListeningMessage('El audio falló. Consulta Problemas de audio para recuperarlo.');
+        }
         if (activeAudio.current === event.target) {
           stopSequence();
           if (consecutiveEnabled.current) setListeningMessage('Escucha detenida por un error de audio. Recupera el escenario y pulsa reproducir de nuevo.');
@@ -395,7 +416,17 @@ export default function LibraryPlaybackGroup({ children, scenarios = [], renewal
       onCanPlayCapture={event => {
         const index = mediaIndex(event.target);
         if (index === undefined) return;
+        if (failed.has(index) && filter === 'audio') {
+          preserveFocusBeforeHide(index);
+          setListeningMessage('Audio recuperado. Búscalo en Pendientes para volver a comprobarlo.');
+        }
         setFailed(previous => previous.has(index) ? new Set([...previous].filter(value => value !== index)) : previous);
+      }}
+      onSeekingCapture={event => {
+        const audio = event.target;
+        if (audio instanceof HTMLAudioElement && mediaIndex(audio) !== undefined &&
+            activeAudio.current === audio && Number.isFinite(audio.duration) &&
+            audio.duration > 0 && audio.currentTime >= audio.duration) stopSequence();
       }}
       onEndedCapture={event => {
         const index = mediaIndex(event.target);
@@ -541,7 +572,7 @@ export default function LibraryPlaybackGroup({ children, scenarios = [], renewal
             }} className="theme-action-secondary min-h-11 rounded-lg px-2 text-xs font-semibold">Pausar audio activo</button>}
             <button type="button" aria-pressed={individual} onClick={toggleIndividual} className="theme-action-secondary min-h-11 rounded-lg px-2 text-xs font-semibold">{individual ? (filter === 'all' ? 'Ver todos los escenarios' : 'Ver lista filtrada') : 'Revisar uno a la vez'}</button>
             {consecutive && <button type="button" onClick={stopListening} className="theme-action-secondary min-h-11 rounded-lg px-3 py-2 text-sm font-semibold">Detener escucha consecutiva</button>}
-            <span className="text-xs text-[var(--text-secondary)]">{!selectedPlayable ? 'Audio no disponible' : individual ? 'Vista individual' : 'Vista completa'}</span>
+            <span className="text-xs text-[var(--text-secondary)]">{selected < 0 ? 'Sin coincidencias' : !selectedPlayable ? 'Audio no disponible' : individual ? 'Vista individual' : 'Vista completa'}</span>
           </div>
             {listeningMessage && <p aria-live="polite" className="text-sm text-[var(--text-secondary)]">{listeningMessage}</p>}
         </div>
