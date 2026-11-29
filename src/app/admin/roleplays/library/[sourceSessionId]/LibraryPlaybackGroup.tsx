@@ -60,6 +60,7 @@ export default function LibraryPlaybackGroup({ children, scenarios = [], renewal
   const group = useRef<HTMLElement>(null);
   const summary = useRef<HTMLElement>(null);
   const [selected, setSelected] = useState(0);
+  const [playingIndex, setPlayingIndex] = useState<number | null>(null);
   const [consecutive, setConsecutive] = useState(false);
   const [playbackRate, setPlaybackRate] = useState<ReviewPlaybackRate>(1);
   const playbackRateRef = useRef<ReviewPlaybackRate>(1);
@@ -115,6 +116,7 @@ export default function LibraryPlaybackGroup({ children, scenarios = [], renewal
   };
   const stopListening = () => {
     stopSequence();
+    setPlayingIndex(null);
     consecutiveEnabled.current = false;
     setConsecutive(false);
     setListeningMessage('Escucha consecutiva detenida.');
@@ -171,20 +173,16 @@ export default function LibraryPlaybackGroup({ children, scenarios = [], renewal
       }
     }
   };
-  // Shortcuts are intentionally scoped to this explicitly focused panel.
-  // Native audio controls, form fields and the rest of the page keep their keys.
-  const handleReviewShortcut = (event: React.KeyboardEvent<HTMLDivElement>) => {
-    if (event.target !== event.currentTarget || event.repeat || event.nativeEvent.isComposing ||
-        event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
-    if (![' ', 'ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'].includes(event.key)) return;
-    event.preventDefault();
-    if (event.key === 'ArrowUp' || event.key === 'ArrowDown') {
-      const next = selected + (event.key === 'ArrowUp' ? -1 : 1);
+  // One set of playback actions for touch controls and focused keyboard shortcuts.
+  const runListeningAction = (key: string) => {
+    if (key === 'ArrowUp' || key === 'ArrowDown') {
+      const next = selected + (key === 'ArrowUp' ? -1 : 1);
       if (next < 0 || next >= scenarios.length) return;
       stopSequence();
       for (const audio of group.current?.querySelectorAll('audio') ?? []) {
         if (!audio.paused) audio.pause();
       }
+      setPlayingIndex(null);
       setSelected(next);
       setListeningMessage('');
       return;
@@ -193,9 +191,10 @@ export default function LibraryPlaybackGroup({ children, scenarios = [], renewal
     const section = group.current;
     const audio = section?.querySelector<HTMLAudioElement>('audio[data-scenario-index="' + selected + '"]');
     if (!section || !audio) return;
-    if (event.key === ' ') {
+    if (key === ' ') {
       if (!audio.paused) {
         stopSequence();
+        setPlayingIndex(null);
         audio.pause();
         return;
       }
@@ -213,9 +212,17 @@ export default function LibraryPlaybackGroup({ children, scenarios = [], renewal
       return;
     }
     if (Number.isFinite(audio.duration) && audio.duration > 0 && Number.isFinite(audio.currentTime)) {
-      audio.currentTime = Math.max(0, Math.min(audio.duration, audio.currentTime + (event.key === 'ArrowLeft' ? -5 : 5)));
+      audio.currentTime = Math.max(0, Math.min(audio.duration, audio.currentTime + (key === 'ArrowLeft' ? -5 : 5)));
     }
   };
+  const handleReviewShortcut = (event: React.KeyboardEvent<HTMLDivElement>) => {
+    if (event.target !== event.currentTarget || event.repeat || event.nativeEvent.isComposing ||
+        event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+    if (![' ', 'ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'].includes(event.key)) return;
+    event.preventDefault();
+    runListeningAction(event.key);
+  };
+  const selectedPlayable = playable(selected) && !renewing.has(selected);
   const nextPending = pending.find(index => index > selected) ?? pending[0];
   const toggle = (index: number, value: boolean) => {
     if (!playable(index)) return;
@@ -239,6 +246,7 @@ export default function LibraryPlaybackGroup({ children, scenarios = [], renewal
     const next = remaining.find(candidate => candidate > index) ?? remaining[0];
     toggle(index, true);
     stopSequence();
+    setPlayingIndex(null);
     // Explicit editorial advancement pauses playback without resetting position.
     for (const audio of group.current?.querySelectorAll('audio') ?? []) {
       if (!audio.paused) audio.pause();
@@ -261,6 +269,7 @@ export default function LibraryPlaybackGroup({ children, scenarios = [], renewal
         if (index !== undefined) {
           applyReviewPlaybackRate(current, playbackRateRef.current);
           setSelected(index);
+          setPlayingIndex(index);
         }
         if (activeAudio.current !== current) playbackAttempt.current++;
         activeAudio.current = current;
@@ -269,9 +278,14 @@ export default function LibraryPlaybackGroup({ children, scenarios = [], renewal
           if (audio !== current && !audio.paused) audio.pause();
         }
       }}
+      onPauseCapture={event => {
+        const index = mediaIndex(event.target);
+        if (index !== undefined) setPlayingIndex(previous => previous === index ? null : previous);
+      }}
       onErrorCapture={event => {
         const index = mediaIndex(event.target);
         if (index === undefined) return;
+        setPlayingIndex(previous => previous === index ? null : previous);
         if (activeAudio.current === event.target) {
           stopSequence();
           if (consecutiveEnabled.current) setListeningMessage('Escucha detenida por un error de audio. Recupera el escenario y pulsa reproducir de nuevo.');
@@ -294,6 +308,7 @@ export default function LibraryPlaybackGroup({ children, scenarios = [], renewal
       onEndedCapture={event => {
         const index = mediaIndex(event.target);
         if (index === undefined || !playable(index)) return;
+        setPlayingIndex(previous => previous === index ? null : previous);
         setFinished(previous => previous.has(index) ? previous : new Set([...previous, index]));
         if (!consecutiveEnabled.current || activeAudio.current !== event.target) return;
         stopSequence();
@@ -390,6 +405,30 @@ export default function LibraryPlaybackGroup({ children, scenarios = [], renewal
             <button type="button" onClick={() => jump(selected)} className="theme-action-secondary min-h-11 rounded-lg px-4 py-2 text-sm font-semibold">Ir</button>
           </div>
         </nav>
+      )}
+      {scenarios.length > 0 && (
+        <div aria-label="Controles rápidos de reproducción" role="group" className="sticky top-0 z-20 space-y-2 rounded-xl border border-[var(--theme-control-border)] bg-[var(--theme-panel)] p-2 shadow-md sm:p-3">
+          <div className="flex min-w-0 items-center justify-between gap-2">
+            <p className="min-w-0 truncate text-sm font-semibold text-[var(--foreground)]" title={scenarios[selected]?.title}>Escenario {selected + 1} de {scenarios.length} · {scenarios[selected]?.title}</p>
+            <span className="shrink-0 text-xs tabular-nums text-[var(--text-secondary)]">{playbackRate}×</span>
+          </div>
+          <div className="grid grid-cols-5 gap-1 sm:gap-2">
+            <button type="button" disabled={selected === 0} aria-label="Escenario anterior" onClick={() => runListeningAction('ArrowUp')} className="theme-action-secondary min-h-11 min-w-0 rounded-lg px-1 text-sm font-semibold disabled:opacity-50">←</button>
+            <button type="button" disabled={!selectedPlayable} aria-label="Retroceder 5 segundos" onClick={() => runListeningAction('ArrowLeft')} className="theme-action-secondary min-h-11 min-w-0 rounded-lg px-1 text-sm font-semibold disabled:opacity-50">−5 s</button>
+            <button type="button" disabled={!selectedPlayable} aria-label={playingIndex === selected ? 'Pausar escenario' : 'Reproducir escenario'} onClick={() => runListeningAction(' ')} className="theme-action-primary min-h-11 min-w-0 rounded-lg px-1 text-sm font-semibold disabled:opacity-50">{playingIndex === selected ? 'Ⅱ' : '▶'}</button>
+            <button type="button" disabled={!selectedPlayable} aria-label="Avanzar 5 segundos" onClick={() => runListeningAction('ArrowRight')} className="theme-action-secondary min-h-11 min-w-0 rounded-lg px-1 text-sm font-semibold disabled:opacity-50">+5 s</button>
+            <button type="button" disabled={selected >= scenarios.length - 1} aria-label="Escenario siguiente" onClick={() => runListeningAction('ArrowDown')} className="theme-action-secondary min-h-11 min-w-0 rounded-lg px-1 text-sm font-semibold disabled:opacity-50">→</button>
+          </div>
+          <div className="flex flex-wrap items-center justify-between gap-1">
+            <button type="button" onClick={() => jump(selected)} className="min-h-11 rounded-lg px-2 text-xs font-semibold text-[var(--theme-link)] hover:underline">Ver escenario</button>
+            {playingIndex !== null && playingIndex !== selected && <button type="button" onClick={() => {
+              stopSequence();
+              setPlayingIndex(null);
+              for (const audio of group.current?.querySelectorAll('audio') ?? []) { if (!audio.paused) audio.pause(); }
+            }} className="theme-action-secondary min-h-11 rounded-lg px-2 text-xs font-semibold">Pausar audio activo</button>}
+            <span className="text-xs text-[var(--text-secondary)]">{!selectedPlayable ? 'Audio no disponible' : 'Control de escucha'}</span>
+          </div>
+        </div>
       )}
       <p className="text-sm text-[var(--text-secondary)]">Al reproducir otro escenario se pausa el anterior. Puedes continuar desde donde lo dejaste.</p>
       <ReviewContext.Provider value={{ checked, failed, retry, renew: renewal ? renew : undefined, renewing, renewalMessages, toggle, advance }}>{children}</ReviewContext.Provider>

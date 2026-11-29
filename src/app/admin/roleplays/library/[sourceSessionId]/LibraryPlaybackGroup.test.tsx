@@ -455,6 +455,48 @@ describe('library preview playback', () => {
     expect(screen.getAllByRole('checkbox').every(input => !(input as HTMLInputElement).checked)).toBe(true);
   });
 
+  it('offers sticky touch controls synchronized with native playback and leaves editorial checks alone', async () => {
+    render(<LibraryPlaybackGroup scenarios={[
+      {title:'First',available:true},{title:'Second',available:true},{title:'Missing',available:false},
+    ]}>
+      <audio data-scenario-index="0" aria-label="First"/>
+      <LibraryScenarioReviewCheck index={0} available/>
+      <audio data-scenario-index="1" aria-label="Second"/>
+      <LibraryScenarioReviewCheck index={1} available/>
+    </LibraryPlaybackGroup>);
+    const first = mockAudio('First');
+    const second = mockAudio('Second');
+    const bar = screen.getByRole('group',{name:'Controles rápidos de reproducción'});
+    expect(bar.className).toContain('sticky');
+    const previous = screen.getByRole('button',{name:'Escenario anterior'}) as HTMLButtonElement;
+    const next = screen.getByRole('button',{name:'Escenario siguiente'}) as HTMLButtonElement;
+    expect(previous.disabled).toBe(true);
+    Object.defineProperty(first.audio,'duration',{configurable:true,value:12});
+    first.audio.currentTime = 4;
+    fireEvent.click(screen.getByRole('button',{name:'Retroceder 5 segundos'}));
+    expect(first.audio.currentTime).toBe(0);
+    fireEvent.click(screen.getByRole('button',{name:'Avanzar 5 segundos'}));
+    expect(first.audio.currentTime).toBe(5);
+    fireEvent.click(screen.getByRole('button',{name:'Reproducir escenario'}));
+    expect(first.play).toHaveBeenCalledOnce();
+    expect(screen.getByRole('button',{name:'Pausar escenario'})).toBeTruthy();
+    fireEvent.click(next);
+    expect(first.pause).toHaveBeenCalledOnce();
+    expect(second.play).not.toHaveBeenCalled();
+    expect(bar.textContent).toContain('Escenario 2 de 3');
+    await second.play();
+    expect(screen.getByRole('button',{name:'Pausar escenario'})).toBeTruthy();
+    fireEvent.pause(second.audio);
+    expect(screen.getByRole('button',{name:'Reproducir escenario'})).toBeTruthy();
+    fireEvent.click(next);
+    expect(next.disabled).toBe(true);
+    expect((screen.getByRole('button',{name:'Reproducir escenario'}) as HTMLButtonElement).disabled).toBe(true);
+    expect(bar.textContent).toContain('Audio no disponible');
+    fireEvent.click(previous);
+    expect(bar.textContent).toContain('Escenario 2 de 3');
+    expect(screen.getAllByRole('checkbox').every(input => !(input as HTMLInputElement).checked)).toBe(true);
+  });
+
   it('pauses active playback on unmount and leaves idle controls untouched', async () => {
     const { unmount } = render(<LibraryPlaybackGroup>
       <audio aria-label="First"/>
