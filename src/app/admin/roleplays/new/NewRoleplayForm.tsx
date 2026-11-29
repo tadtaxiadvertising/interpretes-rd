@@ -597,6 +597,10 @@ export default function NewRoleplayForm({ interpreters, candidates, initialCandi
     if (directReview || directObservationPending.current || keyedAttempt.current || createPending.current || importPending.current || (!directAttempt.current && !validateForm())) return;
     if (!confirmRoleplayCreationRetry(submissionUncertain, Boolean(directAttempt.current), message => window.confirm(message))) return;
     const trackedToken = importedTransfer && trackedImportRevision.current === importRevision.current ? importedTransfer : null;
+    // A recovered file is not evidence of the missing transfer's publication status.
+    if (!submissionUncertain && !directAttempt.current && !trackedToken && !librarySource &&
+        manualRecoveryTransfer !== null && manualRecoveryTransfer === studioTransfer &&
+        !window.confirm('El seguimiento de la transferencia anterior no se recuperó. Consulta las sesiones existentes para evitar duplicados. ¿Confirmas iniciar una nueva asignación?')) return;
     // A fresh form must not bypass the earlier Studio warning. This is advisory
     // package-level tracking, so explicit reassignment remains possible.
     if (!submissionUncertain && !directAttempt.current && trackedToken &&
@@ -1468,6 +1472,15 @@ export default function NewRoleplayForm({ interpreters, candidates, initialCandi
              className="inline-flex min-h-11 items-center text-[var(--theme-link)] font-semibold underline">Consultar asignaciones anteriores (nueva pestaña)</Link>
          </section>
        )}
+      {manualRecoveryTransfer !== null && manualRecoveryTransfer === studioTransfer && !librarySource &&
+        !submissionUncertain && !directLocked && keyedStatus === null && (
+        <section aria-label="Seguimiento de recuperación manual" className="space-y-2 rounded-xl border border-[var(--border)] p-4 text-sm">
+          <p className="font-semibold text-[var(--theme-warning)]">Seguimiento anterior no recuperado</p>
+          <p className="text-xs text-[var(--text-secondary)]">El paquete importado manualmente no acredita el resultado de la transferencia anterior. Consulta las sesiones existentes antes de crear otra asignación.</p>
+          <Link href="/admin/roleplays" target="_blank" rel="noopener noreferrer" prefetch={false}
+            className="inline-flex min-h-11 items-center text-[var(--theme-link)] font-semibold underline">Consultar sesiones existentes (nueva pestaña)</Link>
+        </section>
+      )}
       {submissionUncertain && keyedStatus === null && (
         <p role="status" className="rounded-xl border border-amber-400/25 bg-amber-400/5 px-4 py-3 text-sm text-[var(--theme-warning)]">
           El servidor no pudo confirmar la operación o se interrumpió la conexión. El roleplay podría haberse creado.
