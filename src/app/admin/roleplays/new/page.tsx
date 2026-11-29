@@ -3,6 +3,8 @@ import { readCreationPilotConfig } from '@/lib/roleplay/creation-pilot-config';
 import React from 'react';
 import { ArrowLeft } from 'lucide-react';
 import Link from 'next/link';
+import { redirect } from 'next/navigation';
+import { getCurrentActor } from '@/lib/auth/current-actor';
 import prisma from '@/lib/prisma';
 import NewRoleplayForm from './NewRoleplayForm';
 import { getReusableRoleplayAudio, getRoleplaySnapshotHash } from '@/lib/roleplay-library';
@@ -71,6 +73,10 @@ export default async function NewRoleplayPage({
 }: {
   searchParams: Promise<RoleplayLibraryContext & { candidateId?: string; sourceSessionId?: string; studioTransfer?: string }>;
 }) {
+  // Layouts and pages can render in parallel: authorize before loading the directory.
+  const actor = await getCurrentActor();
+  if (!actor || !actor.profileId) redirect('/login');
+  if (actor.role !== 'admin') redirect('/dashboard');
   const context = await searchParams;
   const { candidateId, sourceSessionId, studioTransfer } = context;
   const libraryReturnHref = roleplayLibraryReturnHref(context);
