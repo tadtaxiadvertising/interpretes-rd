@@ -6,6 +6,7 @@ import Image from 'next/image';
 import { usePathname } from 'next/navigation';
 import {
   LayoutDashboard,
+  Activity,
   Users,
   DollarSign,
   ChevronRight,
@@ -53,6 +54,7 @@ interface MenuItem {
 export const adminMenu: MenuItem[] = [
   { icon: LayoutDashboard, label: 'Centro de control', href: '/admin', exact: true, section: 'Resumen' },
   { icon: Users, label: 'Intérpretes', href: '/interpreters', section: 'Gestión de personal' },
+  { icon: Activity, label: 'Intérpretes en vivo', href: '/admin/monitoring', section: 'Gestión de personal' },
   { icon: UserPlus, label: 'Reclutamiento', href: '/recruitment', section: 'Gestión de personal' },
   { icon: Users, label: 'Asignaciones', href: '/admin/assignments', section: 'Gestión de personal' },
   { icon: Mic2, label: 'Roleplays', href: '/admin/roleplays', section: 'Capacitación y evaluación' },
@@ -88,6 +90,7 @@ const adminSectionIcons: Record<string, React.ElementType> = {
 const adminSearchAliases: Record<string, string> = {
   '/admin': 'inicio panel dashboard resumen',
   '/interpreters': 'personal empleados equipo interpretes',
+  '/admin/monitoring': 'monitoreo monitor tiempo real presencia conectados online llamadas estados',
   '/recruitment': 'postulantes candidatos solicitudes contratación empleo',
   '/admin/assignments': 'asignar intérprete cuenta',
   '/admin/roleplays': 'simulaciones prácticas evaluación capacitación',
