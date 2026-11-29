@@ -296,8 +296,16 @@ jobs:
           node --check scripts/export-studio-long-local.mjs
           node --test scripts/export-studio-long-local.test.mjs
 
+      - name: Verify Server Action diagnostic privacy and mismatch detection
+        run: node --test scripts/ci/inspect-server-actions.test.mjs
+
       - name: Build
         run: npm run build
+
+      # Inspect the actual standalone artifact locally. Never publish the
+      # manifest, action IDs, worker mappings or encryption key.
+      - name: Verify packaged Next.js Server Action consistency
+        run: node scripts/ci/inspect-server-actions.mjs --verify-package . .next/standalone
 
       # A successful Next build does not prove a runtime binary was copied
       # into the standalone distribution. Check the exact route dependency.
