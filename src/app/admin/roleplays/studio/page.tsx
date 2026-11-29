@@ -2431,6 +2431,24 @@ export default function RoleplayStudioPage() {
     onToggleExpanded: id => setExpandedSegmentId(previous => previous === id ? null : id),
     onToggleAdvanced: id => setAdvancedTurnId(previous => previous === id ? null : id),
   });
+  const renderInterventionCards = () => renderedSegments.map(({ segment, index }) => {
+    const nextTurn = orderedSegments[index + 1];
+    return <StudioInterventionCard key={segment.id} segment={segment} index={index}
+      nextTurn={nextTurn} canPreviewPair={previewablePairIds.has(segment.id)}
+      caption={captionTexts[segment.id]} compactRows={compactRows} focusMode={focusMode}
+      expandedSegmentId={expandedSegmentId === segment.id ? segment.id : null}
+      advancedTurnId={advancedTurnId === segment.id ? segment.id : null}
+      turnActionFeedback={turnActionFeedback?.id === segment.id ? turnActionFeedback : null}
+      boundaryProposal={focusedTurn?.segment.id === segment.id ? boundaryProposal : null}
+      canUseBoundaryProposal={focusedTurn?.segment.id === segment.id && canUseBoundaryProposal}
+      proposalPreviewId={focusedTurn?.segment.id === segment.id ? proposalPreviewId : ''}
+      previewingId={previewingId === segment.id ||
+        (focusedTurn?.segment.id === segment.id && isCurrentProposalPreview) ? previewingId : null}
+      pairPreviewId={pairPreviewId === segment.id ? segment.id : null} duration={duration}
+      {...cardActions}
+    />;
+  });
+
   const studioSteps = [
     { id: 'studio-source', title: '1. Grabación', detail: sourceReady ? 'Grabación lista' : 'Selecciona audio o video', available: true, done: sourceReady },
     { id: reviewCues.length ? 'studio-transcript-review' : 'studio-subtitles', title: '2. Transcripción', detail: reviewCues.length ? 'Turnos para seleccionar' : segments.length ? 'Opcional · continúa con los cortes existentes' : 'Importa subtítulos o usa cortes manuales', available: sourceReady, done: false },
@@ -3234,6 +3252,8 @@ export default function RoleplayStudioPage() {
           {workspaceActive && error && <p role="alert" className="rounded-lg border border-red-500/30 bg-red-500/10 p-3 text-sm text-[var(--theme-danger)]">{error}</p>}
           {workspaceActive && notice && <p role="status" className="rounded-lg border border-emerald-500/30 bg-emerald-500/10 p-3 text-sm text-[var(--theme-success)]">{notice}</p>}
           <div hidden={workspaceActive && workspaceTab !== 'edit'} className="space-y-3">
+          {/* Keep the active card next to listening and confirmation; supporting tools follow. */}
+          {focusMode && renderInterventionCards()}
           {focusMode && timelineOpen && (segments.length > 0 || excludedTurns.length > 0) && (
             <div id="studio-focused-timeline">
               <FocusTimeline duration={duration} playhead={playhead} active={segments}
@@ -3470,23 +3490,7 @@ export default function RoleplayStudioPage() {
               en la fila compacta; abre «Editar» para ajustar tiempos e instrucciones.
             </p>
           )}
-          {renderedSegments.map(({ segment, index }) => {
-            const nextTurn = orderedSegments[index + 1];
-            return <StudioInterventionCard key={segment.id} segment={segment} index={index}
-              nextTurn={nextTurn} canPreviewPair={previewablePairIds.has(segment.id)}
-              caption={captionTexts[segment.id]} compactRows={compactRows} focusMode={focusMode}
-              expandedSegmentId={expandedSegmentId === segment.id ? segment.id : null}
-              advancedTurnId={advancedTurnId === segment.id ? segment.id : null}
-              turnActionFeedback={turnActionFeedback?.id === segment.id ? turnActionFeedback : null}
-              boundaryProposal={focusedTurn?.segment.id === segment.id ? boundaryProposal : null}
-              canUseBoundaryProposal={focusedTurn?.segment.id === segment.id && canUseBoundaryProposal}
-              proposalPreviewId={focusedTurn?.segment.id === segment.id ? proposalPreviewId : ''}
-              previewingId={previewingId === segment.id ||
-                (focusedTurn?.segment.id === segment.id && isCurrentProposalPreview) ? previewingId : null}
-              pairPreviewId={pairPreviewId === segment.id ? segment.id : null} duration={duration}
-              {...cardActions}
-            />;
-          })}
+          {!focusMode && renderInterventionCards()}
           </div>
           <div id="studio-export" tabIndex={-1} hidden={workspaceActive && workspaceTab !== 'finish'} className="scroll-mt-6 space-y-3">
           {!workspaceActive && segments.length > 0 && <nav aria-label="Volver a edición" className="flex flex-wrap gap-2">

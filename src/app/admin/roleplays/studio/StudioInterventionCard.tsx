@@ -201,13 +201,14 @@ function StudioInterventionCard({
     )}
     {(!compactRows || expandedSegmentId === segment.id) && (
     <div className="space-y-2 border-t border-[var(--border)] pt-2">
+    {focusMode && profileButtons}
     {caption && (
       <div className="rounded-lg border border-[var(--theme-warning)] bg-[var(--theme-panel)] p-3">
         <p className="text-xs font-bold text-[var(--theme-warning)]">Transcripción de referencia · solo editor</p>
         <p className="mt-1 whitespace-pre-wrap break-words text-sm text-[var(--text-secondary)]">{caption}</p>
       </div>
     )}
-    {profileButtons}
+    {!focusMode && profileButtons}
     {focusMode && boundaryProposal && (
       <section aria-label="Propuesta de ajuste de tiempos" className="space-y-2 rounded-lg border border-[var(--border)] p-3">
         <h4 className="text-sm font-semibold text-[var(--foreground)]">{boundaryProposal.reason === 'overlap' ? 'Propuesta: corregir solapamiento breve' : 'Propuesta: reducir silencio en los bordes'}</h4>

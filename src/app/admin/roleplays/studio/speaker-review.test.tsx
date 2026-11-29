@@ -178,6 +178,12 @@ describe('Roleplay Studio waveforms and bilingual speaker editing', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Modo enfoque' }));
     const selector = screen.getByLabelText('Ir a intervención') as HTMLSelectElement;
     fireEvent.change(selector, { target: { value: selector.options[0].value } });
+    const navigation = screen.getByRole('navigation', {name:'Navegador de intervenciones'});
+    const card = profileGroup().closest('article')!;
+    const groups = screen.getByRole('region', {name:'Grupos de voz'});
+    expect(navigation.compareDocumentPosition(card) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(card.compareDocumentPosition(groups) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(screen.getAllByRole('group',{name:/^Perfil de intervención /})).toHaveLength(1);
     chooseProfile('doctor');
     fireEvent.click(screen.getByRole('button', { name: 'Aplicar perfil a 1 turnos de la misma etiqueta' }));
     fireEvent.change(selector, { target: { value: selector.options[2].value } });
