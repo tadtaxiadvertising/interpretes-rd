@@ -13,6 +13,13 @@ function applyReviewPlaybackRate(audio: HTMLAudioElement, rate: ReviewPlaybackRa
   if (audio.playbackRate !== rate) audio.playbackRate = rate;
 }
 
+function focusScenario(section: HTMLElement | null, index: number) {
+  const article = section?.querySelector<HTMLElement>('#library-scenario-' + (index + 1));
+  if (!article || article.closest('[hidden]')) return;
+  article.focus({ preventScroll: true });
+  article.scrollIntoView({ block: 'start', behavior: 'instant' });
+}
+
 const ReviewContext = createContext<{
   selected: number;
   individual: boolean;
@@ -130,7 +137,8 @@ export default function LibraryPlaybackGroup({ children, scenarios = [], renewal
     for (const audio of group.current?.querySelectorAll('audio') ?? []) {
       if (mediaIndex(audio) !== index && !audio.paused) audio.pause();
     }
-    if (playingIndex !== null && playingIndex !== index) {
+    if ((activeAudio.current && mediaIndex(activeAudio.current) !== index) ||
+        (playingIndex !== null && playingIndex !== index)) {
       stopSequence();
       setPlayingIndex(null);
     }
@@ -263,16 +271,11 @@ export default function LibraryPlaybackGroup({ children, scenarios = [], renewal
     });
   };
   const reviewIndices = scenarios.flatMap((scenario, index) => (scenario.reviewCount ?? 0) > 0 ? [index] : []);
-  const focusScenario = (index: number) => {
-    const article = group.current?.querySelector<HTMLElement>('#library-scenario-' + (index + 1));
-    if (!article || article.closest('[hidden]')) return;
-    article.focus({ preventScroll: true });
-    article.scrollIntoView({ block: 'start', behavior: 'instant' });
-  };
+
   useEffect(() => {
     if (requestedFocus.current !== selected) return;
     requestedFocus.current = null;
-    focusScenario(selected);
+    focusScenario(group.current, selected);
   }, [selected, individual]);
   const jump = (index: number) => {
     stopSequence();
@@ -280,7 +283,7 @@ export default function LibraryPlaybackGroup({ children, scenarios = [], renewal
     if (individual && index !== selected) {
       requestedFocus.current = index;
     } else {
-      focusScenario(index);
+      focusScenario(group.current, index);
     }
   };
   const advance = (index: number) => {
