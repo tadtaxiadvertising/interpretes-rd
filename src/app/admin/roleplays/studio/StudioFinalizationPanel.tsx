@@ -37,6 +37,7 @@ type Props = {
   onChangeMode: (mode: 'local' | 'server') => void;
   onReleaseMp3: () => void;
   onEnableMp3: () => void;
+  onPrepareReviewedMp3?: () => void;
   onPrepareLocal: () => void;
   onPrepareServer: () => void;
   onDownload: () => void;
@@ -49,7 +50,7 @@ export default function StudioFinalizationPanel({
   segmentCount, expandedEditor, publicationPlan, currentWavPlan, selectedPublicationPart,
   hasAudio, duration, sourceRequiresLocal, hasCompound, allowServerZipExport, localOnly, wavSource,
   localMp3Eligible, convertedMp3Bytes, busy, draftBusy, analyzingSilences, activeProductionKeys, readyAssignment,
-  onSelectPart, onSaveDraft, onDownloadPart, onChangeMode, onReleaseMp3, onEnableMp3,
+  onSelectPart, onSaveDraft, onDownloadPart, onChangeMode, onReleaseMp3, onEnableMp3, onPrepareReviewedMp3,
   onPrepareLocal, onPrepareServer, onDownload, onConfirmNavigation, onContinue,
 }: Props) {
   const sourceReady = hasAudio && duration > 0;
@@ -85,7 +86,9 @@ export default function StudioFinalizationPanel({
                       ? 'Selecciona una parte del roleplay antes de preparar sus cortes WAV.'
                       : 'Prepara los cortes WAV locales para continuar a asignación sin descargar un ZIP.')
                   : localMp3Eligible
-                    ? 'Habilita el procesamiento local MP3 para preparar los cortes sin subir el original.'
+                    ? onPrepareReviewedMp3
+                      ? 'Convierte y prepara el MP3 revisado en un paso, sin subir el original. Si no cabe en un paquete, elige una parte.'
+                      : 'Habilita el procesamiento local MP3 para preparar los cortes sin subir el original.'
                     : needsParts
                       ? 'Selecciona una parte y descarga su plan JSON para utilizar el exportador de escritorio.'
                       : 'Descarga el plan local JSON y utiliza el exportador de escritorio junto con la grabación original.';
@@ -171,8 +174,10 @@ export default function StudioFinalizationPanel({
             className="inline-flex min-h-11 w-full items-center justify-center rounded-xl theme-action-primary px-4 py-2 font-semibold sm:w-auto">Continuar a asignación</Link>
         ) : localOnly ? (
           <div className="flex flex-wrap gap-2">
+            {localMp3Eligible && !wavSource && onPrepareReviewedMp3 && <button type="button" disabled={preparationBlocked || !segmentCount} onClick={onPrepareReviewedMp3}
+              className="min-h-11 w-full rounded-xl theme-action-primary px-4 py-2 sm:w-auto font-semibold disabled:opacity-50">Convertir y preparar MP3 local</button>}
             {localMp3Eligible && !wavSource && <button type="button" disabled={preparationBlocked || !segmentCount} onClick={onEnableMp3}
-              className="min-h-11 w-full rounded-xl theme-action-primary px-4 py-2 sm:min-h-0 sm:w-auto font-semibold disabled:opacity-50">Habilitar procesamiento local MP3 (WAV 24 kHz)</button>}
+              className={`min-h-11 w-full rounded-xl px-4 py-2 sm:min-h-0 sm:w-auto font-semibold disabled:opacity-50 ${onPrepareReviewedMp3 ? 'theme-action-secondary' : 'theme-action-primary'}`}>Habilitar procesamiento local MP3 (WAV 24 kHz)</button>}
             {wavSource && <button type="button" onClick={onPrepareLocal}
               disabled={preparationBlocked || !segmentCount || !currentWavPlan || Boolean(currentWavPlan.issue) || !currentWavPlan.parts.length || (currentWavPlan.parts.length > 1 && !selectedPublicationPart)}
               className={`min-h-11 w-full rounded-xl px-4 py-2 sm:min-h-0 sm:w-auto font-semibold disabled:opacity-50 ${localPlanRecommended ? 'theme-action-secondary' : 'theme-action-primary'}`}>{currentWavPlan && currentWavPlan.parts.length > 1 && selectedPublicationPart ? `Preparar parte ${selectedPublicationPart.number} en WAV local` : 'Preparar WAV local para asignación'}</button>}
