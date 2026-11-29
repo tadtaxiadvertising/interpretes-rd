@@ -71,6 +71,13 @@ describe('Admin roleplay import concurrency', () => {
     expect(screen.getByText(/Paquete de Audio Studio verificado/)).toBeTruthy();
     expect(peekStudioHandoff('test-transfer')).toBeNull();
     expect(productionStatus(trackedKey)).toBe('verified');
+    const next = screen.getByRole('button',{name:'Elegir destinatario'});
+    expect(screen.getByText(/1 escenarios verificados/)).toBeTruthy();
+    fireEvent.click(next);
+    expect(document.activeElement?.id).toBe('roleplay-recipient-heading');
+    expect(screen.getByRole('combobox',{name:/Destinatario/})).toHaveProperty('value','');
+    expect(screen.getByText('Desde Studio')).toBeTruthy();
+    expect(prepareRoleplayManifestImport).toHaveBeenCalledTimes(1);
     expect(fetcher).not.toHaveBeenCalled();
   });
 
@@ -184,6 +191,7 @@ describe('Admin roleplay import concurrency', () => {
   it('leaves the form usable when the transfer no longer exists', () => {
     render(<NewRoleplayForm interpreters={[]} candidates={[]} studioTransfer="expired" />);
     expect(screen.getByText(/paquete temporal ya no está disponible/)).toBeTruthy();
+    expect(screen.queryByRole('button',{name:'Elegir destinatario'})).toBeNull();
     expect(screen.getByTestId('draft-scenario')).toBeTruthy();
     expect(screen.queryByRole('button', { name: 'Cargar paquete de Audio Studio' })).toBeNull();
     expect(screen.getByRole('link', { name: /Recuperar proyecto en Audio Studio/ }).getAttribute('href')).toBe('/admin/roleplays/studio');

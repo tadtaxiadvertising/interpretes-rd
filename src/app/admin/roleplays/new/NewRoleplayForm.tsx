@@ -954,7 +954,7 @@ export default function NewRoleplayForm({ interpreters, candidates, initialCandi
       )}
       <fieldset disabled={directLocked || keyedStatus !== null} className="min-w-0 space-y-5">
       <div>
-        <h3 className="text-lg font-bold text-[var(--foreground)] mb-2">¿A quién se asignará?</h3>
+        <h3 id="roleplay-recipient-heading" tabIndex={-1} className="scroll-mt-6 text-lg font-bold text-[var(--foreground)] mb-2 focus-visible:outline-2 focus-visible:outline-[var(--theme-focus)]">¿A quién se asignará?</h3>
         <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
           <button
             type="button"
@@ -1213,6 +1213,21 @@ export default function NewRoleplayForm({ interpreters, candidates, initialCandi
               className="theme-action-secondary min-h-11 rounded-lg px-3 py-2 text-sm font-semibold">Interrumpir verificación</button>
           </div>}
           {importNotice && <p role="status" className="mt-2 text-sm text-[var(--theme-success)]">{importNotice}</p>}
+          {studioTransfer && importedTransfer === studioTransfer &&
+            trackedImportRevision.current === importRevision.current && !isImporting && (
+            <div className="mt-3 flex flex-wrap items-center gap-2 rounded-lg border border-[var(--theme-control-border)] bg-[var(--theme-surface-muted)] p-3">
+              <p className="min-w-0 flex-1 text-xs text-[var(--text-secondary)]">{scenarios.length} escenarios verificados. {isBulk || selectedParticipant ? 'Comprueba el destinatario y los escenarios antes de crear.' : 'Elige quién recibirá el roleplay.'} Todavía no se ha creado ninguna sesión.</p>
+              <button type="button" disabled={isCreating || directLocked || keyedStatus !== null || submissionUncertain}
+                onClick={() => {
+                  const heading = document.getElementById('roleplay-recipient-heading');
+                  heading?.focus({ preventScroll: true });
+                  heading?.scrollIntoView?.({ block: 'start' });
+                }}
+                className="theme-action-secondary min-h-11 rounded-lg px-3 py-2 text-sm font-semibold disabled:opacity-50">
+                {isBulk || selectedParticipant ? 'Revisar destinatario' : 'Elegir destinatario'}
+              </button>
+            </div>
+          )}
         </div>
         <div className="flex items-center justify-between mb-4">
           <h3 className="text-lg font-bold text-[var(--foreground)]">Escenarios ({scenarios.length}/{ROLEPLAY_MAX_SCENARIOS})</h3>
