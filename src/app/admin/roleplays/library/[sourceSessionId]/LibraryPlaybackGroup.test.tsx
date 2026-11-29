@@ -497,6 +497,70 @@ describe('library preview playback', () => {
     expect(screen.getAllByRole('checkbox').every(input => !(input as HTMLInputElement).checked)).toBe(true);
   });
 
+  it('synchronizes the selected timeline, seeks without autoplay and resets for unavailable audio', async () => {
+    render(<LibraryPlaybackGroup scenarios={[
+      {title:'First',available:true},{title:'Second',available:true},{title:'Missing',available:false},
+    ]}>
+      <audio data-scenario-index="0" aria-label="First"/>
+      <LibraryScenarioReviewCheck index={0} available/>
+      <audio data-scenario-index="1" aria-label="Second"/>
+      <LibraryScenarioReviewCheck index={1} available/>
+    </LibraryPlaybackGroup>);
+    const first = mockAudio('First');
+    const second = mockAudio('Second');
+    const slider = () => screen.getByRole('slider',{name:'Posición de reproducción'}) as HTMLInputElement;
+    expect(slider().disabled).toBe(true);
+    Object.defineProperty(first.audio,'duration',{configurable:true,value:90});
+    Object.defineProperty(second.audio,'duration',{configurable:true,value:45});
+    first.audio.currentTime = 12;
+    fireEvent.loadedMetadata(first.audio);
+    expect(slider().disabled).toBe(false);
+    expect(slider().max).toBe('90');
+    expect(slider().value).toBe('12');
+    expect(screen.getByText('Restante −1:18')).toBeTruthy();
+    first.audio.currentTime = 19;
+    fireEvent.timeUpdate(first.audio);
+    expect(slider().value).toBe('19');
+    fireEvent.change(slider(),{target:{value:'35'}});
+    expect(first.audio.currentTime).toBe(35);
+    expect(first.play).not.toHaveBeenCalled();
+    expect(second.audio.currentTime).toBe(0);
+    second.audio.currentTime = 7;
+    fireEvent.timeUpdate(second.audio);
+    expect(slider().value).toBe('35');
+    fireEvent.click(screen.getByRole('button',{name:'Escenario siguiente'}));
+    expect(slider().max).toBe('45');
+    expect(slider().value).toBe('7');
+    expect(screen.getByText('Restante −0:38')).toBeTruthy();
+    fireEvent.error(second.audio);
+    expect(slider().disabled).toBe(true);
+    fireEvent.canPlay(second.audio);
+    expect(slider().value).toBe('7');
+    fireEvent.click(screen.getByRole('button',{name:'Escenario siguiente'}));
+    expect(slider().disabled).toBe(true);
+    expect(second.play).not.toHaveBeenCalled();
+    expect(screen.getAllByRole('checkbox').every(input => !(input as HTMLInputElement).checked)).toBe(true);
+  });
+
+  it('does not automatically advance when the timeline is explicitly moved to the end', async () => {
+    render(<LibraryPlaybackGroup scenarios={[
+      {title:'First',available:true},{title:'Second',available:true},
+    ]}>
+      <audio data-scenario-index="0" aria-label="First"/>
+      <audio data-scenario-index="1" aria-label="Second"/>
+    </LibraryPlaybackGroup>);
+    const first = mockAudio('First');
+    const second = mockAudio('Second');
+    Object.defineProperty(first.audio,'duration',{configurable:true,value:30});
+    fireEvent.loadedMetadata(first.audio);
+    fireEvent.click(screen.getByRole('button',{name:/Escuchar escenarios consecutivamente/}));
+    await first.play();
+    fireEvent.change(screen.getByRole('slider',{name:'Posición de reproducción'}),{target:{value:'30'}});
+    expect(first.audio.currentTime).toBe(30);
+    fireEvent.ended(first.audio);
+    expect(second.play).not.toHaveBeenCalled();
+  });
+
   it('pauses active playback on unmount and leaves idle controls untouched', async () => {
     const { unmount } = render(<LibraryPlaybackGroup>
       <audio aria-label="First"/>
