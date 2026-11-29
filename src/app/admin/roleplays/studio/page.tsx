@@ -18,7 +18,7 @@ import { summarizeStudioCoverage } from '@/lib/roleplay-studio/coverage';
 import { proposeStudioBoundaries } from '@/lib/roleplay-studio/boundary-proposals';
 import { restoreExcludedIssue, STUDIO_MAX_EXCLUDED_TURNS } from '@/lib/roleplay-studio/editorial-trash';
 import { useStudioLocalRecovery, type RestoredStudioRecovery } from './useStudioLocalRecovery';
-import { studioReviewIssue, nextUnconfirmedTurn, inspectStudioReview, studioTurnFieldValidity, type StudioReviewCode } from '@/lib/roleplay-studio/quick-review';
+import { studioReviewIssue, nextUnconfirmedTurn, inspectStudioReview, studioTurnFieldValidity, type StudioReviewCode, adjacentPendingTurn } from '@/lib/roleplay-studio/quick-review';
 import { sourceSpeakerGroup, propagateSpeakerProfile, summarizeSourceSpeakerGroups, inspectSpeakerProfilePropagation } from '@/lib/roleplay-studio/speaker-groups';
 import { planStudioPublicationParts, STUDIO_PACKAGE_AUDIO_SECONDS, type StudioPublicationPart } from '@/lib/roleplay-studio/publication-parts';
 import { planGaplessPair, type GaplessPairPlan } from '@/lib/roleplay-studio/gapless-pair-preview';
@@ -2232,14 +2232,19 @@ export default function RoleplayStudioPage() {
     setError('');
     setTurnActionFeedback(null);
     const next = nextUnconfirmedTurn(visibleSegments.map(({ segment }) => segment), current.id, confirmed);
+    const remaining = segments.length - confirmed.size;
     setNotice(next
       ? 'Intervención confirmada. Continúa con el siguiente turno sin confirmar.'
-      : 'Intervención confirmada. No quedan turnos sin confirmar en esta selección.');
+      : remaining > 0
+        ? `Intervención confirmada. No quedan turnos sin confirmar en esta selección; hay ${remaining} pendientes fuera de los filtros.`
+        : 'Intervención confirmada. No quedan turnos sin confirmar en esta selección.');
     if (next) {
       selectFocusedTurn(next.id);
       // Only the explicit confirmation gesture may start one next preview.
       // No timers, effects, hidden turns or playback-driven confirmations.
       if (listenAfterConfirm && validStudioRanges(next, duration)) previewSegment(next, true);
+    } else if (showPendingReview) {
+      document.getElementById('studio-turns-heading')?.focus({ preventScroll: true });
     }
   };
 
@@ -2311,6 +2316,7 @@ export default function RoleplayStudioPage() {
       const next = nextUnconfirmedTurn(visible, id, confirmedIds)
         ?? visible[focusIndex + 1] ?? visible[focusIndex - 1];
       if (next) selectFocusedTurn(next.id);
+      else document.getElementById('studio-turns-heading')?.focus({ preventScroll: true });
     }
   };
 
@@ -2335,14 +2341,12 @@ export default function RoleplayStudioPage() {
     focusMode ? !confirmedIds.has(segment.id) : needsReview(segment)), [visibleSegments, focusMode, confirmedIds]);
   const focusPendingTurn = (direction: -1 | 1) => {
     if (!visiblePendingTurns.length) return;
-    const currentIndex = visiblePendingTurns.findIndex(({ segment }) =>
-      segment.id === (focusMode ? focusedTurn?.segment.id : reviewFocusRequest?.id));
-    // If filtering hid the previously selected turn, start from the first
-    // pending in the chosen direction rather than navigating a hidden row.
-    const index = currentIndex < 0
-      ? direction === 1 ? 0 : visiblePendingTurns.length - 1
-      : (currentIndex + direction + visiblePendingTurns.length) % visiblePendingTurns.length;
-    const next = visiblePendingTurns[index].segment;
+    const activeId = focusMode ? focusedTurn?.segment.id : reviewFocusRequest?.id;
+    const next = adjacentPendingTurn(
+      visibleSegments.map(({ segment }) => segment), activeId,
+      new Set(visiblePendingTurns.map(({ segment }) => segment.id)), direction,
+    );
+    if (!next) return;
     // Pending navigation is available in the finalization header too.
     // Reveal the editor before the review-focus effect runs.
     setWorkspaceTab('edit');
@@ -3100,7 +3104,7 @@ export default function RoleplayStudioPage() {
             </nav>
           )}
           <div className="flex shrink-0 flex-wrap items-center justify-between gap-3">
-            <h2 className="flex items-center gap-2 text-lg font-bold text-[var(--foreground)]"><AudioLines size={20} /> Intervenciones ({segments.length}/{editorLimit})</h2>
+            <h2 id="studio-turns-heading" tabIndex={-1} className="flex items-center gap-2 text-lg font-bold text-[var(--foreground)] focus-visible:outline-2 focus-visible:outline-[var(--theme-focus)]"><AudioLines size={20} /> Intervenciones ({segments.length}/{editorLimit})</h2>
             <div className="flex w-full min-w-0 flex-wrap items-center gap-2 sm:w-auto">
               <input type="search" aria-label="Buscar intervenciones" value={segmentSearch}
                 onChange={event => setSegmentSearch(event.currentTarget.value)}
