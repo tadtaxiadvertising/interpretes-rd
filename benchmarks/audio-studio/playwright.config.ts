@@ -3,7 +3,7 @@ import { defineConfig, devices } from '@playwright/test';
 
 export default defineConfig({
   testDir: './',
-  testMatch: 'performance.spec.ts',
+  testMatch: ['performance.spec.ts', 'library-performance.spec.ts'],
   outputDir: fileURLToPath(new URL('../../test-results/audio-studio-benchmark', import.meta.url)),
   workers: 1,
   retries: 0,

@@ -5,6 +5,8 @@ on:
     paths:
       - 'benchmarks/audio-studio/**'
       - 'src/app/admin/roleplays/studio/**'
+      - 'src/app/admin/roleplays/library/**'
+      - 'src/lib/roleplay-library-review-state.ts'
       - 'src/lib/roleplay-studio/**'
       - 'src/app/globals.css'
       - '.github/workflows/audio-studio-performance.yml'

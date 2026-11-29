@@ -26,3 +26,18 @@ El tiempo de commit mide el trabajo síncrono alrededor de flushSync; no equival
 No hay umbrales de milisegundos dependientes de hardware. Para comparar versiones, repetir con el mismo Chromium, resolución, dispositivo y condiciones de carga, y registrar dispersión entre ejecuciones. No usar los resultados de runners distintos como comparación directa ni atribuir ahorros sin una medición de referencia.
 
 El flujo dedicado de GitHub Actions conserva el informe y las trazas de fallos como artefactos, sin despliegues ni secretos de producción.
+
+
+## Perfil de revisión de biblioteca
+
+La entrada local `/library.html` monta LibraryPlaybackGroup, sus tarjetas y su línea de tiempo reales con 60 escenarios sintéticos. Playwright intercepta las solicitudes de WAV y devuelve PCM silencioso de 30 segundos, con soporte de rangos HTTP; bloquea cualquier otro origen. Se comprueba reproducción nativa, pausa, búsqueda con arrastre y navegación sin precarga de otros escenarios. También se prueba el tamaño táctil y la ausencia de desbordamiento a 320 y 390 píxeles en ambos temas.
+
+El informe `library-browser-performance.json` adjunta solicitudes de audio, bytes del cuerpo de respuestas locales, métricas acumuladas del renderizador y lecturas de heap JS. Los bytes son los cuerpos servidos por el fixture interceptado, no transferencia real de Supabase ni bytes efectivamente recibidos por el usuario. El heap JS no incluye toda la memoria de audio. Las capturas son del componente aislado, no de una sesión autenticada ni de la página completa en producción.
+
+Ejecutar únicamente el perfil de biblioteca:
+
+```sh
+npx playwright test --config benchmarks/audio-studio/playwright.config.ts library-performance.spec.ts
+```
+
+Los límites de aceptación son funcionales y deterministas; no se impone un presupuesto de CPU o memoria sin establecer primero una línea de referencia reproducible. No se necesita una base de datos, almacenamiento ni credenciales de producción.
