@@ -22,12 +22,32 @@ test.describe('complete isolated editor',()=>{
     {width:390,mode:'normal'},
     {width:390,mode:'expired'},
     {width:390,mode:'reload'},
+    {width:390,mode:'keyed'},
   ] as const;
   for(const {width,mode} of journeys){
     test(`classifies and transfers reviewed cuts at ${width}px (${mode})`,async({page,context},testInfo)=>{
       const requests:string[]=[];
-      await context.route('**/*',route=>{
-        const url=new URL(route.request().url());
+      const publicationKeys:string[]=[];
+      const receiptKeys:string[]=[];
+      await context.route('**/*',async route=>{
+        const request=route.request();
+        const url=new URL(request.url());
+        if(mode==='keyed'&&url.origin==='http://127.0.0.1:4178'&&request.method()==='POST'){
+          if(url.pathname==='/api/admin/roleplays'){
+            publicationKeys.push(request.headers()['idempotency-key']??'');
+            await route.fulfill({status:503,contentType:'application/json',body:JSON.stringify({success:false})});
+            return;
+          }
+          if(url.pathname==='/api/admin/roleplays/creation-receipt'){
+            receiptKeys.push(request.postDataJSON().requestKey);
+            const data=receiptKeys.length===1?{status:'NOT_FOUND'}:{
+              status:'COMPLETED',createdCount:1,skippedCount:0,
+              scenarioCount:receiptKeys.length===2?1:2,sessionIds:['synthetic-session-101'],
+            };
+            await route.fulfill({status:200,contentType:'application/json',body:JSON.stringify({success:true,data})});
+            return;
+          }
+        }
         if(url.origin==='http://127.0.0.1:4178'&&!url.pathname.startsWith('/api/')) return route.continue();
         requests.push(url.pathname);return route.abort();
       });
@@ -93,7 +113,7 @@ test.describe('complete isolated editor',()=>{
       await link.tap();
       const result=await page.evaluate(t=>window.inspectEditorTransfer(t),token);
       expect(result).toEqual({count:2,languages:['en','es'],sizes:[32044,32044],privateTextInManifest:false});
-      if(mode!=='normal'){
+      if(mode==='expired'||mode==='reload'){
         if(mode==='expired'){
           // Advance the browser's wall clock beyond the actual five-minute TTL.
           // Do not modify the handoff module or clear its state manually.
@@ -166,7 +186,7 @@ test.describe('complete isolated editor',()=>{
         return;
       }
       // Mount the real receiving form within the same browser document.
-      await page.evaluate(t=>window.mountEditorAssignment(t),token);
+      await page.evaluate(({token,keyed})=>window.mountEditorAssignment(token,keyed),{token,keyed:mode==='keyed'});
       await expect(page.getByText('Paquete de Audio Studio verificado. Selecciona el destinatario y revisa los escenarios antes de crear.')).toBeVisible();
       const summary=page.getByRole('region',{name:'Resumen de asignación'});
       await expect(summary).toContainText('Sin seleccionar');
@@ -180,7 +200,35 @@ test.describe('complete isolated editor',()=>{
       await expect(summary).toContainText('Intérprete de prueba · Intérprete');
       await expect(summary).toContainText('2 de 2');
       await expect(page.getByRole('button',{name:'Revisar destinatario',exact:true})).toBeVisible();
-      // Never press Crear roleplay: this is a pre-publication journey.
+      if(mode==='keyed'){
+        // All publication and receipt requests are intercepted locally above.
+        await page.getByRole('button',{name:'Crear roleplay',exact:true}).tap();
+        const recovery=page.getByRole('region',{name:'Recuperación de creación'});
+        await expect(recovery).toContainText('La creación está pendiente de confirmación');
+        await expect(page.getByRole('button',{name:'Crear roleplay',exact:true})).toBeDisabled();
+        const reference=await recovery.getByLabel('Referencia del intento').inputValue();
+        expect(publicationKeys).toHaveLength(1);
+        expect(publicationKeys[0]).toMatch(/^[a-f0-9-]{36}$/);
+        expect(reference).toBe('rp1:'+publicationKeys[0]+':2');
+        const check=recovery.getByRole('button',{name:'Consultar resultado sin reenviar audios'});
+        await check.tap();
+        await expect(recovery).toContainText('Esto no demuestra que la creación haya fallado.');
+        await expect(recovery.getByLabel('Referencia del intento')).toHaveValue(reference);
+        await check.tap();
+        await expect(recovery).toContainText('El recibo requiere revisión.');
+        await expect(recovery.getByLabel('Referencia del intento')).toHaveValue(reference);
+        await expect(recovery.getByRole('link',{name:'Ver roleplay recuperado'})).toHaveCount(0);
+        await check.tap();
+        await expect(recovery).toContainText('Creación confirmada mediante el recibo.');
+        await expect(recovery.getByRole('link',{name:'Ver roleplay recuperado'})).toHaveAttribute('href','/admin/roleplays/synthetic-session-101');
+        await expect(page.getByRole('button',{name:'Crear roleplay',exact:true})).toBeDisabled();
+        expect(publicationKeys).toHaveLength(1);
+        expect(receiptKeys).toEqual([publicationKeys[0],publicationKeys[0],publicationKeys[0]]);
+        expect(requests).toHaveLength(0);
+        await testInfo.attach('editor-receipt.json',{body:JSON.stringify({publicationAttempts:publicationKeys.length,receiptQueries:receiptKeys.length,sameReference:true,mismatchedReceiptRejected:true,simulatedRecoveryConfirmed:true,unexpectedRequests:requests.length},null,2),contentType:'application/json'});
+        return;
+      }
+      // The normal journey stops before publication.
       expect(requests).toHaveLength(0);
       await testInfo.attach('editor-transfer.json',{body:JSON.stringify({width,...result,cancelledTransferPreserved:true,assignmentImportVerified:true,recipientSelected:true,blockedRequests:requests.length},null,2),contentType:'application/json'});
     });

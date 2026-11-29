@@ -7,7 +7,7 @@ import { prepareRoleplayManifestImport } from '@/lib/roleplay-manifest-import';
 
 declare global {
   interface Window {
-    mountEditorAssignment: (token:string)=>void;
+    mountEditorAssignment: (token:string,keyed?:boolean)=>void;
     inspectEditorTransfer: (token:string)=>Promise<{count:number;languages:(string|undefined)[];sizes:number[];privateTextInManifest:boolean}|null>;
   }
 }
@@ -25,8 +25,8 @@ const root=createRoot(document.getElementById('root')!);
 root.render(<RoleplayStudioPage/>);
 // Substitute only the Next.js navigation/server-provided props. Keep the
 // in-memory handoff and the actual assignment form import logic intact.
-window.mountEditorAssignment=token=>{
-  root.render(<NewRoleplayForm studioTransfer={token}
+window.mountEditorAssignment=(token,keyed=false)=>{
+  root.render(<NewRoleplayForm studioTransfer={token} creationRecoveryEnabled={keyed} receiptRecoveryEnabled={keyed}
     interpreters={[{id:101,name:'Intérprete de prueba',status:'Activo'}]}
     candidates={[]}/>);
 };
