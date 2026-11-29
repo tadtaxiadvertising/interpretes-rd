@@ -577,6 +577,55 @@ describe('Audio Studio clip review player', () => {
     expect(fetcher.mock.calls.filter(([,options])=>options?.method==='POST')).toHaveLength(0);
   });
 
+  it.each([false,true])('prepares a reviewed MP3 in one operation without selecting a multipart package (multipart=%s)', async multipart => {
+    const wav = new File(['wav'],'converted.wav',{type:'audio/wav'});
+    const convert = vi.spyOn(localMp3,'decodeLocalMp3ForAssignment').mockResolvedValue(wav);
+    const plan = vi.spyOn(localWav,'planLocalWavParts').mockImplementation(async (_source, turns) => {
+      const groups = multipart ? turns.map(turn=>[turn]) : [[...turns]];
+      let first=1;
+      return groups.map((group,index)=>{
+        const part={key:JSON.stringify(group.map(turn=>turn.id)),number:index+1,first,last:first+group.length-1,
+          seconds:group.reduce((sum,turn)=>sum+turn.end-turn.start,0),turns:group,bytes:1024};
+        first+=group.length;
+        return part;
+      });
+    });
+    const prepare = vi.spyOn(localWav,'prepareLocalWavAssignment').mockResolvedValue([
+      new File(['{}'],'manifest.json',{type:'application/json'}),new File(['pcm'],'segment-01.wav',{type:'audio/wav'}),
+    ]);
+    const fetcher = vi.fn((_url: RequestInfo | URL, _options?: RequestInit) => Promise.resolve(Response.json({success:false})));
+    vi.stubGlobal('fetch',fetcher);
+    const {container}=render(<RoleplayStudioPage/>);
+    fireEvent.change(screen.getByLabelText(/Grabación original MP3/i),{target:{files:[new File(['ID3'],'one-step.mp3',{type:'audio/mpeg'})]}});
+    const player=container.querySelector('audio')!;
+    Object.defineProperty(player,'duration',{configurable:true,value:90});
+    fireEvent.loadedMetadata(player);
+    for(let i=0;i<2;i++) fireEvent.click(screen.getByRole('button',{name:/Añadir fragmento/i}));
+    expect(screen.queryByRole('button',{name:'Convertir y preparar MP3 local'})).toBeNull();
+    fireEvent.click(screen.getByRole('button',{name:'Modo enfoque'}));
+    const selector=screen.getByLabelText('Ir a intervención') as HTMLSelectElement;
+    fireEvent.change(selector,{target:{value:selector.options[0].value}});
+    fireEvent.click(screen.getByRole('button',{name:'Cliente · EN',exact:true}));
+    fireEvent.click(screen.getByRole('button',{name:'Confirmar y avanzar'}));
+    fireEvent.click(screen.getByRole('button',{name:'Hispanohablante · ES',exact:true}));
+    fireEvent.click(screen.getByRole('button',{name:'Confirmar y avanzar'}));
+    await act(async()=>{fireEvent.click(screen.getByRole('button',{name:'Convertir y preparar MP3 local'}));});
+    await waitFor(()=>expect(convert).toHaveBeenCalledTimes(1));
+    expect(plan).toHaveBeenCalledTimes(1);
+    if(multipart){
+      expect(prepare).not.toHaveBeenCalled();
+      expect(screen.queryByRole('link',{name:'Continuar a asignación'})).toBeNull();
+      expect(screen.getByRole('button',{name:'Preparar parte 1 en WAV local'})).toBeTruthy();
+    } else {
+      expect(prepare).toHaveBeenCalledTimes(1);
+      expect(prepare.mock.calls[0][0]).toBe(wav);
+      expect(prepare.mock.calls[0][1]).toHaveLength(2);
+      expect(screen.getByRole('link',{name:'Continuar a asignación'})).toBeTruthy();
+    }
+    expect(fetcher.mock.calls.filter(([,options])=>options?.method==='POST')).toHaveLength(0);
+    expect(player.play).not.toHaveBeenCalled();
+  });
+
   it('still downloads a ZIP when the audio and edits remain unchanged', async () => {
     const { container } = render(<RoleplayStudioPage />);
     fireEvent.change(screen.getByLabelText(/Grabación original MP3/i), {
