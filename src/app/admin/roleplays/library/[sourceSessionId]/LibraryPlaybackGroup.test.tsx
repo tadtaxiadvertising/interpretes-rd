@@ -200,6 +200,53 @@ describe('library preview playback', () => {
     expect(screen.getByRole('status').textContent).toContain('0 de 1');
   });
 
+  it('invalidates a failed audio review, skips it and requires explicit rechecking after recovery', () => {
+    render(<LibraryPlaybackGroup scenarios={[
+      {title:'First',available:true},{title:'Second',available:true},
+    ]}>
+      <article id="library-scenario-1" tabIndex={-1} aria-label="First scenario">
+        <audio data-scenario-index="0" aria-label="First"/>
+        <LibraryScenarioReviewCheck index={0} available/>
+      </article>
+      <article id="library-scenario-2" tabIndex={-1} aria-label="Second scenario">
+        <audio data-scenario-index="1" aria-label="Second"/>
+        <LibraryScenarioReviewCheck index={1} available/>
+      </article>
+    </LibraryPlaybackGroup>);
+    const first = mockAudio('First');
+    const second = mockAudio('Second');
+    const load = vi.spyOn(first.audio, 'load').mockImplementation(() => {});
+    const checks = screen.getAllByRole('checkbox') as HTMLInputElement[];
+    for (const name of ['First scenario','Second scenario']) {
+      Object.defineProperty(screen.getByRole('article',{name}),'scrollIntoView',{configurable:true,value:vi.fn()});
+    }
+    fireEvent.ended(first.audio);
+    fireEvent.click(checks[0]);
+    expect(checks[0].checked).toBe(true);
+    fireEvent.error(first.audio);
+    expect(checks[0].disabled).toBe(true);
+    expect(checks[0].checked).toBe(false);
+    expect(checks[1].disabled).toBe(false);
+    expect(screen.getByRole('status').textContent).toContain('0 de 1');
+    expect(screen.getByText('0 de 2 escenarios con comprobación editorial manual.')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button',{name:'Ver primer audio con error'}));
+    expect(document.activeElement).toBe(screen.getByRole('article',{name:'First scenario'}));
+    fireEvent.click(screen.getByRole('button',{name:'Siguiente comprobación pendiente'}));
+    expect(document.activeElement).toBe(screen.getByRole('article',{name:'Second scenario'}));
+    fireEvent.click(screen.getByRole('button',{name:'Reintentar carga del audio'}));
+    expect(load).toHaveBeenCalledOnce();
+    expect(checks[0].disabled).toBe(true);
+    fireEvent.canPlay(first.audio);
+    expect(checks[0].disabled).toBe(false);
+    expect(checks[0].checked).toBe(false);
+    expect(screen.getByRole('status').textContent).toContain('0 de 2');
+    expect(screen.queryByRole('button',{name:'Reintentar carga del audio'})).toBeNull();
+    expect(first.play).not.toHaveBeenCalled();
+    expect(second.play).not.toHaveBeenCalled();
+    fireEvent.click(checks[0]);
+    expect(checks[0].checked).toBe(true);
+  });
+
   it('pauses active playback on unmount and leaves idle controls untouched', async () => {
     const { unmount } = render(<LibraryPlaybackGroup>
       <audio aria-label="First"/>
