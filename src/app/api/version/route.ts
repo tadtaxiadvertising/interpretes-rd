@@ -24,8 +24,13 @@ export async function GET() {
     new Date(parsedTime).toISOString().slice(0, 19) === rawTimestamp.slice(0, 19)
     ? rawTimestamp : null;
 
-  return NextResponse.json(
-    { buildTimestamp, buildId },
-    { status: 200, headers: { 'Cache-Control': 'no-store, max-age=0' } }
-  );
+  // Keep the public SHA/timestamp response contract unchanged. The separate
+  // non-secret token distinguishes actual compilations, including rebuilds
+  // of the same commit. Never reflect arbitrary environment contents.
+  const token = process.env.NEXT_PUBLIC_APP_BUILD_TOKEN;
+  const headers = new Headers({ 'Cache-Control': 'no-store, max-age=0' });
+  if (token && /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/.test(token)) {
+    headers.set('X-App-Build-Token', token);
+  }
+  return NextResponse.json({ buildTimestamp, buildId }, { status: 200, headers });
 }
