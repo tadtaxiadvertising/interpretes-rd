@@ -56,6 +56,33 @@ describe('Audio Studio recovery pause', () => {
     expect(read().segments[0].title).toBe('Updated');
   });
 
+  it('resumes the paused writer without restoring or discarding current edits', async () => {
+    const { result, rerender, turn, read } = setup();
+    await act(async () => { await result.current.startRecovery(false); });
+    act(() => { vi.advanceTimersByTime(650); result.current.pauseRecovery(); });
+    rerender({ segments: [{ ...turn, title: 'Edited while paused' }] });
+    expect(result.current.canResumeRecovery).toBe(true);
+    expect(read().segments[0].title).toBe('Original');
+    act(() => result.current.resumeRecovery());
+    expect(result.current.recoveryEnabled).toBe(true);
+    act(() => { vi.advanceTimersByTime(650); });
+    expect(read().segments[0].title).toBe('Edited while paused');
+  });
+
+  it('refuses to resume over another tab snapshot', async () => {
+    const { result, rerender, turn } = setup();
+    await act(async () => { await result.current.startRecovery(false); });
+    act(() => { vi.advanceTimersByTime(650); result.current.pauseRecovery(); });
+    rerender({ segments: [{ ...turn, title: 'Current edit' }] });
+    localStorage.setItem(STUDIO_RECOVERY_KEY,'another-tab');
+    act(() => result.current.resumeRecovery());
+    expect(result.current.recoveryEnabled).toBe(false);
+    expect(result.current.canResumeRecovery).toBe(false);
+    expect(result.current.recoveryStatus).toContain('el respaldo cambió');
+    act(() => { vi.advanceTimersByTime(1000); });
+    expect(localStorage.getItem(STUDIO_RECOVERY_KEY)).toBe('another-tab');
+  });
+
   it('warns if the final write fails and keeps the last valid backup', async () => {
     const { result, rerender, turn, read } = setup();
     await act(async () => { await result.current.startRecovery(false); });
