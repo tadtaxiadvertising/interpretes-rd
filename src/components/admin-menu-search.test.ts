@@ -5,8 +5,8 @@ const paths = (query: string) => filterAdminMenu(adminMenu, query).map((item) =>
 
 describe('admin menu search', () => {
   it('preserves the original catalog and its unique routes for blank searches', () => {
-    expect(adminMenu).toHaveLength(22);
-    expect(new Set(adminMenu.map((item) => item.href)).size).toBe(22);
+    expect(adminMenu).toHaveLength(24);
+    expect(new Set(adminMenu.map((item) => item.href)).size).toBe(24);
     expect(new Set(adminMenu.map((item) => item.section)).size).toBe(9);
     expect(filterAdminMenu(adminMenu, '   ')).toEqual(adminMenu);
   });
@@ -25,6 +25,8 @@ describe('admin menu search', () => {
     ]);
     expect(paths('candidatos')).toEqual(['/recruitment']);
     expect(paths('en vivo')).toEqual(['/admin/monitoring']);
+    expect(paths('asignación masiva')).toEqual(['/admin/roleplays/new']);
+    expect(paths('cola de evaluaciones')).toEqual(['/admin/roleplays/queue']);
   });
 
   it('requires all words, regardless of order', () => {
