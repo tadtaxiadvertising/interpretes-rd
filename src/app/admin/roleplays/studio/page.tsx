@@ -2398,10 +2398,23 @@ export default function RoleplayStudioPage() {
   });
   const studioSteps = [
     { id: 'studio-source', title: '1. Grabación', detail: sourceReady ? 'Grabación lista' : 'Selecciona audio o video', available: true, done: sourceReady },
-    { id: reviewCues.length ? 'studio-transcript-review' : 'studio-subtitles', title: '2. Transcripción', detail: reviewCues.length ? 'Turnos para seleccionar' : 'Importa subtítulos o usa cortes manuales', available: sourceReady, done: segments.length > 0 && reviewCues.length === 0 },
-    { id: 'studio-turns', title: '3. Intervenciones', detail: segments.length ? `${segments.length} turnos · ${pendingReviewCount} pendientes` : 'Revisa voces, idiomas y cortes', available: sourceReady, done: segments.length > 0 && pendingReviewCount === 0 },
-    { id: 'studio-export', title: '4. Exportación', detail: 'Prepara el paquete para asignar', available: sourceReady && segments.length > 0, done: false },
+    { id: reviewCues.length ? 'studio-transcript-review' : 'studio-subtitles', title: '2. Transcripción', detail: reviewCues.length ? 'Turnos para seleccionar' : segments.length ? 'Opcional · continúa con los cortes existentes' : 'Importa subtítulos o usa cortes manuales', available: sourceReady, done: false },
+    { id: 'studio-turns', title: '3. Intervenciones', detail: segments.length ? `${issueTurns.length} con incidencias · ${readyUnconfirmedCount} por confirmar` : 'Revisa voces, idiomas y cortes', available: sourceReady, done: segments.length > 0 && confirmedIds.size === segments.length },
+    { id: 'studio-export', title: '4. Exportación', detail: readyAssignment ? 'Paquete preparado para asignar' : 'Prepara el paquete para asignar', available: sourceReady && segments.length > 0, done: Boolean(readyAssignment) },
   ];
+  // Use the same full-project review findings as finalization, never the
+  // filtered list or just the speaker/language summary.
+  const workflowRecommendation = !sourceReady
+    ? { detail: 'Selecciona la grabación original para empezar.', label: 'Ir a la grabación', href: '#studio-source' }
+    : reviewCues.length > 0
+      ? { detail: 'Hay una selección de transcripción pendiente. Revísala antes de continuar con los cortes.', label: 'Revisar selección pendiente', href: '#studio-transcript-review' }
+      : !segments.length
+        ? { detail: 'Importa subtítulos o añade un fragmento manual. La transcripción es opcional.', label: 'Ir a las opciones de corte', href: '#studio-subtitles' }
+        : issueTurns.length > 0
+          ? { detail: 'Corrige las incidencias detectadas en el proyecto, incluso si algún turno está oculto por los filtros.', label: 'Resolver siguiente incidencia', entry: issueTurns[0] }
+          : readyUnconfirmedCount > 0
+            ? { detail: 'Escucha y confirma las intervenciones sin incidencias antes de preparar el paquete.', label: 'Revisar siguiente intervención', entry: readyUnconfirmed[0] }
+            : { detail: readyAssignment ? 'El paquete seleccionado está preparado. Revisa la transferencia antes de asignarlo.' : 'La revisión editorial está completa. Comprueba las opciones de preparación.', label: 'Continuar a finalización', href: '#studio-export' };
 
   return (
     <main data-studio-workspace={workspaceActive ? "active" : undefined} className={workspaceActive ? undefined : "space-y-4"}
@@ -2492,6 +2505,19 @@ export default function RoleplayStudioPage() {
             </li>
           ))}
         </ol>
+        <div className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[var(--theme-control-border)] p-3" aria-label="Siguiente paso recomendado" role="region">
+          <div className="min-w-0 flex-1">
+            <p className="text-sm font-semibold text-[var(--foreground)]">Siguiente paso recomendado</p>
+            <p className="mt-1 text-xs text-[var(--text-secondary)]">{workflowRecommendation.detail}</p>
+          </div>
+          {workflowRecommendation.entry ? (
+            <button type="button" disabled={busy || draftBusy || analyzingSilences}
+              onClick={() => { const entry = workflowRecommendation.entry; if (entry) openReviewEntry(entry.turn.id, entry.findings[0]?.code); }}
+              className="theme-action-primary min-h-11 rounded-lg px-3 py-2 text-xs font-semibold disabled:opacity-50">{workflowRecommendation.label}</button>
+          ) : (
+            <a href={workflowRecommendation.href} className="theme-action-primary inline-flex min-h-11 items-center rounded-lg px-3 py-2 text-xs font-semibold">{workflowRecommendation.label}</a>
+          )}
+        </div>
         <p className="mt-3 text-xs text-[var(--text-secondary)]">Puedes volver a cualquier paso disponible sin perder los cambios. La transcripción es opcional.</p>
       </nav>
       <section id="studio-source" tabIndex={-1} className="scroll-mt-6 rounded-2xl border border-[var(--border)] bg-[var(--theme-panel)] p-4">
