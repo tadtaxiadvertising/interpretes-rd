@@ -16,8 +16,14 @@ const srt=Buffer.from([
 ].join('\n'));
 test.describe('complete isolated editor',()=>{
   test.use({hasTouch:true,isMobile:true});
-  for(const width of [320,390]){
-    test(`classifies and transfers reviewed cuts at ${width}px`,async({page,context},testInfo)=>{
+  const journeys=[
+    {width:320,mode:'normal'},
+    {width:390,mode:'normal'},
+    {width:390,mode:'expired'},
+    {width:390,mode:'reload'},
+  ] as const;
+  for(const {width,mode} of journeys){
+    test(`classifies and transfers reviewed cuts at ${width}px (${mode})`,async({page,context},testInfo)=>{
       const requests:string[]=[];
       await context.route('**/*',route=>{
         const url=new URL(route.request().url());
@@ -86,6 +92,41 @@ test.describe('complete isolated editor',()=>{
       await link.tap();
       const result=await page.evaluate(t=>window.inspectEditorTransfer(t),token);
       expect(result).toEqual({count:2,languages:['en','es'],sizes:[32044,32044],privateTextInManifest:false});
+      if(mode!=='normal'){
+        if(mode==='expired'){
+          // Advance the browser's wall clock beyond the actual five-minute TTL.
+          // Do not modify the handoff module or clear its state manually.
+          const now=await page.evaluate(()=>Date.now());
+          await page.clock.setFixedTime(now+5*60*1000+1000);
+        }else{
+          // A real document reload must discard the in-memory package.
+          page.once('dialog',dialog=>dialog.accept());
+          await page.reload();
+          await page.waitForFunction(()=>typeof window.mountEditorAssignment==='function');
+        }
+        expect(await page.evaluate(t=>window.inspectEditorTransfer(t),token)).toBeNull();
+        await page.evaluate(t=>window.mountEditorAssignment(t),token);
+        const recovery=page.getByRole('region',{name:'Recuperación de transferencia de Audio Studio'});
+        await expect(recovery).toBeVisible();
+        await expect(recovery).toContainText('Transferencia no recuperable en esta pestaña');
+        await expect(recovery).toContainText('no sobrevive a una recarga');
+        await expect(recovery).toContainText('Consulta las sesiones existentes antes de repetir una asignación');
+        const restore=recovery.getByRole('link',{name:'Recuperar proyecto en Audio Studio (nueva pestaña)'});
+        await expect(restore).toHaveAttribute('href','/admin/roleplays/studio');
+        await expect(restore).toHaveAttribute('target','_blank');
+        const sessions=recovery.getByRole('link',{name:'Consultar sesiones existentes (nueva pestaña)'});
+        await expect(sessions).toHaveAttribute('href','/admin/roleplays');
+        await expect(sessions).toHaveAttribute('target','_blank');
+        await expect(page.locator('#manifest-roleplay-upload')).toBeEnabled();
+        const emptySummary=page.getByRole('region',{name:'Resumen de asignación'});
+        await expect(emptySummary).toContainText('Sin seleccionar');
+        await expect(emptySummary).toContainText('0 de 1');
+        await expect(page.getByRole('button',{name:'Elegir destinatario',exact:true})).toHaveCount(0);
+        await expect(page.getByText('Paquete de Audio Studio verificado.',{exact:false})).toHaveCount(0);
+        expect(requests).toHaveLength(0);
+        await testInfo.attach('editor-recovery.json',{body:JSON.stringify({width,mode,missingTransfer:true,recoveryGuidanceVisible:true,readyScenarios:0,blockedRequests:requests.length},null,2),contentType:'application/json'});
+        return;
+      }
       // Mount the real receiving form within the same browser document.
       await page.evaluate(t=>window.mountEditorAssignment(t),token);
       await expect(page.getByText('Paquete de Audio Studio verificado. Selecciona el destinatario y revisa los escenarios antes de crear.')).toBeVisible();
