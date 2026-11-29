@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import LibraryPlaybackGroup, { LibraryScenarioReviewCheck, LibraryScenarioVisibility } from './LibraryPlaybackGroup';
 
@@ -292,6 +292,49 @@ describe('library preview playback', () => {
     expect(checks[1].checked).toBe(true);
     expect(first.play).not.toHaveBeenCalled();
     expect(second.play).not.toHaveBeenCalled();
+  });
+
+  it('bounds renewal requests, releases a slot on timeout and ignores a stale response', async () => {
+    vi.useFakeTimers();
+    try {
+      const requests: Array<{signal: AbortSignal; resolve: (response: unknown) => void}> = [];
+      const fetchMock = vi.fn((_url: string, options: RequestInit) => new Promise(resolve => {
+        requests.push({signal: options.signal as AbortSignal, resolve});
+      }));
+      vi.stubGlobal('fetch', fetchMock);
+      const {unmount} = render(<LibraryPlaybackGroup renewal={{sourceSessionId:'session-123',fingerprint:'a'.repeat(64)}} scenarios={Array.from({length:5},(_,index) => ({title:'Scenario '+index,available:true}))}>
+        {Array.from({length:5},(_,index) => <article key={index} aria-label={'Card '+index} id={'library-scenario-'+(index+1)}>
+          <audio data-scenario-index={index} aria-label={'Audio '+index} src={'https://storage.invalid/old-'+index}/>
+          <LibraryScenarioReviewCheck index={index} available/>
+        </article>)}
+      </LibraryPlaybackGroup>);
+      const audios = Array.from({length:5},(_,index) => mockAudio('Audio '+index).audio);
+      const load = vi.spyOn(audios[0],'load').mockImplementation(() => {});
+      const renewButton = (index: number) => within(screen.getByRole('article',{name:'Card '+index})).getByRole('button',{name:/Renovar enlace de audio|Renovando enlace/}) as HTMLButtonElement;
+      audios.forEach(audio => fireEvent.error(audio));
+      fireEvent.click(renewButton(0));
+      fireEvent.click(renewButton(0));
+      for (const index of [1,2,3]) fireEvent.click(renewButton(index));
+      expect(renewButton(4).disabled).toBe(true);
+      fireEvent.click(renewButton(4));
+      expect(fetchMock).toHaveBeenCalledTimes(4);
+      await act(async () => { vi.advanceTimersByTime(15000); });
+      expect(requests.every(request => request.signal.aborted)).toBe(true);
+      expect(renewButton(4).disabled).toBe(false);
+      expect(within(screen.getByRole('article',{name:'Card 0'})).getByText('La renovación tardó demasiado. Inténtalo de nuevo.')).toBeTruthy();
+      fireEvent.click(renewButton(0));
+      expect(fetchMock).toHaveBeenCalledTimes(5);
+      await act(async () => { requests[0].resolve({ok:true,json:async () => ({success:true,data:{audioUrl:'https://storage.invalid/stale'}})}); });
+      expect(audios[0].src).toBe('https://storage.invalid/old-0');
+      expect(load).not.toHaveBeenCalled();
+      expect(renewButton(0).disabled).toBe(true);
+      unmount();
+      expect(requests[4].signal.aborted).toBe(true);
+      await act(async () => { requests[4].resolve({ok:true,json:async () => ({success:true,data:{audioUrl:'https://storage.invalid/late'}})}); });
+      expect(load).not.toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('only advances with explicit opt-in, stops at the end and never marks review', async () => {
