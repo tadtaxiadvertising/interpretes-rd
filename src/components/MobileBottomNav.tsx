@@ -3,9 +3,9 @@
 import { useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
-import { Menu, X } from 'lucide-react';
+import { Menu, Search, X } from 'lucide-react';
 import { cn } from '@/lib/utils';
-import { adminMenu, interpreterMenu } from './Sidebar';
+import { adminMenu, filterAdminMenu, interpreterMenu } from './Sidebar';
 import type { UserRole } from '@/lib/types';
 
 interface MobileBottomNavProps {
@@ -25,6 +25,8 @@ const INTERPRETER_PRIMARY = ['/dashboard', '/dashboard/roleplays', '/dashboard/c
 export function MobileBottomNav({ role }: MobileBottomNavProps) {
   const pathname = usePathname();
   const [showMore, setShowMore] = useState(false);
+  const [query, setQuery] = useState('');
+  const searchRef = useRef<HTMLInputElement>(null);
   const moreButtonRef = useRef<HTMLButtonElement>(null);
   const firstMoreLinkRef = useRef<HTMLAnchorElement>(null);
   const isAdmin = role === 'admin';
@@ -44,14 +46,18 @@ export function MobileBottomNav({ role }: MobileBottomNavProps) {
   useEffect(() => {
     // Opening a link must not leave the floating menu over the destination.
     setShowMore(false);
+    setQuery('');
   }, [pathname]);
 
   useEffect(() => {
-    if (showMore) firstMoreLinkRef.current?.focus();
-  }, [showMore]);
+    if (!showMore) return;
+    if (isAdmin) searchRef.current?.focus();
+    else firstMoreLinkRef.current?.focus();
+  }, [showMore, isAdmin]);
 
   const closeMore = () => {
     setShowMore(false);
+    setQuery('');
     moreButtonRef.current?.focus();
   };
 
@@ -60,6 +66,7 @@ export function MobileBottomNav({ role }: MobileBottomNavProps) {
     const onEscape = (event: KeyboardEvent) => {
       if (event.key === 'Escape') {
         setShowMore(false);
+        setQuery('');
         moreButtonRef.current?.focus();
       }
     };
@@ -67,7 +74,9 @@ export function MobileBottomNav({ role }: MobileBottomNavProps) {
     return () => window.removeEventListener('keydown', onEscape);
   }, [showMore]);
 
-  const sections = Array.from(new Set(secondary.map((item) => item.section || 'Más opciones')));
+  const searching = isAdmin && Boolean(query.trim());
+  const panelItems = searching ? filterAdminMenu(items, query) : secondary;
+  const sections = Array.from(new Set(panelItems.map((item) => item.section || 'Más opciones')));
 
   return (
     <nav
@@ -99,20 +108,31 @@ export function MobileBottomNav({ role }: MobileBottomNavProps) {
                 <X size={18} aria-hidden="true" />
               </button>
             </div>
+            {isAdmin && (
+              <div className="mb-4">
+                <div className="flex min-h-11 items-center gap-2 rounded-xl border border-[var(--border)] px-3 focus-within:ring-2 focus-within:ring-[var(--theme-focus)]">
+                  <Search size={18} aria-hidden="true" className="shrink-0 text-[var(--text-secondary)]" />
+                  <input ref={searchRef} type="search" aria-label="Buscar funciones administrativas" placeholder="Buscar módulo…" value={query} onChange={(event) => setQuery(event.target.value)} className="min-w-0 flex-1 bg-transparent text-base text-[var(--foreground)] outline-none placeholder:text-[var(--text-secondary)] [&::-webkit-search-cancel-button]:appearance-none" />
+                  {query && <button type="button" aria-label="Limpiar búsqueda" onClick={() => { setQuery(''); searchRef.current?.focus(); }} className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg text-[var(--text-secondary)] hover:bg-[var(--theme-hover)] focus-visible:outline-2 focus-visible:outline-[var(--theme-focus)]"><X size={16} aria-hidden="true" /></button>}
+                </div>
+                {searching && <p role="status" className="mt-2 px-1 text-xs text-[var(--text-secondary)]">{panelItems.length} {panelItems.length === 1 ? 'resultado' : 'resultados'}</p>}
+              </div>
+            )}
+            {searching && !panelItems.length && <p className="px-2 py-4 text-sm text-[var(--text-secondary)]">No encontramos módulos. Prueba con otro término.</p>}
             {sections.map((section) => (
               <div key={section} className="mb-4 last:mb-0">
                 <h3 className="mb-2 px-2 text-[11px] font-semibold uppercase tracking-wider text-[var(--text-secondary)]">{section}</h3>
                 <div className="grid grid-cols-1 gap-1 sm:grid-cols-2">
-                  {secondary.filter((item) => (item.section || 'Más opciones') === section).map((item) => {
+                  {panelItems.filter((item) => (item.section || 'Más opciones') === section).map((item) => {
                     const Icon = item.icon;
                     const active = current?.href === item.href;
                     return (
                       <Link
                         key={item.href}
                         href={item.href}
-                        ref={item.href === secondary[0]?.href ? firstMoreLinkRef : undefined}
+                        ref={item.href === panelItems[0]?.href ? firstMoreLinkRef : undefined}
                         aria-current={active ? 'page' : undefined}
-                        onClick={() => setShowMore(false)}
+                        onClick={() => { setShowMore(false); setQuery(''); }}
                         className={cn(
                           'flex min-h-11 items-center gap-3 rounded-xl px-3 text-sm font-medium transition-colors',
                           active ? 'bg-blue-500/10 text-[var(--theme-active)]' : 'text-[var(--text-secondary)] hover:bg-[var(--theme-hover)] hover:text-[var(--foreground)]'
@@ -138,6 +158,8 @@ export function MobileBottomNav({ role }: MobileBottomNavProps) {
             <Link
               key={item.href}
               href={item.href}
+              aria-label={item.label}
+              onClick={() => { setShowMore(false); setQuery(''); }}
               aria-current={active ? 'page' : undefined}
               className={cn(
                 'flex min-w-0 flex-col items-center justify-center gap-1 rounded-lg px-1 text-center text-[10px] font-medium transition-colors focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-[var(--theme-focus)]',
@@ -145,7 +167,7 @@ export function MobileBottomNav({ role }: MobileBottomNavProps) {
               )}
             >
               <Icon size={19} aria-hidden="true" />
-              <span className="max-w-full truncate">{item.label}</span>
+              <span className="max-w-full truncate">{isAdmin && item.href === '/admin' ? 'Inicio' : item.label}</span>
             </Link>
           );
         })}
@@ -155,7 +177,7 @@ export function MobileBottomNav({ role }: MobileBottomNavProps) {
           aria-label={showMore ? 'Ocultar más secciones' : 'Mostrar más secciones'}
           aria-expanded={showMore}
           aria-controls="mobile-more-panel"
-          onClick={() => setShowMore((open) => !open)}
+          onClick={() => { if (showMore) closeMore(); else setShowMore(true); }}
           className={cn(
             'flex min-w-0 flex-col items-center justify-center gap-1 rounded-lg px-1 text-[10px] font-medium transition-colors focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-[var(--theme-focus)]',
             showMore || secondaryActive ? 'bg-blue-500/10 text-[var(--theme-active)]' : 'text-[var(--text-secondary)] hover:bg-[var(--theme-hover)] hover:text-[var(--foreground)]'
