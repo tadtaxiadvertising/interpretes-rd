@@ -2,6 +2,21 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { GET } from './route';
 
 describe('GET /api/version', () => {
+  it('reports a validated compilation token without changing the provenance JSON', async () => {
+    const token = '12345678-1234-4123-8123-123456789abc';
+    vi.stubEnv('NEXT_PUBLIC_APP_BUILD_TOKEN', token);
+    vi.stubEnv('GIT_SHA', '');
+    vi.stubEnv('BUILD_TIMESTAMP', '');
+    const response = await GET();
+    expect(response.headers.get('X-App-Build-Token')).toBe(token);
+    expect(await response.json()).toEqual({ buildTimestamp: null, buildId: null });
+  });
+
+  it.each(['', 'SYNTHETIC_PRIVATE_VALUE'])('omits missing or invalid build token (%s)', async (token) => {
+    vi.stubEnv('NEXT_PUBLIC_APP_BUILD_TOKEN', token);
+    expect((await GET()).headers.get('X-App-Build-Token')).toBeNull();
+  });
+
   afterEach(() => {
     vi.unstubAllEnvs();
   });
