@@ -26,6 +26,9 @@ jobs:
   audit:
     name: Audit orphaned Roleplay MP3s
     runs-on: ubuntu-latest
+    # Secrets are scoped to the production environment in this repository.
+    # Declaring it is required for the audit to have credentials at all.
+    environment: production
     env:
       DATABASE_URL: ${{ secrets.DIRECT_URL }}
       NEXT_PUBLIC_SUPABASE_URL: ${{ secrets.NEXT_PUBLIC_SUPABASE_URL }}
