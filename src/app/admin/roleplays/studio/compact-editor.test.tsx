@@ -55,6 +55,37 @@ describe('Audio Studio compact editing', () => {
     return player;
   }
 
+  it('recommends the next editorial action from the full project, including hidden issues', () => {
+    loadAudio(120);
+    const guide = () => within(screen.getByRole('region', { name: 'Siguiente paso recomendado' }));
+    expect(guide().getByRole('link', { name: 'Ir a las opciones de corte' }).getAttribute('href')).toBe('#studio-subtitles');
+    fireEvent.click(screen.getByRole('button', { name: /Añadir fragmento/ }));
+    chooseProfile(1, 'client');
+    fireEvent.change(screen.getByLabelText('Título'), { target: { value: '' } });
+    const search = screen.getByRole('searchbox', { name: 'Buscar intervenciones' });
+    fireEvent.change(search, { target: { value: 'ningún resultado' } });
+    const route = within(screen.getByRole('navigation', { name: 'Ruta de creación del roleplay' }));
+    expect(route.getByRole('link', { name: /3. Intervenciones/ }).textContent).not.toContain('Listo');
+    fireEvent.click(guide().getByRole('button', { name: 'Resolver siguiente incidencia' }));
+    expect(search).toHaveProperty('value', '');
+    expect(screen.getByLabelText('Título')).toHaveProperty('value', '');
+    fireEvent.change(screen.getByLabelText('Título'), { target: { value: 'Consulta' } });
+    expect(guide().getByRole('button', { name: 'Revisar siguiente intervención' })).toBeTruthy();
+    expect(route.getByRole('link', { name: /3. Intervenciones/ }).textContent).not.toContain('Listo');
+    fireEvent.click(guide().getByRole('button', { name: 'Revisar siguiente intervención' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Confirmar y avanzar' }));
+    expect(guide().getByRole('link', { name: 'Continuar a finalización' }).getAttribute('href')).toBe('#studio-export');
+    expect(route.getByRole('link', { name: /3. Intervenciones/ }).textContent).toContain('Listo');
+    expect(HTMLMediaElement.prototype.play).not.toHaveBeenCalled();
+    expect(URL.createObjectURL).toHaveBeenCalledTimes(1);
+  });
+
+  it('starts with a recording recommendation before a source is selected', () => {
+    render(<RoleplayStudioPage />);
+    const guide = within(screen.getByRole('region', { name: 'Siguiente paso recomendado' }));
+    expect(guide.getByRole('link', { name: 'Ir a la grabación' }).getAttribute('href')).toBe('#studio-source');
+  });
+
   it('opens the library in another tab while retaining edits and guarding same-tab navigation', () => {
     const player = loadAudio(120);
     fireEvent.click(screen.getByRole('button', { name: /Añadir fragmento/ }));
