@@ -75,3 +75,5 @@ El mismo recorrido también comprueba dos casos de pérdida de la referencia ant
 ### Recuperación de una publicación simulada con idempotencia
 
 Un recorrido adicional activa únicamente las props de recuperación en el fixture y captura localmente todas las solicitudes de publicación y recibo. Simula HTTP 503, recibo NOT_FOUND, recibo COMPLETED con conteo incorrecto y finalmente un recibo compatible. Comprueba que la referencia y la clave permanezcan iguales, que no se reenvíen los audios y que la sesión sintética solo se muestre tras una respuesta compatible. No se conecta al backend ni demuestra el comportamiento transaccional de la base de datos.
+
+Otro recorrido recarga el documento tras la publicación simulada fallida y vuelve a montar el formulario sin el paquete ni el destinatario original. Conserva solo la referencia copiada por el operador de prueba. Con la creación con clave pausada y la consulta habilitada, rechaza una referencia inválida sin llamadas, restaura la válida, simula un HTTP 403 y comprueba que el borrador queda bloqueado hasta consultar un recibo compatible. El rechazo por acceso es simulado; no acredita autenticación ni permisos reales.
