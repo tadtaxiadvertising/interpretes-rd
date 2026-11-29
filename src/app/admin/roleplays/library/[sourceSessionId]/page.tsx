@@ -4,6 +4,7 @@ import { notFound, redirect } from 'next/navigation';
 import { resolveCurrentIdentity } from '@/lib/identity/resolve-user';
 import prisma from '@/lib/prisma';
 import { getAdminReviewUrl } from '@/lib/roleplay';
+import { signLibraryPreviewLinks } from '@/lib/roleplay-library-preview-links';
 import { getReusableRoleplayAudio, getRoleplaySnapshotHash } from '@/lib/roleplay-library';
 import { openingAssignmentConfigured } from '@/lib/roleplay/direct-upload-pilot-config';
 import { roleplayLibraryContextQuery, roleplayLibraryReturnHref, type RoleplayLibraryContext } from '@/lib/roleplay-library-topics';
@@ -69,34 +70,27 @@ export default async function RoleplayLibraryDetailPage({
   });
   if (visibility?.archivedAt) notFound();
 
-  const preview: Array<{ title: string; order: number; durationLimitSec: number | null; scriptPrompt: string | null; expectedKeys: string[]; studioTurn: number | null; studioSpeaker: string | null; studioLanguage: string | null; sourceStartSec: number | null; sourceEndSec: number | null; audioUrl: string | null }> = [];
-
-  // Keep signed links scoped to this authenticated administrative page,
-  // and do not block the entire preview if an old object has been deleted.
-  for (let index = 0; index < source.scenarios.length; index++) {
-    const scenario = source.scenarios[index];
-    let audioUrl: string | null = null;
-    try {
-      audioUrl = await getAdminReviewUrl(reusable.kind === 'private' ? scenario.baseAudioUrl : reusable.paths[index]);
-    } catch {
-      // Storage exceptions may embed signed URLs or object keys. Log only
-      // a stable category, never participant/scenario IDs or provider details.
-      console.error('[ADMIN ROLEPLAY LIBRARY] Preview audio unavailable:', 'StorageError');
-    }
-    preview.push({
-      title: scenario.title,
-      order: scenario.order,
-      durationLimitSec: scenario.durationLimitSec,
-      scriptPrompt: scenario.scriptPrompt,
-      expectedKeys: scenario.expectedKeys,
-      studioTurn: scenario.studioTurn,
-      studioSpeaker: scenario.studioSpeaker,
-      studioLanguage: scenario.studioLanguage,
-      sourceStartSec: scenario.sourceStartSec,
-      sourceEndSec: scenario.sourceEndSec,
-      audioUrl,
-    });
-  }
+  // Sign only validated references, with bounded parallelism and request-local
+  // deduplication. Missing objects remain isolated to their own scenarios.
+  const references = source.scenarios.map((scenario, index) =>
+    reusable.kind === 'private' ? scenario.baseAudioUrl : reusable.paths[index]);
+  const audioUrls = await signLibraryPreviewLinks(references, getAdminReviewUrl, () => {
+    // Never log provider errors, object paths, or signed URLs.
+    console.error('[ADMIN ROLEPLAY LIBRARY] Preview audio unavailable:', 'StorageError');
+  });
+  const preview = source.scenarios.map((scenario, index) => ({
+    title: scenario.title,
+    order: scenario.order,
+    durationLimitSec: scenario.durationLimitSec,
+    scriptPrompt: scenario.scriptPrompt,
+    expectedKeys: scenario.expectedKeys,
+    studioTurn: scenario.studioTurn,
+    studioSpeaker: scenario.studioSpeaker,
+    studioLanguage: scenario.studioLanguage,
+    sourceStartSec: scenario.sourceStartSec,
+    sourceEndSec: scenario.sourceEndSec,
+    audioUrl: audioUrls[index],
+  }));
 
   const findings = preview.map(libraryReviewFindings);
   const assignment = libraryAssignmentPreviewState(preview, reusable.kind, openingAssignmentConfigured(process.env));
