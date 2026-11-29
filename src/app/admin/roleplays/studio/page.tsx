@@ -85,6 +85,7 @@ export default function RoleplayStudioPage() {
   const excludedTimelineTurns = useMemo(() => excludedTurns.map(entry => entry.turn), [excludedTurns]);
   const [trashOpen, setTrashOpen] = useState(false);
   const [timelineOpen, setTimelineOpen] = useState(false);
+  const [focusBatchToolsOpen, setFocusBatchToolsOpen] = useState(false);
   const [reviewCenterOpen, setReviewCenterOpen] = useState(false);
   const [reviewCenterRequested, setReviewCenterRequested] = useState(false);
   useEffect(() => {
@@ -500,6 +501,7 @@ export default function RoleplayStudioPage() {
     setExcludedTurns([]);
     setTrashOpen(false);
     setTimelineOpen(false);
+    setFocusBatchToolsOpen(false);
     setReviewCenterOpen(false);
     setReviewCategory('all');
     setAdvancedTurnId(null);
@@ -3127,7 +3129,7 @@ export default function RoleplayStudioPage() {
               <button type="button" onClick={() => {
                 if (!focusMode && focusedTurn) setExpandedSegmentId(focusedTurn.segment.id);
                 setFocusMode(previous => !previous);
-                if (focusMode) setImmersiveMode(false);
+                if (focusMode) { setImmersiveMode(false); setFocusBatchToolsOpen(false); }
               }}
                 aria-pressed={focusMode}
                 className="min-h-11 min-w-11 rounded-lg border sm:min-h-0 sm:min-w-0 border-[var(--border)] px-3 py-1.5 text-xs font-semibold text-[var(--theme-link)]">
@@ -3328,6 +3330,20 @@ export default function RoleplayStudioPage() {
               })}
             </div>
           </section>}
+          {focusMode && (sourceGroups.length > 0 || pendingSpeakerIds.length > 1 ||
+            profileLanguagePendingIds.length > 0 || pendingLanguageIds.length > 1 || focusBatchToolsOpen) && (
+            <button type="button" aria-expanded={focusBatchToolsOpen} aria-controls="studio-focus-batch-tools"
+              onClick={() => setFocusBatchToolsOpen(previous => !previous)}
+              className="theme-action-secondary flex min-h-11 w-full flex-wrap items-center justify-between gap-2 rounded-lg px-3 py-2 text-sm font-semibold">
+              <span>{focusBatchToolsOpen ? 'Ocultar herramientas agrupadas' : 'Mostrar herramientas agrupadas'}</span>
+              <span className="text-xs font-normal">{sourceGroups.length} grupos de voz · {pendingSpeakerIds.length} sin perfil visibles</span>
+            </button>
+          )}
+          <div id="studio-focus-batch-tools" hidden={focusMode && !focusBatchToolsOpen} className={focusMode && !focusBatchToolsOpen ? 'hidden' : 'space-y-3'}>
+          {focusMode && focusBatchToolsOpen && !sourceGroups.length && pendingSpeakerIds.length <= 1 &&
+            !profileLanguagePendingIds.length && pendingLanguageIds.length <= 1 && (
+            <p className="text-xs text-[var(--text-secondary)]">No hay acciones agrupadas disponibles para esta selección.</p>
+          )}
           {sourceGroups.length > 0 && (
             <section aria-label="Grupos de voz" className="space-y-2 rounded-xl border border-[var(--border)] bg-[var(--theme-panel)] p-3">
               <h3 className="text-sm font-semibold text-[var(--foreground)]">Grupos de voz</h3>
@@ -3388,6 +3404,7 @@ export default function RoleplayStudioPage() {
 
             </section>
           )}
+          </div>
           <details className="space-y-3 rounded-lg border border-teal-400/20 bg-teal-400/5 p-3">
             <summary className="cursor-pointer text-sm font-semibold text-[var(--theme-info)]">
               Protocolos de interpretación consecutiva (opcional)

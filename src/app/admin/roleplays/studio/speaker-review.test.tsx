@@ -155,6 +155,7 @@ describe('Roleplay Studio waveforms and bilingual speaker editing', () => {
     expect(screen.getByRole('button', { name: 'Aplicar perfil a 1 turnos de la misma etiqueta' })).toBeTruthy();
     fireEvent.change(screen.getByRole('searchbox', { name: 'Buscar intervenciones' }), { target: { value: 'Hello' } });
     expect(screen.queryByRole('button', { name: /Aplicar perfil a .* turnos de la misma etiqueta/ })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: /Mostrar herramientas agrupadas/ }));
     fireEvent.change(screen.getByLabelText('Etiqueta de voz'), { target: { value: 'speaker 1' } });
     fireEvent.click(screen.getByRole('button', { name: 'Aplicar perfil a 1 turnos de la misma etiqueta' }));
     fireEvent.click(screen.getByRole('button', { name: 'Volver a lista' }));
@@ -180,9 +181,20 @@ describe('Roleplay Studio waveforms and bilingual speaker editing', () => {
     fireEvent.change(selector, { target: { value: selector.options[0].value } });
     const navigation = screen.getByRole('navigation', {name:'Navegador de intervenciones'});
     const card = profileGroup().closest('article')!;
+    const toggle = screen.getByRole('button', {name:/Mostrar herramientas agrupadas/});
+    expect(toggle.getAttribute('aria-expanded')).toBe('false');
+    expect(screen.queryByRole('region', {name:'Grupos de voz'})).toBeNull();
+    expect(screen.queryByRole('region', {name:'Clasificación rápida de perfiles'})).toBeNull();
+    expect(screen.getByRole('button',{name:'Confirmar y avanzar'})).toBeTruthy();
+    expect(screen.getByRole('button',{name:'Excluir y avanzar'})).toBeTruthy();
+    fireEvent.click(toggle);
+    expect(toggle.getAttribute('aria-expanded')).toBe('true');
     const groups = screen.getByRole('region', {name:'Grupos de voz'});
     expect(navigation.compareDocumentPosition(card) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(card.compareDocumentPosition(groups) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(screen.getAllByRole('group',{name:/^Perfil de intervención /})).toHaveLength(1);
+    fireEvent.click(toggle);
+    expect(screen.queryByRole('region', {name:'Grupos de voz'})).toBeNull();
     expect(screen.getAllByRole('group',{name:/^Perfil de intervención /})).toHaveLength(1);
     chooseProfile('doctor');
     fireEvent.click(screen.getByRole('button', { name: 'Aplicar perfil a 1 turnos de la misma etiqueta' }));
@@ -362,6 +374,7 @@ describe('Roleplay Studio waveforms and bilingual speaker editing', () => {
     expect(profileGroups()).toHaveLength(1);
     fireEvent.click(screen.getByRole('button', { name: 'Centro de revisión (2)' }));
     fireEvent.click(screen.getByRole('button', { name: 'Elegir perfil de intervención 2' }));
+    expect(screen.queryByRole('region', {name:'Grupos de voz'})).toBeNull();
     expect(screen.getByLabelText('Etiqueta de voz')).toHaveProperty('value', '');
     expect(screen.getByRole('searchbox', { name: 'Buscar intervenciones' })).toHaveProperty('value', '');
     expect(screen.getByText('Intervención 2 de 2 · 2 de 2 visibles')).toBeTruthy();
