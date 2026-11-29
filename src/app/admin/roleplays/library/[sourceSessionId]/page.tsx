@@ -141,7 +141,7 @@ export default async function RoleplayLibraryDetailPage({
         </p>
       </section>
 
-      <LibraryPlaybackGroup key={source.id + ':' + fingerprint} scenarios={preview.map((scenario, index) => ({ title: scenario.title, available: scenario.audioUrl !== null, reviewCount: findings[index].length }))}>
+      <LibraryPlaybackGroup key={source.id + ':' + fingerprint} renewal={{ sourceSessionId: source.id, fingerprint }} scenarios={preview.map((scenario, index) => ({ title: scenario.title, available: scenario.audioUrl !== null, reviewCount: findings[index].length }))}>
         {preview.map((scenario, index) => (
           <article key={index} id={`library-scenario-${index + 1}`} tabIndex={-1} aria-label={`Escenario ${index + 1}: ${scenario.title}`} className="scroll-mt-24 min-w-0 rounded-2xl border border-[var(--border)] bg-[var(--theme-panel)] p-4 sm:p-5 focus:outline-2 focus:outline-[var(--theme-focus)] focus:outline-offset-2">
             <div className="flex items-center gap-3">
