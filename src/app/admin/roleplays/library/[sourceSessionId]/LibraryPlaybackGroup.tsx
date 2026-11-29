@@ -105,7 +105,7 @@ export default function LibraryPlaybackGroup({ children, scenarios = [], renewal
     if (rate === undefined) return;
     playbackRateRef.current = rate;
     setPlaybackRate(rate);
-    for (const audio of group.current?.querySelectorAll('audio[data-scenario-index]') ?? []) {
+    for (const audio of group.current?.querySelectorAll<HTMLAudioElement>('audio[data-scenario-index]') ?? []) {
       if (mediaIndex(audio) !== undefined) applyReviewPlaybackRate(audio, rate);
     }
   };
