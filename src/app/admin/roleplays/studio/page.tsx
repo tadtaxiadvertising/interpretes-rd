@@ -19,7 +19,7 @@ import { proposeStudioBoundaries } from '@/lib/roleplay-studio/boundary-proposal
 import { restoreExcludedIssue, STUDIO_MAX_EXCLUDED_TURNS } from '@/lib/roleplay-studio/editorial-trash';
 import { useStudioLocalRecovery, type RestoredStudioRecovery } from './useStudioLocalRecovery';
 import { studioReviewIssue, nextUnconfirmedTurn, inspectStudioReview, studioTurnFieldValidity, type StudioReviewCode } from '@/lib/roleplay-studio/quick-review';
-import { sourceSpeakerGroup, propagateSpeakerProfile, summarizeSourceSpeakerGroups } from '@/lib/roleplay-studio/speaker-groups';
+import { sourceSpeakerGroup, propagateSpeakerProfile, summarizeSourceSpeakerGroups, inspectSpeakerProfilePropagation } from '@/lib/roleplay-studio/speaker-groups';
 import { planStudioPublicationParts, STUDIO_PACKAGE_AUDIO_SECONDS, type StudioPublicationPart } from '@/lib/roleplay-studio/publication-parts';
 import { planGaplessPair, type GaplessPairPlan } from '@/lib/roleplay-studio/gapless-pair-preview';
 import { validStudioRanges, studioSelectedSeconds } from '@/lib/roleplay-studio/compound-cuts';
@@ -2139,8 +2139,9 @@ export default function RoleplayStudioPage() {
   const focusedTurn = visibleSegments[focusIndex];
   const renderedSegments = focusMode ? (focusedTurn ? [focusedTurn] : []) : visibleSegments;
   const focusedTurnId = focusedTurn?.segment.id;
-  const sourceProfileCount = useMemo(() => focusedTurnId
-    ? propagateSpeakerProfile(segments, focusedTurnId, { visibleIds: visibleSpeakerTurnIds, protectedIds: confirmedIds }).changed : 0, [segments, focusedTurnId, visibleSpeakerTurnIds, confirmedIds]);
+  const sourceProfilePreview = useMemo(() => focusedTurnId
+    ? inspectSpeakerProfilePropagation(segments, focusedTurnId, { visibleIds: visibleSpeakerTurnIds, protectedIds: confirmedIds }) : null,
+    [segments, focusedTurnId, visibleSpeakerTurnIds, confirmedIds]);
   const selectFocusedTurn = (id: string, issue?: StudioReviewCode) => {
     // Selecting another turn is not a request to keep listening to the old one.
     if (id !== focusedTurnId || previewingId?.startsWith('boundary-proposal:')) {
@@ -3214,7 +3215,8 @@ export default function RoleplayStudioPage() {
               focusIndex={focusIndex} totalTurns={segments.length} workspaceActive={workspaceActive}
               canConfirmFocused={canConfirmFocused} editingDisabled={busy || draftBusy || analyzingSilences}
               confirmed={confirmedIds.has(focusedTurn.segment.id)} focusedReviewIssue={focusedReviewIssue}
-              sourceProfileCount={sourceProfileCount}
+              sourceProfileCount={sourceProfilePreview?.eligibleIds.size ?? 0}
+              sourceProfilePreview={sourceProfilePreview ?? undefined}
               previewActive={previewingId === focusedTurn.segment.id || pairPreviewId === focusedTurn.segment.id}
               playhead={playhead} duration={duration}
               onFocusCard={() => focusStudioIntervention(focusedTurn.segment.id, !workspaceActive)}
