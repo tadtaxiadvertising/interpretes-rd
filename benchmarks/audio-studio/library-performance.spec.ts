@@ -84,7 +84,7 @@ test('profiles real native audio and pointer seeking in the 60-scenario review',
     }
     await expect.poll(() => audio.evaluate((node: HTMLAudioElement) => node.currentTime)).toBeGreaterThan(10);
     await expect(toolbar.getByRole('button', { name: 'Reproducir escenario' })).toBeVisible();
-    await expect(page.getByRole('checkbox', { name: 'Comprobación editorial del escenario 1' })).not.toBeChecked();
+    await expect(page.getByRole('checkbox', { name: 'Comprobación editorial del escenario 1', exact: true })).not.toBeChecked();
     await toolbar.getByRole('button', { name: 'Escenario siguiente' }).click();
     await expect(toolbar.getByRole('slider')).toBeDisabled();
     const after = await cdp.send('Performance.getMetrics');
@@ -102,6 +102,8 @@ test('profiles real native audio and pointer seeking in the 60-scenario review',
       })),
     };
     await testInfo.attach('library-browser-performance.json', { body: JSON.stringify(report,null,2), contentType: 'application/json' });
+    // Keep a compact, synthetic-only measurement in the CI log as well.
+    console.log('LIBRARY_BROWSER_PERFORMANCE ' + JSON.stringify(report));
     expect(traffic.requests.length).toBeGreaterThan(0);
     expect(traffic.requests.every(item => item.index === 0)).toBe(true);
     expect(traffic.external()).toBe(0);
