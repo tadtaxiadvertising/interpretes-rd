@@ -8,31 +8,53 @@ export function sourceSpeakerGroup(label: string | null): string | undefined {
 type GroupTurn = { id: string; start: number; title: string; speakerRole: StudioSpeakerRole;
   language: StudioLanguage; sourceSpeakerGroup?: string };
 
-export function propagateSpeakerProfile<T extends GroupTurn>(turns: readonly T[], activeId: string, options: { visibleIds?: ReadonlySet<string>; protectedIds?: ReadonlySet<string> } = {}): {
-  turns: T[]; changed: number;
-} {
+type PropagationOptions = { visibleIds?: ReadonlySet<string>; protectedIds?: ReadonlySet<string> };
+
+export type SpeakerPropagationPreview = {
+  eligibleIds: ReadonlySet<string>;
+  hidden: number;
+  protected: number;
+  incompatible: number;
+};
+
+/** A read-only preview: no sorting, retitling, or allocation of new turns.
+ * Categories are disjoint; already matching visible, unconfirmed turns need no change. */
+export function inspectSpeakerProfilePropagation(
+  turns: readonly GroupTurn[], activeId: string, options: PropagationOptions = {},
+): SpeakerPropagationPreview {
+  const eligibleIds = new Set<string>();
+  const result = { eligibleIds, hidden: 0, protected: 0, incompatible: 0 };
   const active = turns.find(turn => turn.id === activeId);
   const profile = active && studioEditorialProfile(active.speakerRole);
-  if (!active?.sourceSpeakerGroup || !profile || profile.role === 'interpreter' || active.language !== profile.language ||
-      (options.visibleIds && !options.visibleIds.has(active.id))) {
-    return { turns: [...turns], changed: 0 };
+  if (!active?.sourceSpeakerGroup || !profile || profile.role === 'interpreter' ||
+      active.language !== profile.language || (options.visibleIds && !options.visibleIds.has(active.id))) return result;
+  for (const turn of turns) {
+    if (turn.id === activeId || turn.sourceSpeakerGroup !== active.sourceSpeakerGroup) continue;
+    if (options.visibleIds && !options.visibleIds.has(turn.id)) { result.hidden++; continue; }
+    if (options.protectedIds?.has(turn.id)) { result.protected++; continue; }
+    if ((turn.speakerRole !== 'unknown' && turn.speakerRole !== active.speakerRole) ||
+        (turn.language !== 'unknown' && turn.language !== profile.language)) {
+      result.incompatible++;
+      continue;
+    }
+    if (turn.speakerRole !== active.speakerRole || turn.language !== active.language) eligibleIds.add(turn.id);
   }
+  return result;
+}
+
+export function propagateSpeakerProfile<T extends GroupTurn>(turns: readonly T[], activeId: string, options: PropagationOptions = {}): {
+  turns: T[]; changed: number;
+} {
+  const { eligibleIds } = inspectSpeakerProfilePropagation(turns, activeId, options);
+  const active = turns.find(turn => turn.id === activeId);
+  if (!eligibleIds.size || !active) return { turns: [...turns], changed: 0 };
   const order = new Map([...turns].sort((a, b) => a.start - b.start).map((turn, i) => [turn.id, i]));
-  let changed = 0;
-  const result = turns.map(turn => {
-    if (turn.id === activeId || turn.sourceSpeakerGroup !== active.sourceSpeakerGroup ||
-        (options.visibleIds && !options.visibleIds.has(turn.id)) || options.protectedIds?.has(turn.id) ||
-        (turn.speakerRole !== 'unknown' && turn.speakerRole !== active.speakerRole) ||
-        (turn.language !== 'unknown' && turn.language !== profile.language)) return turn;
-    const speakerRole = active.speakerRole;
-    const language = turn.language === 'unknown' ? active.language : turn.language;
-    if (speakerRole === turn.speakerRole && language === turn.language) return turn;
-    changed++;
-    return { ...turn, speakerRole, language, title: titleAfterProfileChange(
-      turn.title, turn.speakerRole, turn.language, order.get(turn.id) ?? 0, speakerRole, language,
+  return { changed: eligibleIds.size, turns: turns.map(turn => {
+    if (!eligibleIds.has(turn.id)) return turn;
+    return { ...turn, speakerRole: active.speakerRole, language: active.language, title: titleAfterProfileChange(
+      turn.title, turn.speakerRole, turn.language, order.get(turn.id) ?? 0, active.speakerRole, active.language,
     ) };
-  });
-  return { turns: result, changed };
+  }) };
 }
 
 /** List only non-identifying source groups already recognized at import.

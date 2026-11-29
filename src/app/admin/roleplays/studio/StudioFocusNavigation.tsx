@@ -14,6 +14,7 @@ type Props = {
   confirmed: boolean;
   focusedReviewIssue: string | null;
   sourceProfileCount: number;
+  sourceProfilePreview?: { hidden: number; protected: number; incompatible: number };
   previewActive: boolean;
   playhead: number;
   duration: number;
@@ -33,7 +34,7 @@ type Props = {
 /** Persistent focus navigation; all audio and editorial operations are delegated. */
 export default function StudioFocusNavigation({
   visibleSegments, focusedTurn, focusIndex, totalTurns, workspaceActive,
-  canConfirmFocused, editingDisabled, confirmed, focusedReviewIssue, sourceProfileCount,
+  canConfirmFocused, editingDisabled, confirmed, focusedReviewIssue, sourceProfileCount, sourceProfilePreview,
   previewActive, playhead, duration, onFocusCard, onSelect, onConfirm, onExclude, onApplyProfile,
   onPreview, onPause, onSkip, onSeek, listenAfterConfirm, onListenAfterConfirmChange,
 }: Props) {
@@ -118,6 +119,13 @@ export default function StudioFocusNavigation({
         </div>
       </details>
       {focusedTurn.segment.sourceSpeakerGroup && <p className="basis-full break-words text-xs text-[var(--text-secondary)]">Etiqueta de origen: {focusedTurn.segment.sourceSpeakerGroup}. Escucha y confirma la voz antes de aplicar el perfil a otros turnos.</p>}
+      {sourceProfilePreview && (sourceProfilePreview.hidden + sourceProfilePreview.protected + sourceProfilePreview.incompatible > 0) && (
+        <p className="basis-full text-xs text-[var(--text-secondary)]">No se modificarán: {[
+          sourceProfilePreview.hidden ? `${sourceProfilePreview.hidden} ocultas por filtros` : '',
+          sourceProfilePreview.protected ? `${sourceProfilePreview.protected} confirmadas` : '',
+          sourceProfilePreview.incompatible ? `${sourceProfilePreview.incompatible} con perfil o idioma distinto` : '',
+        ].filter(Boolean).join(' · ')}.</p>
+      )}
       {sourceProfileCount > 0 && (
         <button type="button" onClick={onApplyProfile} disabled={editingDisabled}
           className="min-h-11 min-w-11 rounded-lg theme-action-secondary px-3 py-2 text-xs font-semibold disabled:opacity-50">
