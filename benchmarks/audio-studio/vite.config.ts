@@ -15,6 +15,7 @@ export default defineConfig({
     rollupOptions: { input: {
       studio: fileURLToPath(new URL('./index.html', import.meta.url)),
       library: fileURLToPath(new URL('./library.html', import.meta.url)),
+      recovery: fileURLToPath(new URL('./recovery.html', import.meta.url)),
     } },
   },
   preview: { host: '127.0.0.1', port: 4178, strictPort: true },

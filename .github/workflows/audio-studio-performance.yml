@@ -8,6 +8,9 @@ on:
       - 'src/app/admin/roleplays/library/**'
       - 'src/lib/roleplay-library-review-state.ts'
       - 'src/lib/roleplay-studio/**'
+      - 'src/lib/roleplay-manifest-import.ts'
+      - 'src/lib/roleplay-external-studio-manifest.ts'
+      - 'src/lib/roleplay-limits.ts'
       - 'src/app/globals.css'
       - '.github/workflows/audio-studio-performance.yml'
   workflow_dispatch:
