@@ -4,6 +4,14 @@ import { createContext, useContext, useEffect, useRef, useState, type ReactNode 
 
 type Scenario = { title: string; available: boolean; reviewCount?: number };
 
+const REVIEW_PLAYBACK_RATES = [0.75, 1, 1.25, 1.5, 2] as const;
+type ReviewPlaybackRate = (typeof REVIEW_PLAYBACK_RATES)[number];
+
+function applyReviewPlaybackRate(audio: HTMLAudioElement, rate: ReviewPlaybackRate) {
+  if (audio.defaultPlaybackRate !== rate) audio.defaultPlaybackRate = rate;
+  if (audio.playbackRate !== rate) audio.playbackRate = rate;
+}
+
 const ReviewContext = createContext<{
   checked: ReadonlySet<number>;
   failed: ReadonlySet<number>;
@@ -53,6 +61,8 @@ export default function LibraryPlaybackGroup({ children, scenarios = [], renewal
   const summary = useRef<HTMLElement>(null);
   const [selected, setSelected] = useState(0);
   const [consecutive, setConsecutive] = useState(false);
+  const [playbackRate, setPlaybackRate] = useState<ReviewPlaybackRate>(1);
+  const playbackRateRef = useRef<ReviewPlaybackRate>(1);
   const consecutiveEnabled = useRef(false);
   const activeAudio = useRef<HTMLAudioElement | null>(null);
   const playbackAttempt = useRef(0);
@@ -90,6 +100,15 @@ export default function LibraryPlaybackGroup({ children, scenarios = [], renewal
     const index = Number(value);
     return scenarios[index]?.available ? index : undefined;
   };
+  const changePlaybackRate = (value: string) => {
+    const rate = REVIEW_PLAYBACK_RATES.find(option => String(option) === value);
+    if (rate === undefined) return;
+    playbackRateRef.current = rate;
+    setPlaybackRate(rate);
+    for (const audio of group.current?.querySelectorAll('audio[data-scenario-index]') ?? []) {
+      if (mediaIndex(audio) !== undefined) applyReviewPlaybackRate(audio, rate);
+    }
+  };
   const stopSequence = () => {
     activeAudio.current = null;
     playbackAttempt.current++;
@@ -105,7 +124,11 @@ export default function LibraryPlaybackGroup({ children, scenarios = [], renewal
   };
   const retry = (index: number) => {
     if (!failed.has(index)) return;
-    group.current?.querySelector<HTMLAudioElement>('audio[data-scenario-index="' + index + '"]')?.load();
+    const audio = group.current?.querySelector<HTMLAudioElement>('audio[data-scenario-index="' + index + '"]');
+    if (!audio) return;
+    applyReviewPlaybackRate(audio, playbackRateRef.current);
+    audio.load();
+    applyReviewPlaybackRate(audio, playbackRateRef.current);
   };
   const renew = async (index: number) => {
     if (!renewal || !failed.has(index) || renewalRequests.current.has(index)) return;
@@ -134,7 +157,9 @@ export default function LibraryPlaybackGroup({ children, scenarios = [], renewal
       setFinished(previous => new Set([...previous].filter(value => value !== index)));
       if (!audio.paused) audio.pause();
       audio.src = url;
+      applyReviewPlaybackRate(audio, playbackRateRef.current);
       audio.load();
+      applyReviewPlaybackRate(audio, playbackRateRef.current);
       setRenewalMessages(previous => new Map(previous).set(index, 'Enlace renovado. Comprueba el audio de nuevo.'));
     } catch {
       if (current()) setRenewalMessages(previous => new Map(previous).set(index, 'No se pudo renovar el enlace. Inténtalo de nuevo o vuelve a la biblioteca si cambió la plantilla.'));
@@ -187,6 +212,7 @@ export default function LibraryPlaybackGroup({ children, scenarios = [], renewal
       onPlayCapture={event => {
         const current = event.target;
         if (!(current instanceof HTMLAudioElement)) return;
+        if (mediaIndex(current) !== undefined) applyReviewPlaybackRate(current, playbackRateRef.current);
         if (activeAudio.current !== current) playbackAttempt.current++;
         activeAudio.current = current;
         if (consecutiveEnabled.current) setListeningMessage('');
@@ -205,6 +231,11 @@ export default function LibraryPlaybackGroup({ children, scenarios = [], renewal
         // A playback failure invalidates the local check and completion indicator.
         setChecked(previous => new Set([...previous].filter(value => value !== index)));
         setFinished(previous => new Set([...previous].filter(value => value !== index)));
+      }}
+      onLoadedMetadataCapture={event => {
+        if (event.target instanceof HTMLAudioElement && mediaIndex(event.target) !== undefined) {
+          applyReviewPlaybackRate(event.target, playbackRateRef.current);
+        }
       }}
       onCanPlayCapture={event => {
         const index = mediaIndex(event.target);
@@ -237,6 +268,7 @@ export default function LibraryPlaybackGroup({ children, scenarios = [], renewal
         };
         try {
           if (next.ended) next.currentTime = 0;
+          applyReviewPlaybackRate(next, playbackRateRef.current);
           void next.play().catch(onBlocked);
         } catch { onBlocked(); }
       }}>
@@ -246,6 +278,17 @@ export default function LibraryPlaybackGroup({ children, scenarios = [], renewal
           {availableCount > 0 && <progress aria-label="Audios que llegaron al final" value={finishedCount} max={availableCount} className="h-2 w-full accent-[var(--theme-link)]" />}
           <p className="text-xs text-[var(--text-secondary)]">Indicador temporal de reproducción, no certifica una revisión completa. Se reinicia al salir.</p>
           <div className="space-y-2 rounded-lg border border-[var(--theme-control-border)] p-3">
+            <div className="flex flex-wrap items-end gap-2">
+              <div className="min-w-0 flex-1">
+                <label htmlFor="library-playback-rate" className="mb-1 block text-sm font-semibold text-[var(--foreground)]">Velocidad de reproducción</label>
+                <select id="library-playback-rate" value={playbackRate} onChange={event => changePlaybackRate(event.target.value)}
+                  className="min-h-11 w-full rounded-lg border border-[var(--theme-control-border)] bg-[var(--theme-control-bg)] px-3 py-2 text-base text-[var(--theme-control-text)] focus-visible:outline-2 focus-visible:outline-[var(--theme-focus)]">
+                  {REVIEW_PLAYBACK_RATES.map(rate => <option key={rate} value={rate}>{rate}×{rate === 1 ? ' — Normal' : ''}</option>)}
+                </select>
+              </div>
+              {playbackRate !== 1 && <button type="button" onClick={() => changePlaybackRate('1')} className="theme-action-secondary min-h-11 rounded-lg px-3 py-2 text-sm font-semibold">Restablecer 1×</button>}
+            </div>
+            <p className="text-xs text-[var(--text-secondary)]">Se aplica a los audios de esta revisión, sin cambiar los archivos ni las comprobaciones. Se restablece al salir.</p>
             <button type="button" aria-pressed={consecutive} onClick={() => {
                 const enabled = !consecutiveEnabled.current;
                 consecutiveEnabled.current = enabled;
