@@ -12,6 +12,10 @@ export default defineConfig({
   build: {
     outDir: fileURLToPath(new URL('../../build/audio-studio-benchmark', import.meta.url)),
     emptyOutDir: true,
+    rollupOptions: { input: {
+      studio: fileURLToPath(new URL('./index.html', import.meta.url)),
+      library: fileURLToPath(new URL('./library.html', import.meta.url)),
+    } },
   },
   preview: { host: '127.0.0.1', port: 4178, strictPort: true },
 });
