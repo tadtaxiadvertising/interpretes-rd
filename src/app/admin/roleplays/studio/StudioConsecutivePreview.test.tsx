@@ -116,6 +116,25 @@ describe('administrative consecutive preview only', () => {
     expect(HTMLMediaElement.prototype.pause).toHaveBeenCalled();
   });
 
+  it('cancels a hidden simulator countdown and does not resume automatically when visible again', () => {
+    const props = {sourceUrl:'blob:local-only',sourceDuration:10,segments};
+    const {container,rerender} = render(<StudioConsecutivePreview {...props}/>);
+    const audio = container.querySelector('audio')!;
+    fireEvent.click(screen.getByRole('checkbox',{name:/Pasar automáticamente/}));
+    fireEvent.click(screen.getByRole('button',{name:'Reproducir turno'}));
+    audio.currentTime = 2;
+    fireEvent.timeUpdate(audio);
+    expect(screen.getByText(/Tu turno para interpretar/)).toBeTruthy();
+    rerender(<StudioConsecutivePreview {...props} enabled={false}/>);
+    expect(screen.getByRole('button',{name:'Reproducir turno'})).toHaveProperty('disabled',true);
+    act(()=>{vi.advanceTimersByTime(10000);});
+    expect(HTMLMediaElement.prototype.play).toHaveBeenCalledTimes(1);
+    rerender(<StudioConsecutivePreview {...props} enabled/>);
+    expect(screen.getByText('Listo para practicar')).toBeTruthy();
+    expect(screen.getByRole('checkbox',{name:/Pasar automáticamente/})).toHaveProperty('checked',true);
+    expect(HTMLMediaElement.prototype.play).toHaveBeenCalledTimes(1);
+  });
+
   it('cannot start if cuts overlap or contain only the interpreter', () => {
     const { rerender } = render(
       <StudioConsecutivePreview sourceUrl="blob:local-only" sourceDuration={10}
