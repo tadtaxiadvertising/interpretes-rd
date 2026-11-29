@@ -57,6 +57,7 @@ export function useStudioLocalRecovery({
     recoveryOperation.current += 1;
     setRecoveryEnabled(false);
     setRecoveryFingerprint(null);
+    recoveryExpected.current = null;
     recoveryReceipts.current = [];
     setRecoveryStatus('');
   };
@@ -92,6 +93,30 @@ export function useStudioLocalRecovery({
       setRecoveryStatus(restore ? 'Respaldo recuperado.' : 'Guardado local activado.');
     } catch (cause) {
       if (operation === recoveryOperation.current) setRecoveryStatus(cause instanceof Error ? cause.message : 'No fue posible verificar el respaldo.');
+    }
+  };
+
+  const canResumeRecovery = !recoveryEnabled && recoveryAvailable && Boolean(
+    audio && recoveryFingerprint?.file === audio && recoveryExpected.current !== null,
+  );
+
+  // Resume the opted-in writer for the exact open file without restoring
+  // older editorial state. Compare the last snapshot before allowing writes.
+  const resumeRecovery = () => {
+    if (disabled || !canResumeRecovery || !audio || !duration || activeAudioFile.current !== audio) return;
+    recoveryOperation.current += 1;
+    try {
+      if (localStorage.getItem(STUDIO_RECOVERY_KEY) !== recoveryExpected.current) {
+        setRecoveryFingerprint(null);
+        recoveryExpected.current = null;
+        setRecoveryAvailable(localStorage.getItem(STUDIO_RECOVERY_KEY) !== null);
+        setRecoveryStatus('No se reanudó el guardado: el respaldo cambió. Conserva tu proyecto actual antes de recuperar otro.');
+        return;
+      }
+      setRecoveryEnabled(true);
+      setRecoveryStatus('Guardado local reanudado. Se conservan las ediciones actuales.');
+    } catch {
+      setRecoveryStatus('No se pudo reanudar el guardado local. Conserva tu proyecto JSON antes de salir.');
     }
   };
 
@@ -161,6 +186,6 @@ export function useStudioLocalRecovery({
 
   return {
     recoveryEnabled,recoveryAvailable,recoveryStatus,resetRecoveryForSource,
-    startRecovery,pauseRecovery,clearRecovery,flushRecovery,
+    startRecovery,pauseRecovery,clearRecovery,flushRecovery,canResumeRecovery,resumeRecovery,
   };
 }
