@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { studioReviewIssue, nextUnconfirmedTurn, inspectStudioReview, studioTurnFieldValidity } from './quick-review';
+import { studioReviewIssue, nextUnconfirmedTurn, adjacentPendingTurn, inspectStudioReview, studioTurnFieldValidity } from './quick-review';
 
 const a = { id: 'a', title: 'Doctor', start: 0, end: 5, scriptPrompt: '', responseLimit: 120,
   speakerRole: 'doctor' as const, language: 'en' as const };
@@ -53,6 +53,18 @@ describe('explicit Studio review', () => {
     expect(studioReviewIssue(incomplete, input, 20)).toBe(report[0].findings[0].message);
     expect(JSON.stringify(input)).toBe(before);
     expect(inspectStudioReview([a,b], 20).every(item => item.findings.length === 0)).toBe(true);
+  });
+  it('anchors directional pending navigation at a confirmed visible turn and respects filters', () => {
+    const visible = ['a','b','c','d','e'].map(id => ({id}));
+    const pending = new Set(['a','c','e','hidden']);
+    expect(adjacentPendingTurn(visible,'b',pending,1)?.id).toBe('c');
+    expect(adjacentPendingTurn(visible,'d',pending,-1)?.id).toBe('c');
+    expect(adjacentPendingTurn(visible,'e',pending,1)?.id).toBe('a');
+    expect(adjacentPendingTurn(visible,'a',pending,-1)?.id).toBe('e');
+    expect(adjacentPendingTurn(visible,'hidden',pending,1)?.id).toBe('a');
+    expect(adjacentPendingTurn(visible,undefined,pending,-1)?.id).toBe('e');
+    expect(adjacentPendingTurn(visible,'b',new Set(['hidden']),1)).toBeUndefined();
+    expect(adjacentPendingTurn([],'b',pending,-1)).toBeUndefined();
   });
   it('skips confirmed turns, wraps once and stops when the visible queue is complete', () => {
     const c = { ...b, id: 'c' };
