@@ -72,3 +72,30 @@ Estos identificadores son SHA de blobs Git (no SHA-256 de contenido). El manifie
 
 **Resultado: NO-GO para instalar o activar en producción.** Este registro no modifica esquema, Storage, historial de migraciones, configuración, cuotas ni servicios. No sustituye la autorización de cambio.
 
+## Reconciliación de procedencia — 2026-11-29 (solo lectura)
+
+La auditoría posterior en el mismo proyecto confirma dos historiales independientes: el repositorio contiene 31 migraciones Prisma; `public._prisma_migrations` contiene solo una entrada completada (`20241003_add_review_started_at`), ninguna fallida sin resolver; `supabase_migrations.schema_migrations` contiene 33 entradas. Doce nombres coinciden exactamente con nombres de carpetas Prisma, lo que no acredita equivalencia de SQL. Otras entradas tienen nombres distintos y no se deben resolver mediante coincidencias aproximadas. El antecedente de alineación directa consta en `docs/ops/production-schema-recovery-2026-10-12.md`.
+
+**Procedencia del ledger localizada:** la entrada Supabase `20261127180601 / install_hardened_roleplay_creation_ledger` contiene CREATE TABLE del ledger y los marcadores de restricción reforzada de longitud del actor y resultado (contadores no nulos, máximo 1000). Coincide con los marcadores de catálogo ya inspeccionados. No es necesario volver a instalarlo ni aplicar el SQL de endurecimiento. La equivalencia íntegra del historial sigue sin certificarse; no ejecutar `prisma migrate deploy`, `migrate resolve`, ni manipular tablas de historial como parte de este piloto.
+
+### Comprobación selectiva de seis migraciones históricas Roleplay
+
+| Migración | Evidencia de catálogo | Decisión |
+| --- | --- | --- |
+| 20261019_roleplay_response_unique_scenario | Constraint único validado por nombre | No repetir; el SQL histórico contiene DELETE |
+| 20261026_roleplay_candidate_active_session_unique | Índice único parcial ausente; solo índice candidato/estado no único | Revisar como cambio independiente |
+| 20261108143000_roleplay_audio_job_queue | Tabla y cuatro índices esperados presentes | No repetir por ausencia de historial |
+| 20261108170000_roleplay_base_audio_path | Columna text presente | No repetir |
+| 20261112220000_roleplay_library_archives | Tabla presente | No repetir |
+| 20261114233000_roleplay_studio_turn_metadata | Cinco columnas y cuatro constraints validados por nombre | No repetir |
+
+Son comprobaciones de marcadores de catálogo, no verificación semántica completa, checksum de SQL ni certificación de cada migración.
+
+### Bloqueo adicional: unicidad de evaluación activa de candidato
+
+No existe `roleplay_candidate_active_session_key` ni otro índice único sobre `recruitment_candidate_id` en el catálogo consultado. El índice `idx_roleplay_candidate_status` es no único. La consulta agregada con los estados exactos del SQL existente (DRAFT, INVITED, STARTED, IN_PROGRESS, SUBMITTED, UNDER_REVIEW) observó cuatro candidatos con cuatro sesiones activas y cero grupos duplicados. Es una fotografía, no una garantía frente a concurrencia.
+
+Revisar por separado el archivo existente `prisma/migrations/20261026_roleplay_candidate_active_session_unique/migration.sql`: comprueba duplicados y añade el índice único parcial sin borrar filas. Antes de cualquier aplicación autorizada, volver a comprobar duplicados, esquema, roles, respaldo restaurable, locks, tráfico y ventana de mantenimiento. Si aparecen duplicados, detenerse y reconciliar explícitamente; no cancelar ni borrar evaluaciones para forzar el índice. Validar el índice y su predicado tras un eventual cambio y ensayar dos inicios concurrentes con datos sintéticos. No incorporar esta migración al manifiesto de los seis SQL staged ni alterar su historial automáticamente.
+
+**NO-GO continúa vigente.** La procedencia del ledger queda explicada, pero faltan la verificación del respaldo y capacidad real, la revisión de unicidad y autorización específica. Ninguna escritura en Supabase, Storage, configuración o historial se efectuó en esta auditoría.
+
