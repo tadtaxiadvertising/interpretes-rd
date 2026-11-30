@@ -67,6 +67,7 @@ export async function processStudioFragment(deps:Dependencies,actor:Actor,id:str
         // cannot disappear during request body serialization.
         const audio=new Blob([await input.audio.arrayBuffer()],{type:'audio/wav'});
         if(signal?.aborted||!await deps.authorize(actor,id,source.sha256))throw new TranscriptionError('fragment_authorization_lost');
+        if(!await deps.ledger.confirmDispatch(lease)||signal?.aborted)throw new TranscriptionError('fragment_lease_lost');
         let result;
         try{
           result=await manager.transcribe({audio,filename:input.filename,language:language==='auto'?undefined:language},input.audioSeconds);
