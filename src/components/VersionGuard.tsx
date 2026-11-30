@@ -19,6 +19,7 @@ export default function VersionGuard() {
   // __NEXT_DATA__.buildId. Missing metadata (e.g. dev) must fail quietly.
   const buildToken = process.env.NEXT_PUBLIC_APP_BUILD_TOKEN;
   const [updateAvailable, setUpdateAvailable] = useState(false);
+  const [updateBlocked, setUpdateBlocked] = useState(false);
 
   useEffect(() => {
     if (!buildToken || !BUILD_TOKEN_PATTERN.test(buildToken)) return;
@@ -94,13 +95,22 @@ export default function VersionGuard() {
         className="rounded-md border px-3 py-2 font-semibold"
         style={{ borderColor: 'var(--theme-control-border)' }}
         onClick={() => {
-          if (window.confirm('¿Has guardado tu trabajo y terminado las grabaciones? Actualizar puede descartar cambios pendientes.')) {
-            window.location.reload();
+          if (!window.confirm('¿Has guardado tu trabajo y terminado las grabaciones? Actualizar puede descartar cambios pendientes.')) return;
+          // Give mounted editors a synchronous veto after explicit approval.
+          // Never reload after a failed backup or while an operation is active.
+          if (!window.dispatchEvent(new Event('app:before-version-reload', { cancelable: true }))) {
+            setUpdateBlocked(true);
+            return;
           }
+          setUpdateBlocked(false);
+          window.location.reload();
         }}
       >
         Actualizar página
       </button>
+      {updateBlocked && (
+        <p className="w-full text-xs text-[var(--theme-warning)]">Actualización aplazada. Termina las operaciones en curso y revisa el guardado de tu trabajo antes de volver a intentar.</p>
+      )}
     </aside>
   );
 }

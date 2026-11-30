@@ -98,6 +98,26 @@ describe('VersionGuard', () => {
     expect(fetcher).toHaveBeenCalledTimes(2);
   });
 
+  it('honors an editor veto only after the user approves updating', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(versionResponse(remote)));
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValueOnce(false).mockReturnValue(true);
+    const veto = vi.fn((event: Event) => event.preventDefault());
+    window.addEventListener('app:before-version-reload', veto);
+    try {
+      render(<VersionGuard />);
+      const button = await screen.findByRole('button', { name: 'Actualizar página' });
+      fireEvent.click(button);
+      expect(veto).not.toHaveBeenCalled();
+      fireEvent.click(button);
+      expect(confirm).toHaveBeenCalledTimes(2);
+      expect(veto).toHaveBeenCalledOnce();
+      expect(screen.getByText(/Actualización aplazada/)).toBeTruthy();
+      expect(screen.getByRole('button', { name: 'Actualizar página' })).toBeTruthy();
+    } finally {
+      window.removeEventListener('app:before-version-reload', veto);
+    }
+  });
+
   it('does not poll when the local build is unknown', () => {
     vi.stubEnv('NEXT_PUBLIC_APP_BUILD_TOKEN', '');
     const fetcher = vi.fn();
