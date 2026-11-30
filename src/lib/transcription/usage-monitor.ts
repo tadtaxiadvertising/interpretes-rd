@@ -5,7 +5,7 @@ import { readTextQuotaLimits } from './text-quota';
 
 type Env=Record<string,string|undefined>;
 type Metric={label:string;reserved:number;limit:number|null;unit:'seconds'|'tokens'|'requests'};
-type Ledger={status:'available';metrics:Metric[];asOf:string}|{status:'unavailable'|'disabled'};
+type Ledger={status:'available';metrics:Metric[];asOf:string}|{status:'unavailable'}|{status:'disabled'};
 type Aggregate={short_units:bigint;day_units:bigint;minute_requests:bigint;day_requests:bigint;as_of:Date};
 function safeNumber(value:bigint):number {
   const n=Number(value);
