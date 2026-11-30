@@ -4,7 +4,7 @@ import { memo } from 'react';
 import { Trash2 } from 'lucide-react';
 import { ROLEPLAY_RESPONSE_MAX_DURATION_SEC } from '@/lib/roleplay-limits';
 import { formatStudioTime as formatTime } from '@/lib/roleplay-studio/format-time';
-import { studioSelectedSeconds, validStudioRanges, type StudioCutRange } from '@/lib/roleplay-studio/compound-cuts';
+import { studioSelectedSeconds, validStudioRanges, studioEdgePreview, type StudioCutRange } from '@/lib/roleplay-studio/compound-cuts';
 import { makeNeutralSegmentTitle, studioEditorialProfile, studioProfileSelection, type StudioLanguage, type StudioSpeakerRole } from '@/lib/roleplay-studio/speaker-profiles';
 import type { BoundaryProposal } from '@/lib/roleplay-studio/boundary-proposals';
 
@@ -239,6 +239,16 @@ function StudioInterventionCard({
         </p>
         <div className="flex flex-wrap items-center gap-1.5">
           {boundaryMarkButtons}
+          {(['start', 'end'] as const).map(edge => {
+            const preview = studioEdgePreview(segment, duration, edge);
+            const active = Boolean(preview && previewingId === preview.id);
+            return <button key={edge} type="button" disabled={!preview}
+              aria-pressed={active}
+              onClick={() => { if (preview) previewSegment({ ...segment, ...preview }); }}
+              className="theme-action-secondary min-h-11 rounded-lg px-3 py-2 text-xs font-semibold disabled:opacity-50">
+              {active ? 'Detener' : 'Escuchar'} {edge === 'start' ? 'inicio' : 'final'}
+            </button>;
+          })}
         </div>
       </div>
     )}
