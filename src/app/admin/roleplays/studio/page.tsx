@@ -3292,30 +3292,32 @@ export default function RoleplayStudioPage() {
                 <> · {originalInterpreterCount} del intérprete original por excluir</>}
             </p>
           )}
-          {segments.length > 0 && (!workspaceActive || workspaceTab === 'edit') && (
-            <div className="flex shrink-0 flex-wrap items-center gap-2">
+          {(!workspaceActive || workspaceTab === 'edit') && (segments.length > 0 || excludedTurns.length > 0) && (
+            <div role="group" aria-label="Herramientas de revisión" className="flex min-w-0 shrink-0 flex-wrap items-center gap-1.5">
+              {segments.length > 0 && <>
               <button type="button" aria-expanded={reviewCenterOpen} aria-controls="studio-review-center"
                 onClick={() => { setReviewCenterOpen(previous => !previous); setTrashOpen(false); }}
-                className="rounded-lg border border-[var(--border)] px-3 py-2 text-xs font-semibold text-[var(--theme-link)]">
+                className="min-h-11 rounded-lg border border-[var(--border)] px-3 py-2 text-xs font-semibold text-[var(--theme-link)]">
                 Centro de revisión ({issueTurns.length})
               </button>
-              <span className="text-xs text-[var(--text-secondary)]">{issueTurns.length} con incidencias · {readyUnconfirmedCount} listas para confirmar</span>
               {issueTurns.length > 0 && <button type="button" onClick={() => openReviewEntry(issueTurns[0].turn.id, issueTurns[0].findings[0]?.code)}
-                className="theme-action-secondary rounded-lg px-3 py-2 text-xs font-semibold">Ir a primera incidencia</button>}
-            </div>
-          )}
-          {focusMode && (segments.length > 0 || excludedTurns.length > 0) && (!workspaceActive || workspaceTab === 'edit') && (
+                className="theme-action-secondary min-h-11 rounded-lg px-3 py-2 text-xs font-semibold">Ir a primera incidencia</button>}
+              </>}
+          {focusMode && (segments.length > 0 || excludedTurns.length > 0) && (
             <button type="button" aria-expanded={timelineOpen} aria-controls="studio-focused-timeline"
               onClick={() => setTimelineOpen(previous => !previous)}
-              className="shrink-0 self-start rounded-lg border border-[var(--border)] px-3 py-2 text-xs font-semibold text-[var(--theme-link)]">
+              className="min-h-11 rounded-lg border border-[var(--border)] px-3 py-2 text-xs font-semibold text-[var(--theme-link)]">
               {timelineOpen ? 'Ocultar línea de tiempo' : 'Mostrar línea de tiempo'}
             </button>
           )}
-          {workspaceActive && recoveryStatus && <p role="status" className="shrink-0 text-xs text-[var(--text-secondary)]">{recoveryStatus}</p>}
-          {excludedTurns.length > 0 && (!workspaceActive || workspaceTab === 'edit') && (
+          {excludedTurns.length > 0 && (
             <button type="button" aria-expanded={trashOpen} aria-controls="studio-editorial-trash" onClick={() => { setTrashOpen(previous => !previous); setReviewCenterOpen(false); }}
-              className="shrink-0 self-start rounded-lg border border-[var(--border)] px-3 py-2 text-xs font-semibold text-[var(--theme-link)]">Papelera editorial ({excludedTurns.length})</button>
+              className="min-h-11 rounded-lg border border-[var(--border)] px-3 py-2 text-xs font-semibold text-[var(--theme-link)]">Papelera editorial ({excludedTurns.length})</button>
           )}
+              {segments.length > 0 && <span className="min-w-0 text-xs text-[var(--text-secondary)]">{issueTurns.length} con incidencias · {readyUnconfirmedCount} listas para confirmar</span>}
+            </div>
+          )}
+          {workspaceActive && recoveryStatus && <p role="status" className="shrink-0 text-xs text-[var(--text-secondary)]">{recoveryStatus}</p>}
           {focusMode && segments.length > 0 && (!workspaceActive || workspaceTab === 'edit') && (
             <p role="status" aria-label="Confirmaciones editoriales" className="shrink-0 text-xs text-[var(--text-secondary)]">
               {confirmedIds.size}/{segments.length} intervenciones confirmadas en esta sesión. Los cambios requieren nueva revisión.
