@@ -3009,6 +3009,51 @@ export default function RoleplayStudioPage() {
           {overlappingSourceCues.size > 0 && <p role="status" aria-label="Solapamientos de origen" className="text-xs leading-5 text-[var(--theme-warning)]">
             {overlappingSourceCues.size} turnos se solapan en la transcripción original. Escucha las zonas marcadas aunque no estén seleccionadas; una selección compatible no garantiza que el audio esté libre de voces simultáneas.
           </p>}
+          <div role="group" aria-label="Estado y aplicación de la selección SRT" className="space-y-2 rounded-lg border border-[var(--border)] bg-[var(--theme-panel)] p-2.5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+          <p role="status" aria-label="Estado de selección SRT"
+            className="min-w-0 flex-1 text-xs leading-5 text-[var(--foreground)]">
+            {cueSelectionStatus.issue
+              ? `Selección no válida: ${cueSelectionStatus.issue}`
+              : `Audio seleccionado: ${formatTime(cueSelectionStatus.seconds)}${expandedEditor ? ' (proyecto editorial; exportación limitada a 15:00)' : ' de 15:00 como máximo'}. Verifica los roles antes de aplicar.`}
+          </p>
+          <button type="button" onClick={applyCueSelection}
+            disabled={cueSelectionStatus.issue !== null}
+            className="theme-action-primary min-h-11 rounded-lg px-4 py-2 text-sm font-semibold disabled:cursor-not-allowed disabled:opacity-40">
+            Aplicar selección al editor ({chosenCueIndices.length})
+          </button>
+            </div>
+          {(chosenCueIndices.length > 0 || showCueReviewAlertsOnly) && (
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              {chosenCueIndices.length > 0 && <p role="status" aria-label="Resumen de calidad de selección SRT"
+                className="text-xs leading-5 text-[var(--theme-warning)]">
+                Revisión rápida antes de aplicar: {cueReviewSummary.unknownSpeakers} sin hablante identificado
+                {' · '}{cueReviewSummary.originalInterpreters} del intérprete original
+                {' · '}{cueReviewSummary.longCues} cortes de más de 1 minuto
+                {' · '}{overlappingSelectedCues.length} turnos solapados
+                {cueReviewSummary.sourceThirds !== null &&
+                  <> · {cueReviewSummary.sourceThirds}/3 partes de la grabación representadas</>}.
+                Escucha y confirma cada voz; estos datos se basan solo en etiquetas y tiempos.
+              </p>}
+              {(selectedCueReviewAlerts > 0 || showCueReviewAlertsOnly) && (
+                <button type="button"
+                  onClick={() => {
+                    const nextAlertsOnly = !showCueReviewAlertsOnly;
+                    setShowCueReviewAlertsOnly(nextAlertsOnly);
+                    setShowOnlySelectedCues(nextAlertsOnly || chosenCueIndices.length > 0);
+                    setCueSearch('');
+                    setCuePage(0);
+                  }}
+                  aria-pressed={showCueReviewAlertsOnly}
+                  className="rounded border border-amber-300/30 px-3 py-1.5 text-xs font-semibold text-[var(--theme-warning)] hover:bg-amber-300/10">
+                  {showCueReviewAlertsOnly
+                    ? chosenCueIndices.length > 0 ? 'Volver a turnos seleccionados' : 'Mostrar todos los turnos'
+                    : selectedCueReviewAlerts === 1 ? 'Revisar 1 turno con alerta' : `Revisar ${selectedCueReviewAlerts} turnos con alertas`}
+                </button>
+              )}
+            </div>
+          )}
+          </div>
           <div className="mb-2 flex flex-wrap items-center gap-2 text-xs text-[var(--text-secondary)]">
             <input type="search" aria-label="Buscar turnos en transcripción"
               value={cueSearch} placeholder="Buscar texto, hablante o número…"
@@ -3112,47 +3157,6 @@ export default function RoleplayStudioPage() {
               </div>
             ); })}
           </div>
-          <p role="status" aria-label="Estado de selección SRT"
-            className="text-xs leading-5 text-[var(--foreground)]">
-            {cueSelectionStatus.issue
-              ? `Selección no válida: ${cueSelectionStatus.issue}`
-              : `Audio seleccionado: ${formatTime(cueSelectionStatus.seconds)}${expandedEditor ? ' (proyecto editorial; exportación limitada a 15:00)' : ' de 15:00 como máximo'}. Verifica los roles antes de aplicar.`}
-          </p>
-          {(chosenCueIndices.length > 0 || showCueReviewAlertsOnly) && (
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              {chosenCueIndices.length > 0 && <p role="status" aria-label="Resumen de calidad de selección SRT"
-                className="text-xs leading-5 text-[var(--theme-warning)]">
-                Revisión rápida antes de aplicar: {cueReviewSummary.unknownSpeakers} sin hablante identificado
-                {' · '}{cueReviewSummary.originalInterpreters} del intérprete original
-                {' · '}{cueReviewSummary.longCues} cortes de más de 1 minuto
-                {' · '}{overlappingSelectedCues.length} turnos solapados
-                {cueReviewSummary.sourceThirds !== null &&
-                  <> · {cueReviewSummary.sourceThirds}/3 partes de la grabación representadas</>}.
-                Escucha y confirma cada voz; estos datos se basan solo en etiquetas y tiempos.
-              </p>}
-              {(selectedCueReviewAlerts > 0 || showCueReviewAlertsOnly) && (
-                <button type="button"
-                  onClick={() => {
-                    const nextAlertsOnly = !showCueReviewAlertsOnly;
-                    setShowCueReviewAlertsOnly(nextAlertsOnly);
-                    setShowOnlySelectedCues(nextAlertsOnly || chosenCueIndices.length > 0);
-                    setCueSearch('');
-                    setCuePage(0);
-                  }}
-                  aria-pressed={showCueReviewAlertsOnly}
-                  className="rounded border border-amber-300/30 px-3 py-1.5 text-xs font-semibold text-[var(--theme-warning)] hover:bg-amber-300/10">
-                  {showCueReviewAlertsOnly
-                    ? chosenCueIndices.length > 0 ? 'Volver a turnos seleccionados' : 'Mostrar todos los turnos'
-                    : selectedCueReviewAlerts === 1 ? 'Revisar 1 turno con alerta' : `Revisar ${selectedCueReviewAlerts} turnos con alertas`}
-                </button>
-              )}
-            </div>
-          )}
-          <button type="button" onClick={applyCueSelection}
-            disabled={cueSelectionStatus.issue !== null}
-            className="rounded-xl bg-amber-500/20 px-4 py-2 text-sm font-bold text-[var(--theme-warning)] hover:bg-amber-500/30 disabled:cursor-not-allowed disabled:opacity-40">
-            Aplicar selección al editor ({chosenCueIndices.length})
-          </button>
         </section>
       )}
       {audio && duration > 0 && (
