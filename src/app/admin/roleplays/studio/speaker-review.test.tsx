@@ -1189,6 +1189,28 @@ describe('Roleplay Studio waveforms and bilingual speaker editing', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Anterior página SRT' }));
     expect((screen.getByRole('checkbox', { name: 'Seleccionar turno 1' }) as HTMLInputElement).checked)
       .toBe(false);
+    expect(screen.getByRole('button', { name: 'Deseleccionar esta página (0)' })).toHaveProperty('disabled', true);
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Seleccionar turno 1' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Siguiente página SRT' }));
+    expect(screen.getByText('20/20 seleccionados en esta página')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Deseleccionar esta página (20)' }));
+    expect(screen.getByText(/80 turnos disponibles y 1 seleccionados/)).toBeTruthy();
+    expect(screen.getByText('0/20 seleccionados en esta página')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Anterior página SRT' }));
+    expect(screen.getByRole('checkbox', { name: 'Seleccionar turno 1' })).toHaveProperty('checked', true);
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Seleccionar turno 2' }));
+    fireEvent.change(screen.getByRole('searchbox', { name: 'Buscar turnos en transcripción' }), {
+      target: { value: 'Case 0' },
+    });
+    expect(screen.getByRole('button', { name: 'Completar con turnos compatibles de esta página' })).toHaveProperty('disabled', true);
+    fireEvent.click(screen.getByRole('button', { name: 'Deseleccionar esta página (1)' }));
+    expect(screen.getByText(/80 turnos disponibles y 1 seleccionados/)).toBeTruthy();
+    fireEvent.change(screen.getByRole('searchbox', { name: 'Buscar turnos en transcripción' }), {
+      target: { value: '' },
+    });
+    expect(screen.getByRole('checkbox', { name: 'Seleccionar turno 1' })).toHaveProperty('checked', false);
+    expect(screen.getByRole('checkbox', { name: 'Seleccionar turno 2' })).toHaveProperty('checked', true);
+    expect(screen.getByText(/Intervenciones \(0\/25\)/)).toBeTruthy();
   });
 
   it('shows invalid overlapping SRT selections before apply and enables apply after correction', async () => {
