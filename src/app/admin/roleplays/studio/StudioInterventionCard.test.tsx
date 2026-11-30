@@ -45,6 +45,21 @@ describe('controlled intervention editor',()=>{
     expect(props.update).toHaveBeenCalledWith('turn-a',{start:2});
     expect(props.previewSegment).not.toHaveBeenCalled();
   });
+  it('limits edge auditions to the selected interval and disables invalid and compound cuts',()=>{
+    const {props,rerender}=setup({segment:{...segment,start:1,end:1.5}});
+    fireEvent.click(screen.getByRole('button',{name:'Escuchar inicio'}));
+    fireEvent.click(screen.getByRole('button',{name:'Escuchar final'}));
+    for(const [clip] of vi.mocked(props.previewSegment).mock.calls){
+      expect(clip.start).toBe(1);
+      expect(clip.end).toBe(1.5);
+    }
+    expect(props.previewSegment).toHaveBeenCalledTimes(2);
+    rerender(<StudioInterventionCard {...props} segment={{...segment,start:4,end:4}}/>);
+    expect(screen.getByRole('button',{name:'Escuchar inicio'})).toHaveProperty('disabled',true);
+    rerender(<StudioInterventionCard {...props} segment={{...segment,end:12,ranges:[{start:1,end:4},{start:9,end:12}]}}/>);
+    expect(screen.getByRole('button',{name:'Escuchar final'})).toHaveProperty('disabled',true);
+    expect(props.update).not.toHaveBeenCalled();
+  });
   it('shows selected audio duration and invalid bounds independently of speaker review',()=>{
     const {props,rerender}=setup({segment:{...segment,start:1.025,end:3.975,speakerRole:'unknown',language:'unknown'}});
     const status=()=>screen.getByRole('status',{name:'Duración del corte'});

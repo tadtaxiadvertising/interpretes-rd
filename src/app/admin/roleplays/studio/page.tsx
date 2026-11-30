@@ -22,7 +22,7 @@ import { studioReviewIssue, nextUnconfirmedTurn, inspectStudioReview, studioTurn
 import { sourceSpeakerGroup, propagateSpeakerProfile, summarizeSourceSpeakerGroups, inspectSpeakerProfilePropagation } from '@/lib/roleplay-studio/speaker-groups';
 import { planStudioPublicationParts, STUDIO_PACKAGE_AUDIO_SECONDS, type StudioPublicationPart } from '@/lib/roleplay-studio/publication-parts';
 import { planGaplessPair, type GaplessPairPlan } from '@/lib/roleplay-studio/gapless-pair-preview';
-import { validStudioRanges, studioSelectedSeconds } from '@/lib/roleplay-studio/compound-cuts';
+import { validStudioRanges, studioSelectedSeconds, studioEdgePreview } from '@/lib/roleplay-studio/compound-cuts';
 import { formatStudioTime as formatTime } from '@/lib/roleplay-studio/format-time';
 import { happyScribeProofExpiry, happyScribeReady, type HappyScribeLibraryItem } from '@/lib/roleplay-studio/happyscribe-library';
 import { happyScribeImportFilename } from '@/lib/roleplay-studio/happyscribe-filename';
@@ -318,6 +318,14 @@ export default function RoleplayStudioPage() {
   };
 
   const previewSegment = (segment: Segment, restart = false) => {
+    if (segment.id.startsWith('boundary-edge:')) {
+      if (!focusedTurn || !focusMode || (immersiveMode && workspaceTab !== 'edit')) return;
+      const edge = (['start', 'end'] as const).map(side => studioEdgePreview(focusedTurn.segment, duration, side))
+        .find(candidate => candidate?.id === segment.id);
+      if (!edge) return;
+      previewSimpleSegment({ ...focusedTurn.segment, ...edge }, restart);
+      return;
+    }
     if (segment.ranges) { previewPairWithoutGap(segment.id, restart); return; }
     previewSimpleSegment(segment, restart);
   };
@@ -1305,7 +1313,7 @@ export default function RoleplayStudioPage() {
     // A bounded audition captures its end at playback start. Never keep that
     // old interval running when the same intervention's limits change.
     if (previewingId?.startsWith('boundary-proposal:') ||
-        (boundariesChanged && previewingId === id)) stopPreview();
+        (boundariesChanged && (previewingId === id || previewingId?.startsWith('boundary-edge:')))) stopPreview();
     stopPairPreview();
     setTurnActionFeedback(null);
     subtitleImportRevision.current += 1;
@@ -2196,7 +2204,7 @@ export default function RoleplayStudioPage() {
     [segments, focusedTurnId, visibleSpeakerTurnIds, confirmedIds]);
   const selectFocusedTurn = (id: string, issue?: StudioReviewCode) => {
     // Selecting another turn is not a request to keep listening to the old one.
-    if (id !== focusedTurnId || previewingId?.startsWith('boundary-proposal:')) {
+    if (id !== focusedTurnId || previewingId?.startsWith('boundary-proposal:') || previewingId?.startsWith('boundary-edge:')) {
       stopPreview();
       stopPairPreview();
     }
@@ -2232,6 +2240,8 @@ export default function RoleplayStudioPage() {
     : '';
   const isCurrentProposalPreview = Boolean(proposalPreviewId && previewingId &&
     [proposalPreviewId, proposalPreviewId + ':trim-start', proposalPreviewId + ':trim-end'].includes(previewingId));
+  const isCurrentEdgePreview = Boolean(focusedTurn && previewingId &&
+    (['start', 'end'] as const).some(edge => studioEdgePreview(focusedTurn.segment, duration, edge)?.id === previewingId));
   const canUseBoundaryProposal = Boolean(focusedTurn && boundaryProposal && !busy && !draftBusy && !analyzingSilences);
   // Search, pending filters and edits can change the visible focus without a
   // navigation click. Stop stale bounded playback, including compound audio.
@@ -2240,15 +2250,20 @@ export default function RoleplayStudioPage() {
     const previous = previousReviewFocus.current;
     previousReviewFocus.current = { mode: focusMode, id: focusedTurnId };
     if (!focusMode || (previous.mode && previous.id === focusedTurnId)) return;
-    if (previewingId && previewingId !== focusedTurnId && !isCurrentProposalPreview) stopPreview();
+    if (previewingId && previewingId !== focusedTurnId && !isCurrentProposalPreview && !isCurrentEdgePreview) stopPreview();
     if (pairPreviewId && pairPreviewId !== focusedTurnId) stopPairPreview();
-  }, [focusMode, focusedTurnId, previewingId, pairPreviewId, isCurrentProposalPreview, stopPreview, stopPairPreview]);
+  }, [focusMode, focusedTurnId, previewingId, pairPreviewId, isCurrentProposalPreview, isCurrentEdgePreview, stopPreview, stopPairPreview]);
   useEffect(() => {
     if (!previewingId?.startsWith('boundary-proposal:')) return;
     if (focusMode && (!immersiveMode || workspaceTab === 'edit') &&
         isCurrentProposalPreview && boundaryProposal) return;
     stopPreview();
   }, [previewingId, focusMode, immersiveMode, workspaceTab, isCurrentProposalPreview, boundaryProposal]);
+  useEffect(() => {
+    if (!previewingId?.startsWith('boundary-edge:')) return;
+    if (focusMode && (!immersiveMode || workspaceTab === 'edit') && isCurrentEdgePreview) return;
+    stopPreview();
+  }, [previewingId, focusMode, immersiveMode, workspaceTab, isCurrentEdgePreview, stopPreview]);
   const applyBoundaryProposal = () => {
     if (!focusedTurn || !boundaryProposal || !canUseBoundaryProposal) return;
     const current = focusedTurn.segment;
@@ -2518,7 +2533,7 @@ export default function RoleplayStudioPage() {
       canUseBoundaryProposal={focusedTurn?.segment.id === segment.id && canUseBoundaryProposal}
       proposalPreviewId={focusedTurn?.segment.id === segment.id ? proposalPreviewId : ''}
       previewingId={previewingId === segment.id ||
-        (focusedTurn?.segment.id === segment.id && isCurrentProposalPreview) ? previewingId : null}
+        (focusedTurn?.segment.id === segment.id && (isCurrentProposalPreview || isCurrentEdgePreview)) ? previewingId : null}
       pairPreviewId={pairPreviewId === segment.id ? segment.id : null} duration={duration}
       {...cardActions}
     />;
