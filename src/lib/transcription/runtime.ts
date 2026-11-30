@@ -3,6 +3,7 @@ import { getRawPool } from '@/lib/prisma';
 import { configuredTranscriptionProvider, transcriptionReadiness } from './config';
 import { createPostgresTranscriptionQuota, type TranscriptionQuotaLimits } from './postgres-quota';
 import { TranscriptionError } from './groq';
+import { createTranscriptionManager } from './manager';
 
 export function readGroqQuotaLimits(env: Record<string, string | undefined>): TranscriptionQuotaLimits {
   function parse(name: string): number {
@@ -26,4 +27,16 @@ export function getRuntimeTranscriptionProvider(env = process.env) {
   if (!readiness.ready) throw new TranscriptionError(readiness.reason);
   const limits = readGroqQuotaLimits(env);
   return configuredTranscriptionProvider(createPostgresTranscriptionQuota(getRawPool(), limits), env);
+}
+
+// Only Groq is registered today. Additional providers require their own quota
+// adapter, explicit privacy approval and confirmed billing configuration.
+export function getRuntimeTranscriptionManager(env = process.env) {
+  const adapter = getRuntimeTranscriptionProvider(env);
+  const priority = (env.TRANSCRIPTION_PROVIDER_PRIORITY ?? 'groq').split(',').map(id => id.trim());
+  return createTranscriptionManager([{
+    adapter,
+    freeTierConfirmed: env.GROQ_FREE_TIER_CONFIRMED === 'true',
+    externalAudioApproved: env.GROQ_EXTERNAL_AUDIO_APPROVED === 'true',
+  }], priority);
 }
