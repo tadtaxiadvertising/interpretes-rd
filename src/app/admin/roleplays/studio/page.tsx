@@ -3334,6 +3334,12 @@ export default function RoleplayStudioPage() {
               canConfirmFocused={canConfirmFocused} editingDisabled={busy || draftBusy || analyzingSilences}
               confirmed={confirmedIds.has(focusedTurn.segment.id)} focusedReviewIssue={focusedReviewIssue}
               sourceProfileCount={sourceProfilePreview?.eligibleIds.size ?? 0}
+              sourceGroupSelected={Boolean(selectedSourceGroup && selectedSourceGroup === focusedTurn.segment.sourceSpeakerGroup)}
+              onToggleSourceGroup={() => {
+                const group = focusedTurn.segment.sourceSpeakerGroup;
+                if (!group || busy || draftBusy || analyzingSilences) return;
+                setSegmentSearch(selectedSourceGroup === group ? '' : 'grupo: ' + group);
+              }}
               sourceProfilePreview={sourceProfilePreview ?? undefined}
               previewActive={previewingId === focusedTurn.segment.id || pairPreviewId === focusedTurn.segment.id}
               playhead={playhead} duration={duration}
