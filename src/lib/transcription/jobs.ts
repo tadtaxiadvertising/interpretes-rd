@@ -23,7 +23,7 @@ export function createTranscriptionJobs(db: Database) {
   }
   return {
     async enqueue(source: Source): Promise<string> {
-      if (!['roleplay_response','audio_studio'].includes(source.kind) || !uuid.test(source.id) || !/^[0-9a-f]{64}$/.test(source.sha256)) {
+      if (!['roleplay_response','audio_studio'].includes(source.kind) || !/^[A-Za-z0-9_-]{1,128}$/.test(source.id) || !/^[0-9a-f]{64}$/.test(source.sha256)) {
         throw new TranscriptionError('invalid_job_source');
       }
       // Two statements intentionally: if a concurrent insert wins, a fresh
