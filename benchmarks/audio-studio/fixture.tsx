@@ -71,6 +71,7 @@ function renderProject() {
     {focusScenario && <StudioFocusNavigation visibleSegments={visibleSegments} focusedTurn={visibleSegments[focusIndex]}
       focusIndex={focusIndex} totalTurns={count} workspaceActive canConfirmFocused editingDisabled={false}
       confirmed={false} focusedReviewIssue={null} sourceProfileCount={2} previewActive={previewActive}
+      sourceGroupSelected={false} onToggleSourceGroup={onSelect}
       playhead={position} duration={duration} onFocusCard={onSelect}
       listenAfterConfirm={listenAfterConfirm} onListenAfterConfirmChange={enabled => { listenAfterConfirm = enabled; renderProject(); }}
       onSelect={selectFocus} onConfirm={advanceFocus}
