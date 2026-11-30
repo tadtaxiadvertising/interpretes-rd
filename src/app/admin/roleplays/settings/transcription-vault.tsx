@@ -1,14 +1,15 @@
 'use client';
 import { useRef, useState, type FormEvent } from 'react';
 import type { VaultStatus } from '@/lib/transcription/credential-vault';
-import { saveStagedGroqCredential, testStagedGroqCredential } from '@/app/actions/transcription-credentials';
+import { saveStagedGroqCredential, testStagedGroqCredential, selectStagedGroqCredential } from '@/app/actions/transcription-credentials';
 
-export default function TranscriptionVault({initial,canStage}:{initial:VaultStatus;canStage:boolean}) {
+export default function TranscriptionVault({initial,canStage,canSelect,selected}:{initial:VaultStatus;canStage:boolean;canSelect:boolean;selected:boolean}) {
   const [status,setStatus]=useState(initial);
   const [pending,setPending]=useState(false);
   const [notice,setNotice]=useState('');
   const [uncertain,setUncertain]=useState(false);
   const [testing,setTesting]=useState(false);
+  const [selection,setSelection]=useState(selected);
   const [models,setModels]=useState<string[]>([]);
   const inFlight=useRef(false);
   const editable=canStage&&status==='empty'&&!uncertain;
@@ -44,6 +45,17 @@ export default function TranscriptionVault({initial,canStage}:{initial:VaultStat
     }catch{setNotice('No se pudo confirmar la conexión. No se reenviará automáticamente.');}
     finally{inFlight.current=false;setTesting(false);}
   }
+  async function selectCredential(){
+    if(!canSelect||status!=='staged'||inFlight.current||uncertain)return;
+    inFlight.current=true;setTesting(true);setNotice('');
+    try {
+      const outcome=await selectStagedGroqCredential();
+      if(outcome==='selected'){setSelection(true);setNotice('Credencial seleccionada tras verificar el modelo. No se ha activado la transcripción.');}
+      else if(outcome==='rate_limited'){setNotice('Espera al menos un minuto entre consultas de Groq.');}
+      else {setUncertain(true);setNotice('No se confirmó la selección. Recarga los ajustes antes de repetir.');}
+    }catch{setUncertain(true);setNotice('Resultado no confirmado. Recarga los ajustes.');}
+    finally{inFlight.current=false;setTesting(false);}
+  }
   const labels:Record<VaultStatus,string>={disabled:'Bóveda desactivada',key_missing:'Falta configurar la clave maestra',empty:'Sin clave guardada',staged:'Clave cifrada registrada',recovery_required:'Requiere recuperación de la clave maestra original',unavailable:'Bóveda no disponible'};
   return <section aria-labelledby="groq-vault-title" className="rounded-xl border border-[var(--border)] p-4 space-y-3">
     <h2 id="groq-vault-title" className="text-lg font-semibold">Credenciales Groq</h2>
@@ -55,9 +67,11 @@ export default function TranscriptionVault({initial,canStage}:{initial:VaultStat
     </form>}
     {status==='empty'&&!canStage&&<p className="text-xs">Desactiva primero todos los procesos de transcripción.</p>}
     {status==='staged'&&canStage&&!uncertain&&<button type="button" disabled={testing||pending} onClick={()=>void testConnection()} className="theme-action-secondary rounded-lg min-h-11 px-3 text-sm font-semibold">{testing?'Comprobando…':'Probar conexión con Groq'}</button>}
+    {status==='staged'&&<p className="text-sm">{selection?'Credencial seleccionada para el origen bóveda.':'Credencial aún no seleccionada.'}</p>}
+    {status==='staged'&&canSelect&&!uncertain&&!selection&&<button type="button" disabled={testing||pending} onClick={()=>void selectCredential()} className="theme-action-secondary rounded-lg min-h-11 px-3 text-sm font-semibold">Verificar y seleccionar clave</button>}
     {models.length>0&&<ul aria-label="Modelos disponibles" className="space-y-1 text-xs">{models.map(model=><li key={model}>{model}</li>)}</ul>}
     {notice&&<p role="status" className="text-sm">{notice}</p>}
     {uncertain&&<button type="button" onClick={()=>window.location.reload()} className="theme-action-secondary rounded-lg px-3 py-2 text-sm">Recargar configuración</button>}
-    <p className="text-xs text-[var(--text-secondary)]">La clave guardada permanece en preparación. La prueba solo consulta modelos; no activa la credencial ni envía grabaciones. La selección y rotación requieren una fase posterior.</p>
+    <p className="text-xs text-[var(--text-secondary)]">La clave guardada permanece en preparación. La prueba solo consulta modelos; no activa la credencial ni envía grabaciones. La selección no activa el procesamiento. La rotación requiere una fase posterior.</p>
   </section>;
 }

@@ -33,7 +33,7 @@ export async function POST(req: NextRequest) {
   if (active) return fail('Hay una transcripción en curso.',503);
   active = true;
   try {
-    const manager = getRuntimeTranscriptionManager();
+    const manager = await getRuntimeTranscriptionManager();
     const data = await readBoundedMultipartFormData(req,MAX_BYTES+100_000);
     const audio = data.get('audio');
     if (!(audio instanceof File) || audio.size < 1 || audio.size > MAX_BYTES ||
