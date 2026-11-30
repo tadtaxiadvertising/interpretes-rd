@@ -1,0 +1,37 @@
+name: Isolated transcription PostgreSQL
+on:
+  pull_request:
+    paths:
+      - 'scripts/migrations/transcription-*.sql'
+      - 'src/lib/transcription/**'
+      - 'scripts/ci/verify-transcription-postgres.sh'
+      - '.github/workflows/transcription-postgres.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  transcription:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_DB: transcription_test
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: isolated-ci-fixture-only
+        options: >-
+          --health-cmd "pg_isready -U postgres -d transcription_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Verify private migrations on disposable PostgreSQL
+        env:
+          POSTGRES_CONTAINER: ${{ job.services.postgres.id }}
+        run: bash scripts/ci/verify-transcription-postgres.sh
