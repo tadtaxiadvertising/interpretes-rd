@@ -8,7 +8,7 @@ import {STUDIO_SOURCE_MAX_BYTES,STUDIO_SOURCE_MIME,STUDIO_TRANSCRIPTION_BUCKET,s
 type Env=Record<string,string|undefined>;
 type Actor={userId:string;role:string};
 type Reader=Parameters<typeof verifyStagedStudioSource>[1];
-type Storage=Reader&{from(id:string):ReturnType<Reader['from']>&{
+type Storage=Omit<Reader,'from'>&{from(id:string):ReturnType<Reader['from']>&{
   upload(path:string,body:Blob,options:{upsert:false;contentType:string;cacheControl:string}):Promise<{data:{path:string}|null;error:unknown}>;
 }};
 type Input={id:string;audio:Blob;format:LocalAudioFormat;syntheticConfirmed:boolean};
