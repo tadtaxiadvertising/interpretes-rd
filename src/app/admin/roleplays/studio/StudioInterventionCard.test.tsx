@@ -75,6 +75,20 @@ describe('controlled intervention editor',()=>{
     expect(props.onToggleExpanded).toHaveBeenCalledExactlyOnceWith('turn-a');
     expect(props.update).not.toHaveBeenCalled();
   });
+  it('prioritizes compact classification over cutting tools and avoids duplicate private captions when expanded',()=>{
+    const {props,rerender}=setup({compactRows:true,focusMode:false,expandedSegmentId:null});
+    const profile=screen.getByRole('group',{name:'Perfil de intervención 3'});
+    const tools=screen.getByRole('group',{name:'Herramientas de intervención 3'});
+    expect(profile.compareDocumentPosition(tools) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(screen.getAllByText('Referencia privada')).toHaveLength(1);
+    rerender(<StudioInterventionCard {...props} expandedSegmentId={segment.id}/>);
+    expect(screen.getAllByRole('group',{name:'Perfil de intervención 3'})).toHaveLength(1);
+    expect(screen.getAllByRole('group',{name:'Herramientas de intervención 3'})).toHaveLength(1);
+    expect(screen.getAllByText('Referencia privada')).toHaveLength(1);
+    expect(screen.getByText('Transcripción de referencia · solo editor')).toBeTruthy();
+    expect(screen.getByLabelText('Título')).toBeTruthy();
+    expect(screen.getByRole('button',{name:'Contraer'}).getAttribute('aria-expanded')).toBe('true');
+  });
   it('uses shared theme tokens for compact action boundaries and preserves selected profile state',()=>{
     setup({compactRows:true,focusMode:false,expandedSegmentId:null});
     const tools=screen.getByRole('group',{name:'Herramientas de intervención 3'});

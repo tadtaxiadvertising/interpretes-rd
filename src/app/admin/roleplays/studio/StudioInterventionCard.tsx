@@ -71,7 +71,7 @@ function StudioInterventionCard({
   const profile = studioEditorialProfile(segment.speakerRole);
   const activeProfile = profile?.role ?? null;
   const profileButtons = (
-    <div data-review-field="profile" role="group" aria-label={'Perfil de intervención ' + (index + 1)} className="grid w-full min-w-0 grid-cols-2 gap-2 sm:grid-cols-3">
+    <div data-review-field="profile" role="group" aria-label={'Perfil de intervención ' + (index + 1)} className="grid w-full min-w-0 grid-cols-2 gap-1.5 sm:grid-cols-3">
       {([
         ['doctor', 'en', 'Cliente'],
         ['patient', 'es', 'Hispanohablante'],
@@ -89,7 +89,7 @@ function StudioInterventionCard({
       )}
     </div>
   );
-  const turnTools = (<div role="group" aria-label={'Herramientas de intervención ' + (index + 1)} className="flex w-full min-w-0 flex-wrap items-center gap-2">
+  const turnTools = (<div role="group" aria-label={'Herramientas de intervención ' + (index + 1)} className="flex w-full min-w-0 flex-wrap items-center gap-1.5">
         <button type="button" onClick={() => seekAudio(segment.start)}
         aria-label={'Ir al inicio de intervención ' + (index + 1)}
         className="min-h-11 min-w-0 rounded-md border border-[var(--theme-control-border)] px-3 py-2 text-xs text-[var(--foreground)] hover:bg-[var(--theme-hover)]">
@@ -163,14 +163,20 @@ function StudioInterventionCard({
             : formatTime(segment.start) + '–' + formatTime(segment.end)}
           {' · '}{profile?.label ?? 'Sin perfil'} · {segment.language === 'unknown' ? 'Idioma pendiente' : segment.language.toUpperCase()}
         </span>
-        {caption && compactRows && (
+        {caption && compactRows && expandedSegmentId !== segment.id && (
           <span className="mt-1 block break-words text-xs font-normal text-[var(--theme-warning)] line-clamp-2">
             {caption}
           </span>
         )}
       </h3>
-      {!focusMode && turnTools}
+      {!focusMode && !compactRows && turnTools}
     </div>
+    {compactRows && (!focusMode || expandedSegmentId !== segment.id) && (
+      <div className="space-y-2 border-t border-[var(--border)] pt-2">
+        {profileButtons}
+        {!focusMode && turnTools}
+      </div>
+    )}
     {nextTurn && canPreviewPair && (
         <p className="text-xs text-[var(--theme-info)]">
           Pausa entre ambos cortes: {formatTime(nextTurn.start - segment.end)}.
@@ -194,11 +200,6 @@ function StudioInterventionCard({
         {turnActionFeedback.message}
       </p>
     )}
-    {compactRows && expandedSegmentId !== segment.id && (
-      <div className="flex flex-wrap items-center gap-2 border-t border-[var(--border)] pt-2">
-        {profileButtons}
-      </div>
-    )}
     {(!compactRows || expandedSegmentId === segment.id) && (
     <div className="space-y-2 border-t border-[var(--border)] pt-2">
     {focusMode && profileButtons}
@@ -208,7 +209,7 @@ function StudioInterventionCard({
         <p className="mt-1 whitespace-pre-wrap break-words text-sm text-[var(--text-secondary)]">{caption}</p>
       </div>
     )}
-    {!focusMode && profileButtons}
+    {!focusMode && !compactRows && profileButtons}
     {focusMode && boundaryProposal && (
       <section aria-label="Propuesta de ajuste de tiempos" className="space-y-2 rounded-lg border border-[var(--border)] p-3">
         <h4 className="text-sm font-semibold text-[var(--foreground)]">{boundaryProposal.reason === 'overlap' ? 'Propuesta: corregir solapamiento breve' : 'Propuesta: reducir silencio en los bordes'}</h4>
