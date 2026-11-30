@@ -83,6 +83,8 @@ describe('VersionGuard', () => {
   it('ignores unrelated errors and requires a different valid build token even on action errors', async () => {
     const fetcher = vi.fn().mockResolvedValue(versionResponse(local));
     vi.stubGlobal('fetch', fetcher);
+    const addListener = vi.spyOn(window, 'addEventListener');
+    const removeListener = vi.spyOn(window, 'removeEventListener');
     const { unmount } = render(<VersionGuard />);
     await act(async () => {});
     fireEvent(window, new ErrorEvent('error', { error: new Error('Network error') }));
@@ -92,9 +94,16 @@ describe('VersionGuard', () => {
     });
     expect(fetcher).toHaveBeenCalledTimes(2);
     expect(screen.queryByRole('status')).toBeNull();
+    const errorListener = addListener.mock.calls.find(([type]) => type === 'error')?.[1];
+    const rejectionListener = addListener.mock.calls.find(([type]) => type === 'unhandledrejection')?.[1];
+    expect(errorListener).toBeTypeOf('function');
+    expect(rejectionListener).toBeTypeOf('function');
     unmount();
+    // Verify exact listener removal instead of dispatching an intentionally
+    // unhandled ErrorEvent, which Vitest reports as an uncaught exception.
+    expect(removeListener).toHaveBeenCalledWith('error', errorListener);
+    expect(removeListener).toHaveBeenCalledWith('unhandledrejection', rejectionListener);
     window.dispatchEvent(new Event('focus'));
-    window.dispatchEvent(new ErrorEvent('error', { error: new Error('Failed to find Server Action "example".') }));
     expect(fetcher).toHaveBeenCalledTimes(2);
   });
 
