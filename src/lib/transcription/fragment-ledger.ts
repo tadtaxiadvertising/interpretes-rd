@@ -90,6 +90,14 @@ export function createFragmentLedger(db:Database){
         return {batchId,index:row.chunk_index,token,startSample:row.start_sample,endSample:row.end_sample,model:batch.model,language:batch.language};
       });
     },
+    async confirmDispatch(lease:Lease){
+      checkLease(lease);
+      // Require enough remaining lease time for the bounded provider call.
+      const result=await db.query(`SELECT 1 FROM transcription_private.fragments
+        WHERE batch_id=$1 AND chunk_index=$2 AND lease_token=$3 AND status='PROCESSING'
+        AND lease_until>statement_timestamp()+interval '2 minutes'`,[lease.batchId,lease.index,lease.token]);
+      return result.rowCount===1;
+    },
     async complete(lease:Lease,transcript:Transcript,provider:string){
       checkLease(lease);
       if(provider!=='groq'||typeof transcript.text!=='string'||!Array.isArray(transcript.segments))throw new TranscriptionError('invalid_fragment_result');
