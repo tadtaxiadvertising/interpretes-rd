@@ -3,35 +3,16 @@ import {createHash} from 'node:crypto';
 import {createClient} from '@supabase/supabase-js';
 import type {Pool} from 'pg';
 import {TranscriptionError} from './groq';
-import type {LocalAudioFormat} from './local-decoder';
 
-export const STUDIO_TRANSCRIPTION_BUCKET='transcription-studio-private';
-export const STUDIO_SOURCE_MAX_BYTES=32*1024*1024;
-export const STUDIO_SOURCE_MIME={mp3:'audio/mpeg',wav:'audio/wav',flac:'audio/flac',ogg:'audio/ogg',webm:'audio/webm',mp4:'audio/mp4',m4a:'audio/mp4'} as const;
-const allowedMimes=new Set<string>(Object.values(STUDIO_SOURCE_MIME));
+import {STUDIO_TRANSCRIPTION_BUCKET,STUDIO_SOURCE_MIME,studioSourcePath,validStudioBucket,type StudioSource} from './studio-source-contract';
+export {STUDIO_TRANSCRIPTION_BUCKET,STUDIO_SOURCE_MAX_BYTES,STUDIO_SOURCE_MIME,studioSourcePath,validStudioBucket} from './studio-source-contract';
 const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
-type Source={id:string;format:LocalAudioFormat;byte_count:number;sha256:string};
 type Storage={
   getBucket(id:string):Promise<{data:unknown;error:unknown}>;
   from(id:string):{createSignedUrl(path:string,seconds:number):Promise<{data:{signedUrl:string}|null;error:unknown}>};
 };
 type Actor={userId:string;role:string};
 type Env=Record<string,string|undefined>;
-
-export function validStudioBucket(value:unknown):boolean{
-  if(!value||typeof value!=='object')return false;
-  const b=value as Record<string,unknown>;
-  return b.id===STUDIO_TRANSCRIPTION_BUCKET&&b.name===STUDIO_TRANSCRIPTION_BUCKET&&b.public===false&&
-    b.file_size_limit===STUDIO_SOURCE_MAX_BYTES&&Array.isArray(b.allowed_mime_types)&&
-    b.allowed_mime_types.length===allowedMimes.size&&new Set(b.allowed_mime_types).size===allowedMimes.size&&
-    b.allowed_mime_types.every((x:unknown)=>typeof x==='string'&&allowedMimes.has(x));
-}
-export function studioSourcePath(source:Source):string{
-  if(!uuid.test(source.id)||!Object.hasOwn(STUDIO_SOURCE_MIME,source.format)||!Number.isSafeInteger(source.byte_count)||
-    source.byte_count<1||source.byte_count>STUDIO_SOURCE_MAX_BYTES||! /^[a-f0-9]{64}$/.test(source.sha256))
-    throw new TranscriptionError('invalid_studio_source');
-  return 'synthetic/'+source.id+'/'+source.sha256+'.'+source.format;
-}
 
 // Actor must come from the application's trusted session guard, never request JSON.
 // Only a ready, unexpired synthetic manifest owned by this exact administrator
@@ -41,7 +22,7 @@ async function readPrivateStudioSource(db:Pick<Pool,'query'>,storage:Storage,pro
   if(env.TRANSCRIPTION_PRIVATE_SOURCE_ENABLED!=='true'||actor.role!=='admin'||!actor.userId||
     actor.userId.length>128||!uuid.test(id)||signal?.aborted)throw new TranscriptionError('studio_source_unavailable');
   try{
-    const [source]=(await db.query<Source>(`SELECT id,format,byte_count,sha256 FROM transcription_private.studio_sources
+    const [source]=(await db.query<StudioSource>(`SELECT id,format,byte_count,sha256 FROM transcription_private.studio_sources
       WHERE id=$1 AND owner_id=$2 AND status=$3 AND synthetic_confirmed AND expires_at>statement_timestamp()`,[id,actor.userId,status])).rows;
     if(!source||source.id!==id)throw Error();
     const path=studioSourcePath(source);
