@@ -9,11 +9,11 @@ CREATE ROLE anon NOLOGIN;
 CREATE ROLE authenticated NOLOGIN;
 CREATE ROLE service_role NOLOGIN;
 SQL
-for migration in transcription-quota-ledger transcription-jobs transcription-credential-vault transcription-credential-selection transcription-text-quota transcription-fragments; do
+for migration in transcription-quota-ledger transcription-jobs transcription-credential-vault transcription-credential-selection transcription-text-quota transcription-fragments transcription-studio-sources; do
   psql_ci --single-transaction -f - < "scripts/migrations/$migration.sql"
 done
 # Verify rerun safety; never invoke a production connection.
-for migration in transcription-quota-ledger transcription-jobs transcription-credential-vault transcription-credential-selection transcription-text-quota transcription-fragments; do
+for migration in transcription-quota-ledger transcription-jobs transcription-credential-vault transcription-credential-selection transcription-text-quota transcription-fragments transcription-studio-sources; do
   psql_ci --single-transaction -f - < "scripts/migrations/$migration.sql"
 done
 psql_ci <<'SQL'
@@ -26,15 +26,15 @@ BEGIN
     IF has_schema_privilege(role_name,'transcription_private','USAGE') THEN
       RAISE EXCEPTION 'Unexpected schema privilege: %',role_name;
     END IF;
-    FOREACH table_name IN ARRAY ARRAY['quota_reservations','jobs','provider_credentials','provider_selection','text_quota_reservations','batches','fragments'] LOOP
+    FOREACH table_name IN ARRAY ARRAY['quota_reservations','jobs','provider_credentials','provider_selection','text_quota_reservations','batches','fragments','studio_sources'] LOOP
       IF has_table_privilege(role_name,'transcription_private.'||table_name,'SELECT,INSERT,UPDATE,DELETE') THEN
         RAISE EXCEPTION 'Unexpected table privilege: %, %',role_name,table_name;
       END IF;
     END LOOP;
   END LOOP;
   IF (SELECT count(*) FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace
-      WHERE n.nspname='transcription_private' AND c.relkind='r' AND c.relrowsecurity) <> 7 THEN
-    RAISE EXCEPTION 'Expected seven RLS-enabled private tables';
+      WHERE n.nspname='transcription_private' AND c.relkind='r' AND c.relrowsecurity) <> 8 THEN
+    RAISE EXCEPTION 'Expected eight RLS-enabled private tables';
   END IF;
 END
 $check$;
@@ -107,6 +107,26 @@ BEGIN
   IF (SELECT count(*) FROM transcription_private.fragments WHERE status='COMPLETED')<>1
     OR (SELECT count(*) FROM transcription_private.fragments WHERE status='REVIEW_REQUIRED')<>1 THEN
     RAISE EXCEPTION 'Unexpected fragment recovery state';
+  END IF;
+END
+$check$;
+INSERT INTO transcription_private.studio_sources(id,owner_id,format,byte_count,sha256,synthetic_confirmed,status,expires_at)
+VALUES ('77777777-7777-4777-8777-777777777777','admin-fixture','wav',4,repeat('c',64),true,'READY',statement_timestamp()+interval '1 hour');
+DO $check$
+BEGIN
+  BEGIN
+    INSERT INTO transcription_private.studio_sources(id,owner_id,format,byte_count,sha256,synthetic_confirmed,expires_at)
+    VALUES ('88888888-8888-4888-8888-888888888888','admin-fixture','wav',4,repeat('c',64),false,statement_timestamp()+interval '1 hour');
+    RAISE EXCEPTION 'Non-synthetic source accepted';
+  EXCEPTION WHEN check_violation THEN NULL;
+  END;
+  BEGIN
+    UPDATE transcription_private.studio_sources SET expires_at=created_at+interval '25 hours';
+    RAISE EXCEPTION 'Excess retention accepted';
+  EXCEPTION WHEN check_violation THEN NULL;
+  END;
+  IF (SELECT count(*) FROM transcription_private.studio_sources WHERE owner_id='other-admin')<>0 THEN
+    RAISE EXCEPTION 'Unexpected fixture owner';
   END IF;
 END
 $check$;
