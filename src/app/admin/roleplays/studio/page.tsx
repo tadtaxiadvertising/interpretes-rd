@@ -2576,19 +2576,18 @@ export default function RoleplayStudioPage() {
           confirmAndAdvance();
         }
       }}>
-      <div hidden={workspaceActive} className="space-y-4">
-      <header className="flex flex-wrap items-center justify-between gap-3">
+      <div hidden={workspaceActive} className="space-y-3">
+      <header className="flex flex-wrap items-start justify-between gap-2">
         <div>
           <Link href="/admin/roleplays" onClick={event => {
             if (!confirmEditorNavigation()) event.preventDefault();
-          }} className="mb-3 inline-flex items-center gap-2 text-sm text-[var(--theme-link)]"><ArrowLeft size={16} /> Volver a roleplays</Link>
-          <h1 className="text-3xl font-bold text-[var(--foreground)]">Estudio de audio para roleplays</h1>
-          <p className="mt-2 max-w-3xl text-sm text-[var(--text-secondary)]">
-            Prepara intervenciones desde una grabación de audio o video sin crear sesiones
-            ni modificar audios publicados. Los MP3 pequeños permiten exportar el ZIP;
-            fuentes extensas se revisan localmente. Los MP3 pequeños también se preparan sin subirlos,
-            salvo que selecciones expresamente la exportación en servidor.
-          </p>
+          }} className="mb-1 inline-flex min-h-11 items-center gap-2 text-sm text-[var(--theme-link)]"><ArrowLeft size={16} /> Volver a roleplays</Link>
+          <h1 className="text-2xl font-bold text-[var(--foreground)] sm:text-3xl">Estudio de audio para roleplays</h1>
+          <p className="mt-1 text-sm text-[var(--text-secondary)]">Carga, revisa y prepara tus intervenciones.</p>
+          <details className="mt-1 max-w-xl text-xs text-[var(--text-secondary)]">
+            <summary className="cursor-pointer font-medium text-[var(--theme-link)]">Cómo se procesa la grabación</summary>
+            <p className="mt-1">No crea sesiones ni modifica audios publicados. Las fuentes extensas se revisan localmente. Los MP3 pequeños permiten preparar un ZIP sin subirlos, salvo que selecciones expresamente la exportación en servidor.</p>
+          </details>
         </div>
         <div className="flex flex-wrap gap-2">
           <Link href="/admin/roleplays/creation-readiness" prefetch={false} target="_blank" rel="noopener noreferrer" className="theme-action-secondary inline-flex min-h-11 items-center rounded-xl px-4 py-3 text-sm font-semibold">Diagnóstico (nueva pestaña)</Link>
@@ -2601,19 +2600,19 @@ export default function RoleplayStudioPage() {
           }} className="rounded-xl theme-action-primary px-4 py-3 font-semibold">Importar y asignar</Link>
         </div>
       </header>
-      <nav aria-label="Ruta de creación del roleplay" className="rounded-2xl border border-[var(--border)] bg-[var(--theme-panel)] p-4">
-        <p className="mb-3 text-sm font-semibold text-[var(--foreground)]">Crea tu roleplay en cuatro pasos</p>
-        <ol className="grid gap-2 sm:grid-cols-2 xl:grid-cols-4">
+      <nav aria-label="Ruta de creación del roleplay" className="rounded-xl border border-[var(--border)] bg-[var(--theme-panel)] p-3">
+        <p className="mb-2 text-sm font-semibold text-[var(--foreground)]">Crea tu roleplay en cuatro pasos</p>
+        <ol className="grid grid-cols-2 gap-2 lg:grid-cols-4">
           {studioSteps.map(step => (
             <li key={step.id} className="min-w-0">
               {step.available ? (
-                <a href={`#${step.id}`} className="block h-full rounded-xl border border-[var(--border)] bg-[var(--theme-surface-muted)] p-3 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2">
+                <a href={`#${step.id}`} className={`block h-full min-h-11 rounded-lg border p-2 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 ${step.done ? 'border-[var(--theme-success)] bg-[var(--theme-panel)]' : 'border-[var(--border)] bg-[var(--theme-surface-muted)]'}`}>
                   <span className="block text-sm font-semibold text-[var(--foreground)]">{step.title}</span>
                   <span className="mt-1 block text-xs text-[var(--text-secondary)]">{step.detail}</span>
                   {step.done && <span className="mt-1 block text-xs font-semibold text-[var(--theme-success)]">Listo</span>}
                 </a>
               ) : (
-                <div className="h-full rounded-xl border border-[var(--border)] p-3">
+                <div className="h-full rounded-lg border border-[var(--border)] p-2">
                   <span className="block text-sm font-semibold text-[var(--text-secondary)]">{step.title}</span>
                   <span className="mt-1 block text-xs text-[var(--text-secondary)]">{step.detail}</span>
                   <span className="mt-1 block text-xs text-[var(--text-secondary)]">Aún no disponible</span>
@@ -2622,7 +2621,7 @@ export default function RoleplayStudioPage() {
             </li>
           ))}
         </ol>
-        <div className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[var(--theme-control-border)] p-3" aria-label="Siguiente paso recomendado" role="region">
+        <div className="mt-2 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[var(--theme-control-border)] p-2" aria-label="Siguiente paso recomendado" role="region">
           <div className="min-w-0 flex-1">
             <p className="text-sm font-semibold text-[var(--foreground)]">Siguiente paso recomendado</p>
             <p className="mt-1 text-xs text-[var(--text-secondary)]">{workflowRecommendation.detail}</p>
@@ -2635,7 +2634,7 @@ export default function RoleplayStudioPage() {
             <a href={workflowRecommendation.href} className="theme-action-primary inline-flex min-h-11 items-center rounded-lg px-3 py-2 text-xs font-semibold">{workflowRecommendation.label}</a>
           )}
         </div>
-        <p className="mt-3 text-xs text-[var(--text-secondary)]">Puedes volver a cualquier paso disponible sin perder los cambios. La transcripción es opcional.</p>
+        <p className="mt-2 text-xs text-[var(--text-secondary)]">Puedes volver a cualquier paso disponible sin perder los cambios. La transcripción es opcional.</p>
       </nav>
       <section id="studio-source" tabIndex={-1} className="scroll-mt-6 rounded-2xl border border-[var(--border)] bg-[var(--theme-panel)] p-4">
         <div className="mb-3 flex flex-wrap items-center gap-2">
