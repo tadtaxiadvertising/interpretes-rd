@@ -171,10 +171,10 @@ function StudioInterventionCard({
       </h3>
       {!focusMode && !compactRows && turnTools}
     </div>
-    {compactRows && (
+    {compactRows && (!focusMode || expandedSegmentId !== segment.id) && (
       <div className="space-y-2 border-t border-[var(--border)] pt-2">
         {profileButtons}
-        {turnTools}
+        {!focusMode && turnTools}
       </div>
     )}
     {nextTurn && canPreviewPair && (
