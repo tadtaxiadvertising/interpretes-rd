@@ -4,7 +4,7 @@ import { memo } from 'react';
 import { Trash2 } from 'lucide-react';
 import { ROLEPLAY_RESPONSE_MAX_DURATION_SEC } from '@/lib/roleplay-limits';
 import { formatStudioTime as formatTime } from '@/lib/roleplay-studio/format-time';
-import { studioSelectedSeconds, type StudioCutRange } from '@/lib/roleplay-studio/compound-cuts';
+import { studioSelectedSeconds, validStudioRanges, type StudioCutRange } from '@/lib/roleplay-studio/compound-cuts';
 import { makeNeutralSegmentTitle, studioEditorialProfile, studioProfileSelection, type StudioLanguage, type StudioSpeakerRole } from '@/lib/roleplay-studio/speaker-profiles';
 import type { BoundaryProposal } from '@/lib/roleplay-studio/boundary-proposals';
 
@@ -70,6 +70,8 @@ function StudioInterventionCard({
   // Keep legacy persisted roles compatible while presenting three editorial profiles.
   const profile = studioEditorialProfile(segment.speakerRole);
   const activeProfile = profile?.role ?? null;
+  // This describes the selected audio only; global review still checks overlaps and metadata.
+  const selectedRanges = focusMode ? validStudioRanges(segment, duration) : null;
   const profileButtons = (
     <div data-review-field="profile" role="group" aria-label={'Perfil de intervención ' + (index + 1)} className="grid w-full min-w-0 grid-cols-2 gap-1.5 sm:grid-cols-3">
       {([
@@ -230,6 +232,11 @@ function StudioInterventionCard({
         <div className="grid min-w-0 grid-cols-2 gap-2">
           {boundaryFields}
         </div>
+        <p role="status" aria-label="Duración del corte" className={`text-xs tabular-nums ${selectedRanges ? 'text-[var(--text-secondary)]' : 'font-semibold text-[var(--theme-warning)]'}`}>
+          {selectedRanges
+            ? `Audio útil: ${studioSelectedSeconds(selectedRanges).toFixed(3)} s`
+            : 'Límites no válidos. Revisa el inicio y el final.'}
+        </p>
         <div className="flex flex-wrap items-center gap-1.5">
           {boundaryMarkButtons}
         </div>
