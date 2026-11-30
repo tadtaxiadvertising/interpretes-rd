@@ -943,6 +943,14 @@ describe('Roleplay Studio waveforms and bilingual speaker editing', () => {
     expect(screen.getByText(/hay 1 pendientes fuera de los filtros/)).toBeTruthy();
     expect(screen.queryByRole('button',{name:'Confirmar y avanzar'})).toBeNull();
     expect(player.play).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button',{name:'Continuar revisión del proyecto'}));
+    expect(screen.getByRole('searchbox',{name:'Buscar intervenciones'})).toHaveProperty('value','');
+    expect(screen.getByRole('checkbox',{name:'Sin confirmar (1)'})).toHaveProperty('checked',false);
+    expect(profileGroup().closest('article')?.id).toBe('studio-intervention-studio-2');
+    expect(metadata(profileGroup()).role).toBe('unknown');
+    expect(screen.getByRole('status',{name:'Confirmaciones editoriales'}).textContent).toContain('1/2');
+    expect(screen.queryByRole('button',{name:'Continuar revisión del proyecto'})).toBeNull();
+    expect(player.play).not.toHaveBeenCalled();
   });
 
   it('respects filtered pending turns when navigating backwards', () => {
