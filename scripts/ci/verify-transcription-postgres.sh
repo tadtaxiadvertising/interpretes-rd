@@ -10,11 +10,11 @@ CREATE ROLE authenticated NOLOGIN;
 CREATE ROLE service_role NOLOGIN;
 SQL
 for migration in transcription-quota-ledger transcription-jobs transcription-credential-vault transcription-credential-selection transcription-text-quota; do
-  psql_ci --single-transaction < "scripts/migrations/$migration.sql"
+  psql_ci --single-transaction -f - < "scripts/migrations/$migration.sql"
 done
 # Verify rerun safety; never invoke a production connection.
 for migration in transcription-quota-ledger transcription-jobs transcription-credential-vault transcription-credential-selection transcription-text-quota; do
-  psql_ci --single-transaction < "scripts/migrations/$migration.sql"
+  psql_ci --single-transaction -f - < "scripts/migrations/$migration.sql"
 done
 psql_ci <<'SQL'
 DO $check$
