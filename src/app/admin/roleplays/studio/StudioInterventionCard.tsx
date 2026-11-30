@@ -1,6 +1,6 @@
 'use client';
 
-import { memo } from 'react';
+import { memo, useState, useId } from 'react';
 import { Trash2 } from 'lucide-react';
 import { ROLEPLAY_RESPONSE_MAX_DURATION_SEC } from '@/lib/roleplay-limits';
 import { formatStudioTime as formatTime } from '@/lib/roleplay-studio/format-time';
@@ -58,6 +58,28 @@ export type StudioCardActions = Pick<Props,
   'seekAudio' | 'splitAtPlayhead' | 'mergeWithNext' | 'separateCompound' |
   'previewPairWithoutGap' | 'previewSegment' | 'removeIntervention' | 'update' |
   'insertProtocol' | 'markAtPlayhead' | 'applyBoundaryProposal' | 'onToggleExpanded' | 'onToggleAdvanced'>;
+
+/** Keep long private references compact in focus mode without changing their content. */
+function StudioReferenceCaption({ caption, focusMode }: { caption: string; focusMode: boolean }) {
+  const [expanded, setExpanded] = useState(false);
+  const captionId = useId();
+  const compact = focusMode && (caption.length > 160 || caption.split(/\r?\n/).length > 3);
+  return (
+    <div className="rounded-lg border border-[var(--theme-warning)] bg-[var(--theme-panel)] p-2.5">
+      <div className="flex min-w-0 flex-wrap items-center justify-between gap-x-2">
+        <p className="text-xs font-bold text-[var(--theme-warning)]">Transcripción de referencia · solo editor</p>
+        {compact && (
+          <button type="button" aria-expanded={expanded} aria-controls={captionId}
+            onClick={() => setExpanded(previous => !previous)}
+            className="min-h-11 shrink-0 rounded-md px-2 text-xs font-semibold text-[var(--theme-link)] hover:bg-[var(--theme-surface-muted)]">
+            {expanded ? 'Reducir transcripción' : 'Ver transcripción completa'}
+          </button>
+        )}
+      </div>
+      <p id={captionId} className={`mt-1 whitespace-pre-wrap break-words text-sm text-[var(--text-secondary)] ${compact && !expanded ? 'line-clamp-3' : ''}`}>{caption}</p>
+    </div>
+  );
+}
 
 /** Controlled editorial card. The parent owns validation, snapshots and audio. */
 function StudioInterventionCard({
@@ -265,12 +287,7 @@ function StudioInterventionCard({
         </div>
       </div>
     )}
-    {caption && (
-      <div className="rounded-lg border border-[var(--theme-warning)] bg-[var(--theme-panel)] p-3">
-        <p className="text-xs font-bold text-[var(--theme-warning)]">Transcripción de referencia · solo editor</p>
-        <p className="mt-1 whitespace-pre-wrap break-words text-sm text-[var(--text-secondary)]">{caption}</p>
-      </div>
-    )}
+    {caption && <StudioReferenceCaption key={segment.id} caption={caption} focusMode={focusMode}/>}
     {!focusMode && !compactRows && profileButtons}
     {focusMode && boundaryProposal && (
       <section aria-label="Propuesta de ajuste de tiempos" className="space-y-1.5 rounded-lg border border-[var(--border)] p-2.5">
