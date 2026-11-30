@@ -45,6 +45,26 @@ describe('controlled intervention editor',()=>{
     expect(props.update).toHaveBeenCalledWith('turn-a',{start:2});
     expect(props.previewSegment).not.toHaveBeenCalled();
   });
+  it('groups advanced metadata responsively without duplicating fields or changing their actions',()=>{
+    const {props,rerender}=setup({advancedTurnId:segment.id});
+    const fields=screen.getByRole('group',{name:'Datos de la intervención'});
+    const title=screen.getByLabelText('Título');
+    const response=screen.getByLabelText('Límite de respuesta (segundos)');
+    expect(fields.contains(title)).toBe(true);
+    expect(fields.contains(response)).toBe(true);
+    expect(fields.className).toContain('sm:grid-cols-');
+    fireEvent.change(title,{target:{value:'Consulta actualizada'}});
+    fireEvent.change(response,{target:{value:'45'}});
+    expect(vi.mocked(props.update).mock.calls).toEqual([
+      ['turn-a',{title:'Consulta actualizada'}],['turn-a',{responseLimit:45}],
+    ]);
+    expect(props.previewSegment).not.toHaveBeenCalled();
+    rerender(<StudioInterventionCard {...props} focusMode={false}/>);
+    expect(screen.getAllByLabelText('Título')).toHaveLength(1);
+    expect(screen.getAllByLabelText('Límite de respuesta (segundos)')).toHaveLength(1);
+    expect(screen.getAllByLabelText('Inicio (segundos)')).toHaveLength(1);
+    expect(screen.getAllByLabelText('Final (segundos)')).toHaveLength(1);
+  });
   it('limits edge auditions to the selected interval and disables invalid and compound cuts',()=>{
     const {props,rerender}=setup({segment:{...segment,start:1,end:1.5}});
     fireEvent.click(screen.getByRole('button',{name:'Escuchar inicio'}));
