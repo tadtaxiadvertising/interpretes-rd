@@ -89,6 +89,20 @@ function StudioInterventionCard({
       )}
     </div>
   );
+  const boundaryFields = (<>
+      <label className="min-w-0 text-sm text-[var(--text-secondary)]">Inicio (segundos)
+        <input data-review-field="start" type="number" min={0} max={duration} step="0.001" value={segment.start}
+          disabled={Boolean(segment.ranges)}
+          onChange={event => update(segment.id, {start: event.target.valueAsNumber})}
+          className="mt-1 min-h-11 w-full min-w-0 rounded-lg border border-[var(--theme-control-border)] bg-[var(--theme-control-bg)] p-2 text-[var(--theme-control-text)]"/>
+      </label>
+      <label className="min-w-0 text-sm text-[var(--text-secondary)]">Final (segundos)
+        <input data-review-field="end" type="number" min={0} max={duration} step="0.001" value={segment.end}
+          disabled={Boolean(segment.ranges)}
+          onChange={event => update(segment.id, {end: event.target.valueAsNumber})}
+          className="mt-1 min-h-11 w-full min-w-0 rounded-lg border border-[var(--theme-control-border)] bg-[var(--theme-control-bg)] p-2 text-[var(--theme-control-text)]"/>
+      </label>
+    </>);
   const boundaryMarkButtons = (<>
       <button type="button" className="min-h-11 rounded-lg border border-[var(--theme-control-border)] px-3 py-2 text-[var(--theme-link)] hover:bg-[var(--theme-hover)]"
         disabled={Boolean(segment.ranges)}
@@ -212,8 +226,13 @@ function StudioInterventionCard({
     <div className="space-y-2 border-t border-[var(--border)] pt-2">
     {focusMode && profileButtons}
     {focusMode && (
-      <div role="group" aria-label="Marcar límites de la intervención" className="flex flex-wrap items-center gap-1.5">
-        {boundaryMarkButtons}
+      <div role="group" aria-label="Marcar límites de la intervención" className="space-y-1.5">
+        <div className="grid min-w-0 grid-cols-2 gap-2">
+          {boundaryFields}
+        </div>
+        <div className="flex flex-wrap items-center gap-1.5">
+          {boundaryMarkButtons}
+        </div>
       </div>
     )}
     {caption && (
@@ -270,20 +289,9 @@ function StudioInterventionCard({
       <input data-review-field="title" value={segment.title} maxLength={200} onChange={event => update(segment.id, {title: event.target.value})}
         className="mt-1 min-h-11 w-full min-w-0 rounded-lg border border-[var(--theme-control-border)] bg-[var(--theme-control-bg)] p-2 text-[var(--theme-control-text)]"/>
     </label>
-    <div className="grid min-w-0 grid-cols-2 gap-2 sm:grid-cols-3">
-      <label className="text-sm text-[var(--text-secondary)]">Inicio (segundos)
-        <input data-review-field="start" type="number" min={0} max={duration} step="0.1" value={segment.start}
-          disabled={Boolean(segment.ranges)}
-          onChange={event => update(segment.id, {start: event.target.valueAsNumber})}
-          className="mt-1 min-h-11 w-full min-w-0 rounded-lg border border-[var(--theme-control-border)] bg-[var(--theme-control-bg)] p-2 text-[var(--theme-control-text)]"/>
-      </label>
-      <label className="text-sm text-[var(--text-secondary)]">Final (segundos)
-        <input data-review-field="end" type="number" min={0} max={duration} step="0.1" value={segment.end}
-          disabled={Boolean(segment.ranges)}
-          onChange={event => update(segment.id, {end: event.target.valueAsNumber})}
-          className="mt-1 min-h-11 w-full min-w-0 rounded-lg border border-[var(--theme-control-border)] bg-[var(--theme-control-bg)] p-2 text-[var(--theme-control-text)]"/>
-      </label>
-      <label className="col-span-2 min-w-0 text-sm text-[var(--text-secondary)] sm:col-span-1">Límite de respuesta (segundos)
+    <div className={focusMode ? "grid min-w-0 gap-2 sm:grid-cols-3" : "grid min-w-0 grid-cols-2 gap-2 sm:grid-cols-3"}>
+      {!focusMode && boundaryFields}
+      <label className={`min-w-0 text-sm text-[var(--text-secondary)] ${focusMode ? '' : 'col-span-2 sm:col-span-1'}`}>Límite de respuesta (segundos)
         <input data-review-field="response" type="number" min={0} max={ROLEPLAY_RESPONSE_MAX_DURATION_SEC} step={1} value={segment.responseLimit}
           onChange={event => update(segment.id, {responseLimit: event.target.valueAsNumber})}
           className="mt-1 min-h-11 w-full min-w-0 rounded-lg border border-[var(--theme-control-border)] bg-[var(--theme-control-bg)] p-2 text-[var(--theme-control-text)]"/>
