@@ -260,11 +260,11 @@ function StudioInterventionCard({
     )}
     {!focusMode && !compactRows && profileButtons}
     {focusMode && boundaryProposal && (
-      <section aria-label="Propuesta de ajuste de tiempos" className="space-y-2 rounded-lg border border-[var(--border)] p-3">
+      <section aria-label="Propuesta de ajuste de tiempos" className="space-y-1.5 rounded-lg border border-[var(--border)] p-2.5">
         <h4 className="text-sm font-semibold text-[var(--foreground)]">{boundaryProposal.reason === 'overlap' ? 'Propuesta: corregir solapamiento breve' : 'Propuesta: reducir silencio en los bordes'}</h4>
         <p className="text-xs text-[var(--text-secondary)]">Actual: {segment.start.toFixed(3)}–{segment.end.toFixed(3)} s · Propuesto: {boundaryProposal.start.toFixed(3)}–{boundaryProposal.end.toFixed(3)} s</p>
         <p className="text-xs text-[var(--text-secondary)]">Audio que se retiraría: {((boundaryProposal.start - segment.start + segment.end - boundaryProposal.end) * 1000).toFixed(0)} ms. Escucha el audio retirado y la propuesta antes de aplicar. La sugerencia no garantiza que se preserve toda la voz.</p>
-        <div className="flex flex-wrap gap-2">
+        <div role="group" aria-label="Escucha y aplicación de la propuesta" className="grid min-w-0 grid-cols-2 gap-1.5 sm:flex sm:flex-wrap sm:items-center">
           <button type="button" data-review-field="preview-proposal" disabled={!canUseBoundaryProposal} onClick={() => previewSegment({ ...segment, id: proposalPreviewId, start: boundaryProposal.start, end: boundaryProposal.end })}
             aria-pressed={previewingId === proposalPreviewId}
             className="theme-action-secondary min-h-11 rounded-lg px-3 py-2 text-xs font-semibold">
@@ -287,7 +287,7 @@ function StudioInterventionCard({
             </button>
           )}
           <button type="button" disabled={!canUseBoundaryProposal} onClick={applyBoundaryProposal}
-            className="theme-action-primary min-h-11 rounded-lg px-3 py-2 text-xs font-semibold disabled:opacity-50">Aplicar ajuste de tiempos</button>
+            className="theme-action-primary col-span-full min-h-11 rounded-lg px-3 py-2 text-xs font-semibold disabled:opacity-50">Aplicar ajuste de tiempos</button>
         </div>
       </section>
     )}
@@ -302,17 +302,21 @@ function StudioInterventionCard({
     <div id={`studio-advanced-${segment.id}`} hidden={focusMode && advancedTurnId !== segment.id}
       className={focusMode && advancedTurnId !== segment.id ? 'hidden' : 'space-y-2'}>
       {focusMode && turnTools}
-      <label className="block text-sm text-[var(--text-secondary)]">Título
+      <div role="group" aria-label="Datos de la intervención" className={focusMode
+        ? 'grid min-w-0 gap-2 sm:grid-cols-[minmax(0,2fr)_minmax(0,1fr)] sm:items-end'
+        : 'space-y-2'}>
+      <label className="block min-w-0 text-sm text-[var(--text-secondary)]">Título
       <input data-review-field="title" value={segment.title} maxLength={200} onChange={event => update(segment.id, {title: event.target.value})}
         className="mt-1 min-h-11 w-full min-w-0 rounded-lg border border-[var(--theme-control-border)] bg-[var(--theme-control-bg)] p-2 text-[var(--theme-control-text)]"/>
     </label>
-    <div className={focusMode ? "grid min-w-0 gap-2 sm:grid-cols-3" : "grid min-w-0 grid-cols-2 gap-2 sm:grid-cols-3"}>
+    <div className={focusMode ? "min-w-0" : "grid min-w-0 grid-cols-2 gap-2 sm:grid-cols-3"}>
       {!focusMode && boundaryFields}
-      <label className={`min-w-0 text-sm text-[var(--text-secondary)] ${focusMode ? '' : 'col-span-2 sm:col-span-1'}`}>Límite de respuesta (segundos)
+      <label className={`block min-w-0 text-sm text-[var(--text-secondary)] ${focusMode ? '' : 'col-span-2 sm:col-span-1'}`}>Límite de respuesta (segundos)
         <input data-review-field="response" type="number" min={0} max={ROLEPLAY_RESPONSE_MAX_DURATION_SEC} step={1} value={segment.responseLimit}
           onChange={event => update(segment.id, {responseLimit: event.target.valueAsNumber})}
           className="mt-1 min-h-11 w-full min-w-0 rounded-lg border border-[var(--theme-control-border)] bg-[var(--theme-control-bg)] p-2 text-[var(--theme-control-text)]"/>
       </label>
+    </div>
     </div>
     <button type="button" className="min-h-11 text-left text-sm font-medium text-[var(--theme-link)] hover:underline"
       onClick={() => update(segment.id, {
