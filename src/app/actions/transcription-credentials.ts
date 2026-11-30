@@ -1,5 +1,6 @@
 'use server';
 import { validateAction } from '@/lib/auth/actions';
+import { selectVaultCredential } from '@/lib/transcription/credential-selection';
 import { stageGroqCredential, probeStagedGroqCredential } from '@/lib/transcription/credential-vault';
 
 export async function saveStagedGroqCredential(secret:unknown) {
@@ -23,4 +24,15 @@ export async function testStagedGroqCredential() {
     try {return await probeStagedGroqCredential();}
     finally {probing=false;}
   } catch {return {status:'unavailable'} as const;}
+}
+
+export async function selectStagedGroqCredential(){
+  try {
+    const auth=await validateAction('admin');
+    if('error' in auth)return 'unauthorized' as const;
+    if(probing||Date.now()<nextProbeAt)return 'rate_limited' as const;
+    probing=true;nextProbeAt=Date.now()+60_000;
+    try{return await selectVaultCredential();}
+    finally{probing=false;}
+  }catch{return 'unavailable' as const;}
 }
