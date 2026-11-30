@@ -113,14 +113,20 @@ Todas devuelven `Cache-Control: private, no-store` y `Vary` adecuado. `processOn
 
 ### Programación operativa
 
-La tarea programada debe ejecutar una petición como esta cada 1–5 minutos, con el secreto inyectado desde el gestor de secretos del orquestador (nunca en el historial de shell ni en los logs):
+La tarea programada externa es `.github/workflows/transcription-worker-cron.yml` (cada 5 minutos y `workflow_dispatch`). Es inerte hasta configurar deliberadamente en el repositorio:
+
+- `vars.TRANSCRIPTION_CRON_ENABLED = true`
+- `vars.TRANSCRIPTION_CRON_TARGET_URL = https://<host-del-frontend>/api/cron/transcription-worker`
+- `secrets.TRANSCRIPTION_WORKER_CRON_SECRET` (64 hex, distinto de `CRON_SECRET`)
+
+Mientras la variable no exista, el job se omite y no genera fallos recurrentes. El workflow trata 200 como éxito durable, 429 como aviso (`Retry-After`), y cualquier otro código como fallo visible sin reintento automático. El timeout del job (10 min) cubre el lease de 5 minutos; una ejecución sólo drena un job. La ruta es pública en el edge (`/api/cron/`) porque el planificador no tiene sesión; la autorización es exclusivamente el secreto dedicado.
+
+Equivalente manual (nunca pegar el secreto en el historial de shell ni en logs):
 
 ```bash
 curl -fsS -X POST "https://<host-del-frontend>/api/cron/transcription-worker" \
   -H "Authorization: Bearer ${TRANSCRIPTION_WORKER_CRON_SECRET}"
 ```
-
-Notas: el timeout de la tarea debe permitir el lease de 5 minutos; no se debe configurar reintento automático sobre respuestas no-2xx (un 503 puede indicar flags apagadas), y una ejecución sólo drena un job. La ruta es pública en el edge (`/api/cron/`) porque el planificador no tiene sesión; la autorización es exclusivamente el secreto dedicado.
 
 ## 5. Rollback y recuperación
 

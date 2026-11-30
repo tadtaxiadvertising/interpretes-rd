@@ -134,6 +134,13 @@
 - Sin flags activadas, sin secreto configurado, sin tarea programada, sin Groq real, sin push y sin despliegue. Consumo externo: **ninguno**. Reversión: eliminar los 4 archivos nuevos y la entrada de `.env.example`; no hay cambios de esquema ni datos.
 - Esta iteración supera la nota de la iteración 6: `runOneServiceTranscriptionJob` sigue siendo el contrato interno y el endpoint cron es su único invocador programado.
 
+## Iteración 14 — Integración con `main`, CI y despliegue
+
+- La rama se rebasó sobre `origin/main` `0fec2bc9` (33 commits por delante de la base original) sin conflictos; `page.tsx` conserva la integración del panel privado junto a los cambios de UI compacta de Audio Studio.
+- PR #1430 y CI remoto: el job `transcription` falló en su primera ejecución porque el servicio PostgreSQL del workflow no publicaba el puerto 5432 y el E2E no podía conectar (`ECONNREFUSED`); se añadió `ports: 5432:5432` y el job pasó.
+- Scheduler externo versionado: `.github/workflows/transcription-worker-cron.yml` cada 5 minutos y `workflow_dispatch`, inerte hasta que existan `vars.TRANSCRIPTION_CRON_ENABLED`, `vars.TRANSCRIPTION_CRON_TARGET_URL` y `secrets.TRANSCRIPTION_WORKER_CRON_SECRET`. 200 = éxito durable, 429 = aviso, resto = fallo visible; sin reintento automático.
+- Estado conocido de producción al desplegar: el esquema `transcription_private` **no existe** en la base de producción (47 tablas públicas, sin tablas de transcripción). Por tanto las flags deben permanecer apagadas tras el despliegue; activarlas exige aplicar antes las 9 migraciones aditivas.
+
 ## Cierre de la ronda (verificación final)
 
 - Suite relacionada ampliada: 36 archivos / 248 tests PASS (`src/lib/transcription`, `src/app/api/admin/roleplays/studio`, panel privado y `VersionGuard`). El stderr de FFmpeg en un test es ruta de error esperada, no fallo.
