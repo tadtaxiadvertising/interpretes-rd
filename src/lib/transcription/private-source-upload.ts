@@ -4,6 +4,7 @@ import type {Pool} from 'pg';
 import {TranscriptionError} from './groq';
 import type {LocalAudioFormat} from './local-decoder';
 import {STUDIO_SOURCE_MAX_BYTES,STUDIO_SOURCE_MIME,STUDIO_TRANSCRIPTION_BUCKET,studioSourcePath,validStudioBucket,verifyStagedStudioSource} from './private-source';
+import {createTranscriptionJobs} from './jobs';
 
 type Env=Record<string,string|undefined>;
 type Actor={userId:string;role:string};
@@ -63,6 +64,9 @@ export async function uploadPrivateStudioSource(db:Pick<Pool,'connect'|'query'>,
       WHERE id=$1 AND owner_id=$2 AND status='STAGED' AND expires_at>statement_timestamp() AND sha256=$3 AND byte_count=$4 AND format=$5`,
       [source.id,actor.userId,source.sha256,source.byte_count,source.format]);
     if(ready.rowCount!==1)throw Error();
+    // Durable hand-off to the service worker. The unique (kind,id,sha256) key
+    // makes repeated notifications idempotent; no session or client URL is used.
+    await createTranscriptionJobs(db).enqueue({kind:'audio_studio',id:source.id,sha256:source.sha256});
     return {id:source.id,status:'READY' as const};
   }catch(error){
     if(error instanceof TranscriptionError&&error.code==='storage_reservation_denied')throw error;

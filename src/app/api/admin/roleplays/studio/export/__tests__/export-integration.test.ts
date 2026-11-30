@@ -1,5 +1,5 @@
 // @vitest-environment node
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import ffmpegPath from 'ffmpeg-static';
@@ -36,7 +36,10 @@ function readStoredZip(buffer: Buffer): Map<string, Buffer> {
   return entries;
 }
 
+const origin = 'https://studio.example.test';
 describe('Audio Studio creates a real, re-importable MP3 archive', () => {
+  beforeEach(() => vi.stubEnv('FRONTEND_ORIGIN', origin));
+  afterEach(() => vi.unstubAllEnvs());
   it('exports a ZIP manifest whose SHA-256 and size match playable audio clips', async () => {
     expect(ffmpegPath).toBeTruthy();
     const source = spawnSync(ffmpegPath!, [
@@ -54,7 +57,7 @@ describe('Audio Studio creates a real, re-importable MP3 archive', () => {
     const form = new FormData();
     form.append('audio', new File([new Uint8Array(source.stdout)], 'recording.mp3', { type: 'audio/mpeg' }));
     form.append('segments', JSON.stringify(segments));
-    const request = new Request('http://localhost/api/admin/roleplays/studio/export', { method: 'POST', body: form });
+    const request = new Request(origin + '/api/admin/roleplays/studio/export', { method: 'POST', headers: { origin }, body: form });
 
     const result = await POST(request as never);
     expect(result.status).toBe(200);
@@ -103,7 +106,7 @@ describe('Audio Studio creates a real, re-importable MP3 archive', () => {
     form.append('segments', JSON.stringify([
       { title: 'Invalid trailing clip', start: 2.5, end: 4.5, scriptPrompt: '', responseLimit: 120 },
     ]));
-    const request = new Request('http://localhost/api/admin/roleplays/studio/export', { method: 'POST', body: form });
+    const request = new Request(origin + '/api/admin/roleplays/studio/export', { method: 'POST', headers: { origin }, body: form });
     const response = await POST(request as never);
     expect(response.status).toBe(422);
     expect(response.headers.get('content-type')).toContain('application/json');

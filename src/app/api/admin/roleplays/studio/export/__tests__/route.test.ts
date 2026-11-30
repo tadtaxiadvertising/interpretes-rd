@@ -1,5 +1,5 @@
 // @vitest-environment node
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 vi.mock('@/lib/auth/actions', () => ({ validateAction: vi.fn() }));
 vi.mock('@/lib/api-auth', () => ({ actorFromBearer: vi.fn() }));
@@ -19,19 +19,22 @@ const validSegment = {
   scriptPrompt: 'Interpretar', responseLimit: 120,
 };
 
+const origin = 'https://studio.example.test';
 function request(segments: unknown, file = new File(['ID3'], 'recording.mp3', { type: 'audio/mpeg' })) {
   const form = new FormData();
   form.append('audio', file);
   form.append('segments', JSON.stringify(segments));
-  return new Request('http://localhost/api/admin/roleplays/studio/export', { method: 'POST', body: form });
+  return new Request(origin + '/api/admin/roleplays/studio/export', { method: 'POST', headers: { origin }, body: form });
 }
 
 describe('admin roleplay studio export security and input boundaries', () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    vi.stubEnv('FRONTEND_ORIGIN', origin);
     vi.mocked(validateAction).mockResolvedValue({ user: { role: 'admin' }, profile: { role: 'admin' } } as never);
     vi.mocked(applyRateLimit).mockReturnValue({ success: true } as never);
   });
+  afterEach(() => vi.unstubAllEnvs());
 
   it('rejects a participant role before parsing multipart input', async () => {
     vi.mocked(validateAction).mockResolvedValue({ error: 'Forbidden', code: 'UNAUTHORIZED' });
@@ -76,6 +79,18 @@ describe('admin roleplay studio export security and input boundaries', () => {
     expect(applyRateLimit).toHaveBeenCalledOnce();
   });
 
+  it.each([null, 'https://other.example.test'])('rejects missing or foreign origin (%s) before quota or FFmpeg', async (originHeader) => {
+    const req = request([validSegment]);
+    if (originHeader) req.headers.set('origin', originHeader);
+    else req.headers.delete('origin');
+    const form = vi.spyOn(req, 'formData');
+    const result = await POST(req as never);
+    expect(result.status).toBe(403);
+    expect(result.headers.get('Cache-Control')).toBe('private, no-store');
+    expect(form).not.toHaveBeenCalled();
+    expect(applyRateLimit).not.toHaveBeenCalled();
+  });
+
   it('rate-limits CPU-intensive audio jobs', async () => {
     vi.mocked(applyRateLimit).mockReturnValue({ success: false } as never);
     const result = await POST(request([validSegment]) as never);
@@ -105,9 +120,9 @@ describe('admin roleplay studio export security and input boundaries', () => {
   it('never logs private diagnostic messages from failed export decoding', async () => {
     // Malformed multipart can contain private metadata in parser errors.
     // The endpoint now uses a bounded stream, not req.formData() directly.
-    const req = new Request('http://localhost/api/admin/roleplays/studio/export', {
+    const req = new Request(origin + '/api/admin/roleplays/studio/export', {
       method: 'POST',
-      headers: { 'content-type': 'multipart/form-data; boundary=absent' },
+      headers: { 'content-type': 'multipart/form-data; boundary=absent', origin },
       body: 'PRIVATE_AUDIO_TOKEN /tmp/medical-interpreting.mp3',
     });
     const log = vi.spyOn(console, 'error').mockImplementation(() => {});
@@ -145,9 +160,9 @@ describe('admin roleplay studio export security and input boundaries', () => {
         sent++;
       },
     });
-    return new Request('http://localhost/api/admin/roleplays/studio/export', {
+    return new Request(origin + '/api/admin/roleplays/studio/export', {
       method: 'POST',
-      headers: { 'content-type': 'multipart/form-data; boundary=' + boundary },
+      headers: { 'content-type': 'multipart/form-data; boundary=' + boundary, origin },
       body: stream,
       duplex: 'half',
     } as RequestInit & { duplex: 'half' });

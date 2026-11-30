@@ -19,7 +19,7 @@ function setup(){
     void params;order.push(sql.trim().startsWith('INSERT')?'reserve':sql);
     return {rowCount:1,rows:[]};
   });
-  const query=vi.fn().mockResolvedValueOnce({rows:[{id,format:'wav',byte_count:4,sha256}]}).mockResolvedValueOnce({rowCount:1}).mockImplementationOnce(async()=>{order.push('publish');return {rowCount:1};});
+  const query=vi.fn().mockResolvedValueOnce({rows:[{id,format:'wav',byte_count:4,sha256}]}).mockResolvedValueOnce({rowCount:1}).mockImplementationOnce(async()=>{order.push('publish');return {rowCount:1};}).mockImplementationOnce(async()=>{order.push('enqueue');return {rows:[{id:'job-fixture'}],rowCount:1};});
   const connect=vi.fn(async()=>({query:txQuery,release:vi.fn()}) as unknown as PoolClient);
   const db={query,connect} as unknown as Pick<Pool,'connect'|'query'>;
   const upload=vi.fn(async()=>{order.push('upload');return {data:{path},error:null};});
@@ -46,6 +46,11 @@ describe('private Studio upload reservation',()=>{
     expect(reservation[0]).not.toContain("WHERE status=");
     expect(reservation[1]).toEqual([id,actor.userId,'wav',4,sha256,1048576,8]);
     expect(s.query.mock.calls[0][1]).toEqual([id,actor.userId,'STAGED']);
+    expect(s.query).toHaveBeenCalledTimes(4);
+    const enqueue=s.query.mock.calls[3];
+    expect(enqueue[0]).toContain('INSERT INTO transcription_private.jobs');
+    expect((enqueue[1] as unknown[]).slice(1)).toEqual(['audio_studio',id,sha256]);
+    expect(s.order.indexOf('publish')).toBeLessThan(s.order.indexOf('enqueue'));
   });
   it('blocks missing consent before database or storage access',async()=>{
     const s=setup();

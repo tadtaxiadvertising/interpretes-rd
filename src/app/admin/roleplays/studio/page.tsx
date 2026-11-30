@@ -35,6 +35,7 @@ import {
 import StudioWaveform from './StudioWaveform';
 import HappyScribeLibraryPanel from './HappyScribeLibraryPanel';
 import GroqTranscriptionPilot from './GroqTranscriptionPilot';
+import PrivateTranscriptionPanel from './PrivateTranscriptionPanel';
 import StudioFinalizationPanel from './StudioFinalizationPanel';
 import StudioFocusNavigation from './StudioFocusNavigation';
 import StudioWorkspaceHeader from './StudioWorkspaceHeader';
@@ -2597,6 +2598,14 @@ export default function RoleplayStudioPage() {
             : { detail: readyAssignment ? 'El paquete seleccionado está preparado. Revisa la transferencia antes de asignarlo.' : 'La revisión editorial está completa. Comprueba las opciones de preparación.', label: 'Continuar a finalización', href: '#studio-export' };
   // One recommendation drives both the action and the highlighted workflow step.
   const recommendedStepId = workflowRecommendation.entry ? 'studio-turns' : workflowRecommendation.href?.slice(1);
+  const importGeneratedSrt = async (file: File, source: File, revision: number) => {
+    if (activeAudioFile.current !== source || subtitleImportRevision.current !== revision) {
+      setNotice('No se aplicó el SRT generado: cambió el audio o la edición.');
+      return;
+    }
+    if (!confirmPendingSrtReviewReplacement(null, true)) return;
+    await importSubtitles(file, { revision, edits: audioReplacementEdits.current });
+  };
 
   return (
     <main data-studio-workspace={workspaceActive ? "active" : undefined} className={workspaceActive ? undefined : "space-y-4"}
@@ -2815,14 +2824,13 @@ export default function RoleplayStudioPage() {
                 key={url} audio={audio} duration={duration}
                 disabled={busy || draftBusy || analyzingSilences || happyScribeImporting || happyScribeMediaImporting}
                 getRevision={() => subtitleImportRevision.current}
-                onImport={async (file, source, revision) => {
-                  if (activeAudioFile.current !== source || subtitleImportRevision.current !== revision) {
-                    setNotice('No se aplicó el SRT de Groq: cambió el audio o la edición.');
-                    return;
-                  }
-                  if (!confirmPendingSrtReviewReplacement(null, true)) return;
-                  await importSubtitles(file, { revision, edits: audioReplacementEdits.current });
-                }}
+                onImport={importGeneratedSrt}
+              />}
+              {audio && duration > 0 && <PrivateTranscriptionPanel
+                key={`${url}-private`} audio={audio} duration={duration}
+                disabled={busy || draftBusy || analyzingSilences || happyScribeImporting || happyScribeMediaImporting}
+                getRevision={() => subtitleImportRevision.current}
+                onImport={importGeneratedSrt}
               />}
               <input id="studio-transcript" type="file" accept=".srt,.vtt,text/vtt,application/x-subrip"
                 className="mt-2 block min-h-11 w-full text-sm text-[var(--text-secondary)]"

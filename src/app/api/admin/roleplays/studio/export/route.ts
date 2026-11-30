@@ -177,6 +177,13 @@ export async function POST(req: NextRequest) {
       return privateRoleplayResponse({ error: 'Forbidden' }, { status: 403 });
     }
   }
+  // Explicit same-origin gate before consuming quota or spawning FFmpeg.
+  const expectedOrigin = process.env.FRONTEND_ORIGIN;
+  if (!expectedOrigin || req.headers.get('origin') !== expectedOrigin) {
+    return privateRoleplayResponse({ error: 'Origen no permitido.' }, {
+      status: 403, headers: { 'Cache-Control': 'private, no-store', Vary: 'Cookie, Authorization' },
+    });
+  }
   // A real authenticated actor is a more stable quota key than a proxy header.
   const limit = applyRateLimit(
     req,

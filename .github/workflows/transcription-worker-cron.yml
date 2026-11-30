@@ -1,0 +1,57 @@
+# yaml-language-server: $schema=https://json.schemastore.org/github-workflow
+name: ⏰ Cron — Transcription worker
+
+# External scheduler for the private transcription worker. Each run invokes
+# POST /api/cron/transcription-worker exactly once; the endpoint claims at most
+# one job and returns 200 for every durable outcome so this workflow does not
+# retry a terminal job. The worker flags stay off by default, so the job is
+# inert until the repository variables below are configured deliberately:
+#
+#   vars.TRANSCRIPTION_CRON_ENABLED     = true
+#   vars.TRANSCRIPTION_CRON_TARGET_URL  = https://<frontend>/api/cron/transcription-worker
+#   secrets.TRANSCRIPTION_WORKER_CRON_SECRET = 64-hex dedicated secret
+#
+# The secret is separate from CRON_SECRET and never printed here.
+
+on:
+  schedule:
+    - cron: '*/5 * * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: transcription-worker-cron
+  cancel-in-progress: false
+
+jobs:
+  invoke:
+    name: Invoke one worker job
+    if: ${{ vars.TRANSCRIPTION_CRON_ENABLED == 'true' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Call /api/cron/transcription-worker
+        env:
+          TARGET_URL: ${{ vars.TRANSCRIPTION_CRON_TARGET_URL }}
+          WORKER_SECRET: ${{ secrets.TRANSCRIPTION_WORKER_CRON_SECRET }}
+        run: |
+          set -euo pipefail
+          if [ -z "${TARGET_URL}" ] || [ -z "${WORKER_SECRET}" ]; then
+            echo "::error::Transcription scheduler is not configured (URL or secret missing)."
+            exit 1
+          fi
+          body=$(mktemp)
+          status=$(curl -sS --max-time 290 -o "$body" -w '%{http_code}' \
+            -X POST "$TARGET_URL" \
+            -H "Authorization: Bearer ${WORKER_SECRET}")
+          cat "$body"
+          case "$status" in
+            200) echo "::notice::Worker outcome accepted (HTTP 200)." ;;
+            429) echo "::warning::Another invocation is in flight; the next schedule retries." ;;
+            *)
+              echo "::error::Worker answered HTTP $status; not retrying automatically."
+              exit 1
+              ;;
+          esac

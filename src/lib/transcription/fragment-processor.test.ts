@@ -77,4 +77,48 @@ describe('authenticated Studio fragment processing',()=>{
     expect(await processStudioFragment(t.deps,actor,id,'auto',env)).toEqual({status:'review_required',batchId});
     expect(t.transcribe).not.toHaveBeenCalled();
   });
+  it('queues concurrent callers instead of blocking the second fragment',async()=>{
+    const s=setup();
+    let release!:()=>void;
+    const gate=new Promise<void>(resolve=>{release=resolve;});
+    let loads=0;
+    s.load.mockImplementation(async()=>{
+      loads+=1;
+      if(loads===1)await gate;
+      return {audio:new Blob([sourceBytes]),format:'wav' as const,sha256};
+    });
+    const first=processStudioFragment(s.deps,actor,id,'auto',env);
+    await new Promise<void>(resolve=>setImmediate(resolve));
+    const second=processStudioFragment(s.deps,actor,id,'auto',env);
+    expect(s.load).toHaveBeenCalledTimes(1);
+    expect(s.transcribe).not.toHaveBeenCalled();
+    release();
+    expect(await Promise.all([first,second])).toEqual([
+      {status:'completed',batchId},{status:'completed',batchId},
+    ]);
+    expect(s.load).toHaveBeenCalledTimes(2);
+    expect(s.transcribe).toHaveBeenCalledTimes(2);
+  });
+  it('rechecks an aborted signal after waiting for the shared turn',async()=>{
+    const s=setup();
+    let release!:()=>void;
+    const gate=new Promise<void>(resolve=>{release=resolve;});
+    let loads=0;
+    s.load.mockImplementation(async()=>{
+      loads+=1;
+      if(loads===1)await gate;
+      return {audio:new Blob([sourceBytes]),format:'wav' as const,sha256};
+    });
+    const first=processStudioFragment(s.deps,actor,id,'auto',env);
+    await new Promise<void>(resolve=>setImmediate(resolve));
+    const controller=new AbortController();
+    const second=processStudioFragment(s.deps,actor,id,'auto',env,controller.signal);
+    controller.abort();
+    release();
+    expect(await Promise.all([first,second])).toEqual([
+      {status:'completed',batchId},{status:'blocked'},
+    ]);
+    expect(s.load).toHaveBeenCalledTimes(1);
+    expect(s.transcribe).toHaveBeenCalledTimes(1);
+  });
 });
