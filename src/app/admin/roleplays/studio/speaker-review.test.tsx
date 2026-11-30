@@ -57,6 +57,26 @@ describe('Roleplay Studio waveforms and bilingual speaker editing', () => {
     return player;
   }
 
+  it('vetoes a version reload while a local project download is being prepared', async () => {
+    let rejectFingerprint!: (reason: Error) => void;
+    const fingerprint = vi.spyOn(longMedia, 'fingerprintLocalMedia').mockImplementation(() =>
+      new Promise<string>((_resolve, reject) => { rejectFingerprint = reject; }));
+    try {
+      selectAudio();
+      fireEvent.click(screen.getByRole('button', { name: /Añadir fragmento/i }));
+      fireEvent.click(screen.getByRole('button', { name: 'Guardar proyecto JSON' }));
+      expect(fingerprint).toHaveBeenCalled();
+      const event = new Event('app:before-version-reload', { cancelable: true });
+      act(() => { window.dispatchEvent(event); });
+      expect(event.defaultPrevented).toBe(true);
+      await act(async () => { rejectFingerprint(new Error('No se pudo preparar el proyecto.')); });
+      expect(profileGroup()).toBeTruthy();
+      const next = new Event('app:before-version-reload', { cancelable: true });
+      act(() => { window.dispatchEvent(next); });
+      expect(next.defaultPrevented).toBe(false);
+    } finally { fingerprint.mockRestore(); }
+  });
+
   it('respects recovery consent and vetoes version reload when the latest backup cannot be written', async () => {
     localStorage.removeItem(STUDIO_RECOVERY_KEY);
     const fingerprint = vi.spyOn(longMedia, 'fingerprintLocalMedia').mockResolvedValue('ab'.repeat(32));
@@ -76,7 +96,7 @@ describe('Roleplay Studio waveforms and bilingual speaker editing', () => {
       const write = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => { throw new Error('Storage unavailable'); });
       try {
         expect(attempt()).toBe(true);
-        expect(screen.getByText(/Cambios sin respaldar:/)).toBeTruthy();
+        expect(screen.getByRole('status', { name: 'Estado del respaldo local' }).textContent).toContain('Cambios sin respaldar:');
         expect(profileGroup()).toBeTruthy();
       } finally { write.mockRestore(); }
       cleanup();
