@@ -4,6 +4,8 @@ import { getCurrentProfile } from '@/app/actions/auth';
 import { getHappyScribeSettingsStatus } from '@/lib/roleplay/happyscribe-settings';
 import AudioStudioSettingsForm from './settings-form';
 import TranscriptionStatus from './transcription-status';
+import TranscriptionVault from './transcription-vault';
+import { inspectGroqVault, vaultCanStage } from '@/lib/transcription/credential-vault';
 import { getTranscriptionAdminStatus } from '@/lib/transcription/admin-status';
 import { safeServerErrorCategory } from '@/lib/security/safe-server-error';
 
@@ -23,6 +25,7 @@ export default async function AudioStudioSettingsPage() {
     <div><h1 className="text-3xl font-bold text-white">Configuración de Audio Studio</h1>
     <p className="mt-2 text-slate-400">Administra los proveedores de transcripción, las preferencias del editor y los límites de transferencia.</p></div>
     <TranscriptionStatus status={getTranscriptionAdminStatus()} />
+    <TranscriptionVault initial={await inspectGroqVault()} canStage={vaultCanStage(process.env)} />
     {settings ? <AudioStudioSettingsForm initial={settings} /> : (
       <div role="alert" className="rounded-2xl border border-amber-400/25 bg-amber-400/5 p-5">
         <p className="font-semibold text-amber-200">No se pudieron cargar los ajustes.</p>
