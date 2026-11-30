@@ -56,3 +56,16 @@ export function studioEdgePreview(
     end: edge === 'end' ? turn.end : Math.min(turn.end, turn.start + 2),
   };
 }
+
+/** An explicit 100 ms nudge, never clamped or applied to compound audio. */
+export function studioBoundaryNudge(
+  turn: { start: number; end: number; ranges?: unknown },
+  duration: number, boundary: 'start' | 'end', direction: -1 | 1,
+): number | null {
+  if (turn.ranges !== undefined || !validStudioRanges(turn, duration)) return null;
+  const value = Number((turn[boundary] + direction * 0.1).toFixed(3));
+  const next = { ...turn, [boundary]: value };
+  // The editor's general validator tolerates a small media metadata drift;
+  // a quick adjustment must never introduce a cut beyond the source itself.
+  return next.end <= duration && validStudioRanges(next, duration) ? value : null;
+}
