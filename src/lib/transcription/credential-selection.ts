@@ -29,9 +29,13 @@ export async function selectVaultCredential(env:Env=process.env,fetcher:typeof f
     const probe=await probeGroqModels(key,fetcher);
     if(probe.status!=='accepted'||!probe.models.includes(model))return 'verification_failed';
     const count=await prisma.$executeRaw`
+      WITH current_credential AS (
+        SELECT provider,revision FROM transcription_private.provider_credentials
+        WHERE provider='groq' AND revision=${row.revision}::uuid AND sealed_key=${row.sealed_key}
+        FOR UPDATE
+      )
       INSERT INTO transcription_private.provider_selection(provider,credential_revision,verified_model)
-      SELECT provider,revision,${model} FROM transcription_private.provider_credentials
-      WHERE provider='groq' AND revision=${row.revision}::uuid AND sealed_key=${row.sealed_key}
+      SELECT provider,revision,${model} FROM current_credential
       ON CONFLICT(provider) DO UPDATE SET credential_revision=EXCLUDED.credential_revision,
         verified_model=EXCLUDED.verified_model,verified_at=statement_timestamp()
       WHERE transcription_private.provider_selection.credential_revision=EXCLUDED.credential_revision
