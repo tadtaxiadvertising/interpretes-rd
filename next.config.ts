@@ -59,6 +59,12 @@ const CSP_EXTRA_ORIGINS = [...new Set([DEFAULT_CSP_ORIGIN, CUSTOM_DOMAIN, CUSTOM
 const nextConfig: NextConfig = {
   output: 'standalone',
 
+  // Candidate CV/identity uploads are submitted through Server Actions. The
+  // Next.js default (1 MB) rejects ordinary PDF/JPEG documents before validation.
+  experimental: {
+    serverActions: { bodySizeLimit: '12mb' },
+  },
+
   // Prisma debe ser external para evitar bundling en el serverless edge
   serverExternalPackages: ['@prisma/client', '@prisma/adapter-pg', 'prisma', 'pg', 'bcryptjs', 'ffmpeg-static'],
 

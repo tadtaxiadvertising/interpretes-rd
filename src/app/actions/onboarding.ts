@@ -7,6 +7,7 @@ import { validateAction } from '@/lib/auth/actions';
 import { z } from 'zod';
 import { headers } from 'next/headers';
 import { hasCurrentLegalAcceptance, recordCurrentLegalAcceptance } from '@/app/actions/legal-agreements';
+import { findOwnedApplicationId, hasApprovedIdentityDocument } from '@/lib/recruitment/documents';
 
 const db = prisma;
 
@@ -316,6 +317,20 @@ export async function completeOnboarding(): Promise<ActionResult> {
       }
     }
 
+    // Identity confirmation is a hiring requirement: an uploaded ID is not
+    // enough. An administrator must approve the exact document on file.
+    const applicationId = await findOwnedApplicationId(actor);
+    const identityApproved = applicationId
+      ? await hasApprovedIdentityDocument(applicationId)
+      : false;
+    if (!identityApproved) {
+      return {
+        success: false,
+        error: 'La identificación debe estar aprobada por el administrador antes de finalizar el onboarding.',
+        code: 'BAD_REQUEST',
+      };
+    }
+
     if (isAuthJsUser) {
       if (actor.interpreterId) {
         await db.interpreter.update({
@@ -371,6 +386,7 @@ export async function completeOnboarding(): Promise<ActionResult> {
 export async function getOnboardingStatus(): Promise<ActionResult<{
   termsAccepted: boolean;
   bankingComplete: boolean;
+  identityApproved: boolean;
   onboardingComplete: boolean;
 }>> {
   const auth = await validateAction();
@@ -383,6 +399,10 @@ export async function getOnboardingStatus(): Promise<ActionResult<{
     const currentTermsAccepted = await hasCurrentLegalAcceptance(
       isAuthJsUser ? { interpreterId: actor.interpreterId } : { userId: actor.userId }
     );
+    const applicationId = await findOwnedApplicationId(actor);
+    const identityApproved = applicationId
+      ? await hasApprovedIdentityDocument(applicationId)
+      : false;
 
     if (isAuthJsUser) {
       if (!actor.interpreterId) {
@@ -391,6 +411,7 @@ export async function getOnboardingStatus(): Promise<ActionResult<{
           data: {
             termsAccepted: false,
             bankingComplete: false,
+            identityApproved,
             onboardingComplete: false
           }
         };
@@ -419,6 +440,7 @@ export async function getOnboardingStatus(): Promise<ActionResult<{
         data: {
           termsAccepted,
           bankingComplete,
+          identityApproved,
           onboardingComplete
         }
       };
@@ -442,6 +464,7 @@ export async function getOnboardingStatus(): Promise<ActionResult<{
         data: {
           termsAccepted: currentTermsAccepted,
           bankingComplete: !!(profile.bankName && profile.bankAccount && profile.bankAccountType && profile.bankCedula),
+          identityApproved,
           onboardingComplete: profile.onboardingComplete,
         },
       };

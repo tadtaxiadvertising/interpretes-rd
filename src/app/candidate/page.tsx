@@ -16,6 +16,7 @@ import { getCandidateMailboxState } from '@/app/actions/candidate-email-binding'
 import { ROLEPLAY_PASS_THRESHOLD } from '@/lib/roleplay/scoring';
 import { candidateStatusDisplay } from '@/lib/recruitment/status-display';
 import { hasCompleteRoleplaySelfAssessment } from '@/lib/roleplay/self-assessment';
+import { DocumentUploadPanel } from '@/components/recruitment/DocumentUploadPanel';
 
 export const dynamic = 'force-dynamic';
 
@@ -200,6 +201,12 @@ export default async function CandidatePortalPage() {
 
         {identity.provider === 'supabase' ? <CandidatePasswordSetup /> : null}
         {showEmailBinding ? <CandidateEmailBinding initialState={mailboxState} /> : null}
+
+        <DocumentUploadPanel
+          type="CV"
+          title="Sube tu currículum"
+          description="Adjunta tu CV en PDF, DOC o DOCX (máximo 10 MB). Reemplázalo cuando quieras antes de la contratación."
+        />
 
         <section className="grid gap-5 md:grid-cols-2">
           <div className="rounded-3xl border border-blue-300/20 bg-blue-300/[0.06] p-6">
