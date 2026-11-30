@@ -39,7 +39,7 @@ export default function StudioFocusNavigation({
   onPreview, onPause, onSkip, onSeek, listenAfterConfirm, onListenAfterConfirmChange,
 }: Props) {
   return (
-    <nav aria-label="Navegador de intervenciones" className={`flex min-w-0 shrink-0 flex-wrap items-center gap-2 rounded-lg border border-[var(--border)] bg-[var(--theme-panel)] p-2 ${workspaceActive ? '' : 'md:sticky md:top-0 md:z-10'}`}>
+    <nav aria-label="Navegador de intervenciones" className={`flex min-w-0 shrink-0 flex-wrap items-center gap-x-2 gap-y-1 rounded-lg border border-[var(--border)] bg-[var(--theme-panel)] p-2 ${workspaceActive ? '' : 'md:sticky md:top-0 md:z-10'}`}>
       <button type="button" aria-label="Anterior intervención" disabled={focusIndex === 0}
         onClick={() => onSelect(visibleSegments[focusIndex - 1].segment.id)}
         className="min-h-11 min-w-11 rounded-lg border border-[var(--theme-control-border)] px-3 py-2 text-xs text-[var(--foreground)] disabled:opacity-50">
@@ -48,7 +48,7 @@ export default function StudioFocusNavigation({
       <label className="min-w-0 flex-1 text-xs text-[var(--text-secondary)]">
         Ir a intervención
         <select value={focusedTurn.segment.id} onChange={event => onSelect(event.currentTarget.value)}
-          className="mt-1 block min-h-11 w-full min-w-0 rounded-lg border border-[var(--theme-control-border)] bg-[var(--theme-control-bg)] p-2 text-[var(--theme-control-text)]">
+          className="block min-h-11 w-full min-w-0 rounded-lg border border-[var(--theme-control-border)] bg-[var(--theme-control-bg)] p-2 text-[var(--theme-control-text)]">
           {visibleSegments.map(({ segment, index }) => (
             <option key={segment.id} value={segment.id}>#{index + 1} · {segment.title}</option>
           ))}
@@ -62,7 +62,7 @@ export default function StudioFocusNavigation({
       <p role="status" className="basis-full text-xs text-[var(--text-secondary)]">
         Intervención {focusedTurn.index + 1} de {totalTurns} · {focusIndex + 1} de {visibleSegments.length} visibles
       </p>
-      <div role="group" aria-label="Reproducción en modo enfoque" className="grid basis-full min-w-0 grid-cols-[minmax(0,1fr)_minmax(0,1fr)] gap-2 border-t border-[var(--border)] pt-2 sm:flex sm:flex-wrap sm:items-center">
+      <div role="group" aria-label="Reproducción en modo enfoque" className="grid basis-full min-w-0 grid-cols-[minmax(0,1fr)_minmax(0,1fr)] gap-1.5 border-t border-[var(--border)] pt-1.5 sm:flex sm:flex-wrap sm:items-center">
         <button type="button" onClick={onPreview} aria-pressed={previewActive}
           className="min-h-11 min-w-0 rounded-lg theme-action-primary px-3 py-2 text-xs font-semibold">
           {previewActive ? 'Detener fragmento activo' : 'Escuchar intervención activa'}
@@ -83,13 +83,13 @@ export default function StudioFocusNavigation({
               step={0.1} value={Math.min(duration, Math.max(0, playhead))}
               aria-valuetext={formatStudioAccessibleTime(Math.min(duration, Math.max(0, playhead)), 1)}
               onChange={event => onSeek(event.currentTarget.valueAsNumber)}
-              className="h-11 w-full min-w-0 accent-[var(--theme-link)]"/>
+              className="h-11 w-full min-w-0 accent-[var(--theme-link)] sm:h-7"/>
           </label>
           <button type="button" aria-label="Avanzar audio 5 segundos" onClick={() => onSkip(5)}
             className="min-h-11 min-w-11 shrink-0 rounded-lg border border-[var(--theme-control-border)] px-2 py-2 text-xs text-[var(--foreground)]">+5 s</button>
         </div>
       </div>
-      <div className="grid basis-full grid-cols-2 gap-2 sm:flex sm:flex-wrap sm:items-center">
+      <div className="grid basis-full grid-cols-2 gap-1.5 sm:flex sm:flex-wrap sm:items-center">
         <button type="button" disabled={!canConfirmFocused} onClick={onConfirm}
           aria-keyshortcuts="Control+Enter Meta+Enter"
           className="min-h-11 min-w-0 rounded-lg theme-action-primary px-3 py-2 text-sm font-semibold disabled:opacity-50">Confirmar y avanzar</button>
@@ -109,8 +109,8 @@ export default function StudioFocusNavigation({
       <button type="button" onClick={onFocusCard} disabled={editingDisabled}
         aria-describedby="studio-focused-shortcuts"
         className="theme-action-secondary min-h-11 min-w-11 rounded-lg px-3 py-2 text-xs font-semibold disabled:opacity-50">Usar atajos de teclado</button>
-      <details className="basis-full text-xs text-[var(--text-secondary)]">
-        <summary className="flex min-h-11 cursor-pointer items-center font-semibold text-[var(--foreground)]">
+      <details className="basis-full text-xs text-[var(--text-secondary)] sm:basis-auto">
+        <summary className="flex min-h-11 cursor-pointer items-center font-semibold text-[var(--foreground)] sm:min-h-8">
           Ayuda de reproducción y teclado
         </summary>
         <div className="space-y-2 pb-2">
