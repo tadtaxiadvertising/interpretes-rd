@@ -103,8 +103,8 @@ export default function StudioFinalizationPanel({
                       : 'Descarga el plan local JSON y utiliza el exportador de escritorio junto con la grabación original.';
   return (
     <>
-    <h3 className="border-t border-[var(--border)] pt-4 text-base font-semibold text-[var(--foreground)]">Preparar paquete del roleplay</h3>
-    <div role="status" aria-label="Siguiente paso de preparación" className="rounded-lg border border-[var(--theme-control-border)] bg-[var(--theme-surface-muted)] p-3 text-sm text-[var(--foreground)]">
+    <h3 className="border-t border-[var(--border)] pt-2 text-base font-semibold text-[var(--foreground)]">Preparar paquete del roleplay</h3>
+    <div role="status" aria-label="Siguiente paso de preparación" className="rounded-lg border border-[var(--theme-control-border)] bg-[var(--theme-surface-muted)] p-2.5 text-sm text-[var(--foreground)]">
       <p className="font-semibold">Siguiente paso</p>
       <p className="mt-1 text-xs leading-5 text-[var(--text-secondary)]">{nextStep}</p>
     </div>
@@ -134,31 +134,38 @@ export default function StudioFinalizationPanel({
         </>}
       </div>
     )}
-    <p className="text-sm text-[var(--text-secondary)]">Prepara los cortes revisados y continúa a asignación. Si prefieres trabajar fuera del navegador, conserva el plan o el paquete.</p>
+    
       {hasAudio && duration > 0 && !sourceRequiresLocal && !hasCompound && (
-        <fieldset disabled={preparationBlocked} aria-label="Modo de exportación del MP3" className="rounded-lg border border-[var(--border)] bg-[var(--theme-surface-muted)] p-3">
+        <fieldset disabled={preparationBlocked} aria-label="Modo de exportación del MP3" className="rounded-lg border border-[var(--border)] bg-[var(--theme-surface-muted)] p-2.5">
           <legend className="px-1 text-sm font-semibold text-[var(--foreground)]">Dónde preparar los cortes</legend>
-          <label className="flex items-start gap-2 text-sm text-[var(--theme-info)]">
+          <div className="grid gap-2 sm:grid-cols-2">
+          <label className="flex min-w-0 items-start gap-2 rounded-md border border-[var(--theme-control-border)] p-2 text-sm text-[var(--theme-info)]">
             <input type="radio" name="studio-export-location"
               checked={!allowServerZipExport}
               onChange={() => onChangeMode('local')}
               className="mt-1 accent-cyan-400"/>
             Local (predeterminado): no subir el MP3.
           </label>
-          <label className="mt-2 flex items-start gap-2 text-sm text-[var(--foreground)]">
+          <label className="flex min-w-0 items-start gap-2 rounded-md border border-[var(--theme-control-border)] p-2 text-sm text-[var(--foreground)]">
             <input type="radio" name="studio-export-location"
               checked={allowServerZipExport}
               onChange={() => onChangeMode('server')}
               className="mt-1 accent-blue-400"/>
             Servidor (opcional): el MP3 se subirá al exportar y consumirá recursos de la plataforma.
           </label>
+          </div>
         </fieldset>
       )}
     {directPreparationAvailable && (
-      <div className="space-y-2 rounded-lg border border-[var(--border)] p-3">
+      <div className="space-y-2 rounded-lg border border-[var(--border)] p-2.5">
         <h3 className="font-semibold text-[var(--foreground)]">Continuar a la asignación sin descargar ZIP</h3>
         {hasAudio && duration > 0 && segmentCount > 0 && !localPlanRecommended && !(needsParts && !localOnly) && <p className="text-xs font-semibold text-[var(--theme-info)]">{readyAssignment ? 'Paquete preparado' : 'Ruta recomendada para esta grabación'}</p>}
-        <p className="text-xs text-[var(--text-secondary)]">{localOnly ? 'WAV PCM de 16 bits compatible o MP3 corto convertido localmente: se preparan los cortes sin subir el original, hasta 16 MiB por transferencia. Los cortes se subirán únicamente al crear el roleplay.' : 'Se procesará el MP3 en el servidor según la opción autorizada.'} El paquete pasará temporalmente al formulario de esta pestaña; guarda el proyecto original antes de salir. No se creará ninguna sesión hasta confirmar el destinatario.</p>
+        <p className="text-xs text-[var(--text-secondary)]">{localOnly ? 'El original no se sube; los cortes se subirán al crear el roleplay.' : 'Se procesará el MP3 en el servidor según la opción autorizada.'} No se creará ninguna sesión hasta confirmar el destinatario.</p>
+        <p className="text-xs text-[var(--text-secondary)]">El paquete es temporal. Guarda el proyecto original antes de salir.</p>
+        {localOnly && <details className="text-xs text-[var(--text-secondary)]">
+          <summary className="cursor-pointer font-medium text-[var(--theme-link)]">Formatos y límites de preparación local</summary>
+          <p className="mt-1">WAV PCM de 16 bits compatible o MP3 corto convertido localmente. Hasta 16 MiB por transferencia. El paquete se transfiere al formulario de esta misma pestaña.</p>
+        </details>}
         {convertedMp3Bytes !== null && (
           <div className="flex flex-wrap items-center gap-2 text-xs text-[var(--text-secondary)]">
             <span>Copia WAV temporal: {(convertedMp3Bytes/(1024*1024)).toFixed(2)} MiB. {localOnly ? 'Se conserva para preparar otras partes sin reconvertir.' : 'No se utiliza en modo servidor; puedes liberarla o conservarla para volver al modo local.'}</span>
@@ -196,7 +203,7 @@ export default function StudioFinalizationPanel({
             className={`min-h-11 w-full rounded-xl px-4 py-2 sm:min-h-0 sm:w-auto font-semibold disabled:opacity-50 ${needsParts ? 'theme-action-secondary' : 'theme-action-primary'}`}>Preparar para asignación</button>}
       </div>
     )}
-    <section aria-label="Descarga del plan o paquete" className="space-y-2 rounded-lg border border-[var(--border)] p-3">
+    <section aria-label="Descarga del plan o paquete" className="space-y-2 rounded-lg border border-[var(--border)] p-2.5">
       <h3 className="text-sm font-semibold text-[var(--foreground)]">{downloadRecommended ? 'Preparar con el exportador de escritorio' : 'Alternativa: descargar plan o paquete'}</h3>
       <p className="text-xs text-[var(--text-secondary)]">{localOnly ? 'El plan JSON no contiene la grabación. Conserva ambos archivos para preparar los cortes en tu equipo.' : 'El ZIP incluye los cortes y el manifiesto. La exportación envía la grabación original al servidor.'}</p>
     {needsParts && <p className="text-xs text-[var(--text-secondary)]">Para exportar, selecciona una parte. Puedes guardar el proyecto maestro con «Guardar borrador ampliado».</p>}
@@ -216,9 +223,7 @@ export default function StudioFinalizationPanel({
               Usa un exportador actualizado para que el MP3 omita las pausas; la grabación no se envía al servidor.
             </p>
           )}
-          <strong>Preparación local:</strong> la grabación no se sube al servidor.
-          Puedes revisar, marcar y guardar los cortes sin decodificar el archivo completo.
-          {wavSource || localMp3Eligible ? ' Puedes preparar cortes compatibles directamente en este navegador y continuar a asignación sin ZIP.' : ' Para este formato o duración, utiliza el exportador de escritorio.'}
+          <strong>Preparación local:</strong> {wavSource || localMp3Eligible ? 'puedes preparar cortes compatibles sin subir la grabación ni descargar un ZIP.' : 'utiliza el exportador de escritorio sin subir la grabación.'}
           <details className="mt-2 rounded border border-cyan-300/15 px-2 py-1">
             <summary className="cursor-pointer font-semibold">Alternativa: guardar JSON y usar el exportador de escritorio</summary>
             <p className="mt-2">El JSON no contiene audio ni video. Paso 1: guarda el proyecto JSON. Paso 2: genera el ZIP junto a la grabación original. Paso 3: importa el ZIP desde «Crear roleplay».</p>
