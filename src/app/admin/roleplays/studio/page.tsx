@@ -2479,6 +2479,22 @@ export default function RoleplayStudioPage() {
   };
 
   useEffect(() => {
+    const beforeVersionReload = (event: Event) => {
+      if (busy || draftBusy || savingDraft.current || analyzingSilences ||
+          happyScribeImporting || happyScribeMediaImporting || waitingCombinedMetadata) {
+        event.preventDefault();
+        return;
+      }
+      // Only persist a backup if the administrator previously opted in.
+      // A failed write must not silently discard the active project.
+      if (recoveryEnabled && !flushRecovery.current?.()) event.preventDefault();
+    };
+    window.addEventListener('app:before-version-reload', beforeVersionReload);
+    return () => window.removeEventListener('app:before-version-reload', beforeVersionReload);
+  }, [busy, draftBusy, analyzingSilences, happyScribeImporting, happyScribeMediaImporting,
+    waitingCombinedMetadata, recoveryEnabled, flushRecovery]);
+
+  useEffect(() => {
     if (!hasActiveEditorWork && !recoveryEnabled) return;
     const warnBeforeUnload = (event: BeforeUnloadEvent) => {
       // Preserve the latest opted-in snapshot even if pagehide is delayed.
