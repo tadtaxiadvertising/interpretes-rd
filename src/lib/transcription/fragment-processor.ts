@@ -51,7 +51,7 @@ export async function processStudioFragment(deps:Dependencies,actor:Actor,id:str
   try{
     const source=await deps.load(actor,id,signal);
     if(await digest(source.audio,signal)!==source.sha256)throw new TranscriptionError('source_revision_changed');
-    return await deps.decode(source.audio,source.format,async({pcm,plan})=>{
+    return await deps.decode<Outcome>(source.audio,source.format,async({pcm,plan})=>{
       const pcmSha256=await digest(pcm,signal);
       if(signal?.aborted||!await deps.authorize(actor,id,source.sha256))return {status:'blocked'};
       const manager=await deps.manager();
