@@ -1,8 +1,11 @@
 // @vitest-environment jsdom
-import { render, screen } from '@testing-library/react';
-import { describe, expect, it } from 'vitest';
+import '@testing-library/jest-dom/vitest';
+import { cleanup, render, screen } from '@testing-library/react';
+import { afterEach, describe, expect, it } from 'vitest';
 import TranscriptionStatus from './transcription-status';
 import { getTranscriptionAdminStatus } from '@/lib/transcription/admin-status';
+
+afterEach(cleanup);
 
 describe('Groq configuration panel',()=>{
   it('shows disabled state and missing budgets without suggesting activation',()=>{
