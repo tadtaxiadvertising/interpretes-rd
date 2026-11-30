@@ -3,6 +3,8 @@ import { redirect } from 'next/navigation';
 import { getCurrentProfile } from '@/app/actions/auth';
 import { getHappyScribeSettingsStatus } from '@/lib/roleplay/happyscribe-settings';
 import AudioStudioSettingsForm from './settings-form';
+import TranscriptionStatus from './transcription-status';
+import { getTranscriptionAdminStatus } from '@/lib/transcription/admin-status';
 import { safeServerErrorCategory } from '@/lib/security/safe-server-error';
 
 export const dynamic = 'force-dynamic';
@@ -19,7 +21,8 @@ export default async function AudioStudioSettingsPage() {
   return <div className="max-w-3xl space-y-6">
     <Link href="/admin/roleplays" className="text-sm text-blue-300 hover:underline">← Volver a roleplays</Link>
     <div><h1 className="text-3xl font-bold text-white">Configuración de Audio Studio</h1>
-    <p className="mt-2 text-slate-400">Administra HappyScribe y los límites de transferencia sin editar archivos del servidor.</p></div>
+    <p className="mt-2 text-slate-400">Administra los proveedores de transcripción, las preferencias del editor y los límites de transferencia.</p></div>
+    <TranscriptionStatus status={getTranscriptionAdminStatus()} />
     {settings ? <AudioStudioSettingsForm initial={settings} /> : (
       <div role="alert" className="rounded-2xl border border-amber-400/25 bg-amber-400/5 p-5">
         <p className="font-semibold text-amber-200">No se pudieron cargar los ajustes.</p>
