@@ -106,7 +106,8 @@ export default function StudioFocusNavigation({
           {focusedReviewIssue ?? (confirmed ? 'Confirmada' : 'Lista para revisión')} · Ctrl/⌘ + Enter
         </span>
       </div>
-      <label className="flex min-h-11 min-w-0 flex-1 cursor-pointer items-center gap-2 text-xs text-[var(--foreground)]">
+      <div role="group" aria-label="Opciones de reproducción y teclado" className="grid basis-full min-w-0 grid-cols-2 items-center gap-1.5 sm:flex sm:flex-wrap">
+      <label className="col-span-full flex min-h-11 min-w-0 flex-1 cursor-pointer items-center gap-2 text-xs text-[var(--foreground)]">
         <input type="checkbox" checked={listenAfterConfirm} disabled={editingDisabled}
           onChange={event => onListenAfterConfirmChange(event.currentTarget.checked)}
           aria-describedby="studio-next-preview-help"
@@ -115,8 +116,8 @@ export default function StudioFocusNavigation({
       </label>
       <button type="button" onClick={onFocusCard} disabled={editingDisabled}
         aria-describedby="studio-focused-shortcuts"
-        className="theme-action-secondary min-h-11 min-w-11 rounded-lg px-3 py-2 text-xs font-semibold disabled:opacity-50">Usar atajos de teclado</button>
-      <details className="basis-full text-xs text-[var(--text-secondary)] sm:basis-auto">
+        className="theme-action-secondary min-h-11 min-w-0 rounded-lg px-2 py-2 text-xs font-semibold disabled:opacity-50">Usar atajos de teclado</button>
+      <details className="min-w-0 text-xs text-[var(--text-secondary)] sm:basis-auto">
         <summary className="flex min-h-11 cursor-pointer items-center font-semibold text-[var(--foreground)] sm:min-h-8">
           Ayuda de reproducción y teclado
         </summary>
@@ -125,14 +126,18 @@ export default function StudioFocusNavigation({
           <p id="studio-focused-shortcuts">Con la tarjeta enfocada: Espacio para escuchar o detener; 1 cliente, 2 hispanohablante, 3 intérprete original; ← / → para cambiar de turno. Clasificar no confirma ni excluye.</p>
         </div>
       </details>
+      </div>
+      {(focusedTurn.segment.sourceSpeakerGroup || sourceProfileCount > 0 ||
+        (sourceProfilePreview && sourceProfilePreview.hidden + sourceProfilePreview.protected + sourceProfilePreview.incompatible > 0)) && (
+        <div role="group" aria-label="Herramientas de grupo de voz" className="flex basis-full min-w-0 flex-wrap items-center gap-1.5 border-t border-[var(--border)] pt-1.5">
       {focusedTurn.segment.sourceSpeakerGroup && (
-        <div className="flex basis-full min-w-0 flex-wrap items-center gap-2">
+        <>
           <p className="min-w-0 flex-1 break-words text-xs text-[var(--text-secondary)]">Etiqueta de origen: {focusedTurn.segment.sourceSpeakerGroup}. Escucha y confirma la voz antes de aplicar el perfil a otros turnos.</p>
           <button type="button" aria-pressed={sourceGroupSelected} disabled={editingDisabled} onClick={onToggleSourceGroup}
             className="theme-action-secondary min-h-11 rounded-lg px-3 py-2 text-xs font-semibold disabled:opacity-50">
             {sourceGroupSelected ? 'Ver todos los grupos' : 'Revisar este grupo de voz'}
           </button>
-        </div>
+        </>
       )}
       {sourceProfilePreview && (sourceProfilePreview.hidden + sourceProfilePreview.protected + sourceProfilePreview.incompatible > 0) && (
         <p className="basis-full text-xs text-[var(--text-secondary)]">No se modificarán: {[
@@ -146,6 +151,8 @@ export default function StudioFocusNavigation({
           className="min-h-11 min-w-11 rounded-lg theme-action-secondary px-3 py-2 text-xs font-semibold disabled:opacity-50">
           Aplicar perfil a {sourceProfileCount} turnos de la misma etiqueta
         </button>
+      )}
+        </div>
       )}
     </nav>
   );
