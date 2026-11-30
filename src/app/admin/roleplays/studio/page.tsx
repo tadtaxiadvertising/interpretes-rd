@@ -2636,8 +2636,8 @@ export default function RoleplayStudioPage() {
         </div>
         <p className="mt-2 text-xs text-[var(--text-secondary)]">Puedes volver a cualquier paso disponible sin perder los cambios. La transcripción es opcional.</p>
       </nav>
-      <section id="studio-source" tabIndex={-1} className="scroll-mt-6 rounded-2xl border border-[var(--border)] bg-[var(--theme-panel)] p-4">
-        <div className="mb-3 flex flex-wrap items-center gap-2">
+      <section id="studio-source" tabIndex={-1} className="scroll-mt-6 rounded-xl border border-[var(--border)] bg-[var(--theme-panel)] p-3 sm:p-4">
+        <div className="mb-2 flex flex-wrap items-center gap-2">
           <h2 className="mr-auto text-lg font-semibold text-[var(--foreground)]">Cargar grabación y transcripción</h2>
           <a href="#studio-happyscribe" className="theme-action-secondary inline-flex min-h-11 items-center rounded-lg px-3 py-2 text-xs font-semibold">Desde HappyScribe</a>
           {url && <a href="#studio-subtitles" className="theme-action-secondary inline-flex min-h-11 items-center rounded-lg px-3 py-2 text-xs font-semibold">Subtítulos locales</a>}
@@ -2655,9 +2655,13 @@ export default function RoleplayStudioPage() {
             // picker is cancelled. Preserve the existing source and edits.
             if (file) chooseAudio(file);
           }} />
-        <div className="mt-3 space-y-2 rounded-lg border border-[var(--border)] p-3">
+        <div className="mt-2 space-y-2 rounded-lg border border-[var(--border)] p-2 sm:p-3">
           <h3 className="text-sm font-semibold text-[var(--foreground)]">Recuperación local del proyecto</h3>
-          <p className="text-xs text-[var(--text-secondary)]">Opcional, solo en este navegador y equipo de confianza. Guarda cortes, títulos, instrucciones, confirmaciones, tema editorial y huellas de intentos de producción sin audio, destinatarios, enlaces privados ni transcripción privada. Para recuperar, selecciona la misma grabación. Otros usuarios de este navegador podrían acceder al respaldo; elimínalo al terminar.</p>
+          <p className="text-xs text-[var(--text-secondary)]">Opcional. Solo en equipos de confianza: otros usuarios de este navegador podrían acceder al respaldo. Elimínalo al terminar.</p>
+          <details className="text-xs text-[var(--text-secondary)]">
+            <summary className="cursor-pointer font-medium text-[var(--theme-link)]">Qué se guarda y cómo recuperar</summary>
+            <p className="mt-1">Guarda cortes, títulos, instrucciones, confirmaciones, tema editorial y huellas de intentos de producción sin audio, destinatarios, enlaces privados ni transcripción privada. Para recuperar, selecciona la misma grabación.</p>
+          </details>
           <div className="flex flex-wrap gap-2">
             {!recoveryEnabled && !recoveryAvailable && <button type="button" disabled={!sourceReady || busy || draftBusy || analyzingSilences}
               onClick={() => void startRecovery(false)} className="theme-action-secondary rounded-lg px-3 py-2 text-xs font-semibold">Activar guardado local</button>}
@@ -2715,7 +2719,7 @@ export default function RoleplayStudioPage() {
         />
 
         {url && (
-          <div className="mt-5 space-y-3">
+          <div className="mt-3 space-y-3">
             {videoSource
               ? <video ref={attachPlayer} src={url} controls preload="metadata" playsInline
                   {...mediaHandlers} className="max-h-64 w-full rounded-lg bg-black"/>
@@ -2725,11 +2729,11 @@ export default function RoleplayStudioPage() {
           aria-label="Reproductor de preescucha sin pausa"
           {...pairMediaHandlers}
            className="hidden" />}
-            <div id="studio-subtitles" tabIndex={-1} className="scroll-mt-6 rounded-xl border border-[var(--theme-control-border)] bg-[var(--theme-surface-muted)] p-4">
+            <div id="studio-subtitles" tabIndex={-1} className="scroll-mt-6 rounded-xl border border-[var(--theme-control-border)] bg-[var(--theme-surface-muted)] p-3">
               <label htmlFor="studio-transcript" className="block text-sm font-semibold text-[var(--theme-link)]">
                 Opcional: importar tiempos de transcripción SRT / WebVTT
               </label>
-              <p className="mt-1 text-sm text-[var(--text-secondary)]">Importa los subtítulos para preparar los turnos sin marcar cada tiempo a mano. Si no tienes subtítulos, usa el editor de audio de abajo.</p>
+              <p className="mt-1 text-xs text-[var(--text-secondary)]">Genera turnos desde los subtítulos o crea cortes manualmente.</p>
               <details className="mt-2 text-xs text-[var(--text-secondary)]">
                 <summary className="cursor-pointer font-medium text-[var(--theme-link)]">Ayuda con los formatos de HappyScribe</summary>
                 <p className="mt-1">
@@ -2739,7 +2743,7 @@ export default function RoleplayStudioPage() {
                 </p>
               </details>
               <input id="studio-transcript" type="file" accept=".srt,.vtt,text/vtt,application/x-subrip"
-                className="mt-2 block w-full text-sm text-[var(--text-secondary)]"
+                className="mt-2 block min-h-11 w-full text-sm text-[var(--text-secondary)]"
                 onChange={event => {
                   const file = event.currentTarget.files?.[0];
                   event.currentTarget.value = '';
@@ -2755,12 +2759,11 @@ export default function RoleplayStudioPage() {
                   className="h-4 w-4 accent-blue-500"/>
                 Excluir intervenciones del intérprete original al importar
               </label>
-              <p className="mt-2 text-xs text-[var(--text-secondary)]">
-                El filtro solo reconoce etiquetas genéricas exactas (por ejemplo, Interpreter o Intérprete).
-                Revisa manualmente cualquier hablante desconocido. Se importan los tiempos y solo las etiquetas genéricas de rol (Médico, Paciente, etc.).
-                Los nombres personales se reemplazan por títulos neutrales. La transcripción se muestra
-                únicamente aquí y no se envía al participante. Revisa y excluye las intervenciones del intérprete.
-              </p>
+              <p className="mt-2 text-xs text-[var(--text-secondary)]">Revisa los hablantes desconocidos y excluye al intérprete original. La transcripción no se envía al participante.</p>
+              <details className="mt-1 text-xs text-[var(--text-secondary)]">
+                <summary className="cursor-pointer font-medium text-[var(--theme-link)]">Cómo se filtran los hablantes</summary>
+                <p className="mt-1">El filtro solo reconoce etiquetas genéricas exactas (por ejemplo, Interpreter o Intérprete). Se importan los tiempos y las etiquetas genéricas de rol (Médico, Paciente, etc.). Los nombres personales se reemplazan por títulos neutrales.</p>
+              </details>
             </div>
             {audio && duration > 0 && (
               <StudioWaveform
