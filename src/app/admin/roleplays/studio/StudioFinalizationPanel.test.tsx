@@ -111,6 +111,19 @@ describe('Studio finalization presentation',()=>{
     expect(props.onDownloadPart).toHaveBeenCalledOnce();
     expect(props.onPrepareLocal).not.toHaveBeenCalled();
   });
+  it('keeps local privacy and assignment warnings visible with technical details collapsed',()=>{
+    const {props}=setup({segmentCount:1,expandedEditor:false,publicationPlan:{parts:[parts[0]],issue:null},
+      currentWavPlan:{parts:[{key:'a',bytes:1024}],issue:null}});
+    expect(screen.getByText(/El original no se sube; los cortes se subirán al crear el roleplay/)).toBeVisible();
+    expect(screen.getByText(/El paquete es temporal/)).toBeVisible();
+    const summary=screen.getByText('Formatos y límites de preparación local');
+    const details=summary.closest('details');
+    expect(details).not.toHaveAttribute('open');
+    expect(details?.textContent).toContain('16 MiB por transferencia');
+    expect(screen.getByRole('button',{name:'Preparar WAV local para asignación'})).toBeVisible();
+    expect(props.onPrepareLocal).not.toHaveBeenCalled();
+    expect(props.onPrepareServer).not.toHaveBeenCalled();
+  });
   it('requests a mode change without starting a server export',()=>{
     const {props}=setup({segmentCount:1,expandedEditor:false,sourceRequiresLocal:false,localMp3Eligible:true,wavSource:false,currentWavPlan:null});
     fireEvent.click(screen.getByRole('radio',{name:/Servidor \(opcional\)/}));
