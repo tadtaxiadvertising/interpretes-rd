@@ -5,6 +5,8 @@ import { createPostgresTranscriptionQuota, type TranscriptionQuotaLimits } from 
 import { TranscriptionError } from './groq';
 import { createTranscriptionManager } from './manager';
 import { resolveGroqRuntimeEnv } from './credential-selection';
+import { createGroqTextReviewer } from './groq-text';
+import { createPostgresTextQuota, readTextQuotaLimits } from './text-quota';
 
 export function readGroqQuotaLimits(env: Record<string, string | undefined>): TranscriptionQuotaLimits {
   function parse(name: string): number {
@@ -42,4 +44,12 @@ export async function getRuntimeTranscriptionManager(env: Record<string,string |
     freeTierConfirmed: env.GROQ_FREE_TIER_CONFIRMED === 'true',
     externalAudioApproved: env.GROQ_EXTERNAL_AUDIO_APPROVED === 'true',
   }], priority);
+}
+
+// No route or worker invokes text review yet. Vault selection currently
+// proves only the audio model, so text requires its own evidence first.
+export function getRuntimeTextReviewer(env:Record<string,string|undefined>=process.env){
+  if(env.TRANSCRIPTION_ENABLED!=='true'||env.TRANSCRIPTION_TEXT_ENABLED!=='true')throw new TranscriptionError('text_review_disabled');
+  if((env.TRANSCRIPTION_CREDENTIAL_SOURCE??'environment')!=='environment')throw new TranscriptionError('text_vault_selection_unverified');
+  return createGroqTextReviewer(createPostgresTextQuota(getRawPool(),readTextQuotaLimits(env)),env);
 }
