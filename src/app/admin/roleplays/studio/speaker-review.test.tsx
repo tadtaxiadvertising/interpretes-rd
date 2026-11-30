@@ -787,6 +787,32 @@ describe('Roleplay Studio waveforms and bilingual speaker editing', () => {
     expect(screen.queryByRole('slider', { name: 'Posición de grabación en modo enfoque' })).toBeNull();
   });
 
+  it('stops an outdated cut preview when its limits change and replays only on request', () => {
+    const player = selectAudio();
+    fireEvent.click(screen.getByRole('button', { name: /Añadir fragmento/i }));
+    fireEvent.click(screen.getByRole('button', { name: 'Modo enfoque' }));
+    chooseProfile('doctor');
+    fireEvent.click(screen.getByRole('button', { name: 'Escuchar intervención activa' }));
+    expect(screen.getByRole('button', { name: 'Detener fragmento activo' })).toBeTruthy();
+    vi.mocked(player.pause).mockClear();
+    fireEvent.change(screen.getByLabelText('Inicio (segundos)'), { target: { value: '1.025' } });
+    expect(player.pause).toHaveBeenCalled();
+    expect(screen.getByRole('button', { name: 'Escuchar intervención activa' }).getAttribute('aria-pressed')).toBe('false');
+    expect(player.play).toHaveBeenCalledTimes(1);
+    fireEvent.click(screen.getByRole('button', { name: 'Escuchar intervención activa' }));
+    expect(player.currentTime).toBeCloseTo(1.025);
+    expect(player.play).toHaveBeenCalledTimes(2);
+    vi.mocked(player.pause).mockClear();
+    fireEvent.change(screen.getByLabelText('Final (segundos)'), { target: { value: '2.975' } });
+    expect(player.pause).toHaveBeenCalled();
+    expect(player.play).toHaveBeenCalledTimes(2);
+    fireEvent.click(screen.getByRole('button', { name: 'Escuchar intervención activa' }));
+    player.currentTime = 3;
+    fireEvent.timeUpdate(player);
+    expect(screen.getByRole('button', { name: 'Escuchar intervención activa' })).toBeTruthy();
+    expect(screen.getByRole('status', { name: 'Confirmaciones editoriales' }).textContent).toContain('0/1');
+  });
+
   it.each(['next', 'select', 'pending', 'filter'] as const)('stops the old preview on %s navigation without confirming or starting another', method => {
     const player = selectAudio();
     for (let i = 0; i < 2; i++) fireEvent.click(screen.getByRole('button', { name: /Añadir fragmento/i }));

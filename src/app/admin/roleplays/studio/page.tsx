@@ -1300,7 +1300,12 @@ export default function RoleplayStudioPage() {
     if (!current || Object.entries(patch).every(([key,value]) => current[key as keyof Segment] === value)) return;
     const groupKey = id + ':' + Object.keys(patch).sort().join(',');
     rememberGroupedEdit(groupKey, { kind: 'edición de intervención', segments, captions: captionTexts, expandedId: expandedSegmentId });
-    if (previewingId?.startsWith('boundary-proposal:')) stopPreview();
+    const boundariesChanged = (patch.start !== undefined && patch.start !== current.start) ||
+      (patch.end !== undefined && patch.end !== current.end);
+    // A bounded audition captures its end at playback start. Never keep that
+    // old interval running when the same intervention's limits change.
+    if (previewingId?.startsWith('boundary-proposal:') ||
+        (boundariesChanged && previewingId === id)) stopPreview();
     stopPairPreview();
     setTurnActionFeedback(null);
     subtitleImportRevision.current += 1;
