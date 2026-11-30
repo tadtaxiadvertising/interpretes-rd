@@ -11,12 +11,14 @@ import {
   Mail,
   Mic2,
   CheckCircle2,
+  FileText,
   X
 } from 'lucide-react';
 import { useRouter } from 'next/navigation';
 import { cn } from '@/lib/utils';
 import { DOMINICAN_PROVINCES } from '@/lib/validators/recruitment';
 import { deleteCandidate, hireCandidate, markApplicationReadyAction, updateRecruitmentCandidateAction } from '@/app/actions/recruitment';
+import { CandidateDocumentReview } from '@/components/recruitment/CandidateDocumentReview';
 
 interface CandidateActionsProps {
   candidate: {
@@ -48,6 +50,7 @@ export function CandidateActions({ candidate }: CandidateActionsProps) {
   const [showHireConfirm, setShowHireConfirm] = useState(false);
   const [showEdit, setShowEdit] = useState(false);
   const [showEmail, setShowEmail] = useState(false);
+  const [showDocuments, setShowDocuments] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
   const [editError, setEditError] = useState<string | null>(null);
   const [emailSubject, setEmailSubject] = useState('Seguimiento de tu postulación');
@@ -213,6 +216,14 @@ export function CandidateActions({ candidate }: CandidateActionsProps) {
               <Mail size={16} />
               Send Email
             </button>
+            <button
+              type="button"
+              className="w-full px-4 py-2 text-left text-sm text-[var(--text-link)] hover:bg-blue-500/10 flex items-center gap-3 transition-colors"
+              onClick={() => { setIsOpen(false); setShowDocuments(true); }}
+            >
+              <FileText size={16} />
+              Revisar documentos
+            </button>
             <button 
               className="w-full px-4 py-2 text-left text-sm text-[var(--theme-link)] hover:bg-blue-500/10 flex items-center gap-3 transition-colors"
               onClick={handleCreateRoleplay}
@@ -277,6 +288,22 @@ export function CandidateActions({ candidate }: CandidateActionsProps) {
               <button type="button" disabled={isHiring} onClick={() => setShowHireConfirm(false)} className="min-h-11 rounded-xl bg-[var(--theme-hover)] px-4 py-2.5 text-[var(--text-secondary)] disabled:opacity-60">Cancelar</button>
               <button type="button" disabled={isHiring} onClick={handleHire} className="flex min-h-11 items-center gap-2 rounded-xl bg-[#047857] px-5 py-2.5 font-semibold text-white transition-colors hover:bg-[#065f46] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--theme-focus)] disabled:opacity-50">{isHiring && <Loader2 size={16} className="animate-spin"/>}Confirm hiring</button>
             </div>
+          </div>
+        </div>
+      )}
+
+      {showDocuments && (
+        <div className="theme-workspace fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4">
+          <button aria-label="Cerrar documentos" className="absolute inset-0 bg-black/70" onClick={() => setShowDocuments(false)} />
+          <div role="dialog" aria-modal="true" aria-label="Documentos del candidato" className="relative max-h-[calc(100dvh-2rem)] w-full max-w-2xl space-y-4 overflow-y-auto rounded-3xl border border-[var(--border)] bg-[var(--theme-panel)] text-[var(--foreground)] p-5 shadow-2xl sm:p-7">
+            <div className="flex items-center justify-between gap-3">
+              <div>
+                <h3 className="text-xl font-bold">Documentos de {candidate.name}</h3>
+                <p className="mt-1 text-sm text-[var(--text-secondary)]">Revisa el currículum y la identificación antes de habilitar la contratación.</p>
+              </div>
+              <button type="button" aria-label="Cerrar" onClick={() => setShowDocuments(false)} className="rounded-lg p-2 text-[var(--text-secondary)] hover:bg-[var(--theme-surface-muted)]"><X size={18}/></button>
+            </div>
+            <CandidateDocumentReview candidateId={candidate.id} />
           </div>
         </div>
       )}

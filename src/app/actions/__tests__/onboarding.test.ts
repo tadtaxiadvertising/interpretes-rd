@@ -18,6 +18,8 @@ vi.mock('@/lib/prisma', () => ({
     interpreter: { findUnique: vi.fn(), update: vi.fn() },
     legalAgreementVersion: { findFirst: vi.fn() },
     legalAgreementAcceptance: { findFirst: vi.fn(), create: vi.fn() },
+    recruitmentApplication: { findUnique: vi.fn(), findFirst: vi.fn() },
+    recruitmentDocument: { findFirst: vi.fn() },
     $transaction: vi.fn((cb) => cb({
       userProfile: { update: vi.fn(), findUnique: vi.fn() },
       interpreter: { update: vi.fn(), findUnique: vi.fn() },
@@ -45,6 +47,9 @@ describe('Onboarding Actions', () => {
     (prisma.legalAgreementAcceptance.findFirst as any).mockResolvedValue({
       id: 'acceptance-1', contentHash: 'ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad',
     });
+    (prisma.recruitmentApplication.findUnique as any).mockResolvedValue({ id: 'app-1' });
+    (prisma.recruitmentApplication.findFirst as any).mockResolvedValue({ id: 'app-1' });
+    (prisma.recruitmentDocument.findFirst as any).mockResolvedValue(null);
   });
 
   const mockAuthUser = {
@@ -209,8 +214,28 @@ describe('Onboarding Actions', () => {
       expect(prisma.$transaction).not.toHaveBeenCalled();
     });
 
+    it('rejects completion when the identity document is not approved', async () => {
+      (validateAction as any).mockResolvedValue(mockAuthResult);
+      (prisma.userProfile.findUnique as any).mockResolvedValue({
+        onboardingComplete: false,
+        termsAcceptedAt: new Date(),
+        bankName: 'Banco Popular',
+        bankAccount: '1234567890',
+        bankAccountType: 'Ahorro',
+        bankCedula: '001-1234567-8',
+      });
+      (prisma.recruitmentDocument.findFirst as any).mockResolvedValue(null);
+
+      const result = await completeOnboarding();
+
+      expect(result.success).toBe(false);
+      expect(result.code).toBe('BAD_REQUEST');
+      expect(prisma.$transaction).not.toHaveBeenCalled();
+    });
+
     it('completes onboarding for Supabase user in transaction', async () => {
       (validateAction as any).mockResolvedValue(mockAuthResult);
+      (prisma.recruitmentDocument.findFirst as any).mockResolvedValue({ id: 'document-1' });
       (prisma.userProfile.findUnique as any).mockResolvedValue({
         onboardingComplete: false,
         termsAcceptedAt: new Date(),
@@ -237,6 +262,7 @@ describe('Onboarding Actions', () => {
   describe('getOnboardingStatus', () => {
     it('returns canonical state for Supabase user', async () => {
       (validateAction as any).mockResolvedValue(mockAuthResult);
+      (prisma.recruitmentDocument.findFirst as any).mockResolvedValue({ id: 'document-1' });
       (prisma.userProfile.findUnique as any).mockResolvedValue({
         termsAcceptedAt: new Date(),
         bankName: 'Banco Popular',
@@ -252,6 +278,7 @@ describe('Onboarding Actions', () => {
       expect(result.data).toEqual({
         termsAccepted: true,
         bankingComplete: true,
+        identityApproved: true,
         onboardingComplete: true,
       });
     });
@@ -294,6 +321,7 @@ describe('Onboarding Actions', () => {
       expect(result.data).toEqual({
         termsAccepted: false,
         bankingComplete: false,
+        identityApproved: false,
         onboardingComplete: false,
       });
     });

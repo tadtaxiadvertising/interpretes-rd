@@ -7,6 +7,7 @@ vi.mock('@/app/actions/onboarding', () => ({
   acceptTerms: vi.fn(),
   saveBankingDetails: vi.fn(),
   completeOnboarding: vi.fn(),
+  getOnboardingStatus: vi.fn(),
 }));
 vi.mock('@/app/actions/legal-agreements', () => ({
   getPublishedLegalAgreement: m.getAgreement,
@@ -17,6 +18,9 @@ vi.mock('next/image', () => ({
 vi.mock('./BankFormRD', () => ({
   BankFormRD: () => <div data-testid="bank-form-stub" />,
   isBankFormValid: () => false,
+}));
+vi.mock('./recruitment/DocumentUploadPanel', () => ({
+  DocumentUploadPanel: () => <div data-testid="identity-upload-stub" />,
 }));
 
 import { OnboardingWizard } from './OnboardingWizard';
@@ -46,6 +50,6 @@ describe('Onboarding branding and appearance', () => {
   it('keeps the banking step and the step indicator reachable', () => {
     render(<OnboardingWizard initialStep={1} onComplete={() => {}} />);
     expect(screen.getByTestId('bank-form-stub')).toBeTruthy();
-    expect(screen.getByText('PASO 2 DE 3')).toBeTruthy();
+    expect(screen.getByText('PASO 2 DE 4')).toBeTruthy();
   });
 });
