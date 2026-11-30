@@ -64,6 +64,27 @@ describe('controlled intervention editor',()=>{
     expect(screen.getAllByLabelText('Límite de respuesta (segundos)')).toHaveLength(1);
     expect(screen.getAllByLabelText('Inicio (segundos)')).toHaveLength(1);
     expect(screen.getAllByLabelText('Final (segundos)')).toHaveLength(1);
+  it('nudges only the requested boundary by 100 ms and preserves the explicit playback workflow',()=>{
+    const {props,rerender}=setup({segment:{...segment,start:1.025,end:3.975}});
+    const button=(name:string)=>screen.getByRole('button',{name});
+    fireEvent.click(button('Inicio: retroceder 100 milisegundos'));
+    fireEvent.click(button('Inicio: avanzar 100 milisegundos'));
+    fireEvent.click(button('Final: retroceder 100 milisegundos'));
+    fireEvent.click(button('Final: avanzar 100 milisegundos'));
+    expect(vi.mocked(props.update).mock.calls).toEqual([
+      ['turn-a',{start:0.925}],['turn-a',{start:1.125}],
+      ['turn-a',{end:3.875}],['turn-a',{end:4.075}],
+    ]);
+    expect(props.previewSegment).not.toHaveBeenCalled();
+    rerender(<StudioInterventionCard {...props} segment={{...segment,start:0,end:0.15}} duration={0.2}/>);
+    for(const name of ['Inicio: retroceder 100 milisegundos','Inicio: avanzar 100 milisegundos','Final: retroceder 100 milisegundos','Final: avanzar 100 milisegundos']){
+      expect(button(name)).toHaveProperty('disabled',true);
+      fireEvent.click(button(name));
+    }
+    rerender(<StudioInterventionCard {...props} segment={{...segment,end:12,ranges:[{start:1,end:4},{start:9,end:12}]}}/>);
+    expect(button('Inicio: avanzar 100 milisegundos')).toHaveProperty('disabled',true);
+    expect(button('Final: retroceder 100 milisegundos')).toHaveProperty('disabled',true);
+    expect(props.update).toHaveBeenCalledTimes(4);
   });
   it('limits edge auditions to the selected interval and disables invalid and compound cuts',()=>{
     const {props,rerender}=setup({segment:{...segment,start:1,end:1.5}});
