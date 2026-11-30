@@ -26,7 +26,7 @@ export function readStudioStorageBudget(env:Env){
 export async function uploadPrivateStudioSource(db:Pick<Pool,'connect'|'query'>,storage:Storage,projectUrl:string,
   actor:Actor,input:Input,env:Env=process.env,signal?:AbortSignal,fetcher:typeof fetch=fetch){
   if(env.TRANSCRIPTION_PRIVATE_SOURCE_ENABLED!=='true'||env.TRANSCRIPTION_PRIVATE_UPLOAD_ENABLED!=='true'||
-    env.TRANSCRIPTION_STORAGE_APPROVED!=='true'||actor.role!=='admin'||!actor.userId||actor.userId.length>128||
+    env.TRANSCRIPTION_STORAGE_APPROVED!=='true'||env.TRANSCRIPTION_STORAGE_MAINTENANCE==='true'||actor.role!=='admin'||!actor.userId||actor.userId.length>128||
     input.syntheticConfirmed!==true||signal?.aborted||!Object.hasOwn(STUDIO_SOURCE_MIME,input.format)||
     input.audio.size<1||input.audio.size>STUDIO_SOURCE_MAX_BYTES)
     throw new TranscriptionError('studio_upload_blocked');
@@ -47,7 +47,7 @@ export async function uploadPrivateStudioSource(db:Pick<Pool,'connect'|'query'>,
       await client.query('SELECT pg_advisory_xact_lock(194,202611302)');
       const reservation=await client.query(`INSERT INTO transcription_private.studio_sources(id,owner_id,format,byte_count,sha256,synthetic_confirmed,expires_at)
         SELECT $1,$2,$3,$4::integer,$5,true,statement_timestamp()+interval '24 hours'
-        FROM (SELECT COALESCE(SUM(byte_count),0) AS bytes,COUNT(*) AS objects FROM transcription_private.studio_sources) usage
+        FROM (SELECT COALESCE(SUM(byte_count),0) AS bytes,COUNT(*) AS objects FROM transcription_private.studio_sources WHERE released_at IS NULL) usage
         WHERE usage.bytes+$4::integer<=$6::bigint AND usage.objects<$7::integer
         ON CONFLICT(id) DO NOTHING RETURNING id`,[source.id,actor.userId,source.format,source.byte_count,source.sha256,budget,MAX_OBJECTS]);
       if(reservation.rowCount!==1)throw new TranscriptionError('storage_reservation_denied');
