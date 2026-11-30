@@ -21,11 +21,11 @@ export default async function OnboardingPage() {
     const result = await getOnboardingStatus();
 
     if (result.success && result.data) {
-      const { termsAccepted, bankingComplete, onboardingComplete } = result.data;
+      const { termsAccepted, bankingComplete, identityApproved, onboardingComplete } = result.data;
       if (onboardingComplete) {
         redirect('/dashboard');
       }
-      initialStep = !termsAccepted ? 0 : !bankingComplete ? 1 : 2;
+      initialStep = !termsAccepted ? 0 : !bankingComplete ? 1 : !identityApproved ? 2 : 3;
     }
   }
 

@@ -174,6 +174,15 @@ describe('Roleplay Studio waveforms and bilingual speaker editing', () => {
     expect(screen.getByRole('button', { name: 'Aplicar perfil a 1 turnos de la misma etiqueta' })).toBeTruthy();
     fireEvent.change(screen.getByRole('searchbox', { name: 'Buscar intervenciones' }), { target: { value: 'Hello' } });
     expect(screen.queryByRole('button', { name: /Aplicar perfil a .* turnos de la misma etiqueta/ })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Revisar este grupo de voz' }));
+    const selector = screen.getByLabelText('Ir a intervención') as HTMLSelectElement;
+    expect(selector.options).toHaveLength(2);
+    expect(screen.getByRole('searchbox', { name: 'Buscar intervenciones' })).toHaveProperty('value', 'grupo: speaker 1');
+    expect(metadata(profileGroup()).role).toBe('doctor');
+    expect(screen.getByRole('status', { name: 'Confirmaciones editoriales' }).textContent).toContain('0/3');
+    expect(HTMLMediaElement.prototype.play).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: 'Ver todos los grupos' }));
+    expect(selector.options).toHaveLength(3);
     fireEvent.click(screen.getByRole('button', { name: /Mostrar herramientas agrupadas/ }));
     fireEvent.change(screen.getByLabelText('Etiqueta de voz'), { target: { value: 'speaker 1' } });
     fireEvent.click(screen.getByRole('button', { name: 'Aplicar perfil a 1 turnos de la misma etiqueta' }));

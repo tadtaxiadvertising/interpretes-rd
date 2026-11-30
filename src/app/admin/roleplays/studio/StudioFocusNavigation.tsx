@@ -14,6 +14,8 @@ type Props = {
   confirmed: boolean;
   focusedReviewIssue: string | null;
   sourceProfileCount: number;
+  sourceGroupSelected: boolean;
+  onToggleSourceGroup: () => void;
   sourceProfilePreview?: { hidden: number; protected: number; incompatible: number };
   previewActive: boolean;
   playhead: number;
@@ -35,6 +37,7 @@ type Props = {
 export default function StudioFocusNavigation({
   visibleSegments, focusedTurn, focusIndex, totalTurns, workspaceActive,
   canConfirmFocused, editingDisabled, confirmed, focusedReviewIssue, sourceProfileCount, sourceProfilePreview,
+  sourceGroupSelected, onToggleSourceGroup,
   previewActive, playhead, duration, onFocusCard, onSelect, onConfirm, onExclude, onApplyProfile,
   onPreview, onPause, onSkip, onSeek, listenAfterConfirm, onListenAfterConfirmChange,
 }: Props) {
@@ -118,7 +121,15 @@ export default function StudioFocusNavigation({
           <p id="studio-focused-shortcuts">Con la tarjeta enfocada: Espacio para escuchar o detener; 1 cliente, 2 hispanohablante, 3 intérprete original; ← / → para cambiar de turno. Clasificar no confirma ni excluye.</p>
         </div>
       </details>
-      {focusedTurn.segment.sourceSpeakerGroup && <p className="basis-full break-words text-xs text-[var(--text-secondary)]">Etiqueta de origen: {focusedTurn.segment.sourceSpeakerGroup}. Escucha y confirma la voz antes de aplicar el perfil a otros turnos.</p>}
+      {focusedTurn.segment.sourceSpeakerGroup && (
+        <div className="flex basis-full min-w-0 flex-wrap items-center gap-2">
+          <p className="min-w-0 flex-1 break-words text-xs text-[var(--text-secondary)]">Etiqueta de origen: {focusedTurn.segment.sourceSpeakerGroup}. Escucha y confirma la voz antes de aplicar el perfil a otros turnos.</p>
+          <button type="button" aria-pressed={sourceGroupSelected} disabled={editingDisabled} onClick={onToggleSourceGroup}
+            className="theme-action-secondary min-h-11 rounded-lg px-3 py-2 text-xs font-semibold disabled:opacity-50">
+            {sourceGroupSelected ? 'Ver todos los grupos' : 'Revisar este grupo de voz'}
+          </button>
+        </div>
+      )}
       {sourceProfilePreview && (sourceProfilePreview.hidden + sourceProfilePreview.protected + sourceProfilePreview.incompatible > 0) && (
         <p className="basis-full text-xs text-[var(--text-secondary)]">No se modificarán: {[
           sourceProfilePreview.hidden ? `${sourceProfilePreview.hidden} ocultas por filtros` : '',

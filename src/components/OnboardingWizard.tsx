@@ -1,17 +1,19 @@
 'use client';
 
 import React, { useState, useRef, useEffect, useCallback } from 'react';
-import { FileText, CreditCard, Compass, ChevronRight, ChevronLeft, Check, Loader2, Sparkles, ChevronDown, AlertCircle, ShieldCheck, PartyPopper } from 'lucide-react';
+import { FileText, CreditCard, Compass, ChevronRight, ChevronLeft, Check, Loader2, Sparkles, ChevronDown, AlertCircle, ShieldCheck, PartyPopper, FileCheck2 } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import Image from 'next/image';
 import { ThemeSwitcher } from '@/components/ThemeSwitcher';
-import { acceptTerms, saveBankingDetails, completeOnboarding } from '@/app/actions/onboarding';
+import { acceptTerms, saveBankingDetails, completeOnboarding, getOnboardingStatus } from '@/app/actions/onboarding';
 import { getPublishedLegalAgreement } from '@/app/actions/legal-agreements';
 import { BankFormRD, type BankFormData, isBankFormValid } from './BankFormRD';
+import { DocumentUploadPanel } from './recruitment/DocumentUploadPanel';
 
 const STEPS = [
   { id: 'legal', label: 'Acuerdo', icon: FileText },
   { id: 'banking', label: 'Pagos', icon: CreditCard },
+  { id: 'identity', label: 'Identidad', icon: FileCheck2 },
   { id: 'tutorial', label: 'Tour', icon: Compass },
 ] as const;
 
@@ -127,6 +129,27 @@ export function OnboardingWizard({ onComplete, interpreterName, initialStep = 0 
       } else {
         setError(result.error || 'Error al guardar datos bancarios');
       }
+    } catch {
+      setError('Error de conexión al servidor');
+    } finally {
+      setIsLoading(false);
+    }
+  }
+
+  async function handleNextIdentity() {
+    setError(null);
+    setIsLoading(true);
+    try {
+      const result = await getOnboardingStatus();
+      if (!result.success || !result.data) {
+        setError(result.error || 'No se pudo verificar el estado de tu identificación.');
+        return;
+      }
+      if (!result.data.identityApproved) {
+        setError('Tu identificación todavía está pendiente de aprobación por el administrador.');
+        return;
+      }
+      setCurrentStep(3);
     } catch {
       setError('Error de conexión al servidor');
     } finally {
@@ -374,6 +397,33 @@ export function OnboardingWizard({ onComplete, interpreterName, initialStep = 0 
             {currentStep === 2 && (
               <div className="flex flex-col animate-in fade-in slide-in-from-bottom-4 duration-500">
                 <div className="mb-6 text-center">
+                  <div className="inline-flex items-center justify-center w-16 h-16 rounded-full bg-blue-500/10 text-blue-400 mb-4 border border-blue-500/20">
+                    <FileCheck2 size={32} />
+                  </div>
+                  <h3 className="text-xl font-bold text-white mb-2">Confirma tu identidad</h3>
+                  <p className="text-slate-400 text-sm max-w-md mx-auto">
+                    Sube una copia legible de tu cédula o pasaporte. El administrador debe aprobarla antes de activar tu cuenta; no la hagas pública.
+                  </p>
+                </div>
+
+                <DocumentUploadPanel
+                  type="IDENTITY"
+                  title="Identificación"
+                  description="PDF, JPG o PNG legible, máximo 10 MB. Puedes reemplazarla si el archivo fue rechazado."
+                />
+
+                {error && currentStep === 2 && (
+                  <div className="mt-6 p-4 rounded-2xl bg-red-500/10 border border-red-500/20 text-red-400 text-sm flex items-center gap-3 animate-in shake duration-500">
+                    <AlertCircle size={20} className="shrink-0" />
+                    <p className="font-medium">{error}</p>
+                  </div>
+                )}
+              </div>
+            )}
+
+            {currentStep === 3 && (
+              <div className="flex flex-col animate-in fade-in slide-in-from-bottom-4 duration-500">
+                <div className="mb-6 text-center">
                   <h3 className="text-xl font-bold text-white mb-2">¡Casi terminamos!</h3>
                   <p className="text-slate-400 text-sm">Explora rápidamente las herramientas que tienes a tu disposición.</p>
                 </div>
@@ -413,7 +463,7 @@ export function OnboardingWizard({ onComplete, interpreterName, initialStep = 0 
                   ))}
                 </div>
 
-                {error && currentStep === 2 && (
+                {error && currentStep === 3 && (
                   <div className="mt-6 p-4 rounded-2xl bg-red-500/10 border border-red-500/20 text-red-400 text-sm flex items-center gap-3 animate-in shake duration-500">
                     <AlertCircle size={20} className="shrink-0" />
                     <p className="font-medium">{error}</p>
@@ -470,7 +520,19 @@ export function OnboardingWizard({ onComplete, interpreterName, initialStep = 0 
                 </button>
               )}
 
-              {currentStep === 2 && tutorialStep < tutorialHighlights.length - 1 && (
+              {currentStep === 2 && (
+                <button
+                  onClick={handleNextIdentity}
+                  disabled={isLoading}
+                  className="group relative flex items-center gap-2 px-8 py-4 rounded-2xl font-bold transition-all duration-500 overflow-hidden bg-blue-600 text-white shadow-xl shadow-blue-600/30 disabled:cursor-not-allowed disabled:opacity-60"
+                >
+                  <span className="relative z-10 flex items-center gap-2">
+                    {isLoading ? <Loader2 size={20} className="animate-spin" /> : <>Verificar aprobación <ChevronRight size={20} /></>}
+                  </span>
+                </button>
+              )}
+
+              {currentStep === 3 && tutorialStep < tutorialHighlights.length - 1 && (
                 <button
                   onClick={() => setTutorialStep(prev => prev + 1)}
                   className="group relative flex items-center gap-2 px-8 py-4 rounded-2xl font-bold transition-all duration-500 overflow-hidden bg-blue-600 text-white shadow-xl shadow-blue-600/30 hover:scale-[1.02] active:scale-95"
@@ -482,7 +544,7 @@ export function OnboardingWizard({ onComplete, interpreterName, initialStep = 0 
                 </button>
               )}
 
-              {currentStep === 2 && tutorialStep === tutorialHighlights.length - 1 && (
+              {currentStep === 3 && tutorialStep === tutorialHighlights.length - 1 && (
                 <button
                   onClick={handleFinish}
                   disabled={isLoading}
