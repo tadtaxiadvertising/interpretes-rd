@@ -4,7 +4,7 @@ import type { PoolClient } from 'pg';
 import { createPostgresTextQuota,readTextQuotaLimits } from './text-quota';
 const limits={tokensPerMinute:7200,tokensPerDay:180000,requestsPerMinute:27,requestsPerDay:900};
 function mockPool(rows:unknown[]=[{reserved:1}],fail?:string){
-  const query=vi.fn(async(sql:string,params?:unknown[])=>{void params;if(fail&&sql.startsWith(fail))throw Error('internal detail');return {rows:sql.includes('WITH usage')?rows:[]};});
+  const query=vi.fn(async(sql:string,params?:unknown[])=>{void params;if(fail&&sql.trimStart().startsWith(fail))throw Error('internal detail');return {rows:sql.includes('WITH usage')?rows:[]};});
   const release=vi.fn();
   const connect=vi.fn(async()=>({query,release}) as unknown as PoolClient);
   return {query,release,connect};
