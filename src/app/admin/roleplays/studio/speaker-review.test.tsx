@@ -320,7 +320,10 @@ describe('Roleplay Studio waveforms and bilingual speaker editing', () => {
     const selector = screen.getByLabelText('Ir a intervención') as HTMLSelectElement;
     fireEvent.change(selector, { target: { value: selector.options[1].value } });
     fireEvent.click(screen.getByRole('button', { name: 'Excluir y avanzar' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Mostrar línea de tiempo' }));
+    const toolbar = within(screen.getByRole('group', { name: 'Herramientas de revisión' }));
+    expect(toolbar.getByRole('button', { name: /^Centro de revisión/ })).toBeTruthy();
+    expect(toolbar.getByRole('button', { name: 'Papelera editorial (1)' })).toBeTruthy();
+    fireEvent.click(toolbar.getByRole('button', { name: 'Mostrar línea de tiempo' }));
     const timeline = screen.getByLabelText('Localizar corte en línea de tiempo') as HTMLSelectElement;
     const first = Array.from(timeline.options).find(option => option.textContent?.includes('Intervención 1'))!;
     const excluded = Array.from(timeline.options).find(option => option.value.startsWith('x:'))!;
@@ -663,9 +666,15 @@ describe('Roleplay Studio waveforms and bilingual speaker editing', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Finalizar' }));
     expect(screen.getByRole('heading', { name: 'Preparar paquete del roleplay' })).toBeTruthy();
     expect(screen.queryByRole('navigation', { name: 'Navegador de intervenciones' })).toBeNull();
+    expect(screen.queryByRole('searchbox', { name: 'Buscar intervenciones' })).toBeNull();
+    expect(screen.queryByRole('group', { name: 'Herramientas de revisión' })).toBeNull();
+    expect(screen.queryByRole('button', { name: /Añadir fragmento/i })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Volver a lista' })).toBeNull();
     expect(document.querySelector('[role="group"][aria-label^="Perfil de intervención "]')?.closest('[hidden]')).not.toBeNull();
     fireEvent.click(screen.getByRole('button', { name: 'Editar' }));
     expect(screen.queryByRole('heading', { name: 'Preparar paquete del roleplay' })).toBeNull();
+    expect(screen.getByRole('searchbox', { name: 'Buscar intervenciones' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: /Añadir fragmento/i })).toBeTruthy();
     expect(metadata(profileGroup()).role).toBe('doctor');
     expect(metadata(profileGroup()).language).toBe('en');
     expect(player.isConnected).toBe(true);
@@ -780,6 +789,30 @@ describe('Roleplay Studio waveforms and bilingual speaker editing', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Escuchar intervención activa' }));
     expect(player.play).toHaveBeenCalledTimes(2);
     expect(player.currentTime).toBe(30);
+  });
+
+  it('highlights exactly one recommended step as the project progresses', () => {
+    const recommended = (href: string) => {
+      const nav = screen.getByRole('navigation', { name: 'Ruta de creación del roleplay' });
+      const current = nav.querySelectorAll('a[aria-current="step"]');
+      expect(current).toHaveLength(1);
+      expect(current[0].getAttribute('href')).toBe(href);
+      expect(current[0].textContent).toContain('Continuar aquí');
+    };
+    const view = render(<RoleplayStudioPage />);
+    recommended('#studio-source');
+    view.unmount();
+    const player = selectAudio();
+    recommended('#studio-subtitles');
+    fireEvent.click(screen.getByRole('button', { name: /Añadir fragmento/i }));
+    recommended('#studio-turns');
+    fireEvent.click(screen.getByRole('button', { name: 'Modo enfoque' }));
+    chooseProfile('doctor');
+    recommended('#studio-turns');
+    fireEvent.click(screen.getByRole('button', { name: 'Confirmar y avanzar' }));
+    recommended('#studio-export');
+    expect(player.play).not.toHaveBeenCalled();
+    expect(screen.queryByRole('link', { name: 'Continuar a asignación' })).toBeNull();
   });
 
   it('offers nearby section links and focuses the card explicitly for keyboard review', () => {
@@ -909,6 +942,14 @@ describe('Roleplay Studio waveforms and bilingual speaker editing', () => {
     expect(document.activeElement?.id).toBe('studio-turns-heading');
     expect(screen.getByText(/hay 1 pendientes fuera de los filtros/)).toBeTruthy();
     expect(screen.queryByRole('button',{name:'Confirmar y avanzar'})).toBeNull();
+    expect(player.play).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button',{name:'Continuar revisión del proyecto'}));
+    expect(screen.getByRole('searchbox',{name:'Buscar intervenciones'})).toHaveProperty('value','');
+    expect(screen.getByRole('checkbox',{name:'Sin confirmar (1)'})).toHaveProperty('checked',false);
+    expect(profileGroup().closest('article')?.id).toBe('studio-intervention-studio-2');
+    expect(metadata(profileGroup()).role).toBe('unknown');
+    expect(screen.getByRole('status',{name:'Confirmaciones editoriales'}).textContent).toContain('1/2');
+    expect(screen.queryByRole('button',{name:'Continuar revisión del proyecto'})).toBeNull();
     expect(player.play).not.toHaveBeenCalled();
   });
 

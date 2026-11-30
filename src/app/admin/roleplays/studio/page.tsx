@@ -34,6 +34,7 @@ import {
 } from '@/lib/roleplay-studio/silence-analysis';
 import StudioWaveform from './StudioWaveform';
 import HappyScribeLibraryPanel from './HappyScribeLibraryPanel';
+import GroqTranscriptionPilot from './GroqTranscriptionPilot';
 import StudioFinalizationPanel from './StudioFinalizationPanel';
 import StudioFocusNavigation from './StudioFocusNavigation';
 import StudioWorkspaceHeader from './StudioWorkspaceHeader';
@@ -2383,6 +2384,11 @@ export default function RoleplayStudioPage() {
   }, [visibleSegments]);
   const visiblePendingTurns = useMemo(() => visibleSegments.filter(({ segment }) =>
     focusMode ? !confirmedIds.has(segment.id) : needsReview(segment)), [visibleSegments, focusMode, confirmedIds]);
+  // When a filtered queue is exhausted, offer an explicit return to global review.
+  // Never silently change filters or start playback of a hidden turn.
+  const globalReviewEntry = focusMode && !visiblePendingTurns.length
+    ? issueTurns[0] ?? readyUnconfirmed[0]
+    : undefined;
   const focusPendingTurn = (direction: -1 | 1) => {
     if (!visiblePendingTurns.length) return;
     const activeId = focusMode ? focusedTurn?.segment.id : reviewFocusRequest?.id;
@@ -2532,6 +2538,8 @@ export default function RoleplayStudioPage() {
           : readyUnconfirmedCount > 0
             ? { detail: 'Escucha y confirma las intervenciones sin incidencias antes de preparar el paquete.', label: 'Revisar siguiente intervención', entry: readyUnconfirmed[0] }
             : { detail: readyAssignment ? 'El paquete seleccionado está preparado. Revisa la transferencia antes de asignarlo.' : 'La revisión editorial está completa. Comprueba las opciones de preparación.', label: 'Continuar a finalización', href: '#studio-export' };
+  // One recommendation drives both the action and the highlighted workflow step.
+  const recommendedStepId = workflowRecommendation.entry ? 'studio-turns' : workflowRecommendation.href?.slice(1);
 
   return (
     <main data-studio-workspace={workspaceActive ? "active" : undefined} className={workspaceActive ? undefined : "space-y-4"}
@@ -2576,19 +2584,18 @@ export default function RoleplayStudioPage() {
           confirmAndAdvance();
         }
       }}>
-      <div hidden={workspaceActive} className="space-y-4">
-      <header className="flex flex-wrap items-center justify-between gap-3">
+      <div hidden={workspaceActive} className="space-y-3">
+      <header className="flex flex-wrap items-start justify-between gap-2">
         <div>
           <Link href="/admin/roleplays" onClick={event => {
             if (!confirmEditorNavigation()) event.preventDefault();
-          }} className="mb-3 inline-flex items-center gap-2 text-sm text-[var(--theme-link)]"><ArrowLeft size={16} /> Volver a roleplays</Link>
-          <h1 className="text-3xl font-bold text-[var(--foreground)]">Estudio de audio para roleplays</h1>
-          <p className="mt-2 max-w-3xl text-sm text-[var(--text-secondary)]">
-            Prepara intervenciones desde una grabación de audio o video sin crear sesiones
-            ni modificar audios publicados. Los MP3 pequeños permiten exportar el ZIP;
-            fuentes extensas se revisan localmente. Los MP3 pequeños también se preparan sin subirlos,
-            salvo que selecciones expresamente la exportación en servidor.
-          </p>
+          }} className="mb-1 inline-flex min-h-11 items-center gap-2 text-sm text-[var(--theme-link)]"><ArrowLeft size={16} /> Volver a roleplays</Link>
+          <h1 className="text-2xl font-bold text-[var(--foreground)] sm:text-3xl">Estudio de audio para roleplays</h1>
+          <p className="mt-1 text-sm text-[var(--text-secondary)]">Carga, revisa y prepara tus intervenciones.</p>
+          <details className="mt-1 max-w-xl text-xs text-[var(--text-secondary)]">
+            <summary className="cursor-pointer font-medium text-[var(--theme-link)]">Cómo se procesa la grabación</summary>
+            <p className="mt-1">No crea sesiones ni modifica audios publicados. Las fuentes extensas se revisan localmente. Los MP3 pequeños permiten preparar un ZIP sin subirlos, salvo que selecciones expresamente la exportación en servidor.</p>
+          </details>
         </div>
         <div className="flex flex-wrap gap-2">
           <Link href="/admin/roleplays/creation-readiness" prefetch={false} target="_blank" rel="noopener noreferrer" className="theme-action-secondary inline-flex min-h-11 items-center rounded-xl px-4 py-3 text-sm font-semibold">Diagnóstico (nueva pestaña)</Link>
@@ -2601,19 +2608,23 @@ export default function RoleplayStudioPage() {
           }} className="rounded-xl theme-action-primary px-4 py-3 font-semibold">Importar y asignar</Link>
         </div>
       </header>
-      <nav aria-label="Ruta de creación del roleplay" className="rounded-2xl border border-[var(--border)] bg-[var(--theme-panel)] p-4">
-        <p className="mb-3 text-sm font-semibold text-[var(--foreground)]">Crea tu roleplay en cuatro pasos</p>
-        <ol className="grid gap-2 sm:grid-cols-2 xl:grid-cols-4">
+      <nav aria-label="Ruta de creación del roleplay" className="rounded-xl border border-[var(--border)] bg-[var(--theme-panel)] p-3">
+        <p className="mb-2 text-sm font-semibold text-[var(--foreground)]">Crea tu roleplay en cuatro pasos</p>
+        <ol className="grid grid-cols-2 gap-2 lg:grid-cols-4">
           {studioSteps.map(step => (
             <li key={step.id} className="min-w-0">
               {step.available ? (
-                <a href={`#${step.id}`} className="block h-full rounded-xl border border-[var(--border)] bg-[var(--theme-surface-muted)] p-3 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2">
+                <a href={`#${step.id}`} aria-current={step.id === recommendedStepId ? 'step' : undefined}
+                  className={`block h-full min-h-11 rounded-lg border p-2 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 ${step.id === recommendedStepId ? 'border-[var(--theme-link)] bg-[var(--theme-panel)] ring-1 ring-[var(--theme-link)]' : step.done ? 'border-[var(--theme-success)] bg-[var(--theme-panel)]' : 'border-[var(--border)] bg-[var(--theme-surface-muted)]'}`}>
                   <span className="block text-sm font-semibold text-[var(--foreground)]">{step.title}</span>
                   <span className="mt-1 block text-xs text-[var(--text-secondary)]">{step.detail}</span>
-                  {step.done && <span className="mt-1 block text-xs font-semibold text-[var(--theme-success)]">Listo</span>}
+                  <div className="flex flex-wrap gap-x-2">
+                    {step.id === recommendedStepId && <span className="mt-1 text-xs font-semibold text-[var(--theme-link)]">Continuar aquí</span>}
+                    {step.done && <span className="mt-1 text-xs font-semibold text-[var(--theme-success)]">Listo</span>}
+                  </div>
                 </a>
               ) : (
-                <div className="h-full rounded-xl border border-[var(--border)] p-3">
+                <div className="h-full rounded-lg border border-[var(--border)] p-2">
                   <span className="block text-sm font-semibold text-[var(--text-secondary)]">{step.title}</span>
                   <span className="mt-1 block text-xs text-[var(--text-secondary)]">{step.detail}</span>
                   <span className="mt-1 block text-xs text-[var(--text-secondary)]">Aún no disponible</span>
@@ -2622,7 +2633,7 @@ export default function RoleplayStudioPage() {
             </li>
           ))}
         </ol>
-        <div className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[var(--theme-control-border)] p-3" aria-label="Siguiente paso recomendado" role="region">
+        <div className="mt-2 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[var(--theme-control-border)] p-2" aria-label="Siguiente paso recomendado" role="region">
           <div className="min-w-0 flex-1">
             <p className="text-sm font-semibold text-[var(--foreground)]">Siguiente paso recomendado</p>
             <p className="mt-1 text-xs text-[var(--text-secondary)]">{workflowRecommendation.detail}</p>
@@ -2635,10 +2646,10 @@ export default function RoleplayStudioPage() {
             <a href={workflowRecommendation.href} className="theme-action-primary inline-flex min-h-11 items-center rounded-lg px-3 py-2 text-xs font-semibold">{workflowRecommendation.label}</a>
           )}
         </div>
-        <p className="mt-3 text-xs text-[var(--text-secondary)]">Puedes volver a cualquier paso disponible sin perder los cambios. La transcripción es opcional.</p>
+        <p className="mt-2 text-xs text-[var(--text-secondary)]">Puedes volver a cualquier paso disponible sin perder los cambios. La transcripción es opcional.</p>
       </nav>
-      <section id="studio-source" tabIndex={-1} className="scroll-mt-6 rounded-2xl border border-[var(--border)] bg-[var(--theme-panel)] p-4">
-        <div className="mb-3 flex flex-wrap items-center gap-2">
+      <section id="studio-source" tabIndex={-1} className="scroll-mt-6 rounded-xl border border-[var(--border)] bg-[var(--theme-panel)] p-3 sm:p-4">
+        <div className="mb-2 flex flex-wrap items-center gap-2">
           <h2 className="mr-auto text-lg font-semibold text-[var(--foreground)]">Cargar grabación y transcripción</h2>
           <a href="#studio-happyscribe" className="theme-action-secondary inline-flex min-h-11 items-center rounded-lg px-3 py-2 text-xs font-semibold">Desde HappyScribe</a>
           {url && <a href="#studio-subtitles" className="theme-action-secondary inline-flex min-h-11 items-center rounded-lg px-3 py-2 text-xs font-semibold">Subtítulos locales</a>}
@@ -2656,9 +2667,13 @@ export default function RoleplayStudioPage() {
             // picker is cancelled. Preserve the existing source and edits.
             if (file) chooseAudio(file);
           }} />
-        <div className="mt-3 space-y-2 rounded-lg border border-[var(--border)] p-3">
+        <div className="mt-2 space-y-2 rounded-lg border border-[var(--border)] p-2 sm:p-3">
           <h3 className="text-sm font-semibold text-[var(--foreground)]">Recuperación local del proyecto</h3>
-          <p className="text-xs text-[var(--text-secondary)]">Opcional, solo en este navegador y equipo de confianza. Guarda cortes, títulos, instrucciones, confirmaciones, tema editorial y huellas de intentos de producción sin audio, destinatarios, enlaces privados ni transcripción privada. Para recuperar, selecciona la misma grabación. Otros usuarios de este navegador podrían acceder al respaldo; elimínalo al terminar.</p>
+          <p className="text-xs text-[var(--text-secondary)]">Opcional. Solo en equipos de confianza: otros usuarios de este navegador podrían acceder al respaldo. Elimínalo al terminar.</p>
+          <details className="text-xs text-[var(--text-secondary)]">
+            <summary className="cursor-pointer font-medium text-[var(--theme-link)]">Qué se guarda y cómo recuperar</summary>
+            <p className="mt-1">Guarda cortes, títulos, instrucciones, confirmaciones, tema editorial y huellas de intentos de producción sin audio, destinatarios, enlaces privados ni transcripción privada. Para recuperar, selecciona la misma grabación.</p>
+          </details>
           <div className="flex flex-wrap gap-2">
             {!recoveryEnabled && !recoveryAvailable && <button type="button" disabled={!sourceReady || busy || draftBusy || analyzingSilences}
               onClick={() => void startRecovery(false)} className="theme-action-secondary rounded-lg px-3 py-2 text-xs font-semibold">Activar guardado local</button>}
@@ -2716,7 +2731,7 @@ export default function RoleplayStudioPage() {
         />
 
         {url && (
-          <div className="mt-5 space-y-3">
+          <div className="mt-3 space-y-3">
             {videoSource
               ? <video ref={attachPlayer} src={url} controls preload="metadata" playsInline
                   {...mediaHandlers} className="max-h-64 w-full rounded-lg bg-black"/>
@@ -2726,11 +2741,11 @@ export default function RoleplayStudioPage() {
           aria-label="Reproductor de preescucha sin pausa"
           {...pairMediaHandlers}
            className="hidden" />}
-            <div id="studio-subtitles" tabIndex={-1} className="scroll-mt-6 rounded-xl border border-[var(--theme-control-border)] bg-[var(--theme-surface-muted)] p-4">
+            <div id="studio-subtitles" tabIndex={-1} className="scroll-mt-6 rounded-xl border border-[var(--theme-control-border)] bg-[var(--theme-surface-muted)] p-3">
               <label htmlFor="studio-transcript" className="block text-sm font-semibold text-[var(--theme-link)]">
                 Opcional: importar tiempos de transcripción SRT / WebVTT
               </label>
-              <p className="mt-1 text-sm text-[var(--text-secondary)]">Importa los subtítulos para preparar los turnos sin marcar cada tiempo a mano. Si no tienes subtítulos, usa el editor de audio de abajo.</p>
+              <p className="mt-1 text-xs text-[var(--text-secondary)]">Genera turnos desde los subtítulos o crea cortes manualmente.</p>
               <details className="mt-2 text-xs text-[var(--text-secondary)]">
                 <summary className="cursor-pointer font-medium text-[var(--theme-link)]">Ayuda con los formatos de HappyScribe</summary>
                 <p className="mt-1">
@@ -2739,8 +2754,21 @@ export default function RoleplayStudioPage() {
                 o exporta un .srt desde HappyScribe. No es necesario convertir archivos manualmente.
                 </p>
               </details>
+              {audio && duration > 0 && <GroqTranscriptionPilot
+                key={url} audio={audio} duration={duration}
+                disabled={busy || draftBusy || analyzingSilences || happyScribeImporting || happyScribeMediaImporting}
+                getRevision={() => subtitleImportRevision.current}
+                onImport={async (file, source, revision) => {
+                  if (activeAudioFile.current !== source || subtitleImportRevision.current !== revision) {
+                    setNotice('No se aplicó el SRT de Groq: cambió el audio o la edición.');
+                    return;
+                  }
+                  if (!confirmPendingSrtReviewReplacement(null, true)) return;
+                  await importSubtitles(file, { revision, edits: audioReplacementEdits.current });
+                }}
+              />}
               <input id="studio-transcript" type="file" accept=".srt,.vtt,text/vtt,application/x-subrip"
-                className="mt-2 block w-full text-sm text-[var(--text-secondary)]"
+                className="mt-2 block min-h-11 w-full text-sm text-[var(--text-secondary)]"
                 onChange={event => {
                   const file = event.currentTarget.files?.[0];
                   event.currentTarget.value = '';
@@ -2756,12 +2784,11 @@ export default function RoleplayStudioPage() {
                   className="h-4 w-4 accent-blue-500"/>
                 Excluir intervenciones del intérprete original al importar
               </label>
-              <p className="mt-2 text-xs text-[var(--text-secondary)]">
-                El filtro solo reconoce etiquetas genéricas exactas (por ejemplo, Interpreter o Intérprete).
-                Revisa manualmente cualquier hablante desconocido. Se importan los tiempos y solo las etiquetas genéricas de rol (Médico, Paciente, etc.).
-                Los nombres personales se reemplazan por títulos neutrales. La transcripción se muestra
-                únicamente aquí y no se envía al participante. Revisa y excluye las intervenciones del intérprete.
-              </p>
+              <p className="mt-2 text-xs text-[var(--text-secondary)]">Revisa los hablantes desconocidos y excluye al intérprete original. La transcripción no se envía al participante.</p>
+              <details className="mt-1 text-xs text-[var(--text-secondary)]">
+                <summary className="cursor-pointer font-medium text-[var(--theme-link)]">Cómo se filtran los hablantes</summary>
+                <p className="mt-1">El filtro solo reconoce etiquetas genéricas exactas (por ejemplo, Interpreter o Intérprete). Se importan los tiempos y las etiquetas genéricas de rol (Médico, Paciente, etc.). Los nombres personales se reemplazan por títulos neutrales.</p>
+              </details>
             </div>
             {audio && duration > 0 && (
               <StudioWaveform
@@ -3151,7 +3178,7 @@ export default function RoleplayStudioPage() {
       )}
       </div>
       {audio && duration > 0 && (
-        <section id="studio-turns" tabIndex={-1} className={`min-w-0 scroll-mt-6 rounded-2xl border border-[var(--border)] bg-[var(--theme-panel)] p-3 sm:p-4 ${workspaceActive ? 'space-y-2 lg:flex lg:h-[calc(100dvh-9rem)] lg:min-h-0 lg:flex-col lg:overflow-hidden' : 'space-y-3'}`}>
+        <section id="studio-turns" tabIndex={-1} className={`min-w-0 scroll-mt-6 rounded-2xl border border-[var(--border)] bg-[var(--theme-panel)] p-3 sm:p-4 ${workspaceActive ? 'space-y-2 lg:flex lg:h-[calc(100dvh-9rem)] lg:min-h-0 lg:flex-col lg:overflow-y-auto' : 'space-y-3'}`}>
           {workspaceActive && (
             <StudioWorkspaceHeader stage={workspaceTab} onStageChange={stage => {
               if (stage === 'finish') openFinalization();
@@ -3166,6 +3193,7 @@ export default function RoleplayStudioPage() {
               {segments.length > 0 && <a href="#studio-export" className="theme-action-secondary inline-flex min-h-11 items-center rounded-lg px-3 py-2 text-xs font-semibold">Ir a finalizar</a>}
             </nav>
           )}
+          {(!workspaceActive || workspaceTab === 'edit') && (
           <div className="flex shrink-0 flex-wrap items-center justify-between gap-3">
             <h2 id="studio-turns-heading" tabIndex={-1} className="flex items-center gap-2 text-lg font-bold text-[var(--foreground)] focus-visible:outline-2 focus-visible:outline-[var(--theme-focus)]"><AudioLines size={20} /> Intervenciones ({segments.length}/{editorLimit})</h2>
             <div className="flex w-full min-w-0 flex-wrap items-center gap-2 sm:w-auto">
@@ -3259,7 +3287,8 @@ export default function RoleplayStudioPage() {
                 className="inline-flex min-h-11 w-full items-center justify-center gap-2 rounded-lg theme-action-primary sm:min-h-0 sm:w-auto px-3 py-1.5 text-sm font-semibold"><Plus size={16}/> Añadir fragmento</button>
             </div>
           </div>
-          {segments.length > 0 && (
+          )}
+          {segments.length > 0 && (!workspaceActive || workspaceTab === 'edit') && (
             <p role="status" aria-label="Resumen de revisión de intervenciones"
               className="text-xs text-[var(--text-secondary)]">
               Revisión de roles e idiomas: {reviewedCount}/{segments.length} sin pendientes ·
@@ -3268,30 +3297,32 @@ export default function RoleplayStudioPage() {
                 <> · {originalInterpreterCount} del intérprete original por excluir</>}
             </p>
           )}
-          {segments.length > 0 && (!workspaceActive || workspaceTab === 'edit') && (
-            <div className="flex shrink-0 flex-wrap items-center gap-2">
-              <button type="button" aria-expanded={reviewCenterOpen} aria-controls="studio-review-center"
-                onClick={() => { setReviewCenterOpen(previous => !previous); setTrashOpen(false); }}
-                className="rounded-lg border border-[var(--border)] px-3 py-2 text-xs font-semibold text-[var(--theme-link)]">
-                Centro de revisión ({issueTurns.length})
-              </button>
-              <span className="text-xs text-[var(--text-secondary)]">{issueTurns.length} con incidencias · {readyUnconfirmedCount} listas para confirmar</span>
-              {issueTurns.length > 0 && <button type="button" onClick={() => openReviewEntry(issueTurns[0].turn.id, issueTurns[0].findings[0]?.code)}
-                className="theme-action-secondary rounded-lg px-3 py-2 text-xs font-semibold">Ir a primera incidencia</button>}
+          {(!workspaceActive || workspaceTab === 'edit') && (segments.length > 0 || excludedTurns.length > 0) && (
+            <div role="group" aria-label="Herramientas de revisión" className="flex min-w-0 shrink-0 flex-wrap items-center gap-1.5">
+              {segments.length > 0 && <>
+                <button type="button" aria-expanded={reviewCenterOpen} aria-controls="studio-review-center"
+                  onClick={() => { setReviewCenterOpen(previous => !previous); setTrashOpen(false); }}
+                  className="min-h-11 rounded-lg border border-[var(--border)] px-3 py-2 text-xs font-semibold text-[var(--theme-link)]">
+                  Centro de revisión ({issueTurns.length})
+                </button>
+                {issueTurns.length > 0 && <button type="button" onClick={() => openReviewEntry(issueTurns[0].turn.id, issueTurns[0].findings[0]?.code)}
+                  className="theme-action-secondary min-h-11 rounded-lg px-3 py-2 text-xs font-semibold">Ir a primera incidencia</button>}
+              </>}
+              {focusMode && (segments.length > 0 || excludedTurns.length > 0) && (
+                <button type="button" aria-expanded={timelineOpen} aria-controls="studio-focused-timeline"
+                  onClick={() => setTimelineOpen(previous => !previous)}
+                  className="min-h-11 rounded-lg border border-[var(--border)] px-3 py-2 text-xs font-semibold text-[var(--theme-link)]">
+                  {timelineOpen ? 'Ocultar línea de tiempo' : 'Mostrar línea de tiempo'}
+                </button>
+              )}
+              {excludedTurns.length > 0 && (
+                <button type="button" aria-expanded={trashOpen} aria-controls="studio-editorial-trash" onClick={() => { setTrashOpen(previous => !previous); setReviewCenterOpen(false); }}
+                  className="min-h-11 rounded-lg border border-[var(--border)] px-3 py-2 text-xs font-semibold text-[var(--theme-link)]">Papelera editorial ({excludedTurns.length})</button>
+              )}
+              {segments.length > 0 && <span className="min-w-0 text-xs text-[var(--text-secondary)]">{issueTurns.length} con incidencias · {readyUnconfirmedCount} listas para confirmar</span>}
             </div>
           )}
-          {focusMode && (segments.length > 0 || excludedTurns.length > 0) && (!workspaceActive || workspaceTab === 'edit') && (
-            <button type="button" aria-expanded={timelineOpen} aria-controls="studio-focused-timeline"
-              onClick={() => setTimelineOpen(previous => !previous)}
-              className="shrink-0 self-start rounded-lg border border-[var(--border)] px-3 py-2 text-xs font-semibold text-[var(--theme-link)]">
-              {timelineOpen ? 'Ocultar línea de tiempo' : 'Mostrar línea de tiempo'}
-            </button>
-          )}
           {workspaceActive && recoveryStatus && <p role="status" className="shrink-0 text-xs text-[var(--text-secondary)]">{recoveryStatus}</p>}
-          {excludedTurns.length > 0 && (!workspaceActive || workspaceTab === 'edit') && (
-            <button type="button" aria-expanded={trashOpen} aria-controls="studio-editorial-trash" onClick={() => { setTrashOpen(previous => !previous); setReviewCenterOpen(false); }}
-              className="shrink-0 self-start rounded-lg border border-[var(--border)] px-3 py-2 text-xs font-semibold text-[var(--theme-link)]">Papelera editorial ({excludedTurns.length})</button>
-          )}
           {focusMode && segments.length > 0 && (!workspaceActive || workspaceTab === 'edit') && (
             <p role="status" aria-label="Confirmaciones editoriales" className="shrink-0 text-xs text-[var(--text-secondary)]">
               {confirmedIds.size}/{segments.length} intervenciones confirmadas en esta sesión. Los cambios requieren nueva revisión.
@@ -3317,6 +3348,16 @@ export default function RoleplayStudioPage() {
               onSeek={seekAudio}
             />
           )}
+          {globalReviewEntry && (!workspaceActive || workspaceTab === 'edit') && (
+            <div className="flex shrink-0 flex-wrap items-center gap-2 rounded-lg border border-[var(--border)] bg-[var(--theme-surface-muted)] p-2">
+              <span className="text-xs text-[var(--text-secondary)]">{segments.length - confirmedIds.size} pendientes fuera de los filtros.</span>
+              <button type="button" disabled={busy || draftBusy || analyzingSilences}
+                onClick={() => openReviewEntry(globalReviewEntry.turn.id, globalReviewEntry.findings[0]?.code)}
+                className="theme-action-primary min-h-11 rounded-lg px-3 py-2 text-xs font-semibold disabled:opacity-50">
+                Continuar revisión del proyecto
+              </button>
+            </div>
+          )}
           {focusMode && (!workspaceActive || workspaceTab === 'edit') && segments.length > 0 &&
             !issueTurns.length && !readyUnconfirmedCount && !reviewCues.length && (
             <button type="button" disabled={busy || draftBusy || analyzingSilences} onClick={openFinalization}
@@ -3324,7 +3365,7 @@ export default function RoleplayStudioPage() {
               Revisión completa · Ir a finalizar
             </button>
           )}
-          <div ref={workspaceContent} className={workspaceActive ? 'min-h-0 space-y-3 lg:flex-1 lg:overflow-y-auto lg:overscroll-contain lg:pr-1' : 'space-y-3'}>
+          <div ref={workspaceContent} className={workspaceActive ? 'min-h-0 space-y-3 lg:min-h-48 lg:flex-1 lg:overflow-y-auto lg:overscroll-contain lg:pr-1' : 'space-y-3'}>
           {workspaceActive && error && <p role="alert" className="rounded-lg border border-red-500/30 bg-red-500/10 p-3 text-sm text-[var(--theme-danger)]">{error}</p>}
           {workspaceActive && notice && <p role="status" className="rounded-lg border border-emerald-500/30 bg-emerald-500/10 p-3 text-sm text-[var(--theme-success)]">{notice}</p>}
           <div hidden={workspaceActive && workspaceTab !== 'edit'} className="space-y-3">

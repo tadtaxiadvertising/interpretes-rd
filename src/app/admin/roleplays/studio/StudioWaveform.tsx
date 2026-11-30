@@ -221,8 +221,8 @@ export default function StudioWaveform({
   };
 
   return (
-    <div className="min-w-0 rounded-xl border border-[var(--border)] bg-[var(--theme-panel)] p-3 sm:p-4" data-testid="audio-studio-waveform">
-      <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+    <div className="min-w-0 rounded-xl border border-[var(--border)] bg-[var(--theme-panel)] p-2 sm:p-3" data-testid="audio-studio-waveform">
+      <div className="mb-1 flex flex-wrap items-center justify-between gap-x-2 gap-y-1">
         <p className="text-sm font-semibold text-[var(--foreground)]">Línea de tiempo del audio</p>
         <p className="text-xs text-[var(--text-secondary)]">
           {status === 'ready' ? 'Ondas generadas localmente' :
@@ -230,8 +230,8 @@ export default function StudioWaveform({
             status === 'limited' ? 'Vista de tiempo simplificada' : 'Vista de ondas no disponible'}
         </p>
       </div>
-      <div className="mb-2 flex flex-wrap items-center gap-2 text-xs">
-        <label className="flex w-full min-w-0 items-center gap-2 text-[var(--text-secondary)] sm:w-auto">
+      <div className="mb-2 flex flex-wrap items-center gap-1.5 text-xs">
+        <label className="flex min-w-[8rem] flex-1 items-center gap-2 text-[var(--text-secondary)] sm:flex-none">
           Detalle
           <select
             aria-label="Zoom de la línea de tiempo"
@@ -274,7 +274,7 @@ export default function StudioWaveform({
         viewBox={`0 0 ${CHART_WIDTH} ${CHART_HEIGHT}`}
         preserveAspectRatio="none"
         aria-hidden="true"
-        className="block h-24 w-full cursor-crosshair overflow-hidden rounded-lg bg-[var(--theme-surface-muted)]"
+        className="block h-16 w-full cursor-crosshair sm:h-20 overflow-hidden rounded-lg bg-[var(--theme-surface-muted)]"
         onClick={event => {
           const bounds = event.currentTarget.getBoundingClientRect();
           if (!(bounds.width > 0)) return;
@@ -303,7 +303,7 @@ export default function StudioWaveform({
           const value = event.currentTarget.valueAsNumber;
           if (Number.isFinite(value)) onSeek(Math.min(safeDuration, Math.max(0, value)));
         }}
-        className="mt-2 h-11 w-full cursor-pointer accent-[var(--theme-link)] sm:h-auto"
+        className="mt-1 h-11 w-full cursor-pointer accent-[var(--theme-link)] sm:h-auto"
       />
       <div className="flex items-center justify-between text-xs text-[var(--text-secondary)]">
         <span aria-label="Tiempo exacto del cursor">{preciseTimeLabel(safeTime)}</span>
