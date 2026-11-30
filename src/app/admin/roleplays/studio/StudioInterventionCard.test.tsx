@@ -45,6 +45,27 @@ describe('controlled intervention editor',()=>{
     expect(props.update).toHaveBeenCalledWith('turn-a',{start:2});
     expect(props.previewSegment).not.toHaveBeenCalled();
   });
+  it('keeps precise boundary fields visible in focus mode without duplicating them',()=>{
+    const {props,rerender}=setup();
+    const start=screen.getByLabelText('Inicio (segundos)');
+    const end=screen.getByLabelText('Final (segundos)');
+    expect(start.closest('[hidden]')).toBeNull();
+    expect(end.closest('[hidden]')).toBeNull();
+    expect(start.getAttribute('step')).toBe('0.001');
+    expect(end.getAttribute('step')).toBe('0.001');
+    fireEvent.change(start,{target:{value:'1.025'}});
+    fireEvent.change(end,{target:{value:'3.975'}});
+    expect(vi.mocked(props.update).mock.calls).toEqual([['turn-a',{start:1.025}],['turn-a',{end:3.975}]]);
+    expect(props.previewSegment).not.toHaveBeenCalled();
+    expect(props.onToggleAdvanced).not.toHaveBeenCalled();
+    rerender(<StudioInterventionCard {...props} advancedTurnId="turn-a"/>);
+    expect(screen.getAllByLabelText('Inicio (segundos)')).toHaveLength(1);
+    expect(screen.getAllByLabelText('Final (segundos)')).toHaveLength(1);
+    expect(screen.getByLabelText('Inicio (segundos)')).toBe(start);
+    rerender(<StudioInterventionCard {...props} focusMode={false}/>);
+    expect(screen.getAllByLabelText('Inicio (segundos)')).toHaveLength(1);
+    expect(screen.getAllByLabelText('Final (segundos)')).toHaveLength(1);
+  });
   it('delegates quick boundary marks by stable ID and disables them for compound cuts',()=>{
     const {props,rerender}=setup();
     fireEvent.click(screen.getByRole('button',{name:'Marcar inicio actual'}));
