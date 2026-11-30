@@ -2533,6 +2533,8 @@ export default function RoleplayStudioPage() {
           : readyUnconfirmedCount > 0
             ? { detail: 'Escucha y confirma las intervenciones sin incidencias antes de preparar el paquete.', label: 'Revisar siguiente intervención', entry: readyUnconfirmed[0] }
             : { detail: readyAssignment ? 'El paquete seleccionado está preparado. Revisa la transferencia antes de asignarlo.' : 'La revisión editorial está completa. Comprueba las opciones de preparación.', label: 'Continuar a finalización', href: '#studio-export' };
+  // One recommendation drives both the action and the highlighted workflow step.
+  const recommendedStepId = workflowRecommendation.entry ? 'studio-turns' : workflowRecommendation.href?.slice(1);
 
   return (
     <main data-studio-workspace={workspaceActive ? "active" : undefined} className={workspaceActive ? undefined : "space-y-4"}
@@ -2607,10 +2609,14 @@ export default function RoleplayStudioPage() {
           {studioSteps.map(step => (
             <li key={step.id} className="min-w-0">
               {step.available ? (
-                <a href={`#${step.id}`} className={`block h-full min-h-11 rounded-lg border p-2 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 ${step.done ? 'border-[var(--theme-success)] bg-[var(--theme-panel)]' : 'border-[var(--border)] bg-[var(--theme-surface-muted)]'}`}>
+                <a href={`#${step.id}`} aria-current={step.id === recommendedStepId ? 'step' : undefined}
+                  className={`block h-full min-h-11 rounded-lg border p-2 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 ${step.id === recommendedStepId ? 'border-[var(--theme-link)] bg-[var(--theme-panel)] ring-1 ring-[var(--theme-link)]' : step.done ? 'border-[var(--theme-success)] bg-[var(--theme-panel)]' : 'border-[var(--border)] bg-[var(--theme-surface-muted)]'}`}>
                   <span className="block text-sm font-semibold text-[var(--foreground)]">{step.title}</span>
                   <span className="mt-1 block text-xs text-[var(--text-secondary)]">{step.detail}</span>
-                  {step.done && <span className="mt-1 block text-xs font-semibold text-[var(--theme-success)]">Listo</span>}
+                  <div className="flex flex-wrap gap-x-2">
+                    {step.id === recommendedStepId && <span className="mt-1 text-xs font-semibold text-[var(--theme-link)]">Continuar aquí</span>}
+                    {step.done && <span className="mt-1 text-xs font-semibold text-[var(--theme-success)]">Listo</span>}
+                  </div>
                 </a>
               ) : (
                 <div className="h-full rounded-lg border border-[var(--border)] p-2">
