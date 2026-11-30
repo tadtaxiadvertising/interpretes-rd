@@ -13,6 +13,9 @@ import { NextResponse } from 'next/server';
  *      This is a PURE liveness probe — no DB, no I/O, no auth.
  *   3. The health endpoint is bypassed by the middleware (no auth,
  *      no Supabase session refresh, no CORS overhead).
+ *   4. The service name matches /api/health so both frontend liveness
+ *      probes agree. The backend keeps its own 'interpreters-api' name,
+ *      so a frontend served from the API container is still detectable.
  * ============================================================
  */
 
@@ -24,7 +27,7 @@ export async function GET(): Promise<NextResponse> {
     {
       status: 'healthy',
       timestamp: new Date().toISOString(),
-      service: 'free-interpreters-os-fallback',
+      service: 'interpretes-rd',
     },
     {
       status: 200,

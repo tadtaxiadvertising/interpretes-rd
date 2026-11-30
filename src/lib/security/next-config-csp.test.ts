@@ -28,6 +28,8 @@ describe('CSP custom origins are interpolated and strictly validated', () => {
     expect(form).toContain('https://tenant.example');
     expect(form).toContain('https://api.tenant.example:8443');
     expect(policy).not.toMatch(/\$\{CUSTOM_DOMAIN(?:_API)?\}/);
+    expect(connect?.match(/https:\/\/interpretes\.rd\.ibusiness\.com\.do/g)).toHaveLength(1);
+    expect(form?.match(/https:\/\/interpretes\.rd\.ibusiness\.com\.do/g)).toHaveLength(1);
   });
 
   it('uses only safe defaults for malformed or injected origins', async () => {

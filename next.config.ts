@@ -52,6 +52,9 @@ function safeCspHttpsOrigin(raw: string | undefined, fallback: string): string {
 const DEFAULT_CSP_ORIGIN = 'https://interpretes.rd.ibusiness.com.do';
 const CUSTOM_DOMAIN = safeCspHttpsOrigin(process.env.CUSTOM_DOMAIN, DEFAULT_CSP_ORIGIN);
 const CUSTOM_DOMAIN_API = safeCspHttpsOrigin(process.env.CUSTOM_DOMAIN_API, DEFAULT_CSP_ORIGIN);
+// All three values default to the production origin: emit it once per directive
+// instead of repeating sources that the browser already de-duplicates.
+const CSP_EXTRA_ORIGINS = [...new Set([DEFAULT_CSP_ORIGIN, CUSTOM_DOMAIN, CUSTOM_DOMAIN_API])].join(' ');
 
 const nextConfig: NextConfig = {
   output: 'standalone',
@@ -83,11 +86,11 @@ const nextConfig: NextConfig = {
               "style-src 'self' 'unsafe-inline'",
               "img-src 'self' data: blob:",
               "font-src 'self'",
-              `connect-src 'self' https://kzbkygppplknynrwmtmf.supabase.co wss://kzbkygppplknynrwmtmf.supabase.co https://interpretes.rd.ibusiness.com.do https://interpretes.rd.ibusiness.com.do ${CUSTOM_DOMAIN} ${CUSTOM_DOMAIN_API}`,
+              `connect-src 'self' https://kzbkygppplknynrwmtmf.supabase.co wss://kzbkygppplknynrwmtmf.supabase.co ${CSP_EXTRA_ORIGINS}`,
               "media-src 'self' https://kzbkygppplknynrwmtmf.supabase.co blob:",
               "frame-ancestors 'none'",
               "base-uri 'self'",
-              `form-action 'self' https://interpretes.rd.ibusiness.com.do https://interpretes.rd.ibusiness.com.do ${CUSTOM_DOMAIN} ${CUSTOM_DOMAIN_API}`,
+              `form-action 'self' ${CSP_EXTRA_ORIGINS}`,
             ].join('; ');
 
     return [
