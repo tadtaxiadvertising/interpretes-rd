@@ -3167,7 +3167,7 @@ export default function RoleplayStudioPage() {
       )}
       </div>
       {audio && duration > 0 && (
-        <section id="studio-turns" tabIndex={-1} className={`min-w-0 scroll-mt-6 rounded-2xl border border-[var(--border)] bg-[var(--theme-panel)] p-3 sm:p-4 ${workspaceActive ? 'space-y-2 lg:flex lg:h-[calc(100dvh-9rem)] lg:min-h-0 lg:flex-col lg:overflow-hidden' : 'space-y-3'}`}>
+        <section id="studio-turns" tabIndex={-1} className={`min-w-0 scroll-mt-6 rounded-2xl border border-[var(--border)] bg-[var(--theme-panel)] p-3 sm:p-4 ${workspaceActive ? 'space-y-2 lg:flex lg:h-[calc(100dvh-9rem)] lg:min-h-0 lg:flex-col lg:overflow-y-auto' : 'space-y-3'}`}>
           {workspaceActive && (
             <StudioWorkspaceHeader stage={workspaceTab} onStageChange={stage => {
               if (stage === 'finish') openFinalization();
@@ -3182,6 +3182,7 @@ export default function RoleplayStudioPage() {
               {segments.length > 0 && <a href="#studio-export" className="theme-action-secondary inline-flex min-h-11 items-center rounded-lg px-3 py-2 text-xs font-semibold">Ir a finalizar</a>}
             </nav>
           )}
+          {(!workspaceActive || workspaceTab === 'edit') && (
           <div className="flex shrink-0 flex-wrap items-center justify-between gap-3">
             <h2 id="studio-turns-heading" tabIndex={-1} className="flex items-center gap-2 text-lg font-bold text-[var(--foreground)] focus-visible:outline-2 focus-visible:outline-[var(--theme-focus)]"><AudioLines size={20} /> Intervenciones ({segments.length}/{editorLimit})</h2>
             <div className="flex w-full min-w-0 flex-wrap items-center gap-2 sm:w-auto">
@@ -3275,7 +3276,8 @@ export default function RoleplayStudioPage() {
                 className="inline-flex min-h-11 w-full items-center justify-center gap-2 rounded-lg theme-action-primary sm:min-h-0 sm:w-auto px-3 py-1.5 text-sm font-semibold"><Plus size={16}/> Añadir fragmento</button>
             </div>
           </div>
-          {segments.length > 0 && (
+          )}
+          {segments.length > 0 && (!workspaceActive || workspaceTab === 'edit') && (
             <p role="status" aria-label="Resumen de revisión de intervenciones"
               className="text-xs text-[var(--text-secondary)]">
               Revisión de roles e idiomas: {reviewedCount}/{segments.length} sin pendientes ·
@@ -3340,7 +3342,7 @@ export default function RoleplayStudioPage() {
               Revisión completa · Ir a finalizar
             </button>
           )}
-          <div ref={workspaceContent} className={workspaceActive ? 'min-h-0 space-y-3 lg:flex-1 lg:overflow-y-auto lg:overscroll-contain lg:pr-1' : 'space-y-3'}>
+          <div ref={workspaceContent} className={workspaceActive ? 'min-h-0 space-y-3 lg:min-h-48 lg:flex-1 lg:overflow-y-auto lg:overscroll-contain lg:pr-1' : 'space-y-3'}>
           {workspaceActive && error && <p role="alert" className="rounded-lg border border-red-500/30 bg-red-500/10 p-3 text-sm text-[var(--theme-danger)]">{error}</p>}
           {workspaceActive && notice && <p role="status" className="rounded-lg border border-emerald-500/30 bg-emerald-500/10 p-3 text-sm text-[var(--theme-success)]">{notice}</p>}
           <div hidden={workspaceActive && workspaceTab !== 'edit'} className="space-y-3">
