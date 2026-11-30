@@ -3,16 +3,16 @@ import type { PoolClient } from 'pg';
 import type { TranscriptionQuota } from './config';
 import { TranscriptionError } from './groq';
 
-type Limits = { secondsPerHour: number; secondsPerDay: number; requestsPerMinute: number; requestsPerDay: number };
-export const GROQ_QUOTA_MAX: Readonly<Limits> = Object.freeze({
+export type TranscriptionQuotaLimits = { secondsPerHour: number; secondsPerDay: number; requestsPerMinute: number; requestsPerDay: number };
+export const GROQ_QUOTA_MAX: Readonly<TranscriptionQuotaLimits> = Object.freeze({
   secondsPerHour: 6480, secondsPerDay: 25920, requestsPerMinute: 18, requestsPerDay: 1800,
 });
 type QuotaPool = { connect(): Promise<PoolClient> };
 
 // One organization-wide ledger shared across both supported Whisper models.
-export function createPostgresTranscriptionQuota(pool: QuotaPool, limits: Limits = GROQ_QUOTA_MAX): TranscriptionQuota {
+export function createPostgresTranscriptionQuota(pool: QuotaPool, limits: TranscriptionQuotaLimits = GROQ_QUOTA_MAX): TranscriptionQuota {
   const budget = { ...limits };
-  for (const key of Object.keys(GROQ_QUOTA_MAX) as (keyof Limits)[]) {
+  for (const key of Object.keys(GROQ_QUOTA_MAX) as (keyof TranscriptionQuotaLimits)[]) {
     if (!Number.isSafeInteger(budget[key]) || budget[key] < 1 || budget[key] > GROQ_QUOTA_MAX[key]) {
       throw new TranscriptionError('invalid_quota_configuration');
     }
