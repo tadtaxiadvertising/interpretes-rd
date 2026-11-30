@@ -22,8 +22,8 @@ export function readGroqQuotaLimits(env: Record<string, string | undefined>): Tr
   };
 }
 
-// Server-side composition only. No route, scheduler or worker invokes it yet.
-export async function getRuntimeTranscriptionProvider(env = process.env) {
+// Server-side composition for the explicitly enabled Studio pilot.
+export async function getRuntimeTranscriptionProvider(env: Record<string,string | undefined> = process.env) {
   if (env.TRANSCRIPTION_ENABLED !== 'true') throw new TranscriptionError('disabled');
   env = await resolveGroqRuntimeEnv(env);
   const readiness = transcriptionReadiness(env);
@@ -34,7 +34,7 @@ export async function getRuntimeTranscriptionProvider(env = process.env) {
 
 // Only Groq is registered today. Additional providers require their own quota
 // adapter, explicit privacy approval and confirmed billing configuration.
-export async function getRuntimeTranscriptionManager(env = process.env) {
+export async function getRuntimeTranscriptionManager(env: Record<string,string | undefined> = process.env) {
   const adapter = await getRuntimeTranscriptionProvider(env);
   const priority = (env.TRANSCRIPTION_PROVIDER_PRIORITY ?? 'groq').split(',').map(id => id.trim());
   return createTranscriptionManager([{
