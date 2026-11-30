@@ -45,6 +45,22 @@ describe('controlled intervention editor',()=>{
     expect(props.update).toHaveBeenCalledWith('turn-a',{start:2});
     expect(props.previewSegment).not.toHaveBeenCalled();
   });
+  it('delegates quick boundary marks by stable ID and disables them for compound cuts',()=>{
+    const {props,rerender}=setup();
+    fireEvent.click(screen.getByRole('button',{name:'Marcar inicio actual'}));
+    fireEvent.click(screen.getByRole('button',{name:'Marcar fin actual'}));
+    expect(vi.mocked(props.markAtPlayhead).mock.calls).toEqual([['turn-a','start'],['turn-a','end']]);
+    expect(props.previewSegment).not.toHaveBeenCalled();
+    expect(props.onToggleAdvanced).not.toHaveBeenCalled();
+    rerender(<StudioInterventionCard {...props} segment={{...segment,end:12,ranges:[{start:1,end:4},{start:9,end:12}]}}/>);
+    const start=screen.getByRole('button',{name:'Marcar inicio actual'});
+    const end=screen.getByRole('button',{name:'Marcar fin actual'});
+    expect(start).toHaveProperty('disabled',true);
+    expect(end).toHaveProperty('disabled',true);
+    fireEvent.click(start);
+    fireEvent.click(end);
+    expect(props.markAtPlayhead).toHaveBeenCalledTimes(2);
+  });
   it('keeps focused profile controls before the private reference without duplicating them',()=>{
     setup({caption:'Referencia privada extensa '.repeat(80)});
     const profile=screen.getByRole('group',{name:'Perfil de intervención 3'});
