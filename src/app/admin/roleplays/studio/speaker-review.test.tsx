@@ -57,6 +57,33 @@ describe('Roleplay Studio waveforms and bilingual speaker editing', () => {
     return player;
   }
 
+  it('respects recovery consent and vetoes version reload when the latest backup cannot be written', async () => {
+    localStorage.removeItem(STUDIO_RECOVERY_KEY);
+    const fingerprint = vi.spyOn(longMedia, 'fingerprintLocalMedia').mockResolvedValue('ab'.repeat(32));
+    const attempt = () => {
+      const event = new Event('app:before-version-reload', { cancelable: true });
+      act(() => { window.dispatchEvent(event); });
+      return event.defaultPrevented;
+    };
+    try {
+      selectAudio();
+      fireEvent.click(screen.getByRole('button', { name: /Añadir fragmento/i }));
+      expect(attempt()).toBe(false);
+      expect(localStorage.getItem(STUDIO_RECOVERY_KEY)).toBeNull();
+      await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Activar guardado local' })); });
+      await waitFor(() => expect(localStorage.getItem(STUDIO_RECOVERY_KEY)).not.toBeNull());
+      expect(attempt()).toBe(false);
+      const write = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => { throw new Error('Storage unavailable'); });
+      try {
+        expect(attempt()).toBe(true);
+        expect(screen.getByText(/Cambios sin respaldar:/)).toBeTruthy();
+        expect(profileGroup()).toBeTruthy();
+      } finally { write.mockRestore(); }
+      cleanup();
+      expect(attempt()).toBe(false);
+    } finally { fingerprint.mockRestore(); localStorage.removeItem(STUDIO_RECOVERY_KEY); }
+  });
+
   it('offers explicit master project and backup controls in immersive finalization', async () => {
     localStorage.removeItem(STUDIO_RECOVERY_KEY);
     const fingerprint = vi.spyOn(longMedia, 'fingerprintLocalMedia').mockResolvedValue('ab'.repeat(32));
