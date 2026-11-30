@@ -152,6 +152,36 @@ describe('controlled intervention editor',()=>{
     fireEvent.click(end);
     expect(props.markAtPlayhead).toHaveBeenCalledTimes(2);
   });
+  it('expands long private references without changing their text, audio or editorial state',()=>{
+    const caption='Referencia privada extensa. '.repeat(20).trim();
+    const {props,rerender}=setup({caption});
+    const reference=screen.getByText(caption);
+    const toggle=screen.getByRole('button',{name:'Ver transcripción completa'});
+    expect(toggle.getAttribute('aria-controls')).toBe(reference.id);
+    expect(toggle.getAttribute('aria-expanded')).toBe('false');
+    expect(reference.className).toContain('line-clamp-3');
+    fireEvent.click(toggle);
+    expect(screen.getByRole('button',{name:'Reducir transcripción'}).getAttribute('aria-expanded')).toBe('true');
+    expect(reference.className).not.toContain('line-clamp-3');
+    expect(reference.textContent).toBe(caption);
+    fireEvent.click(screen.getByRole('button',{name:'Reducir transcripción'}));
+    expect(reference.className).toContain('line-clamp-3');
+    expect(screen.getAllByText(caption)).toHaveLength(1);
+    expect(props.update).not.toHaveBeenCalled();
+    expect(props.previewSegment).not.toHaveBeenCalled();
+    rerender(<StudioInterventionCard {...props} focusMode={false}/>);
+    expect(screen.queryByRole('button',{name:'Ver transcripción completa'})).toBeNull();
+    expect(screen.getByText(caption).className).not.toContain('line-clamp-3');
+  });
+  it('keeps short references readable and compacts multiline references in focus mode',()=>{
+    const {props,rerender}=setup();
+    expect(screen.queryByRole('button',{name:'Ver transcripción completa'})).toBeNull();
+    expect(screen.getByText('Referencia privada').className).not.toContain('line-clamp-3');
+    const multiline='Uno\nDos\nTres\nCuatro';
+    rerender(<StudioInterventionCard {...props} caption={multiline}/>);
+    expect(screen.getByRole('button',{name:'Ver transcripción completa'})).toBeTruthy();
+    expect(screen.getByText('Uno Dos Tres Cuatro').className).toContain('line-clamp-3');
+  });
   it('keeps focused profile controls before the private reference without duplicating them',()=>{
     setup({caption:'Referencia privada extensa '.repeat(80)});
     const profile=screen.getByRole('group',{name:'Perfil de intervención 3'});
