@@ -1208,8 +1208,12 @@ describe('Roleplay Studio waveforms and bilingual speaker editing', () => {
       });
     });
 
-    const status = screen.getByRole('status', { name: 'Estado de selección SRT' });
-    const apply = screen.getByRole('button', { name: /Aplicar selección al editor/i }) as HTMLButtonElement;
+    const toolbar = within(screen.getByRole('group', { name: 'Estado y aplicación de la selección SRT' }));
+    const status = toolbar.getByRole('status', { name: 'Estado de selección SRT' });
+    const apply = toolbar.getByRole('button', { name: /Aplicar selección al editor/i }) as HTMLButtonElement;
+    expect(screen.getAllByRole('button', { name: /Aplicar selección al editor/i })).toHaveLength(1);
+    expect(toolbar.getByRole('status', { name: 'Resumen de calidad de selección SRT' })).toBeTruthy();
+    expect(apply.compareDocumentPosition(screen.getByRole('checkbox', { name: 'Seleccionar turno 1' })) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(status.textContent).toContain('Audio seleccionado:');
     expect(apply.disabled).toBe(false);
     // The representative proposal changes which cues start selected.
