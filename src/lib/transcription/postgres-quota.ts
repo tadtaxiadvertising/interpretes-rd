@@ -1,13 +1,13 @@
 import 'server-only';
-import type { Pool } from 'pg';
+import type { PoolClient } from 'pg';
 import type { TranscriptionQuota } from './config';
 import { TranscriptionError } from './groq';
 
-export const GROQ_QUOTA_MAX = Object.freeze({
+type Limits = { secondsPerHour: number; secondsPerDay: number; requestsPerMinute: number; requestsPerDay: number };
+export const GROQ_QUOTA_MAX: Readonly<Limits> = Object.freeze({
   secondsPerHour: 6480, secondsPerDay: 25920, requestsPerMinute: 18, requestsPerDay: 1800,
 });
-type Limits = typeof GROQ_QUOTA_MAX;
-type QuotaPool = Pick<Pool, 'connect'>;
+type QuotaPool = { connect(): Promise<PoolClient> };
 
 // One organization-wide ledger shared across both supported Whisper models.
 export function createPostgresTranscriptionQuota(pool: QuotaPool, limits: Limits = GROQ_QUOTA_MAX): TranscriptionQuota {
@@ -22,7 +22,7 @@ export function createPostgresTranscriptionQuota(pool: QuotaPool, limits: Limits
       if (provider !== 'groq' || !Number.isSafeInteger(audioSeconds) || audioSeconds < 10 || audioSeconds > 6480) {
         throw new TranscriptionError('invalid_quota_reservation');
       }
-      let client: Awaited<ReturnType<QuotaPool['connect']>> | undefined;
+      let client: PoolClient | undefined;
       let discard = false;
       try {
         client = await pool.connect();
