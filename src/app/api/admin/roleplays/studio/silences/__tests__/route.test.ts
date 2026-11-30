@@ -1,7 +1,7 @@
 // @vitest-environment node
 import { spawnSync } from 'node:child_process';
 import ffmpegPath from 'ffmpeg-static';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 vi.mock('@/lib/auth/actions', () => ({ validateAction: vi.fn() }));
 vi.mock('@/lib/api-auth', () => ({ actorFromBearer: vi.fn() }));
@@ -16,23 +16,26 @@ import { validateAction } from '@/lib/auth/actions';
 import { actorFromBearer } from '@/lib/api-auth';
 import { applyRateLimit } from '@/lib/security/rate-limit';
 
+const origin = 'https://studio.example.test';
 function request(file = new File(['NOT-MP3'], 'recording.mp3', { type: 'audio/mpeg' })) {
   const data = new FormData();
   data.append('audio', file);
-  return new Request('http://localhost/api/admin/roleplays/studio/silences', {
-    method: 'POST', body: data,
+  return new Request(origin + '/api/admin/roleplays/studio/silences', {
+    method: 'POST', headers: { origin }, body: data,
   });
 }
 
 describe('admin FFmpeg silence analysis boundaries', () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    vi.stubEnv('FRONTEND_ORIGIN', origin);
     vi.mocked(validateAction).mockResolvedValue({
       user: { userId: 'admin', role: 'admin' },
       profile: { role: 'admin' },
     } as never);
     vi.mocked(applyRateLimit).mockReturnValue({ success: true } as never);
   });
+  afterEach(() => vi.unstubAllEnvs());
 
   it('never parses audio or applies rate limiting for a participant', async () => {
     vi.mocked(validateAction).mockResolvedValue({ error: 'Forbidden', code: 'UNAUTHORIZED' });
@@ -66,6 +69,18 @@ describe('admin FFmpeg silence analysis boundaries', () => {
     expect(result.status).toBe(400);
     expect(result.headers.get('Cache-Control')).toBe('private, no-store');
     expect(applyRateLimit).toHaveBeenCalledOnce();
+  });
+
+  it.each([null, 'https://other.example.test'])('rejects missing or foreign origin (%s) before quota or decoding', async (originHeader) => {
+    const req = request();
+    if (originHeader) req.headers.set('origin', originHeader);
+    else req.headers.delete('origin');
+    const parsed = vi.spyOn(req, 'formData');
+    const result = await POST(req as never);
+    expect(result.status).toBe(403);
+    expect(result.headers.get('Cache-Control')).toBe('private, no-store');
+    expect(parsed).not.toHaveBeenCalled();
+    expect(applyRateLimit).not.toHaveBeenCalled();
   });
 
   it('rate-limits CPU-intensive analyses', async () => {
@@ -104,9 +119,9 @@ describe('admin FFmpeg silence analysis boundaries', () => {
         emitted++;
       },
     });
-    return new Request('http://localhost/api/admin/roleplays/studio/silences', {
+    return new Request(origin + '/api/admin/roleplays/studio/silences', {
       method: 'POST',
-      headers: { 'content-type': 'multipart/form-data; boundary=' + boundary },
+      headers: { 'content-type': 'multipart/form-data; boundary=' + boundary, origin },
       body: stream,
       duplex: 'half',
     } as RequestInit & { duplex: 'half' });

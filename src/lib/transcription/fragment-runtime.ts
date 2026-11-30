@@ -13,8 +13,8 @@ export async function processOneAuthenticatedStudioFragment(id:string,language:s
   const env={...process.env};
   if(!fragmentProcessingEnabled(env))return {status:'disabled' as const};
   const auth=await validateAction('admin');
-  if('error' in auth)return {status:'blocked' as const};
-  const actor=auth.user;
+  if('error' in auth||auth.user.role!=='admin')return {status:'blocked' as const};
+  const actor={userId:auth.user.userId,role:'admin' as const};
   const db=getRawPool();
   const {storage,projectUrl}=createStudioSourceStorage(signal,env);
   return processStudioFragment({

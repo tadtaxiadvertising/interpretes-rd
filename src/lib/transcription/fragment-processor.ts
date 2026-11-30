@@ -10,7 +10,9 @@ type Env=Record<string,string|undefined>;
 type Ledger=ReturnType<typeof createFragmentLedger>;
 type Manager=Pick<ReturnType<typeof createTranscriptionManager>,'transcribe'>;
 type Source={audio:Blob;format:LocalAudioFormat;sha256:string};
-type Actor={userId:string;role:string};
+// A service principal is only supplied by the internal worker, whose deps
+// authorize the claimed job lease instead of a user session.
+type Actor={userId:string;role:'admin'|'service'};
 type Dependencies={
   ledger:Ledger;
   load:(actor:Actor,id:string,signal?:AbortSignal)=>Promise<Source>;
@@ -36,7 +38,15 @@ async function digest(blob:Blob,signal?:AbortSignal){
   }finally{await reader.cancel().catch(()=>{});reader.releaseLock();}
 }
 type Outcome={status:'disabled'|'blocked'}|{status:'idle'|'completed'|'deferred'|'review_required'|'lease_lost';batchId:string};
-let active=false;
+// Decoding and the provider dispatch are single-flight. Concurrent callers
+// wait for their turn instead of being failed by the shared guard; aborted
+// signals are rechecked after the wait.
+let fragmentQueue:Promise<unknown>=Promise.resolve();
+function runExclusive<T>(work:()=>Promise<T>):Promise<T>{
+  const result=fragmentQueue.then(work,work);
+  fragmentQueue=result.then(()=>undefined,()=>undefined);
+  return result;
+}
 
 // One fragment per invocation. Never loop or automatically resend. Only
 // trusted server callers may supply actor and the immutable source ID.
@@ -44,11 +54,11 @@ export async function processStudioFragment(deps:Dependencies,actor:Actor,id:str
   env:Env=process.env,signal?:AbortSignal):Promise<Outcome>{
   if(!fragmentProcessingEnabled(env))return {status:'disabled'};
   const model=env.GROQ_TRANSCRIPTION_MODEL??'whisper-large-v3-turbo';
-  if(actor.role!=='admin'||!actor.userId||! /^(auto|[a-z]{2})$/.test(language)||
+  if((actor.role!=='admin'&&actor.role!=='service')||!actor.userId||! /^(auto|[a-z]{2})$/.test(language)||
     !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(id)||
-    (model!=='whisper-large-v3-turbo'&&model!=='whisper-large-v3')||signal?.aborted||active)return {status:'blocked'};
-  active=true;
-  try{
+    (model!=='whisper-large-v3-turbo'&&model!=='whisper-large-v3')||signal?.aborted)return {status:'blocked'};
+  return runExclusive(async()=>{
+    if(signal?.aborted)return {status:'blocked'};
     const source=await deps.load(actor,id,signal);
     if(await digest(source.audio,signal)!==source.sha256)throw new TranscriptionError('source_revision_changed');
     return await deps.decode<Outcome>(source.audio,source.format,async({pcm,plan})=>{
@@ -83,5 +93,5 @@ export async function processStudioFragment(deps:Dependencies,actor:Actor,id:str
         return {status:await deps.ledger.requireReview(lease)?'review_required':'lease_lost',batchId};
       }
     },signal);
-  }finally{active=false;}
+  });
 }

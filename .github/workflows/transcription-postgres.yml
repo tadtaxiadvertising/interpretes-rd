@@ -14,7 +14,7 @@ permissions:
 jobs:
   transcription:
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 20
     services:
       postgres:
         image: postgres:16
@@ -35,3 +35,12 @@ jobs:
         env:
           POSTGRES_CONTAINER: ${{ job.services.postgres.id }}
         run: bash scripts/ci/verify-transcription-postgres.sh
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci --no-audit --no-fund
+      - name: Run synthetic Studio transcription E2E
+        env:
+          TRANSCRIPTION_E2E_DATABASE_URL: postgresql://postgres:isolated-ci-fixture-only@127.0.0.1:5432/transcription_test
+        run: npx --no-install vitest run src/lib/transcription/studio-flow.e2e.test.ts --reporter=dot

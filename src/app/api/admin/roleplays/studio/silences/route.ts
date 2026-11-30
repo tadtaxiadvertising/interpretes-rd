@@ -110,6 +110,14 @@ export async function POST(req: NextRequest) {
       return privateRoleplayResponse({ error: 'Forbidden' }, { status: 403 });
     }
   }
+  // Explicit same-origin gate: cookie-authenticated audio endpoints must not
+  // be usable from a cross-site form or a guessed origin.
+  const expectedOrigin = process.env.FRONTEND_ORIGIN;
+  if (!expectedOrigin || req.headers.get('origin') !== expectedOrigin) {
+    return privateRoleplayResponse({ error: 'Origen no permitido.' }, {
+      status: 403, headers: { 'Cache-Control': 'private, no-store', Vary: 'Cookie' },
+    });
+  }
   const quota = applyRateLimit(
     req,
     { ...RATE_LIMITS.audioUpload, maxRequests: 2, keyPrefix: 'studio-silence' },

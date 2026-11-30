@@ -46,8 +46,9 @@ export async function getRuntimeTranscriptionManager(env: Record<string,string |
   }], priority);
 }
 
-// No route or worker invokes text review yet. Vault selection currently
-// proves only the audio model, so text requires its own evidence first.
+// Text review stays opt-in: the review route constructs this reviewer only
+// after the text flags pass. Vault selection is still unverified for text, so
+// only environment credentials are accepted here.
 export function getRuntimeTextReviewer(env:Record<string,string|undefined>=process.env){
   if(env.TRANSCRIPTION_ENABLED!=='true'||env.TRANSCRIPTION_TEXT_ENABLED!=='true')throw new TranscriptionError('text_review_disabled');
   if((env.TRANSCRIPTION_CREDENTIAL_SOURCE??'environment')!=='environment')throw new TranscriptionError('text_vault_selection_unverified');
