@@ -320,7 +320,10 @@ describe('Roleplay Studio waveforms and bilingual speaker editing', () => {
     const selector = screen.getByLabelText('Ir a intervención') as HTMLSelectElement;
     fireEvent.change(selector, { target: { value: selector.options[1].value } });
     fireEvent.click(screen.getByRole('button', { name: 'Excluir y avanzar' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Mostrar línea de tiempo' }));
+    const toolbar = within(screen.getByRole('group', { name: 'Herramientas de revisión' }));
+    expect(toolbar.getByRole('button', { name: /^Centro de revisión/ })).toBeTruthy();
+    expect(toolbar.getByRole('button', { name: 'Papelera editorial (1)' })).toBeTruthy();
+    fireEvent.click(toolbar.getByRole('button', { name: 'Mostrar línea de tiempo' }));
     const timeline = screen.getByLabelText('Localizar corte en línea de tiempo') as HTMLSelectElement;
     const first = Array.from(timeline.options).find(option => option.textContent?.includes('Intervención 1'))!;
     const excluded = Array.from(timeline.options).find(option => option.value.startsWith('x:'))!;
@@ -664,6 +667,7 @@ describe('Roleplay Studio waveforms and bilingual speaker editing', () => {
     expect(screen.getByRole('heading', { name: 'Preparar paquete del roleplay' })).toBeTruthy();
     expect(screen.queryByRole('navigation', { name: 'Navegador de intervenciones' })).toBeNull();
     expect(screen.queryByRole('searchbox', { name: 'Buscar intervenciones' })).toBeNull();
+    expect(screen.queryByRole('group', { name: 'Herramientas de revisión' })).toBeNull();
     expect(screen.queryByRole('button', { name: /Añadir fragmento/i })).toBeNull();
     expect(screen.queryByRole('button', { name: 'Volver a lista' })).toBeNull();
     expect(document.querySelector('[role="group"][aria-label^="Perfil de intervención "]')?.closest('[hidden]')).not.toBeNull();
