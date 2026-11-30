@@ -4,7 +4,7 @@ import { memo } from 'react';
 import { Trash2 } from 'lucide-react';
 import { ROLEPLAY_RESPONSE_MAX_DURATION_SEC } from '@/lib/roleplay-limits';
 import { formatStudioTime as formatTime } from '@/lib/roleplay-studio/format-time';
-import { studioSelectedSeconds, validStudioRanges, studioEdgePreview, type StudioCutRange } from '@/lib/roleplay-studio/compound-cuts';
+import { studioSelectedSeconds, validStudioRanges, studioEdgePreview, studioBoundaryNudge, type StudioCutRange } from '@/lib/roleplay-studio/compound-cuts';
 import { makeNeutralSegmentTitle, studioEditorialProfile, studioProfileSelection, type StudioLanguage, type StudioSpeakerRole } from '@/lib/roleplay-studio/speaker-profiles';
 import type { BoundaryProposal } from '@/lib/roleplay-studio/boundary-proposals';
 
@@ -231,6 +231,19 @@ function StudioInterventionCard({
       <div role="group" aria-label="Marcar límites de la intervención" className="space-y-1.5">
         <div className="grid min-w-0 grid-cols-2 gap-2">
           {boundaryFields}
+          {(['start', 'end'] as const).map(boundary => (
+            <div key={boundary} role="group" aria-label={boundary === 'start' ? 'Ajuste rápido de inicio' : 'Ajuste rápido de final'} className="grid min-w-0 grid-cols-2 gap-1">
+              {([-1, 1] as const).map(direction => {
+                const value = studioBoundaryNudge(segment, duration, boundary, direction);
+                return <button key={direction} type="button" disabled={value === null}
+                  aria-label={`${boundary === 'start' ? 'Inicio' : 'Final'}: ${direction < 0 ? 'retroceder' : 'avanzar'} 100 milisegundos`}
+                  onClick={() => { if (value !== null) update(segment.id, { [boundary]: value }); }}
+                  className="theme-action-secondary min-h-11 min-w-0 rounded-md px-1 py-1 text-xs tabular-nums disabled:opacity-50">
+                  {direction < 0 ? '−' : '+'}100 ms
+                </button>;
+              })}
+            </div>
+          ))}
         </div>
         <p role="status" aria-label="Duración del corte" className={`text-xs tabular-nums ${selectedRanges ? 'text-[var(--text-secondary)]' : 'font-semibold text-[var(--theme-warning)]'}`}>
           {selectedRanges
