@@ -18,7 +18,7 @@ import { summarizeStudioCoverage } from '@/lib/roleplay-studio/coverage';
 import { proposeStudioBoundaries } from '@/lib/roleplay-studio/boundary-proposals';
 import { restoreExcludedIssue, STUDIO_MAX_EXCLUDED_TURNS } from '@/lib/roleplay-studio/editorial-trash';
 import { useStudioLocalRecovery, type RestoredStudioRecovery } from './useStudioLocalRecovery';
-import { studioReviewIssue, nextUnconfirmedTurn, inspectStudioReview, studioTurnFieldValidity, type StudioReviewCode, adjacentPendingTurn } from '@/lib/roleplay-studio/quick-review';
+import { studioReviewIssue, nextUnconfirmedTurn, inspectStudioReview, studioTurnFieldValidity, type StudioReviewCode, adjacentPendingTurn, studioTurnsOverlap } from '@/lib/roleplay-studio/quick-review';
 import { sourceSpeakerGroup, propagateSpeakerProfile, summarizeSourceSpeakerGroups, inspectSpeakerProfilePropagation } from '@/lib/roleplay-studio/speaker-groups';
 import { planStudioPublicationParts, STUDIO_PACKAGE_AUDIO_SECONDS, type StudioPublicationPart } from '@/lib/roleplay-studio/publication-parts';
 import { planGaplessPair, type GaplessPairPlan } from '@/lib/roleplay-studio/gapless-pair-preview';
@@ -2199,6 +2199,14 @@ export default function RoleplayStudioPage() {
   const focusedTurn = visibleSegments[focusIndex];
   const renderedSegments = focusMode ? (focusedTurn ? [focusedTurn] : []) : visibleSegments;
   const focusedTurnId = focusedTurn?.segment.id;
+  const focusedConflicts = useMemo(() => {
+    const active = focusedTurn?.segment;
+    if (!focusMode || !active) return [];
+    return orderedSegments.flatMap((turn, index) => studioTurnsOverlap(active, turn)
+      ? [{ turn, number: index + 1, seconds: Math.min(active.end, turn.end) - Math.max(active.start, turn.start) }]
+      : []);
+  }, [focusMode, focusedTurn?.segment, orderedSegments]);
+  const firstConflict = focusedConflicts[0];
   const sourceProfilePreview = useMemo(() => focusedTurnId
     ? inspectSpeakerProfilePropagation(segments, focusedTurnId, { visibleIds: visibleSpeakerTurnIds, protectedIds: confirmedIds }) : null,
     [segments, focusedTurnId, visibleSpeakerTurnIds, confirmedIds]);
@@ -3412,6 +3420,19 @@ export default function RoleplayStudioPage() {
           {workspaceActive && notice && <p role="status" className="rounded-lg border border-emerald-500/30 bg-emerald-500/10 p-3 text-sm text-[var(--theme-success)]">{notice}</p>}
           <div hidden={workspaceActive && workspaceTab !== 'edit'} className="space-y-3">
           {/* Keep the active card next to listening and confirmation; supporting tools follow. */}
+          {focusMode && firstConflict && (
+            <div role="group" aria-label="Solapamientos de la intervención activa" className="flex flex-wrap items-center gap-2 rounded-lg border border-[var(--theme-control-border)] bg-[var(--theme-surface-muted)] p-2">
+              <p className="min-w-0 flex-1 text-xs text-[var(--theme-warning)]">
+                {focusedConflicts.length} {focusedConflicts.length === 1 ? 'intervención en conflicto' : 'intervenciones en conflicto'} · #{firstConflict.number}
+                {Number.isFinite(firstConflict.seconds) && firstConflict.seconds > 0 ? ` · ${firstConflict.seconds.toFixed(3)} s superpuestos` : ''}
+              </p>
+              <button type="button" disabled={busy || draftBusy || analyzingSilences}
+                onClick={() => openReviewEntry(firstConflict.turn.id, 'overlap')}
+                className="theme-action-secondary min-h-11 rounded-lg px-3 py-2 text-xs font-semibold disabled:opacity-50">
+                Revisar conflicto #{firstConflict.number}
+              </button>
+            </div>
+          )}
           {focusMode && renderInterventionCards()}
           {focusMode && timelineOpen && (segments.length > 0 || excludedTurns.length > 0) && (
             <div id="studio-focused-timeline">
