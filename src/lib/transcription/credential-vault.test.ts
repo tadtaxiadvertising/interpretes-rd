@@ -2,8 +2,8 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 vi.mock('@/lib/prisma',()=>({default:{$queryRaw:vi.fn(),$executeRaw:vi.fn()}}));
 import prisma from '@/lib/prisma';
-import { inspectGroqVault, stageGroqCredential } from './credential-vault';
-import { openGroqCredential } from './credential-crypto';
+import { inspectGroqVault, stageGroqCredential, probeStagedGroqCredential } from './credential-vault';
+import { openGroqCredential, sealGroqCredential } from './credential-crypto';
 const env={TRANSCRIPTION_VAULT_ENABLED:'true',TRANSCRIPTION_VAULT_ENCRYPTION_KEY:'a'.repeat(64)};
 const secret='gsk_fixture_secret_123456';
 describe('staged Groq vault',()=>{
@@ -31,5 +31,27 @@ describe('staged Groq vault',()=>{
   it('does not expose database error details',async()=>{
     vi.mocked(prisma.$executeRaw).mockRejectedValue(new Error(secret));
     expect(await stageGroqCredential(secret,env)).toBe('unavailable');
+  });
+});
+
+describe('staged Groq metadata test',()=>{
+  const enabled={...env,TRANSCRIPTION_VAULT_PROBE_ENABLED:'true',TRANSCRIPTION_FREE_ONLY:'true',GROQ_FREE_TIER_CONFIRMED:'true'};
+  beforeEach(()=>vi.resetAllMocks());
+  it('blocks before reading secrets when not enabled or processing is active',async()=>{
+    const fetcher=vi.fn<typeof fetch>();
+    expect(await probeStagedGroqCredential(env,fetcher)).toEqual({status:'blocked'});
+    expect(await probeStagedGroqCredential({...enabled,TRANSCRIPTION_ENABLED:'true'},fetcher)).toEqual({status:'blocked'});
+    expect(await probeStagedGroqCredential({...enabled,GROQ_FREE_TIER_CONFIRMED:'false'},fetcher)).toEqual({status:'blocked'});
+    expect(prisma.$queryRaw).not.toHaveBeenCalled();
+    expect(fetcher).not.toHaveBeenCalled();
+  });
+  it('tests only the staged credential without updating database state',async()=>{
+    const revision='11111111-1111-4111-8111-111111111111';
+    const sealed_key=sealGroqCredential(secret,revision,env.TRANSCRIPTION_VAULT_ENCRYPTION_KEY);
+    vi.mocked(prisma.$queryRaw).mockResolvedValue([{revision,sealed_key}]);
+    const fetcher=vi.fn<typeof fetch>().mockResolvedValue(new Response(JSON.stringify({object:'list',data:[{id:'whisper-large-v3-turbo'}]})));
+    expect(await probeStagedGroqCredential(enabled,fetcher)).toEqual({status:'accepted',models:['whisper-large-v3-turbo']});
+    expect(fetcher.mock.calls[0][1]?.headers).toMatchObject({Authorization:'Bearer '+secret});
+    expect(prisma.$executeRaw).not.toHaveBeenCalled();
   });
 });
