@@ -3295,25 +3295,25 @@ export default function RoleplayStudioPage() {
           {(!workspaceActive || workspaceTab === 'edit') && (segments.length > 0 || excludedTurns.length > 0) && (
             <div role="group" aria-label="Herramientas de revisión" className="flex min-w-0 shrink-0 flex-wrap items-center gap-1.5">
               {segments.length > 0 && <>
-              <button type="button" aria-expanded={reviewCenterOpen} aria-controls="studio-review-center"
-                onClick={() => { setReviewCenterOpen(previous => !previous); setTrashOpen(false); }}
-                className="min-h-11 rounded-lg border border-[var(--border)] px-3 py-2 text-xs font-semibold text-[var(--theme-link)]">
-                Centro de revisión ({issueTurns.length})
-              </button>
-              {issueTurns.length > 0 && <button type="button" onClick={() => openReviewEntry(issueTurns[0].turn.id, issueTurns[0].findings[0]?.code)}
-                className="theme-action-secondary min-h-11 rounded-lg px-3 py-2 text-xs font-semibold">Ir a primera incidencia</button>}
+                <button type="button" aria-expanded={reviewCenterOpen} aria-controls="studio-review-center"
+                  onClick={() => { setReviewCenterOpen(previous => !previous); setTrashOpen(false); }}
+                  className="min-h-11 rounded-lg border border-[var(--border)] px-3 py-2 text-xs font-semibold text-[var(--theme-link)]">
+                  Centro de revisión ({issueTurns.length})
+                </button>
+                {issueTurns.length > 0 && <button type="button" onClick={() => openReviewEntry(issueTurns[0].turn.id, issueTurns[0].findings[0]?.code)}
+                  className="theme-action-secondary min-h-11 rounded-lg px-3 py-2 text-xs font-semibold">Ir a primera incidencia</button>}
               </>}
-          {focusMode && (segments.length > 0 || excludedTurns.length > 0) && (
-            <button type="button" aria-expanded={timelineOpen} aria-controls="studio-focused-timeline"
-              onClick={() => setTimelineOpen(previous => !previous)}
-              className="min-h-11 rounded-lg border border-[var(--border)] px-3 py-2 text-xs font-semibold text-[var(--theme-link)]">
-              {timelineOpen ? 'Ocultar línea de tiempo' : 'Mostrar línea de tiempo'}
-            </button>
-          )}
-          {excludedTurns.length > 0 && (
-            <button type="button" aria-expanded={trashOpen} aria-controls="studio-editorial-trash" onClick={() => { setTrashOpen(previous => !previous); setReviewCenterOpen(false); }}
-              className="min-h-11 rounded-lg border border-[var(--border)] px-3 py-2 text-xs font-semibold text-[var(--theme-link)]">Papelera editorial ({excludedTurns.length})</button>
-          )}
+              {focusMode && (segments.length > 0 || excludedTurns.length > 0) && (
+                <button type="button" aria-expanded={timelineOpen} aria-controls="studio-focused-timeline"
+                  onClick={() => setTimelineOpen(previous => !previous)}
+                  className="min-h-11 rounded-lg border border-[var(--border)] px-3 py-2 text-xs font-semibold text-[var(--theme-link)]">
+                  {timelineOpen ? 'Ocultar línea de tiempo' : 'Mostrar línea de tiempo'}
+                </button>
+              )}
+              {excludedTurns.length > 0 && (
+                <button type="button" aria-expanded={trashOpen} aria-controls="studio-editorial-trash" onClick={() => { setTrashOpen(previous => !previous); setReviewCenterOpen(false); }}
+                  className="min-h-11 rounded-lg border border-[var(--border)] px-3 py-2 text-xs font-semibold text-[var(--theme-link)]">Papelera editorial ({excludedTurns.length})</button>
+              )}
               {segments.length > 0 && <span className="min-w-0 text-xs text-[var(--text-secondary)]">{issueTurns.length} con incidencias · {readyUnconfirmedCount} listas para confirmar</span>}
             </div>
           )}
