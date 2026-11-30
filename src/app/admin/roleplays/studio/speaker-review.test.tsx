@@ -663,9 +663,14 @@ describe('Roleplay Studio waveforms and bilingual speaker editing', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Finalizar' }));
     expect(screen.getByRole('heading', { name: 'Preparar paquete del roleplay' })).toBeTruthy();
     expect(screen.queryByRole('navigation', { name: 'Navegador de intervenciones' })).toBeNull();
+    expect(screen.queryByRole('searchbox', { name: 'Buscar intervenciones' })).toBeNull();
+    expect(screen.queryByRole('button', { name: /Añadir fragmento/i })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Volver a lista' })).toBeNull();
     expect(document.querySelector('[role="group"][aria-label^="Perfil de intervención "]')?.closest('[hidden]')).not.toBeNull();
     fireEvent.click(screen.getByRole('button', { name: 'Editar' }));
     expect(screen.queryByRole('heading', { name: 'Preparar paquete del roleplay' })).toBeNull();
+    expect(screen.getByRole('searchbox', { name: 'Buscar intervenciones' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: /Añadir fragmento/i })).toBeTruthy();
     expect(metadata(profileGroup()).role).toBe('doctor');
     expect(metadata(profileGroup()).language).toBe('en');
     expect(player.isConnected).toBe(true);
