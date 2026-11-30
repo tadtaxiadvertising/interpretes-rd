@@ -5,6 +5,7 @@ import { getHappyScribeSettingsStatus } from '@/lib/roleplay/happyscribe-setting
 import AudioStudioSettingsForm from './settings-form';
 import TranscriptionStatus from './transcription-status';
 import TranscriptionVault from './transcription-vault';
+import { getGroqRotationRevision } from '@/lib/transcription/credential-rotation';
 import { inspectGroqVault, vaultCanStage } from '@/lib/transcription/credential-vault';
 import { inspectVaultSelection, canSelectVaultCredential, resolveGroqRuntimeEnv } from '@/lib/transcription/credential-selection';
 import { getTranscriptionAdminStatus } from '@/lib/transcription/admin-status';
@@ -31,7 +32,7 @@ export default async function AudioStudioSettingsPage() {
     <div><h1 className="text-3xl font-bold text-white">Configuración de Audio Studio</h1>
     <p className="mt-2 text-slate-400">Administra los proveedores de transcripción, las preferencias del editor y los límites de transferencia.</p></div>
     <TranscriptionStatus status={getTranscriptionAdminStatus(effectiveEnv)} />
-    <TranscriptionVault initial={await inspectGroqVault()} canStage={vaultCanStage(process.env)} canSelect={canSelectVaultCredential(process.env)} selected={selection==='selected'} />
+    <TranscriptionVault initial={await inspectGroqVault()} canStage={vaultCanStage(process.env)} canSelect={canSelectVaultCredential(process.env)} selected={selection==='selected'} rotationRevision={await getGroqRotationRevision()} />
     <p className="text-xs text-[var(--text-secondary)]">Origen de ejecución: {source==='vault'?'Bóveda':source==='environment'?'Entorno del servidor':'No válido'}. La selección no cambia este origen.</p>
     {settings ? <AudioStudioSettingsForm initial={settings} /> : (
       <div role="alert" className="rounded-2xl border border-amber-400/25 bg-amber-400/5 p-5">
