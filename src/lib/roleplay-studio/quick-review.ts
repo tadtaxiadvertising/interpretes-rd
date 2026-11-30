@@ -18,6 +18,14 @@ export function studioTurnFieldValidity(turn: Pick<ReviewTurn, 'title' | 'script
   };
 }
 
+/** Keep conflict navigation and editorial validation on the same overlap rule. */
+export function studioTurnsOverlap(
+  turn: Pick<ReviewTurn, 'id' | 'start' | 'end'>,
+  other: Pick<ReviewTurn, 'id' | 'start' | 'end'>,
+): boolean {
+  return other.id !== turn.id && turn.start < other.end && other.start < turn.end;
+}
+
 /** All editorial issues, rather than hiding later problems behind the first one. */
 export function studioReviewFindings(turn: ReviewTurn, all: readonly ReviewTurn[], duration: number): StudioReviewFinding[] {
   const issues: StudioReviewFinding[] = [];
@@ -31,7 +39,7 @@ export function studioReviewFindings(turn: ReviewTurn, all: readonly ReviewTurn[
   }
   if (!fields.title) issues.push({ code: 'title', message: 'Revisa el título (1–200 caracteres).' });
   if (!validStudioRanges(turn, duration)) issues.push({ code: 'range', message: 'Corrige los límites de audio.' });
-  if (all.some(other => other.id !== turn.id && turn.start < other.end && other.start < turn.end)) {
+  if (all.some(other => studioTurnsOverlap(turn, other))) {
     issues.push({ code: 'overlap', message: 'Corrige el solapamiento con otra intervención.' });
   }
   if (!fields.instructions) issues.push({ code: 'instructions', message: 'Reduce las instrucciones a 5000 caracteres.' });
