@@ -1,6 +1,6 @@
 'use server';
 import { validateAction } from '@/lib/auth/actions';
-import { stageGroqCredential } from '@/lib/transcription/credential-vault';
+import { stageGroqCredential, probeStagedGroqCredential } from '@/lib/transcription/credential-vault';
 
 export async function saveStagedGroqCredential(secret:unknown) {
   try {
@@ -8,4 +8,19 @@ export async function saveStagedGroqCredential(secret:unknown) {
     if('error' in auth) return 'unauthorized' as const;
     return await stageGroqCredential(secret);
   } catch { return 'unavailable' as const; }
+}
+
+let probing=false;
+let nextProbeAt=0;
+// Per-process throttle, not a distributed provider quota. Only metadata GET.
+export async function testStagedGroqCredential() {
+  try {
+    const auth=await validateAction('admin');
+    if('error' in auth)return {status:'unauthorized'} as const;
+    if(probing||Date.now()<nextProbeAt)return {status:'rate_limited'} as const;
+    probing=true;
+    nextProbeAt=Date.now()+60_000;
+    try {return await probeStagedGroqCredential();}
+    finally {probing=false;}
+  } catch {return {status:'unavailable'} as const;}
 }
