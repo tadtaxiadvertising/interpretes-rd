@@ -64,6 +64,7 @@ describe('controlled intervention editor',()=>{
     expect(screen.getAllByLabelText('Límite de respuesta (segundos)')).toHaveLength(1);
     expect(screen.getAllByLabelText('Inicio (segundos)')).toHaveLength(1);
     expect(screen.getAllByLabelText('Final (segundos)')).toHaveLength(1);
+  });
   it('nudges only the requested boundary by 100 ms and preserves the explicit playback workflow',()=>{
     const {props,rerender}=setup({segment:{...segment,start:1.025,end:3.975}});
     const button=(name:string)=>screen.getByRole('button',{name});
