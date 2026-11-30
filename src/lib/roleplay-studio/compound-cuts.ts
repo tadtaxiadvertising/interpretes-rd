@@ -43,3 +43,16 @@ export function validStudioRanges(
 export function studioSelectedSeconds(ranges: readonly StudioCutRange[]): number {
   return ranges.reduce((sum, range) => sum + range.end - range.start, 0);
 }
+
+/** Local audition only: at most two seconds inside a valid, simple cut. */
+export function studioEdgePreview(
+  turn: { id: string; start: number; end: number; ranges?: unknown },
+  duration: number, edge: 'start' | 'end',
+): (StudioCutRange & { id: string }) | null {
+  if (turn.ranges !== undefined || !validStudioRanges(turn, duration) || turn.end > duration) return null;
+  return {
+    id: ['boundary-edge', turn.id, turn.start, turn.end, edge].join(':'),
+    start: edge === 'start' ? turn.start : Math.max(turn.start, turn.end - 2),
+    end: edge === 'end' ? turn.end : Math.min(turn.end, turn.start + 2),
+  };
+}

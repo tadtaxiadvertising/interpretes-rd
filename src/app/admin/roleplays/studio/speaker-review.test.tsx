@@ -787,6 +787,38 @@ describe('Roleplay Studio waveforms and bilingual speaker editing', () => {
     expect(screen.queryByRole('slider', { name: 'Posición de grabación en modo enfoque' })).toBeNull();
   });
 
+  it('auditions the first and last two seconds without changing the cut or confirming it', () => {
+    const player = selectAudio();
+    fireEvent.click(screen.getByRole('button', { name: /Añadir fragmento/i }));
+    fireEvent.click(screen.getByRole('button', { name: 'Modo enfoque' }));
+    chooseProfile('doctor');
+    fireEvent.change(screen.getByLabelText('Inicio (segundos)'), { target: { value: '5' } });
+    fireEvent.change(screen.getByLabelText('Final (segundos)'), { target: { value: '15' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Escuchar inicio' }));
+    expect(player.currentTime).toBe(5);
+    expect(screen.getByRole('button', { name: 'Detener inicio' }).getAttribute('aria-pressed')).toBe('true');
+    player.currentTime = 7;
+    fireEvent.timeUpdate(player);
+    expect(screen.getByRole('button', { name: 'Escuchar inicio' })).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Escuchar final' }));
+    expect(player.currentTime).toBe(13);
+    expect(screen.getByRole('button', { name: 'Detener final' })).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Detener final' }));
+    expect(screen.getByRole('button', { name: 'Escuchar final' })).toBeTruthy();
+    expect(screen.getByLabelText('Inicio (segundos)')).toHaveProperty('value', '5');
+    expect(screen.getByLabelText('Final (segundos)')).toHaveProperty('value', '15');
+    fireEvent.click(screen.getByRole('button', { name: 'Escuchar final' }));
+    fireEvent.change(screen.getByLabelText('Final (segundos)'), { target: { value: '14' } });
+    expect(screen.getByRole('button', { name: 'Escuchar final' })).toBeTruthy();
+    expect(player.play).toHaveBeenCalledTimes(3);
+    expect(screen.getByRole('status', { name: 'Confirmaciones editoriales' }).textContent).toContain('0/1');
+    fireEvent.click(screen.getByRole('button', { name: 'Escuchar final' }));
+    expect(player.currentTime).toBe(12);
+    fireEvent.click(screen.getByRole('button', { name: 'Volver a lista' }));
+    expect(player.pause).toHaveBeenCalled();
+    expect(screen.queryByRole('button', { name: 'Detener final' })).toBeNull();
+  });
+
   it('stops an outdated cut preview when its limits change and replays only on request', () => {
     const player = selectAudio();
     fireEvent.click(screen.getByRole('button', { name: /Añadir fragmento/i }));
