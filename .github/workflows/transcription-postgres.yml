@@ -22,6 +22,10 @@ jobs:
           POSTGRES_DB: transcription_test
           POSTGRES_USER: postgres
           POSTGRES_PASSWORD: isolated-ci-fixture-only
+        # The E2E connects from the job host to 127.0.0.1:5432; without this
+        # mapping the service container runs correctly but is unreachable.
+        ports:
+          - 5432:5432
         options: >-
           --health-cmd "pg_isready -U postgres -d transcription_test"
           --health-interval 5s
