@@ -134,7 +134,7 @@ export default function StudioFinalizationPanel({
         </>}
       </div>
     )}
-    
+
       {hasAudio && duration > 0 && !sourceRequiresLocal && !hasCompound && (
         <fieldset disabled={preparationBlocked} aria-label="Modo de exportación del MP3" className="rounded-lg border border-[var(--border)] bg-[var(--theme-surface-muted)] p-2.5">
           <legend className="px-1 text-sm font-semibold text-[var(--foreground)]">Dónde preparar los cortes</legend>
@@ -161,10 +161,10 @@ export default function StudioFinalizationPanel({
         <h3 className="font-semibold text-[var(--foreground)]">Continuar a la asignación sin descargar ZIP</h3>
         {hasAudio && duration > 0 && segmentCount > 0 && !localPlanRecommended && !(needsParts && !localOnly) && <p className="text-xs font-semibold text-[var(--theme-info)]">{readyAssignment ? 'Paquete preparado' : 'Ruta recomendada para esta grabación'}</p>}
         <p className="text-xs text-[var(--text-secondary)]">{localOnly ? 'El original no se sube; los cortes se subirán al crear el roleplay.' : 'Se procesará el MP3 en el servidor según la opción autorizada.'} No se creará ninguna sesión hasta confirmar el destinatario.</p>
-        <p className="text-xs text-[var(--text-secondary)]">El paquete es temporal. Guarda el proyecto original antes de salir.</p>
+        <p className="text-xs text-[var(--text-secondary)]">El paquete es temporal. Continúa en esta pestaña y guarda el proyecto original antes de salir.</p>
         {localOnly && <details className="text-xs text-[var(--text-secondary)]">
           <summary className="cursor-pointer font-medium text-[var(--theme-link)]">Formatos y límites de preparación local</summary>
-          <p className="mt-1">WAV PCM de 16 bits compatible o MP3 corto convertido localmente. Hasta 16 MiB por transferencia. El paquete se transfiere al formulario de esta misma pestaña.</p>
+          <p className="mt-1">WAV PCM de 16 bits compatible o MP3 corto convertido localmente. Hasta 16 MiB por transferencia.</p>
         </details>}
         {convertedMp3Bytes !== null && (
           <div className="flex flex-wrap items-center gap-2 text-xs text-[var(--text-secondary)]">
