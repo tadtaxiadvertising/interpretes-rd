@@ -834,6 +834,26 @@ describe('Roleplay Studio waveforms and bilingual speaker editing', () => {
     expect(screen.queryByRole('slider', { name: 'Posición de grabación en modo enfoque' })).toBeNull();
   });
 
+  it('nudges a confirmed cut, cancels its audition and requires fresh editorial confirmation', () => {
+    const player = selectAudio();
+    fireEvent.click(screen.getByRole('button', { name: /Añadir fragmento/i }));
+    fireEvent.click(screen.getByRole('button', { name: 'Modo enfoque' }));
+    chooseProfile('doctor');
+    fireEvent.change(screen.getByLabelText('Inicio (segundos)'), { target: { value: '5' } });
+    fireEvent.change(screen.getByLabelText('Final (segundos)'), { target: { value: '15' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Confirmar y avanzar' }));
+    expect(screen.getByRole('status', { name: 'Confirmaciones editoriales' }).textContent).toContain('1/1');
+    fireEvent.click(screen.getByRole('button', { name: 'Escuchar inicio' }));
+    vi.mocked(player.pause).mockClear();
+    fireEvent.click(screen.getByRole('button', { name: 'Inicio: avanzar 100 milisegundos' }));
+    expect(screen.getByLabelText('Inicio (segundos)')).toHaveProperty('value', '5.1');
+    expect(screen.getByLabelText('Final (segundos)')).toHaveProperty('value', '15');
+    expect(player.pause).toHaveBeenCalled();
+    expect(player.play).toHaveBeenCalledTimes(1);
+    expect(screen.getByRole('status', { name: 'Confirmaciones editoriales' }).textContent).toContain('0/1');
+    expect(screen.getByRole('button', { name: 'Escuchar inicio' })).toBeTruthy();
+  });
+
   it('auditions the first and last two seconds without changing the cut or confirming it', () => {
     const player = selectAudio();
     fireEvent.click(screen.getByRole('button', { name: /Añadir fragmento/i }));
