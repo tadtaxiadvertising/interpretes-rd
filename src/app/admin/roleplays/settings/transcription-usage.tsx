@@ -1,5 +1,4 @@
 import type { TranscriptionUsage } from '@/lib/transcription/usage-monitor';
-import Link from 'next/link';
 
 function format(value:number,unit:'seconds'|'tokens'|'requests'){
   if(unit==='seconds')return Math.floor(value/60).toLocaleString('es-DO')+' min '+(value%60)+' s';
@@ -33,7 +32,7 @@ export default function TranscriptionUsagePanel({usage}:{usage:TranscriptionUsag
   return <section aria-labelledby="transcription-usage-heading" className="space-y-3 rounded-xl border border-[var(--border)] p-4">
     <div className="flex flex-wrap items-center justify-between gap-2">
       <h2 id="transcription-usage-heading" className="text-lg font-semibold">Monitor de presupuesto de IA</h2>
-      <Link href="/admin/roleplays/settings" className="text-sm text-[var(--theme-link)] underline">Actualizar consulta</Link>
+      <form action="/admin/roleplays/settings" method="get"><button type="submit" className="text-sm text-[var(--theme-link)] underline">Actualizar consulta</button></form>
     </div>
     <p className="text-sm text-[var(--text-secondary)]">Groq · Reservas internas acumuladas de todos los modelos y claves de cada categoría. Ventanas móviles, no reinicios a medianoche.</p>
     <div className="grid gap-3 md:grid-cols-2">
