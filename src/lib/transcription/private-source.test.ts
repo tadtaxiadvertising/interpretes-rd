@@ -27,8 +27,8 @@ describe('private Studio source',()=>{
     const loaded=await loadPrivateStudioSource(s.db,s.storage,origin,actor,id,env,undefined,s.fetcher);
     expect(loaded.sha256).toBe(sha256);
     expect([...new Uint8Array(await loaded.audio.arrayBuffer())]).toEqual([...bytes]);
-    expect(s.query.mock.calls[0][1]).toEqual([id,actor.userId]);
-    expect(s.query.mock.calls[0][0]).toContain("status='READY'");
+    expect(s.query.mock.calls[0][1]).toEqual([id,actor.userId,'READY']);
+    expect(s.query.mock.calls[0][0]).toContain('status=$3');
     expect(s.query.mock.calls[1][0]).toContain('expires_at>statement_timestamp()');
     expect(s.createSignedUrl).toHaveBeenCalledWith('synthetic/'+id+'/'+sha256+'.wav',120);
     expect(s.fetcher.mock.calls[0][1]).toMatchObject({redirect:'error',cache:'no-store'});

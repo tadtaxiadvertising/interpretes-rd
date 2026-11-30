@@ -9,11 +9,11 @@ CREATE ROLE anon NOLOGIN;
 CREATE ROLE authenticated NOLOGIN;
 CREATE ROLE service_role NOLOGIN;
 SQL
-for migration in transcription-quota-ledger transcription-jobs transcription-credential-vault transcription-credential-selection transcription-text-quota transcription-fragments transcription-studio-sources; do
+for migration in transcription-quota-ledger transcription-jobs transcription-credential-vault transcription-credential-selection transcription-text-quota transcription-fragments transcription-studio-sources transcription-studio-source-release; do
   psql_ci --single-transaction -f - < "scripts/migrations/$migration.sql"
 done
 # Verify rerun safety; never invoke a production connection.
-for migration in transcription-quota-ledger transcription-jobs transcription-credential-vault transcription-credential-selection transcription-text-quota transcription-fragments transcription-studio-sources; do
+for migration in transcription-quota-ledger transcription-jobs transcription-credential-vault transcription-credential-selection transcription-text-quota transcription-fragments transcription-studio-sources transcription-studio-source-release; do
   psql_ci --single-transaction -f - < "scripts/migrations/$migration.sql"
 done
 psql_ci <<'SQL'
@@ -128,6 +128,29 @@ BEGIN
   IF (SELECT count(*) FROM transcription_private.studio_sources WHERE owner_id='other-admin')<>0 THEN
     RAISE EXCEPTION 'Unexpected fixture owner';
   END IF;
+END
+$check$;
+DO $check$
+BEGIN
+  BEGIN
+    UPDATE transcription_private.studio_sources SET released_at=statement_timestamp()+interval '2 hours';
+    RAISE EXCEPTION 'Released active source accepted';
+  EXCEPTION WHEN check_violation THEN NULL;
+  END;
+END
+$check$;
+UPDATE transcription_private.studio_sources SET status='REVOKED',released_at=expires_at+interval '24 hours';
+DO $check$
+BEGIN
+  IF (SELECT count(*) FROM transcription_private.studio_sources WHERE released_at IS NULL)<>0 THEN
+    RAISE EXCEPTION 'Verified tombstone still counts as reserved';
+  END IF;
+  BEGIN
+    INSERT INTO transcription_private.studio_sources(id,owner_id,format,byte_count,sha256,synthetic_confirmed,expires_at)
+    VALUES ('77777777-7777-4777-8777-777777777777','admin-fixture','wav',4,repeat('c',64),true,statement_timestamp()+interval '1 hour');
+    RAISE EXCEPTION 'Reused retired identifier';
+  EXCEPTION WHEN unique_violation THEN NULL;
+  END;
 END
 $check$;
 SQL
