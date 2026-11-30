@@ -43,13 +43,18 @@ export default function StudioFocusNavigation({
 }: Props) {
   return (
     <nav aria-label="Navegador de intervenciones" className={`flex min-w-0 shrink-0 flex-wrap items-center gap-x-2 gap-y-1 rounded-lg border border-[var(--border)] bg-[var(--theme-panel)] p-2 ${workspaceActive ? '' : 'md:sticky md:top-0 md:z-10'}`}>
+      <div role="group" aria-label="Selección de intervención" className="grid basis-full min-w-0 grid-cols-[auto_minmax(0,1fr)_auto] items-end gap-1.5">
       <button type="button" aria-label="Anterior intervención" disabled={focusIndex === 0}
         onClick={() => onSelect(visibleSegments[focusIndex - 1].segment.id)}
         className="min-h-11 min-w-11 rounded-lg border border-[var(--theme-control-border)] px-3 py-2 text-xs text-[var(--foreground)] disabled:opacity-50">
-        Anterior<span className="hidden sm:inline"> intervención</span>
+        Anterior<span className="hidden xl:inline"> intervención</span>
       </button>
-      <label className="min-w-0 flex-1 text-xs text-[var(--text-secondary)]">
-        Ir a intervención
+      <div className="min-w-0 space-y-0.5">
+        <p role="status" className="break-words text-xs text-[var(--text-secondary)]">
+          Intervención {focusedTurn.index + 1} de {totalTurns} · {focusIndex + 1} de {visibleSegments.length} visibles
+        </p>
+      <label className="block min-w-0 text-xs text-[var(--text-secondary)]">
+        <span className="sr-only">Ir a intervención</span>
         <select value={focusedTurn.segment.id} onChange={event => onSelect(event.currentTarget.value)}
           className="block min-h-11 w-full min-w-0 rounded-lg border border-[var(--theme-control-border)] bg-[var(--theme-control-bg)] p-2 text-[var(--theme-control-text)]">
           {visibleSegments.map(({ segment, index }) => (
@@ -57,14 +62,13 @@ export default function StudioFocusNavigation({
           ))}
         </select>
       </label>
+      </div>
       <button type="button" aria-label="Siguiente intervención" disabled={focusIndex === visibleSegments.length - 1}
         onClick={() => onSelect(visibleSegments[focusIndex + 1].segment.id)}
         className="min-h-11 min-w-11 rounded-lg border border-[var(--theme-control-border)] px-3 py-2 text-xs font-semibold text-[var(--theme-link)] disabled:opacity-50">
-        Siguiente<span className="hidden sm:inline"> intervención</span>
+        Siguiente<span className="hidden xl:inline"> intervención</span>
       </button>
-      <p role="status" className="basis-full text-xs text-[var(--text-secondary)]">
-        Intervención {focusedTurn.index + 1} de {totalTurns} · {focusIndex + 1} de {visibleSegments.length} visibles
-      </p>
+      </div>
       <div role="group" aria-label="Reproducción en modo enfoque" className="grid basis-full min-w-0 grid-cols-[minmax(0,1fr)_minmax(0,1fr)] gap-1.5 border-t border-[var(--border)] pt-1.5 sm:flex sm:flex-wrap sm:items-center">
         <button type="button" onClick={onPreview} aria-pressed={previewActive}
           className="min-h-11 min-w-0 rounded-lg theme-action-primary px-3 py-2 text-xs font-semibold">
