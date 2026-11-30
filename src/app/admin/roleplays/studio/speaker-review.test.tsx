@@ -396,6 +396,27 @@ describe('Roleplay Studio waveforms and bilingual speaker editing', () => {
     expect(screen.queryByRole('region', { name: 'Línea de tiempo de intervenciones' })).toBeNull();
   });
 
+  it('shows an overlap outside the current filter and navigates to it without editing or playing audio', () => {
+    const player = selectAudio();
+    for (let i = 0; i < 2; i++) fireEvent.click(screen.getByRole('button', { name: /Añadir fragmento/i }));
+    const boundary = Number((screen.getAllByLabelText('Inicio (segundos)')[1] as HTMLInputElement).value);
+    fireEvent.change(screen.getAllByLabelText('Final (segundos)')[0], { target: { value: String(boundary + 0.2) } });
+    fireEvent.change(screen.getByRole('searchbox', { name: 'Buscar intervenciones' }), { target: { value: 'Intervención 1' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Modo enfoque' }));
+    const conflicts = () => screen.getByRole('group', { name: 'Solapamientos de la intervención activa' });
+    expect(conflicts().textContent).toContain('1 intervención en conflicto · #2');
+    expect(conflicts().textContent).toContain('0.200 s superpuestos');
+    fireEvent.click(within(conflicts()).getByRole('button', { name: 'Revisar conflicto #2' }));
+    expect(screen.getByRole('searchbox', { name: 'Buscar intervenciones' })).toHaveProperty('value', '');
+    expect(screen.getByText('Intervención 2 de 2 · 2 de 2 visibles')).toBeTruthy();
+    expect(Number((screen.getByLabelText('Inicio (segundos)') as HTMLInputElement).value)).toBeCloseTo(boundary);
+    expect(conflicts().textContent).toContain('1 intervención en conflicto · #1');
+    expect(player.play).not.toHaveBeenCalled();
+    expect(screen.getByRole('status', { name: 'Confirmaciones editoriales' }).textContent).toContain('0/2');
+    fireEvent.change(screen.getByLabelText('Inicio (segundos)'), { target: { value: String(boundary + 0.2) } });
+    expect(screen.queryByRole('group', { name: 'Solapamientos de la intervención activa' })).toBeNull();
+  });
+
   it('previews a proposed overlap correction without editing either cut, then applies and undoes it', () => {
     const player = selectAudio();
     for (let i = 0; i < 2; i++) fireEvent.click(screen.getByRole('button', { name: /Añadir fragmento/i }));
