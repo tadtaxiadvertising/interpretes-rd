@@ -45,6 +45,19 @@ describe('controlled intervention editor',()=>{
     expect(props.update).toHaveBeenCalledWith('turn-a',{start:2});
     expect(props.previewSegment).not.toHaveBeenCalled();
   });
+  it('shows selected audio duration and invalid bounds independently of speaker review',()=>{
+    const {props,rerender}=setup({segment:{...segment,start:1.025,end:3.975,speakerRole:'unknown',language:'unknown'}});
+    const status=()=>screen.getByRole('status',{name:'Duración del corte'});
+    expect(status().textContent).toContain('Audio útil: 2.950 s');
+    rerender(<StudioInterventionCard {...props} segment={{...segment,start:4,end:4}}/>);
+    expect(status().textContent).toContain('Límites no válidos');
+    rerender(<StudioInterventionCard {...props} segment={{...segment,start:1,end:301.1}} duration={400}/>);
+    expect(status().textContent).toContain('Límites no válidos');
+    rerender(<StudioInterventionCard {...props} segment={{...segment,end:12,ranges:[{start:1,end:4},{start:9,end:12}]}}/>);
+    expect(status().textContent).toContain('Audio útil: 6.000 s');
+    expect(props.update).not.toHaveBeenCalled();
+    expect(props.previewSegment).not.toHaveBeenCalled();
+  });
   it('keeps precise boundary fields visible in focus mode without duplicating them',()=>{
     const {props,rerender}=setup();
     const start=screen.getByLabelText('Inicio (segundos)');
