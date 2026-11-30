@@ -6,6 +6,13 @@ const BUILD_TOKEN_PATTERN = /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9
 const CHECK_INTERVAL_MS = 60_000;
 const REQUEST_TIMEOUT_MS = 10_000;
 
+// Match framework failures only, never display or log the original error.
+function isUnknownServerAction(error: unknown): boolean {
+  if (!(error instanceof Error)) return false;
+  return error.name === 'UnrecognizedActionError' ||
+    /^(?:Failed to find Server Action\b|Server Action\s+.+\s+was not found on the server\b)/i.test(error.message);
+}
+
 export default function VersionGuard() {
   // Compare against the bundle actually running in this tab, not the first
   // server response or another tab's localStorage. App Router has no reliable
@@ -44,13 +51,29 @@ export default function VersionGuard() {
 
     void check();
     const onVisibility = () => { void check(); };
+    // A stale tab may invoke an action before the next polling interval.
+    // Verify the build token, without retrying the action or swallowing errors.
+    const onActionError = (event: ErrorEvent) => {
+      if (isUnknownServerAction(event.error)) void check();
+    };
+    const onActionRejection = (event: PromiseRejectionEvent) => {
+      if (isUnknownServerAction(event.reason)) void check();
+    };
     document.addEventListener('visibilitychange', onVisibility);
+    window.addEventListener('focus', onVisibility);
+    window.addEventListener('pageshow', onVisibility);
+    window.addEventListener('error', onActionError);
+    window.addEventListener('unhandledrejection', onActionRejection);
     const interval = window.setInterval(onVisibility, CHECK_INTERVAL_MS);
     return () => {
       disposed = true;
       pending?.abort();
       window.clearInterval(interval);
       document.removeEventListener('visibilitychange', onVisibility);
+      window.removeEventListener('focus', onVisibility);
+      window.removeEventListener('pageshow', onVisibility);
+      window.removeEventListener('error', onActionError);
+      window.removeEventListener('unhandledrejection', onActionRejection);
     };
   }, [buildToken]);
 

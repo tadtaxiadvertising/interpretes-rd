@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, render, screen, waitFor, fireEvent } from '@testing-library/react';
+import { act, cleanup, render, screen, waitFor, fireEvent } from '@testing-library/react';
 import VersionGuard from './VersionGuard';
 
 const local = '12345678-1234-4123-8123-123456789abc';
@@ -60,6 +60,42 @@ describe('VersionGuard', () => {
     render(<VersionGuard />);
     await waitFor(() => expect(fetcher).toHaveBeenCalledTimes(1));
     expect(screen.queryByRole('status')).toBeNull();
+  });
+
+  it.each(['error', 'unhandledrejection', 'focus', 'pageshow'] as const)('checks immediately on %s without retrying or reloading', async (eventType) => {
+    const fetcher = vi.fn().mockResolvedValueOnce(versionResponse(local)).mockResolvedValueOnce(versionResponse(remote));
+    vi.stubGlobal('fetch', fetcher);
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false);
+    await act(async () => { render(<VersionGuard />); });
+    expect(fetcher).toHaveBeenCalledTimes(1);
+    const error = new Error('Failed to find Server Action "example".');
+    error.name = 'UnrecognizedActionError';
+    const event = eventType === 'error' ? new ErrorEvent('error', { error, cancelable: true }) : new Event(eventType, { cancelable: true });
+    if (eventType === 'unhandledrejection') Object.defineProperty(event, 'reason', { value: error });
+    await act(async () => { window.dispatchEvent(event); });
+    expect(fetcher).toHaveBeenCalledTimes(2);
+    expect(screen.getByRole('status')).toBeTruthy();
+    expect(event.defaultPrevented).toBe(false);
+    expect(confirm).not.toHaveBeenCalled();
+    expect(fetcher.mock.calls.every(([url]) => url === '/api/version')).toBe(true);
+  });
+
+  it('ignores unrelated errors and requires a different valid build token even on action errors', async () => {
+    const fetcher = vi.fn().mockResolvedValue(versionResponse(local));
+    vi.stubGlobal('fetch', fetcher);
+    const { unmount } = render(<VersionGuard />);
+    await act(async () => {});
+    fireEvent(window, new ErrorEvent('error', { error: new Error('Network error') }));
+    expect(fetcher).toHaveBeenCalledTimes(1);
+    await act(async () => {
+      window.dispatchEvent(new ErrorEvent('error', { error: new Error('Failed to find Server Action "example".') }));
+    });
+    expect(fetcher).toHaveBeenCalledTimes(2);
+    expect(screen.queryByRole('status')).toBeNull();
+    unmount();
+    window.dispatchEvent(new Event('focus'));
+    window.dispatchEvent(new ErrorEvent('error', { error: new Error('Failed to find Server Action "example".') }));
+    expect(fetcher).toHaveBeenCalledTimes(2);
   });
 
   it('does not poll when the local build is unknown', () => {
