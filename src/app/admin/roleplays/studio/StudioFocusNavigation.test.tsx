@@ -15,7 +15,7 @@ function setup(overrides: Partial<ComponentProps<typeof StudioFocusNavigation>> 
   const props: ComponentProps<typeof StudioFocusNavigation> = {
     visibleSegments:turns,focusedTurn:turns[1],focusIndex:1,totalTurns:5,workspaceActive:true,
     canConfirmFocused:true,editingDisabled:false,confirmed:false,focusedReviewIssue:null,
-    sourceProfileCount:2,previewActive:false,playhead:10,duration:90,
+    sourceProfileCount:2,sourceGroupSelected:false,onToggleSourceGroup:vi.fn(),previewActive:false,playhead:10,duration:90,
     onFocusCard:vi.fn(),listenAfterConfirm:false,onListenAfterConfirmChange:vi.fn(),
     onSelect:vi.fn(),onConfirm:vi.fn(),onExclude:vi.fn(),onApplyProfile:vi.fn(),
     onPreview:vi.fn(),onPause:vi.fn(),onSkip:vi.fn(),onSeek:vi.fn(),...overrides,
@@ -84,6 +84,22 @@ describe('focused intervention navigation',()=>{
     fireEvent.click(screen.getByRole('button',{name:'Escuchar intervención activa'}));
     expect(props.onPreview).toHaveBeenCalledOnce();
     expect(props.onConfirm).not.toHaveBeenCalled();
+  });
+  it('delegates the voice group filter without applying a profile or starting audio',()=>{
+    const {props,rerender}=setup();
+    const filter=screen.getByRole('button',{name:'Revisar este grupo de voz'});
+    expect(filter.getAttribute('aria-pressed')).toBe('false');
+    fireEvent.click(filter);
+    expect(props.onToggleSourceGroup).toHaveBeenCalledOnce();
+    expect(props.onApplyProfile).not.toHaveBeenCalled();
+    expect(props.onPreview).not.toHaveBeenCalled();
+    expect(props.onConfirm).not.toHaveBeenCalled();
+    rerender(<StudioFocusNavigation {...props} sourceGroupSelected/>);
+    expect(screen.getByRole('button',{name:'Ver todos los grupos'}).getAttribute('aria-pressed')).toBe('true');
+    rerender(<StudioFocusNavigation {...props} sourceGroupSelected editingDisabled/>);
+    expect(screen.getByRole('button',{name:'Ver todos los grupos'})).toHaveProperty('disabled',true);
+    rerender(<StudioFocusNavigation {...props} focusedTurn={turns[0]} focusIndex={0}/>);
+    expect(screen.queryByRole('button',{name:'Revisar este grupo de voz'})).toBeNull();
   });
   it('delegates review, profile and player actions to separate callbacks',()=>{
     const {props,rerender}=setup();
