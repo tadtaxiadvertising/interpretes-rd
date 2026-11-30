@@ -19,6 +19,25 @@ function mockHealthyDatabase() {
   vi.mocked(prisma.rbacUser.findMany).mockResolvedValue([]);
 }
 
+function collectDomEventHandlers(node: unknown, found: string[] = []): string[] {
+  if (Array.isArray(node)) {
+    node.forEach((child) => collectDomEventHandlers(child, found));
+    return found;
+  }
+  if (node && typeof node === 'object') {
+    const element = node as { type?: unknown; props?: Record<string, unknown> };
+    if (typeof element.type === 'string' && element.props) {
+      for (const [key, value] of Object.entries(element.props)) {
+        if (key.startsWith('on') && typeof value === 'function') {
+          found.push(`${element.type}:${key}`);
+        }
+      }
+    }
+    if (element.props?.children) collectDomEventHandlers(element.props.children, found);
+  }
+  return found;
+}
+
 describe('Admin roleplay QA queue error boundary', () => {
   beforeEach(() => {
     vi.clearAllMocks();
@@ -88,5 +107,13 @@ describe('Admin roleplay QA queue error boundary', () => {
     }));
     expect(html).toContain('No hay sesiones en cola con los filtros actuales.');
     expect(html).not.toContain('role="alert"');
+  });
+
+  it('does not emit inline event handlers from the Server Component', async () => {
+    const element = await AdminRoleplayQueuePage({
+      searchParams: Promise.resolve({}),
+    });
+
+    expect(collectDomEventHandlers(element)).toEqual([]);
   });
 });

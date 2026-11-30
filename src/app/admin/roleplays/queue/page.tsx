@@ -4,6 +4,7 @@ import Link from 'next/link';
 import { cn, formatDate } from '@/lib/utils';
 import prisma from '@/lib/prisma';
 import { safeServerErrorCategory } from '@/lib/security/safe-server-error';
+import QueueSortControls from './QueueSortControls';
 
 export const dynamic = 'force-dynamic';
 
@@ -269,33 +270,7 @@ export default async function AdminRoleplayQueuePage({
       <div className="glass rounded-3xl overflow-visible">
         <div className="p-6 border-b border-white/5 flex flex-wrap gap-4 items-center justify-between">
           <h3 className="text-xl font-bold text-white">Sesiones pendientes de evaluación ({total})</h3>
-          <div className="flex gap-2">
-            <select
-              name="sortBy"
-              defaultValue={params.sortBy || 'submittedAt'}
-              className="bg-white/5 border border-white/10 rounded-xl py-2 px-4 text-white focus:outline-none focus:border-blue-500/50 transition-colors text-sm"
-              onChange={(e) => {
-                const url = new URL(window.location.href);
-                url.searchParams.set('sortBy', e.target.value);
-                window.location.href = url.toString();
-              }}
-            >
-              <option value="submittedAt">Fecha de envío</option>
-              <option value="createdAt">Fecha de creación</option>
-              <option value="reviewStartedAt">Inicio de la revisión</option>
-            </select>
-            <button
-              onClick={() => {
-                const url = new URL(window.location.href);
-                url.searchParams.set('sortOrder', params.sortOrder === 'asc' ? 'desc' : 'asc');
-                window.location.href = url.toString();
-              }}
-              className="p-2 bg-white/5 hover:bg-white/10 rounded-xl text-gray-400 hover:text-white transition-colors"
-              title="Cambiar orden"
-            >
-              {params.sortOrder === 'asc' ? <ChevronLeft size={18} /> : <ChevronRight size={18} />}
-            </button>
-          </div>
+          <QueueSortControls sortBy={params.sortBy} sortOrder={params.sortOrder} />
         </div>
 
         {sessions.length === 0 ? (
