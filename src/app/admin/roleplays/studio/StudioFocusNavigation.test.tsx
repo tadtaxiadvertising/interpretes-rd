@@ -63,6 +63,25 @@ describe('focused intervention navigation',()=>{
     expect(props.onPreview).not.toHaveBeenCalled();
     expect(props.onConfirm).not.toHaveBeenCalled();
   });
+  it('groups secondary controls and preserves voice protection warnings before applying profiles',()=>{
+    const {props,rerender}=setup({sourceProfilePreview:{hidden:2,protected:1,incompatible:3}});
+    const options=within(screen.getByRole('group',{name:'Opciones de reproducción y teclado'}));
+    expect(options.getByRole('checkbox',{name:'Escuchar siguiente al confirmar'})).toBeTruthy();
+    expect(options.getByRole('button',{name:'Usar atajos de teclado'})).toBeTruthy();
+    expect(options.getByText('Ayuda de reproducción y teclado').closest('details')?.open).toBe(false);
+    const voice=within(screen.getByRole('group',{name:'Herramientas de grupo de voz'}));
+    const warning=voice.getByText('No se modificarán: 2 ocultas por filtros · 1 confirmadas · 3 con perfil o idioma distinto.');
+    const apply=voice.getByRole('button',{name:/Aplicar perfil a 2 turnos/});
+    expect(warning.compareDocumentPosition(apply) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    fireEvent.click(voice.getByRole('button',{name:'Revisar este grupo de voz'}));
+    expect(props.onToggleSourceGroup).toHaveBeenCalledOnce();
+    expect(props.onApplyProfile).not.toHaveBeenCalled();
+    expect(props.onPreview).not.toHaveBeenCalled();
+    rerender(<StudioFocusNavigation {...props} focusedTurn={turns[0]} focusIndex={0}
+      sourceProfileCount={0} sourceProfilePreview={undefined}/>);
+    expect(screen.queryByRole('group',{name:'Herramientas de grupo de voz'})).toBeNull();
+    expect(screen.getByRole('group',{name:'Opciones de reproducción y teclado'})).toBeTruthy();
+  });
   it('delegates opt-in without starting playback or confirming a turn',()=>{
     const {props,rerender}=setup();
     const optIn=screen.getByRole('checkbox',{name:'Escuchar siguiente al confirmar'});
