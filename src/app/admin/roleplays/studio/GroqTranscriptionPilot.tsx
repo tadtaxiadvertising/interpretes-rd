@@ -1,0 +1,77 @@
+'use client';
+
+import { useEffect, useRef, useState } from 'react';
+
+type PilotResult = { source: File; revision: number; srt: string };
+type Props = {
+  audio: File;
+  duration: number;
+  disabled: boolean;
+  getRevision: () => number;
+  onImport: (file: File, source: File, revision: number) => Promise<void>;
+};
+
+export default function GroqTranscriptionPilot({audio,duration,disabled,getRevision,onImport}: Props) {
+  const [consent,setConsent] = useState(false);
+  const [busy,setBusy] = useState(false);
+  const [status,setStatus] = useState('');
+  const [result,setResult] = useState<PilotResult | null>(null);
+  const request = useRef<AbortController | null>(null);
+  useEffect(() => {
+    return () => { request.current?.abort(); request.current = null; };
+  },[audio]);
+  const eligible = /\.mp3$/i.test(audio.name) && ['','audio/mpeg','audio/mp3'].includes(audio.type) &&
+    audio.size > 0 && audio.size <= 15 * 1024 * 1024 && duration > 0 && duration <= 1800;
+  const current = result?.source === audio && result.revision === getRevision() ? result : null;
+  async function generate() {
+    if (!consent || !eligible || disabled || request.current) return;
+    const controller = new AbortController();
+    request.current = controller;
+    const revision = getRevision();
+    setBusy(true); setResult(null); setConsent(false); setStatus('Transcribiendo el audio de prueba…');
+    try {
+      const form = new FormData();
+      form.append('audio',audio,'pilot.mp3');
+      const response = await fetch('/api/admin/roleplays/studio/transcription',{
+        method:'POST', credentials:'same-origin', signal:controller.signal,
+        headers:{'x-transcription-consent':'synthetic-only'},body:form,
+      });
+      const body = await response.json().catch(() => null);
+      if (controller.signal.aborted || request.current !== controller) return;
+      if (!response.ok || body?.success !== true || typeof body.srt !== 'string' || !body.srt.trim() ||
+          new Blob([body.srt]).size > 1_000_000 || !Number.isFinite(body.durationSeconds) ||
+          Math.abs(body.durationSeconds-duration) > Math.max(1,duration*0.03)) {
+        setStatus(response.status === 503 ? 'Piloto no disponible o desactivado.' :
+          response.status === 429 ? 'Cuota agotada. No se reenviará automáticamente.' :
+          'No fue posible validar la transcripción. No se modificó el editor.');
+        return;
+      }
+      if (revision !== getRevision()) { setStatus('La edición cambió. Se descartó la respuesta.'); return; }
+      setResult({source:audio,revision,srt:body.srt});
+      setStatus('Transcripción preparada. Revisa los tiempos y hablantes antes de publicar.');
+    } catch {
+      if (!controller.signal.aborted) setStatus('No se confirmó el resultado. No se reenviará automáticamente.');
+    } finally {
+      if (request.current === controller) { request.current = null; setBusy(false); }
+    }
+  }
+  function cancel() {
+    request.current?.abort(); request.current = null; setBusy(false);
+    setStatus('Espera cancelada. El proveedor podría haber recibido el audio; no se reenviará automáticamente.');
+  }
+  return <details className="mt-4 rounded-lg border border-[var(--border)] p-3">
+    <summary className="cursor-pointer text-sm font-semibold text-[var(--foreground)]">Groq · Transcripción piloto</summary>
+    <p className="mt-2 text-xs text-[var(--text-secondary)]">Solo audios sintéticos sin datos personales. El archivo se enviará a Groq; cancelar la espera no revoca el envío. El piloto puede estar desactivado por el administrador. No identifica hablantes de forma fiable.</p>
+    {!eligible && <p className="mt-2 text-xs">Requiere MP3 de hasta 15 MiB y 30 minutos.</p>}
+    <label className="mt-3 flex items-start gap-2 text-sm">
+      <input type="checkbox" checked={consent} disabled={!eligible || busy || disabled} onChange={e=>setConsent(e.currentTarget.checked)}/>
+      Confirmo que este audio es sintético y no contiene datos personales.
+    </label>
+    <div className="mt-3 flex flex-wrap gap-2">
+      <button type="button" disabled={!consent || !eligible || busy || disabled} onClick={()=>void generate()} className="theme-action-secondary min-h-11 rounded-lg px-3 py-2 text-sm font-semibold">Generar SRT con Groq</button>
+      {busy && <button type="button" onClick={cancel} className="theme-action-secondary min-h-11 rounded-lg px-3 py-2 text-sm">Cancelar espera</button>}
+      {current && <button type="button" disabled={disabled || busy} onClick={()=>{setResult(null);void onImport(new File([current.srt],'groq-pilot.srt',{type:'application/x-subrip'}),current.source,current.revision);}} className="theme-action-primary min-h-11 rounded-lg px-3 py-2 text-sm font-semibold">Revisar e importar SRT</button>}
+    </div>
+    {status && <p role="status" className="mt-2 text-xs text-[var(--text-secondary)]">{status}</p>}
+  </details>;
+}

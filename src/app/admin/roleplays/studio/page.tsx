@@ -34,6 +34,7 @@ import {
 } from '@/lib/roleplay-studio/silence-analysis';
 import StudioWaveform from './StudioWaveform';
 import HappyScribeLibraryPanel from './HappyScribeLibraryPanel';
+import GroqTranscriptionPilot from './GroqTranscriptionPilot';
 import StudioFinalizationPanel from './StudioFinalizationPanel';
 import StudioFocusNavigation from './StudioFocusNavigation';
 import StudioWorkspaceHeader from './StudioWorkspaceHeader';
@@ -2742,6 +2743,19 @@ export default function RoleplayStudioPage() {
                 o exporta un .srt desde HappyScribe. No es necesario convertir archivos manualmente.
                 </p>
               </details>
+              {audio && duration > 0 && <GroqTranscriptionPilot
+                key={url} audio={audio} duration={duration}
+                disabled={busy || draftBusy || analyzingSilences || happyScribeImporting || happyScribeMediaImporting}
+                getRevision={() => subtitleImportRevision.current}
+                onImport={async (file, source, revision) => {
+                  if (activeAudioFile.current !== source || subtitleImportRevision.current !== revision) {
+                    setNotice('No se aplicó el SRT de Groq: cambió el audio o la edición.');
+                    return;
+                  }
+                  if (!confirmPendingSrtReviewReplacement(null, true)) return;
+                  await importSubtitles(file, { revision, edits: audioReplacementEdits.current });
+                }}
+              />}
               <input id="studio-transcript" type="file" accept=".srt,.vtt,text/vtt,application/x-subrip"
                 className="mt-2 block min-h-11 w-full text-sm text-[var(--text-secondary)]"
                 onChange={event => {
