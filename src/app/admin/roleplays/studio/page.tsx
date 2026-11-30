@@ -2384,6 +2384,11 @@ export default function RoleplayStudioPage() {
   }, [visibleSegments]);
   const visiblePendingTurns = useMemo(() => visibleSegments.filter(({ segment }) =>
     focusMode ? !confirmedIds.has(segment.id) : needsReview(segment)), [visibleSegments, focusMode, confirmedIds]);
+  // When a filtered queue is exhausted, offer an explicit return to global review.
+  // Never silently change filters or start playback of a hidden turn.
+  const globalReviewEntry = focusMode && !visiblePendingTurns.length
+    ? issueTurns[0] ?? readyUnconfirmed[0]
+    : undefined;
   const focusPendingTurn = (direction: -1 | 1) => {
     if (!visiblePendingTurns.length) return;
     const activeId = focusMode ? focusedTurn?.segment.id : reviewFocusRequest?.id;
@@ -3342,6 +3347,16 @@ export default function RoleplayStudioPage() {
               onSkip={seconds => seekAudio((player.current?.currentTime ?? playhead) + seconds)}
               onSeek={seekAudio}
             />
+          )}
+          {globalReviewEntry && (!workspaceActive || workspaceTab === 'edit') && (
+            <div className="flex shrink-0 flex-wrap items-center gap-2 rounded-lg border border-[var(--border)] bg-[var(--theme-surface-muted)] p-2">
+              <span className="text-xs text-[var(--text-secondary)]">{segments.length - confirmedIds.size} pendientes fuera de los filtros.</span>
+              <button type="button" disabled={busy || draftBusy || analyzingSilences}
+                onClick={() => openReviewEntry(globalReviewEntry.turn.id, globalReviewEntry.findings[0]?.code)}
+                className="theme-action-primary min-h-11 rounded-lg px-3 py-2 text-xs font-semibold disabled:opacity-50">
+                Continuar revisión del proyecto
+              </button>
+            </div>
           )}
           {focusMode && (!workspaceActive || workspaceTab === 'edit') && segments.length > 0 &&
             !issueTurns.length && !readyUnconfirmedCount && !reviewCues.length && (
