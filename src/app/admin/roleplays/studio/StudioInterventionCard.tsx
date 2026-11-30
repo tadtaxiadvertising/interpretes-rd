@@ -89,6 +89,14 @@ function StudioInterventionCard({
       )}
     </div>
   );
+  const boundaryMarkButtons = (<>
+      <button type="button" className="min-h-11 rounded-lg border border-[var(--theme-control-border)] px-3 py-2 text-[var(--theme-link)] hover:bg-[var(--theme-hover)]"
+        disabled={Boolean(segment.ranges)}
+        onClick={() => markAtPlayhead(segment.id, 'start')}>Marcar inicio actual</button>
+      <button type="button" className="min-h-11 rounded-lg border border-[var(--theme-control-border)] px-3 py-2 text-[var(--theme-link)] hover:bg-[var(--theme-hover)]"
+        disabled={Boolean(segment.ranges)}
+        onClick={() => markAtPlayhead(segment.id, 'end')}>Marcar fin actual</button>
+    </>);
   const turnTools = (<div role="group" aria-label={'Herramientas de intervención ' + (index + 1)} className="flex w-full min-w-0 flex-wrap items-center gap-1.5">
         <button type="button" onClick={() => seekAudio(segment.start)}
         aria-label={'Ir al inicio de intervención ' + (index + 1)}
@@ -203,6 +211,11 @@ function StudioInterventionCard({
     {(!compactRows || expandedSegmentId === segment.id) && (
     <div className="space-y-2 border-t border-[var(--border)] pt-2">
     {focusMode && profileButtons}
+    {focusMode && (
+      <div role="group" aria-label="Marcar límites de la intervención" className="flex flex-wrap items-center gap-1.5">
+        {boundaryMarkButtons}
+      </div>
+    )}
     {caption && (
       <div className="rounded-lg border border-[var(--theme-warning)] bg-[var(--theme-panel)] p-3">
         <p className="text-xs font-bold text-[var(--theme-warning)]">Transcripción de referencia · solo editor</p>
@@ -292,12 +305,7 @@ function StudioInterventionCard({
       Añadir protocolo seleccionado a esta intervención
     </button>
     <div className="flex flex-wrap items-center gap-3 text-sm">
-      <button type="button" className="min-h-11 rounded-lg border border-[var(--theme-control-border)] px-3 py-2 text-[var(--theme-link)] hover:bg-[var(--theme-hover)]"
-        disabled={Boolean(segment.ranges)}
-        onClick={() => markAtPlayhead(segment.id, 'start')}>Marcar inicio actual</button>
-      <button type="button" className="min-h-11 rounded-lg border border-[var(--theme-control-border)] px-3 py-2 text-[var(--theme-link)] hover:bg-[var(--theme-hover)]"
-        disabled={Boolean(segment.ranges)}
-        onClick={() => markAtPlayhead(segment.id, 'end')}>Marcar fin actual</button>
+      {!focusMode && boundaryMarkButtons}
       {!compactRows && !focusMode && (
         <button type="button" className="min-h-11 rounded-lg border border-[var(--theme-control-border)] px-3 py-2 text-[var(--theme-success)] hover:bg-[var(--theme-hover)]"
           aria-label={segment.ranges

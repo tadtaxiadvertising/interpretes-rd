@@ -586,14 +586,24 @@ describe('Roleplay Studio waveforms and bilingual speaker editing', () => {
     const profile = profileGroup();
     expect(profile.closest('[hidden]')).toBeNull();
     expect(profile.compareDocumentPosition(screen.getByText('Doctor: Hello')) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-    expect(screen.queryByRole('button', { name: 'Marcar inicio actual' })).toBeNull();
+    expect(screen.getByRole('button', { name: 'Marcar inicio actual' })).toBeTruthy();
     expect(screen.getByLabelText('Título').closest('[hidden]')).not.toBeNull();
+    const marks = within(screen.getByRole('group', { name: 'Marcar límites de la intervención' }));
+    player.currentTime = 0.25;
+    fireEvent.click(marks.getByRole('button', { name: 'Marcar inicio actual' }));
+    expect(Number((screen.getByLabelText('Inicio (segundos)') as HTMLInputElement).value)).toBeCloseTo(0.25);
+    player.currentTime = 1.75;
+    fireEvent.click(marks.getByRole('button', { name: 'Marcar fin actual' }));
+    expect(Number((screen.getByLabelText('Final (segundos)') as HTMLInputElement).value)).toBeCloseTo(1.75);
+    expect(screen.getByRole('button', { name: 'Ajustes avanzados' }).getAttribute('aria-expanded')).toBe('false');
     fireEvent.click(screen.getByRole('button', { name: 'Ajustes avanzados' }));
     expect(screen.getByRole('button', { name: 'Marcar inicio actual' })).toBeTruthy();
     expect(screen.getByRole('button', { name: /Dividir intervención 1/ })).toBeTruthy();
+    expect(screen.getAllByRole('button', { name: 'Marcar inicio actual' })).toHaveLength(1);
+    expect(screen.getAllByRole('button', { name: 'Marcar fin actual' })).toHaveLength(1);
     fireEvent.click(screen.getByRole('button', { name: 'Siguiente intervención' }));
     expect(screen.getByRole('button', { name: 'Ajustes avanzados' }).getAttribute('aria-expanded')).toBe('false');
-    expect(screen.queryByRole('button', { name: 'Marcar inicio actual' })).toBeNull();
+    expect(screen.getByRole('button', { name: 'Marcar inicio actual' })).toBeTruthy();
     expect(player.play).not.toHaveBeenCalled();
   });
 
