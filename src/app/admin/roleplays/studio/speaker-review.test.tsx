@@ -787,6 +787,30 @@ describe('Roleplay Studio waveforms and bilingual speaker editing', () => {
     expect(player.currentTime).toBe(30);
   });
 
+  it('highlights exactly one recommended step as the project progresses', () => {
+    const recommended = (href: string) => {
+      const nav = screen.getByRole('navigation', { name: 'Ruta de creación del roleplay' });
+      const current = nav.querySelectorAll('a[aria-current="step"]');
+      expect(current).toHaveLength(1);
+      expect(current[0].getAttribute('href')).toBe(href);
+      expect(current[0].textContent).toContain('Continuar aquí');
+    };
+    const view = render(<RoleplayStudioPage />);
+    recommended('#studio-source');
+    view.unmount();
+    const player = selectAudio();
+    recommended('#studio-subtitles');
+    fireEvent.click(screen.getByRole('button', { name: /Añadir fragmento/i }));
+    recommended('#studio-turns');
+    fireEvent.click(screen.getByRole('button', { name: 'Modo enfoque' }));
+    chooseProfile('doctor');
+    recommended('#studio-turns');
+    fireEvent.click(screen.getByRole('button', { name: 'Confirmar y avanzar' }));
+    recommended('#studio-export');
+    expect(player.play).not.toHaveBeenCalled();
+    expect(screen.queryByRole('link', { name: 'Continuar a asignación' })).toBeNull();
+  });
+
   it('offers nearby section links and focuses the card explicitly for keyboard review', () => {
     const player = selectAudio();
     const nav = screen.getByRole('navigation', { name: 'Accesos rápidos del editor' });
