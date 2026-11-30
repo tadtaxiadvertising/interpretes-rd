@@ -689,6 +689,17 @@ export default function RoleplayStudioPage() {
     setNotice(`Se recomendaron ${proposed.length} turnos distribuidos por la grabación. Escucha y ajusta antes de aplicar; el editor no se modificó.`);
   };
 
+  const deselectVisibleCuePage = () => {
+    if (!selectedOnCuePage) return;
+    // Capture only the page displayed when the operator invokes this action.
+    // Hidden selections and already applied editor interventions stay intact.
+    subtitleImportRevision.current += 1;
+    setChosenCueIndices(previous => previous.filter(index => !visibleCueIndices.has(index)));
+    setCuePage(currentCuePage);
+    setError('');
+    setNotice(`${selectedOnCuePage} turnos retirados de la selección visible. Los demás cortes no se han modificado.`);
+  };
+
   const clearCueSelection = () => {
     if (!chosenCueIndices.length) return;
     subtitleImportRevision.current += 1;
@@ -2115,6 +2126,8 @@ export default function RoleplayStudioPage() {
   const currentCuePage = Math.min(cuePage, pageCount - 1);
   const visibleCues = filteredCueEntries.slice(
     currentCuePage * CUES_PER_PAGE, (currentCuePage + 1) * CUES_PER_PAGE);
+  const visibleCueIndices = new Set(visibleCues.map(entry => entry.index));
+  const selectedOnCuePage = chosenCueIndices.filter(index => visibleCueIndices.has(index)).length;
 
   const coverage = useMemo(
     () => summarizeStudioCoverage(duration,
@@ -3067,9 +3080,14 @@ export default function RoleplayStudioPage() {
             </label>
             <button type="button"
               onClick={() => completeFilteredCueSelection(visibleCues.map(entry => entry.index))}
-              disabled={visibleCues.length === 0 || chosenCueIndices.length >= editorLimit}
+              disabled={visibleCues.length === selectedOnCuePage || chosenCueIndices.length >= editorLimit}
               className="rounded border border-amber-300/30 px-2 py-1 text-xs font-semibold text-[var(--theme-warning)] disabled:opacity-40">
               Completar con turnos compatibles de esta página
+            </button>
+            <button type="button" onClick={deselectVisibleCuePage}
+              disabled={selectedOnCuePage === 0}
+              className="min-h-11 rounded-md border border-[var(--theme-control-border)] px-2 py-1 text-xs font-semibold text-[var(--foreground)] disabled:opacity-40">
+              Deseleccionar esta página ({selectedOnCuePage})
             </button>
             <button type="button" onClick={expandCueProject}
               disabled={chosenCueIndices.length >= STUDIO_MAX_EDITOR_SEGMENTS}
@@ -3093,6 +3111,9 @@ export default function RoleplayStudioPage() {
                 ? `Mostrando ${currentCuePage * CUES_PER_PAGE + 1}–${Math.min((currentCuePage + 1) * CUES_PER_PAGE, filteredCueEntries.length)} de ${filteredCueEntries.length} turnos`
                 : 'Ningún turno coincide con los filtros'}
               {filteredCueEntries.length !== reviewCues.length ? ` · ${reviewCues.length} en origen` : ''}
+            </span>
+            <span className="text-xs tabular-nums text-[var(--text-secondary)]">
+              {selectedOnCuePage}/{visibleCues.length} seleccionados en esta página
             </span>
             <div className="flex items-center gap-2">
               <button type="button" aria-label="Anterior página SRT"
