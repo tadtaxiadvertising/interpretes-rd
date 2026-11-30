@@ -39,6 +39,18 @@ describe('focused intervention navigation',()=>{
     expect(screen.getByRole('button',{name:'Usar atajos de teclado'})).toBeTruthy();
     expect(screen.getByRole('checkbox',{name:'Escuchar siguiente al confirmar'})).toBeTruthy();
   });
+  it('keeps progress and selection in a single compact group with accessible navigation',()=>{
+    const {props}=setup();
+    const group=within(screen.getByRole('group',{name:'Selección de intervención'}));
+    expect(group.getByRole('status').textContent).toBe('Intervención 3 de 5 · 2 de 3 visibles');
+    expect(group.getByLabelText('Ir a intervención')).toHaveProperty('value','c');
+    expect(group.getAllByRole('combobox')).toHaveLength(1);
+    fireEvent.click(group.getByRole('button',{name:'Anterior intervención'}));
+    fireEvent.click(group.getByRole('button',{name:'Siguiente intervención'}));
+    expect(vi.mocked(props.onSelect).mock.calls).toEqual([['a'],['e']]);
+    expect(props.onPreview).not.toHaveBeenCalled();
+    expect(props.onConfirm).not.toHaveBeenCalled();
+  });
   it('places playback and confirmation before secondary keyboard assistance',()=>{
     const {props}=setup();
     const playback=screen.getByRole('button',{name:'Escuchar intervención activa'});
