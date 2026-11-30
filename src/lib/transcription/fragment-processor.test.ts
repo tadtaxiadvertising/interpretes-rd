@@ -17,7 +17,7 @@ const plan=planTranscriptionChunks(60*16000,30);
 const lease={batchId,index:1,token:'33333333-3333-4333-8333-333333333333',startSample:480000,endSample:960000,model:'whisper-large-v3-turbo' as const,language:'auto'};
 const result={provider:'groq',text:'synthetic fixture',segments:[{start:0,end:1,text:'synthetic fixture'}]};
 function setup(){
-  const ledger={create:vi.fn().mockResolvedValue(batchId),claim:vi.fn().mockResolvedValue(lease),complete:vi.fn().mockResolvedValue(true),deferLocalQuota:vi.fn().mockResolvedValue(true),requireReview:vi.fn().mockResolvedValue(true),reconstruct:vi.fn()};
+  const ledger={create:vi.fn().mockResolvedValue(batchId),claim:vi.fn().mockResolvedValue(lease),confirmDispatch:vi.fn().mockResolvedValue(true),complete:vi.fn().mockResolvedValue(true),deferLocalQuota:vi.fn().mockResolvedValue(true),requireReview:vi.fn().mockResolvedValue(true),reconstruct:vi.fn()};
   const load=vi.fn().mockResolvedValue({audio:new Blob([sourceBytes]),format:'wav',sha256});
   const authorize=vi.fn().mockResolvedValue(true);
   const transcribe=vi.fn().mockResolvedValue(result);
@@ -47,6 +47,11 @@ describe('authenticated Studio fragment processing',()=>{
   it('does not dispatch a completed or blocked batch with no claim',async()=>{
     const s=setup();s.ledger.claim.mockResolvedValue(null);
     expect(await processStudioFragment(s.deps,actor,id,'auto',env)).toEqual({status:'idle',batchId});
+    expect(s.transcribe).not.toHaveBeenCalled();
+  });
+  it('blocks a stale lease before dispatch',async()=>{
+    const s=setup();s.ledger.confirmDispatch.mockResolvedValue(false);
+    expect(await processStudioFragment(s.deps,actor,id,'auto',env)).toEqual({status:'review_required',batchId});
     expect(s.transcribe).not.toHaveBeenCalled();
   });
   it('defers only proven local quota denial',async()=>{
