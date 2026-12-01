@@ -80,6 +80,26 @@ const needsReview = (segment: Segment) =>
   segment.speakerRole === 'unknown' || segment.speakerRole === 'interpreter' ||
   segment.language === 'unknown' || hasStudioProfileLanguageMismatch(segment.speakerRole, segment.language);
 
+// Keep successful download URLs alive briefly for browsers that consume
+// them asynchronously, but release failed attempts and their anchors at once.
+function downloadStudioBlob(blob: Blob, filename: string) {
+  const downloadUrl = URL.createObjectURL(blob);
+  let link: HTMLAnchorElement | undefined;
+  try {
+    link = document.createElement('a');
+    link.href = downloadUrl;
+    link.download = filename;
+    document.body.appendChild(link);
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(downloadUrl), 30000);
+  } catch (cause) {
+    URL.revokeObjectURL(downloadUrl);
+    throw cause;
+  } finally {
+    link?.remove();
+  }
+}
+
 export default function RoleplayStudioPage() {
   const [audio, setAudio] = useState<File | null>(null);
   const [url, setUrl] = useState('');
@@ -1398,15 +1418,8 @@ export default function RoleplayStudioPage() {
       if (blob.size > MAX_STUDIO_DRAFT_CHARS) {
         throw new Error('El proyecto supera 180 KB. Reduce las instrucciones antes de guardarlo.');
       }
-      const downloadUrl = URL.createObjectURL(blob);
-      const link = document.createElement('a');
-      link.href = downloadUrl;
-      link.download = part ? `roleplay-studio-parte-${part.number}.json` : localOnly
-        ? 'roleplay-studio-proyecto-largo.json' : 'roleplay-studio-proyecto.json';
-      document.body.appendChild(link);
-      link.click();
-      link.remove();
-      setTimeout(() => URL.revokeObjectURL(downloadUrl), 30000);
+      downloadStudioBlob(blob, part ? `roleplay-studio-parte-${part.number}.json` : localOnly
+        ? 'roleplay-studio-proyecto-largo.json' : 'roleplay-studio-proyecto.json');
       setNotice((part
         ? `Parte ${part.number} descargada (${snapshot.length} intervenciones). Genera su ZIP con la grabación original en el exportador local. El proyecto maestro sigue intacto.`
         : snapshot.length > ROLEPLAY_MAX_SCENARIOS
@@ -1779,14 +1792,7 @@ export default function RoleplayStudioPage() {
         setNotice('Paquete listo para asignar. Continúa al formulario de creación; no se ha publicado ninguna sesión.');
         return;
       }
-      const downloadUrl = URL.createObjectURL(blob);
-      const link = document.createElement('a');
-      link.href = downloadUrl;
-      link.download = 'roleplay-studio.zip';
-      document.body.appendChild(link);
-      link.click();
-      link.remove();
-      setTimeout(() => URL.revokeObjectURL(downloadUrl), 30000);
+      downloadStudioBlob(blob, 'roleplay-studio.zip');
       setNotice('Paquete generado. Ve a Crear roleplay, importa directamente este ZIP y elige el candidato o intérprete destinatario.');
     } catch (cause) {
       if (isCurrent()) {

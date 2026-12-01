@@ -528,6 +528,34 @@ describe('Roleplay Studio editable project recovery', () => {
     expect(screen.getByRole('button', { name: 'Guardar proyecto JSON' })).toHaveProperty('disabled', false);
   });
 
+  it('releases failed download resources and permits retrying the JSON save', async () => {
+    selectSource();
+    fireEvent.click(screen.getByRole('button', { name: /Añadir fragmento/i }));
+    const failedUrl = 'blob:failed-json-download';
+    const retryUrl = 'blob:retried-json-download';
+    vi.mocked(URL.createObjectURL).mockReturnValueOnce(failedUrl).mockReturnValueOnce(retryUrl);
+    const download = vi.spyOn(HTMLAnchorElement.prototype, 'click')
+      .mockImplementationOnce(() => { throw new Error('Descarga interrumpida'); })
+      .mockImplementation(() => {});
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Guardar proyecto JSON' }));
+    });
+    expect(download).toHaveBeenCalledOnce();
+    expect(URL.revokeObjectURL).toHaveBeenCalledWith(failedUrl);
+    expect(document.querySelector('a[download="roleplay-studio-proyecto.json"]')).toBeNull();
+    expect(screen.getAllByText('Descarga interrumpida').length).toBeGreaterThan(0);
+    expect(screen.getByText(/Intervenciones \(1\/25\)/)).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Guardar proyecto JSON' })).toHaveProperty('disabled', false);
+
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Guardar proyecto JSON' }));
+    });
+    expect(download).toHaveBeenCalledTimes(2);
+    expect(URL.revokeObjectURL).not.toHaveBeenCalledWith(retryUrl);
+    expect(document.querySelector('a[download="roleplay-studio-proyecto.json"]')).toBeNull();
+    expect(screen.getAllByText(/Proyecto guardado localmente/).length).toBeGreaterThan(0);
+  });
+
   it('does not download a stale project after leaving the editor during hashing', async () => {
     selectSource();
     let finishHash!: (value: string) => void;
