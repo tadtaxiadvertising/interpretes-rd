@@ -13,6 +13,7 @@ describe('pre-apply SRT quality summary', () => {
     expect(data).toEqual({
       unknownSpeakers: 1,
       originalInterpreters: 1,
+      languageMismatches: 0,
       longCues: 1,
       sourceThirds: 3,
     });
@@ -37,6 +38,19 @@ describe('pre-apply SRT quality summary', () => {
     })).toBe(false);
   });
 
+  it('counts explicit profile-language mismatches and flags them without inferring spoken language', () => {
+    const cues = [
+      { start: 0, end: 2, speaker: 'Doctor (ES)', text: 'Private reference' },
+      { start: 2, end: 4, speaker: 'Paciente (EN)', text: 'Private reference' },
+      { start: 4, end: 6, speaker: 'Doctor (EN)', text: 'Private reference' },
+      { start: 6, end: 8, speaker: 'Paciente', text: 'Private reference' },
+      { start: 8, end: 10, speaker: 'Speaker 1 (ES)', text: 'Private reference' },
+    ];
+    expect(cues.map(cueRequiresEditorialReview)).toEqual([true,true,false,false,true]);
+    expect(summarizeTimedCueReview(cues, [0,1,2,3,4,1], 60).languageMismatches).toBe(2);
+    expect(summarizeTimedCueReview(cues, [2,3,4], 60).languageMismatches).toBe(0);
+  });
+
   it('reports one or two source thirds for nonrepresentative selections', () => {
     const cues = [
       { start: 1, end: 4, speaker: 'Doctor', text: 'Beginning' },
@@ -53,6 +67,7 @@ describe('pre-apply SRT quality summary', () => {
     expect(result).toEqual({
       unknownSpeakers: 1,
       originalInterpreters: 0,
+      languageMismatches: 0,
       longCues: 0,
       sourceThirds: null,
     });
