@@ -13,6 +13,7 @@ describe('pre-apply SRT quality summary', () => {
     expect(data).toEqual({
       unknownSpeakers: 1,
       originalInterpreters: 1,
+      unknownLanguages: 3,
       languageMismatches: 0,
       longCues: 1,
       sourceThirds: 3,
@@ -23,6 +24,9 @@ describe('pre-apply SRT quality summary', () => {
   it('identifies only flagged selected turns without interpreting private dialogue', () => {
     expect(cueRequiresEditorialReview({
       start: 0, end: 2, speaker: 'Doctor', text: 'Confidential clinical phrase',
+    })).toBe(true);
+    expect(cueRequiresEditorialReview({
+      start: 0, end: 2, speaker: 'Doctor (EN)', text: 'Confidential clinical phrase',
     })).toBe(false);
     expect(cueRequiresEditorialReview({
       start: 0, end: 2, speaker: null, text: 'Confidential clinical phrase',
@@ -31,10 +35,10 @@ describe('pre-apply SRT quality summary', () => {
       start: 0, end: 2, speaker: 'Interpreter', text: 'Confidential clinical phrase',
     })).toBe(true);
     expect(cueRequiresEditorialReview({
-      start: 0, end: 61, speaker: 'Paciente', text: 'Confidential clinical phrase',
+      start: 0, end: 61, speaker: 'Paciente (ES)', text: 'Confidential clinical phrase',
     })).toBe(true);
     expect(cueRequiresEditorialReview({
-      start: 0, end: 60, speaker: 'Paciente', text: 'Confidential clinical phrase',
+      start: 0, end: 60, speaker: 'Paciente (ES)', text: 'Confidential clinical phrase',
     })).toBe(false);
   });
 
@@ -46,9 +50,10 @@ describe('pre-apply SRT quality summary', () => {
       { start: 6, end: 8, speaker: 'Paciente', text: 'Private reference' },
       { start: 8, end: 10, speaker: 'Speaker 1 (ES)', text: 'Private reference' },
     ];
-    expect(cues.map(cueRequiresEditorialReview)).toEqual([true,true,false,false,true]);
+    expect(cues.map(cueRequiresEditorialReview)).toEqual([true,true,false,true,true]);
     expect(summarizeTimedCueReview(cues, [0,1,2,3,4,1], 60).languageMismatches).toBe(2);
     expect(summarizeTimedCueReview(cues, [2,3,4], 60).languageMismatches).toBe(0);
+    expect(summarizeTimedCueReview(cues, [2,3,4,3], 60).unknownLanguages).toBe(1);
   });
 
   it('reports one or two source thirds for nonrepresentative selections', () => {
@@ -67,6 +72,7 @@ describe('pre-apply SRT quality summary', () => {
     expect(result).toEqual({
       unknownSpeakers: 1,
       originalInterpreters: 0,
+      unknownLanguages: 1,
       languageMismatches: 0,
       longCues: 0,
       sourceThirds: null,

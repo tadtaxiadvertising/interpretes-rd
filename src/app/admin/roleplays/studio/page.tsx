@@ -3074,6 +3074,7 @@ export default function RoleplayStudioPage() {
                 className="text-xs leading-5 text-[var(--theme-warning)]">
                 Revisión rápida antes de aplicar: {cueReviewSummary.unknownSpeakers} sin hablante identificado
                 {' · '}{cueReviewSummary.originalInterpreters} del intérprete original
+                {' · '}{cueReviewSummary.unknownLanguages} con idioma pendiente (sin contar intérprete original)
                 {' · '}{cueReviewSummary.languageMismatches} con idioma incompatible con el perfil
                 {' · '}{cueReviewSummary.longCues} cortes de más de 1 minuto
                 {' · '}{overlappingSelectedCues.length} turnos solapados
