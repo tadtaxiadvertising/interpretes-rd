@@ -1450,6 +1450,21 @@ describe('Roleplay Studio waveforms and bilingual speaker editing', () => {
     expect(player.play).not.toHaveBeenCalled();
     expect(screen.getByRole('button', { name: 'Aplicar selección al editor (4)' })).toHaveProperty('disabled', false);
     expect(screen.getByText(/Intervenciones \(0\/25\)/)).toBeTruthy();
+
+    // A manually deselected focused alert must not silently reactivate when
+    // a later expansion includes the same source cue again.
+    fireEvent.click(navigation.getByRole('button', { name: 'Ir a primera alerta' }));
+    expect(document.activeElement?.id).toBe('studio-srt-cue-0');
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Seleccionar turno 1' }));
+    expect(navigation.getByRole('status').textContent).toContain('2 turnos con alertas en la vista actual');
+    fireEvent.click(screen.getByRole('button', { name: 'Ampliar selección compatible (hasta 100)' }));
+    expect(screen.getByRole('checkbox', { name: 'Seleccionar turno 1' })).toHaveProperty('checked', true);
+    expect(navigation.getByRole('button', { name: 'Ir a primera alerta' })).toBeTruthy();
+    expect(navigation.getByRole('button', { name: 'Retirar de la selección y continuar' })).toHaveProperty('disabled', true);
+    expect(player.play).not.toHaveBeenCalled();
+    expect(screen.getByText(/Intervenciones \(0\/100\)/)).toBeTruthy();
+    fireEvent.click(navigation.getByRole('button', { name: 'Ir a primera alerta' }));
+    expect(document.activeElement?.id).toBe('studio-srt-cue-0');
     fireEvent.click(screen.getByRole('button', { name: 'Restablecer filtros SRT' }));
     expect(screen.queryByRole('group', { name: 'Navegación de alertas de transcripción' })).toBeNull();
     expect(screen.getByRole('checkbox', { name: 'Seleccionar turno 2' })).toHaveProperty('checked', true);
