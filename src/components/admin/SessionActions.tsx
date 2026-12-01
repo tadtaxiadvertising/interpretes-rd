@@ -76,13 +76,13 @@ export function SessionActions({ sessionId, status }: { sessionId: string; statu
     <button
       type="button"
       onClick={() => setConfirming(true)}
-      title="Cancel this session so the participant can be invited again"
+      title="Cancela esta sesión para que el participante pueda ser invitado de nuevo"
       className={cn(
         'px-4 py-2 rounded-xl font-medium transition-colors border text-sm',
         'bg-red-500/10 hover:bg-red-500/20 text-[var(--theme-danger)] border-red-500/20'
       )}
     >
-      Cancel
+      Cancelar
     </button>
   );
 }

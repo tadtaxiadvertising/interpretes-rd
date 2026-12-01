@@ -62,7 +62,7 @@ export function InterpreterForm({ onSuccess, onCancel, initialData, interpreterI
 
       onSuccess?.();
     } catch (err) {
-      const message = err instanceof Error ? err.message : 'Unknown error';
+      const message = err instanceof Error ? err.message : 'Error desconocido';
       setError(message);
     } finally {
       setLoading(false);
@@ -111,7 +111,7 @@ export function InterpreterForm({ onSuccess, onCancel, initialData, interpreterI
 
       <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
         <div className="space-y-2">
-          <label htmlFor={`${formId}-emailCorporativo`} className="ml-1 text-xs font-bold uppercase tracking-wide text-[var(--text-secondary)]">Email Corporativo</label>
+          <label htmlFor={`${formId}-emailCorporativo`} className="ml-1 text-xs font-bold uppercase tracking-wide text-[var(--text-secondary)]">Correo corporativo</label>
           <div className="relative">
             <Mail className="absolute left-4 top-1/2 -translate-y-1/2 text-[var(--text-secondary)]" size={18} />
             <input

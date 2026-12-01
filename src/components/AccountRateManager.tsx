@@ -146,7 +146,7 @@ export function AccountRateManager({ interpreterId, initialRates }: Props) {
           </select>
           <div className="relative">
             <span className="absolute left-3 top-1/2 -translate-y-1/2 text-[var(--text-tertiary)] text-sm">RD$</span>
-            <input disabled={locked || loadFailed} aria-label="Tarifa por hora en pesos dominicanos" type="number" min="0.01" max="99999" step="0.01" placeholder="0.00/hr" value={newRateValue} onChange={e => setNewRateValue(e.target.value)} className="min-h-11 w-full bg-[var(--theme-control-bg)] border border-[var(--theme-control-border)] rounded-xl pl-10 pr-3 py-2 text-sm text-[var(--theme-control-text)] focus:outline-none focus:border-[var(--theme-focus)]" />
+            <input disabled={locked || loadFailed} aria-label="Tarifa por hora en pesos dominicanos" type="number" min="0.01" max="99999" step="0.01" placeholder="0.00/hora" value={newRateValue} onChange={e => setNewRateValue(e.target.value)} className="min-h-11 w-full bg-[var(--theme-control-bg)] border border-[var(--theme-control-border)] rounded-xl pl-10 pr-3 py-2 text-sm text-[var(--theme-control-text)] focus:outline-none focus:border-[var(--theme-focus)]" />
           </div>
         </div>
         <button type="button" onClick={handleAddRate} aria-busy={isPending} disabled={locked || loadFailed || !newAccountId || !newRateValue} className="w-full flex items-center justify-center gap-2 theme-action-primary min-h-11 py-2 rounded-xl text-sm font-bold transition-all disabled:opacity-50 disabled:cursor-not-allowed">

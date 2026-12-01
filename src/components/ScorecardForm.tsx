@@ -86,13 +86,13 @@ export function ScorecardForm({ onSuccess, onCancel, preselectedInterpreterId, i
 
       {!preselectedInterpreterId && (
         <div className="space-y-2">
-          <label className="text-xs font-bold text-gray-500 uppercase tracking-widest ml-1">Interpreter</label>
+          <label className="text-xs font-bold text-gray-500 uppercase tracking-widest ml-1">Intérprete</label>
           <select
             required
             name="interpreterId"
             className="w-full bg-white/5 border border-white/10 rounded-2xl py-3 px-4 text-white focus:border-blue-500/50 transition-colors appearance-none"
           >
-            <option value="">Select Interpreter</option>
+            <option value="">Seleccionar intérprete</option>
             {interpreters.map(i => (
               <option key={i.id} value={i.id}>{i.name} ({i.externalId})</option>
             ))}
@@ -102,11 +102,11 @@ export function ScorecardForm({ onSuccess, onCancel, preselectedInterpreterId, i
 
       <div className="grid grid-cols-2 md:grid-cols-5 gap-4">
         {[
-          { key: 'protocol', label: 'Protocol', max: 20 },
-          { key: 'interpretation', label: 'Interp.', max: 40 },
-          { key: 'language', label: 'Language', max: 20 },
-          { key: 'service', label: 'Service', max: 10 },
-          { key: 'technical', label: 'Tech', max: 10 },
+          { key: 'protocol', label: 'Protocolo', max: 20 },
+          { key: 'interpretation', label: 'Interpretación', max: 40 },
+          { key: 'language', label: 'Idioma', max: 20 },
+          { key: 'service', label: 'Servicio', max: 10 },
+          { key: 'technical', label: 'Técnica', max: 10 },
         ].map((field) => (
           <div key={field.key} className="space-y-2">
             <label className="text-[10px] font-bold text-gray-500 uppercase tracking-wider block truncate">{field.label} ({field.max})</label>
@@ -124,14 +124,14 @@ export function ScorecardForm({ onSuccess, onCancel, preselectedInterpreterId, i
 
       <div className="p-6 rounded-3xl bg-white/5 border border-white/5 flex justify-between items-center">
         <div>
-          <p className="text-sm text-gray-500">Calculated Score</p>
+          <p className="text-sm text-gray-500">Puntuación calculada</p>
           <h3 className={`text-3xl font-black ${totalScore >= 90 ? 'text-green-400' : totalScore >= 80 ? 'text-yellow-400' : 'text-red-400'}`}>
             {totalScore}%
           </h3>
         </div>
         <div className="flex items-center gap-3">
           <label className="flex items-center gap-3 cursor-pointer group">
-            <span className="text-sm font-bold text-gray-400 group-hover:text-red-400 transition-colors">Critical Error</span>
+            <span className="text-sm font-bold text-gray-400 group-hover:text-red-400 transition-colors">Error crítico</span>
             <div 
               onClick={() => setCriticalError(!criticalError)}
               className={`w-12 h-6 rounded-full transition-all relative ${criticalError ? 'bg-red-600 shadow-[0_0_10px_rgba(220,38,38,0.5)]' : 'bg-white/10'}`}
@@ -144,24 +144,24 @@ export function ScorecardForm({ onSuccess, onCancel, preselectedInterpreterId, i
       </div>
 
       <div className="space-y-2">
-        <label className="text-xs font-bold text-gray-500 uppercase tracking-widest ml-1">Comments & Observations</label>
+        <label className="text-xs font-bold text-gray-500 uppercase tracking-widest ml-1">Comentarios y observaciones</label>
         <textarea
           name="comentarios"
           rows={3}
           className="w-full bg-white/5 border border-white/10 rounded-2xl py-3 px-4 text-white focus:border-blue-500/50 transition-colors resize-none"
-          placeholder="Enter audit details..."
+          placeholder="Escribe los detalles de la auditoría..."
         />
       </div>
 
       <div className="space-y-2">
-        <label className="text-xs font-bold text-gray-500 uppercase tracking-widest ml-1">Required Action</label>
+        <label className="text-xs font-bold text-gray-500 uppercase tracking-widest ml-1">Acción requerida</label>
         <select
           name="accionRequerida"
           className="w-full bg-white/5 border border-white/10 rounded-2xl py-3 px-4 text-white focus:border-blue-500/50 transition-colors appearance-none"
         >
-          <option value="Ninguna">None (Passed)</option>
-          <option value="Coaching">Coaching Needed</option>
-          <option value="Advertencia">Formal Warning</option>
+          <option value="Ninguna">Ninguna (Aprobado)</option>
+          <option value="Coaching">Coaching requerido</option>
+          <option value="Advertencia">Advertencia formal</option>
         </select>
       </div>
 

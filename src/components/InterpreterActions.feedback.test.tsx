@@ -19,8 +19,8 @@ describe('interpreter operation feedback', () => {
   it('blocks duplicate password submissions and reports one confirmed success', async () => {
     let finish!: (value: unknown) => void;
     m.reset.mockReturnValueOnce(new Promise(resolve => { finish = resolve; }));
-    open('Reset Password');
-    fireEvent.change(screen.getByPlaceholderText('Min 6 characters'), { target: { value: 'example-password' } });
+    open('Restablecer contraseña');
+    fireEvent.change(screen.getByPlaceholderText('Mínimo 6 caracteres'), { target: { value: 'example-password' } });
     const form = screen.getByRole('button', { name: 'Actualizar contraseña' }).closest('form')!;
     act(() => { fireEvent.submit(form); fireEvent.submit(form); });
     expect(m.reset).toHaveBeenCalledTimes(1);
@@ -32,7 +32,7 @@ describe('interpreter operation feedback', () => {
 
   it('blocks a retry after an uncertain deletion without exposing the exception', async () => {
     m.remove.mockRejectedValueOnce(new Error('PRIVATE_PASSWORD'));
-    open('Delete Account');
+    open('Eliminar cuenta');
     fireEvent.click(screen.getByRole('button', { name: 'Eliminar' }));
     await waitFor(() => expect(screen.getByRole('alert').textContent).toContain('No se pudo confirmar la baja'));
     expect(screen.getByRole('alert').textContent).not.toContain('PRIVATE_PASSWORD');

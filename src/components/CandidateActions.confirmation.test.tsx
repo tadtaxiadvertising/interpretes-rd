@@ -37,8 +37,8 @@ describe('Candidate destructive action confirmations', () => {
   it('keeps hiring confirmation visible on server rejection and explains the failure inline', async () => {
     m.hireCandidate.mockResolvedValue({ success: false, error: 'Transition rejected' });
     render(<CandidateActions candidate={candidate} />);
-    openConfirmation('Hire Candidate');
-    fireEvent.click(screen.getByRole('button', { name: 'Confirm hiring' }));
+    openConfirmation('Contratar candidato');
+    fireEvent.click(screen.getByRole('button', { name: 'Confirmar contratación' }));
 
     const notice = await screen.findByRole('alert');
     expect(notice.textContent).toContain('La contratación no se completó');
@@ -50,8 +50,8 @@ describe('Candidate destructive action confirmations', () => {
   it('closes hiring confirmation only after the server confirms success', async () => {
     m.hireCandidate.mockResolvedValue({ success: true });
     render(<CandidateActions candidate={candidate} />);
-    openConfirmation('Hire Candidate');
-    fireEvent.click(screen.getByRole('button', { name: 'Confirm hiring' }));
+    openConfirmation('Contratar candidato');
+    fireEvent.click(screen.getByRole('button', { name: 'Confirmar contratación' }));
 
     await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Confirmar contratación' })).toBeNull());
     expect(m.refresh).toHaveBeenCalledTimes(1);
@@ -61,8 +61,8 @@ describe('Candidate destructive action confirmations', () => {
   it('keeps delete confirmation visible if the server could not complete deletion', async () => {
     m.deleteCandidate.mockResolvedValue({ success: false, error: 'Deletion denied' });
     render(<CandidateActions candidate={candidate} />);
-    openConfirmation('Remove Candidate');
-    fireEvent.click(screen.getByRole('button', { name: 'Remove' }));
+    openConfirmation('Eliminar candidato');
+    fireEvent.click(screen.getByRole('button', { name: 'Eliminar' }));
 
     expect((await screen.findByRole('alert')).textContent).toContain('No se pudo eliminar');
     expect(screen.getByRole('dialog', { name: 'Eliminar candidato' })).toBeTruthy();
@@ -73,8 +73,8 @@ describe('Candidate destructive action confirmations', () => {
   it('closes delete confirmation after a confirmed successful deletion', async () => {
     m.deleteCandidate.mockResolvedValue({ success: true });
     render(<CandidateActions candidate={candidate} />);
-    openConfirmation('Remove Candidate');
-    fireEvent.click(screen.getByRole('button', { name: 'Remove' }));
+    openConfirmation('Eliminar candidato');
+    fireEvent.click(screen.getByRole('button', { name: 'Eliminar' }));
 
     await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Eliminar candidato' })).toBeNull());
     expect(m.deleteCandidate).toHaveBeenCalledWith(84);
@@ -84,10 +84,10 @@ describe('Candidate destructive action confirmations', () => {
   it('does not close a confirmation while the hiring request remains pending', async () => {
     m.hireCandidate.mockImplementation(() => new Promise(() => {}));
     render(<CandidateActions candidate={candidate} />);
-    openConfirmation('Hire Candidate');
-    fireEvent.click(screen.getByRole('button', { name: 'Confirm hiring' }));
+    openConfirmation('Contratar candidato');
+    fireEvent.click(screen.getByRole('button', { name: 'Confirmar contratación' }));
 
-    const confirm = screen.getByRole('button', { name: 'Confirm hiring' });
+    const confirm = screen.getByRole('button', { name: 'Confirmar contratación' });
     expect(confirm.hasAttribute('disabled')).toBe(true);
     const cancel = screen.getByRole('button', { name: 'Cancelar' });
     expect(cancel.hasAttribute('disabled')).toBe(true);

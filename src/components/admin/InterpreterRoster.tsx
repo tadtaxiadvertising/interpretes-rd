@@ -84,7 +84,7 @@ export default function InterpreterRoster({ interpreters }: InterpreterRosterPro
             type="text"
             value={query}
             onChange={(event) => setQuery(event.target.value)}
-            placeholder="Buscar por nombre o External ID"
+            placeholder="Buscar por nombre o ID externo"
             className="w-full rounded-lg border border-gray-700 bg-gray-950 py-2 pl-9 pr-3 text-sm text-gray-100 outline-none ring-0 placeholder:text-gray-500 focus:border-gray-500"
           />
         </div>
@@ -97,7 +97,7 @@ export default function InterpreterRoster({ interpreters }: InterpreterRosterPro
               <th className="px-3 py-2 text-left font-medium">External ID</th>
               <th className="px-3 py-2 text-left font-medium">Nombre</th>
               <th className="px-3 py-2 text-left font-medium">Campaña</th>
-              <th className="px-3 py-2 text-left font-medium">Status</th>
+              <th className="px-3 py-2 text-left font-medium">Estado</th>
               <th className="px-3 py-2 text-right font-medium"><MoreVertical className="ml-auto h-4 w-4" /></th>
             </tr>
           </thead>

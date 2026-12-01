@@ -31,7 +31,7 @@ describe('Admin action menu appearance', () => {
     fireEvent.click(trigger);
     expect(trigger.getAttribute('aria-expanded')).toBe('true');
 
-    const edit = screen.getByRole('button', { name: 'Edit Profile' });
+    const edit = screen.getByRole('button', { name: 'Editar perfil' });
     expect(edit.parentElement?.className).toContain('bg-[var(--theme-panel)]');
     expect(edit.parentElement?.className).toContain('border-[var(--border)]');
     expect(edit.className).toContain('text-[var(--text-secondary)]');
@@ -41,9 +41,9 @@ describe('Admin action menu appearance', () => {
     render(<CandidateActions candidate={{ id: 9, name: 'Candidato', email: 'candidate@example.test', applicationStatus: null }} />);
     const trigger = screen.getByRole('button', { name: 'Acciones del candidato' });
     fireEvent.click(trigger);
-    const edit = screen.getByRole('button', { name: 'Edit Application' });
+    const edit = screen.getByRole('button', { name: 'Editar candidatura' });
     expect(edit.parentElement?.className).toContain('bg-[var(--theme-panel)]');
     expect(edit.className).toContain('hover:bg-[var(--theme-hover)]');
-    expect(screen.queryByRole('button', { name: 'Hire Candidate' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Contratar candidato' })).toBeNull();
   });
 });
