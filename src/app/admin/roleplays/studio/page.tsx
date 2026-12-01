@@ -2139,6 +2139,11 @@ export default function RoleplayStudioPage() {
   const selectedOnCuePage = chosenCueIndices.filter(index => visibleCueIndices.has(index)).length;
   const alertPosition = showCueReviewAlertsOnly && cueAlertFocus && visibleCueIndices.has(cueAlertFocus.index)
     ? filteredCueEntries.findIndex(entry => entry.index === cueAlertFocus.index) : -1;
+  // A removed or resolved alert must not become active again merely because
+  // a later selection change makes its row visible. Keep valid focus intact.
+  useEffect(() => {
+    if (cueAlertFocus && alertPosition < 0) setCueAlertFocus(null);
+  }, [cueAlertFocus, alertPosition]);
   const navigateCueAlert = (position: number) => {
     if (!showCueReviewAlertsOnly || position < 0 || position >= filteredCueEntries.length) return;
     setCuePage(Math.floor(position / CUES_PER_PAGE));
