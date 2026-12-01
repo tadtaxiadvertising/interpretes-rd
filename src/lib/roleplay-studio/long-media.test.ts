@@ -1,9 +1,9 @@
 // @vitest-environment node
 import { describe, expect, it, vi } from 'vitest';
-import { webcrypto } from 'node:crypto';
+import { createHash, webcrypto } from 'node:crypto';
 import {
   createLongMediaDraft, fingerprintLocalMedia, mediaKind, openLongMediaDraft,
-  usesLocalLongMode, validateLocalMedia,
+  usesLocalLongMode, validateLocalMedia, MAX_LOCAL_MEDIA_BYTES, FINGERPRINT_SAMPLE_BYTES,
 } from './long-media';
 
 const hash = 'ab'.repeat(32);
@@ -59,6 +59,36 @@ describe('local-only long media projects', () => {
     expect(() => createLongMediaDraft(222, hash,
       [{ ...compound, ranges: [{ start: 14000, end: 14010 }, { start: 14009, end: 14450 }] }],
       21600)).toThrow(/límites/);
+  });
+
+  it('keeps the maximum 8 GiB source fingerprint bounded and compatible with the v1 format', async () => {
+    vi.stubGlobal('crypto', webcrypto);
+    const file = new File(['virtual'], 'maximum.webm');
+    Object.defineProperty(file, 'size', { value: MAX_LOCAL_MEDIA_BYTES });
+    const sampleBytes = FINGERPRINT_SAMPLE_BYTES;
+    const offsets = [0, MAX_LOCAL_MEDIA_BYTES / 2 - sampleBytes / 2, MAX_LOCAL_MEDIA_BYTES - sampleBytes];
+    const samples = offsets.map((_, index) => new Uint8Array(sampleBytes).fill(index + 1));
+    const wholeRead = vi.spyOn(file, 'arrayBuffer').mockRejectedValue(new Error('unexpected full read'));
+    const slice = vi.spyOn(file, 'slice').mockImplementation((start, end) => {
+      const index = offsets.indexOf(start ?? -1);
+      if (index < 0 || end !== offsets[index] + sampleBytes) throw new Error('unexpected sample range');
+      return new Blob([samples[index]]);
+    });
+    try {
+      // Independent streaming reference for the persisted fingerprint format.
+      const reference = createHash('sha256').update('ir-studio-long-v1|' + MAX_LOCAL_MEDIA_BYTES + '|');
+      offsets.forEach((offset, index) => {
+        reference.update(offset + '|' + sampleBytes + '|');
+        reference.update(samples[index]);
+      });
+      expect(await fingerprintLocalMedia(file)).toBe(reference.digest('hex'));
+      expect(slice.mock.calls).toEqual(offsets.map(offset => [offset, offset + sampleBytes]));
+      expect(wholeRead).not.toHaveBeenCalled();
+    } finally {
+      wholeRead.mockRestore();
+      slice.mockRestore();
+      vi.unstubAllGlobals();
+    }
   });
 
   it('fingerprints only bounded slices and never calls file.arrayBuffer on the whole source', async () => {
