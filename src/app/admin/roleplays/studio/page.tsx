@@ -38,6 +38,7 @@ import GroqTranscriptionPilot from './GroqTranscriptionPilot';
 import PrivateTranscriptionPanel from './PrivateTranscriptionPanel';
 import StudioFinalizationPanel from './StudioFinalizationPanel';
 import StudioFocusNavigation from './StudioFocusNavigation';
+import StudioTranscriptCueText from './StudioTranscriptCueText';
 import StudioWorkspaceHeader from './StudioWorkspaceHeader';
 import StudioInterventionCard, { type StudioIntervention as Segment } from './StudioInterventionCard';
 import { useStudioCardActions } from './useStudioCardActions';
@@ -3156,11 +3157,13 @@ export default function RoleplayStudioPage() {
               const imported = classifyImportedSpeaker(cue.speaker);
               const profile = studioEditorialProfile(imported.speakerRole);
               return (
-              <div key={index} className="flex items-start gap-3 rounded-lg border border-[var(--border)] p-2">
-                <input type="checkbox" checked={chosenCueIndices.includes(index)}
-                  aria-label={`Seleccionar turno ${index + 1}`}
-                  onChange={() => toggleCueSelection(index)}
-                  className="mt-1 h-4 w-4 shrink-0 accent-blue-500"/>
+              <div key={index} className="grid min-w-0 grid-cols-[auto_minmax(0,1fr)] items-start gap-2 rounded-lg border border-[var(--border)] p-2 sm:grid-cols-[auto_minmax(0,1fr)_auto]">
+                <label className="flex min-h-11 min-w-11 cursor-pointer items-center justify-center rounded-md hover:bg-[var(--theme-hover)]">
+                  <input type="checkbox" checked={chosenCueIndices.includes(index)}
+                    aria-label={`Seleccionar turno ${index + 1}`}
+                    onChange={() => toggleCueSelection(index)}
+                    className="size-5 shrink-0 accent-[var(--theme-link)]"/>
+                </label>
                 <div className="min-w-0 flex-1">
                   <p className="text-xs font-semibold text-[var(--theme-warning)]">
                     {index + 1} · {formatTime(cue.start)}–{formatTime(cue.end)} ·
@@ -3172,16 +3175,14 @@ export default function RoleplayStudioPage() {
                       <span className="font-semibold text-[var(--theme-warning)]"> · Solapamiento de origen</span>
                     )}
                   </p>
-                  <p className="mt-1 break-words text-xs text-[var(--text-secondary)]">
-                    {cue.text.slice(0, 200)}{cue.text.length > 200 ? '…' : ''}
-                  </p>
+                  <StudioTranscriptCueText text={cue.text} turnNumber={index + 1}/>
                 </div>
                 <button type="button" onClick={() => previewSubtitleCue(cue, index)}
                   aria-label={previewingId === `subtitle-${index}`
                     ? `Detener escucha de turno ${index + 1}`
                     : `Escuchar solo turno ${index + 1}`}
                   aria-pressed={previewingId === `subtitle-${index}`}
-                  className="shrink-0 text-xs text-[var(--theme-link)] hover:underline">
+                  className="theme-action-secondary col-start-2 min-h-11 min-w-11 justify-self-start rounded-md px-3 py-2 text-xs font-semibold sm:col-start-auto">
                   {previewingId === `subtitle-${index}` ? 'Detener' : 'Escuchar turno'}
                 </button>
               </div>
