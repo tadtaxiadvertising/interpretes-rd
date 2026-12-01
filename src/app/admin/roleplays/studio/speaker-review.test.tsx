@@ -77,6 +77,49 @@ describe('Roleplay Studio waveforms and bilingual speaker editing', () => {
     } finally { fingerprint.mockRestore(); }
   });
 
+  it('blocks duplicate recovery verification and version reload until the current source settles', async () => {
+    localStorage.removeItem(STUDIO_RECOVERY_KEY);
+    let finishOld!: (value: string) => void;
+    let rejectNew!: (reason: Error) => void;
+    const fingerprint = vi.spyOn(longMedia, 'fingerprintLocalMedia')
+      .mockImplementationOnce(() => new Promise<string>(resolve => { finishOld = resolve; }))
+      .mockImplementationOnce(() => new Promise<string>((_resolve, reject) => { rejectNew = reject; }));
+    const attempt = () => {
+      const event = new Event('app:before-version-reload', { cancelable: true });
+      act(() => { window.dispatchEvent(event); });
+      return event.defaultPrevented;
+    };
+    try {
+      const oldPlayer = selectAudio();
+      const button = screen.getByRole('button', { name: 'Activar guardado local' });
+      act(() => { fireEvent.click(button); fireEvent.click(button); });
+      expect(fingerprint).toHaveBeenCalledOnce();
+      expect(button).toHaveProperty('disabled', true);
+      expect(attempt()).toBe(true);
+
+      vi.mocked(URL.createObjectURL).mockReturnValueOnce('blob:replacement-recovery');
+      fireEvent.change(screen.getByLabelText(/Grabación original MP3/i), {
+        target: { files: [new File(['ID4'], 'replacement.mp3', { type: 'audio/mpeg' })] },
+      });
+      const current = document.querySelector<HTMLAudioElement>('audio[controls]')!;
+      expect(current).not.toBe(oldPlayer);
+      Object.defineProperty(current, 'duration', { configurable: true, value: 120 });
+      fireEvent.loadedMetadata(current);
+      expect(attempt()).toBe(false);
+      fireEvent.click(screen.getByRole('button', { name: 'Activar guardado local' }));
+      expect(fingerprint).toHaveBeenCalledTimes(2);
+      await act(async () => { finishOld('ab'.repeat(32)); });
+      expect(attempt()).toBe(true);
+      expect(screen.getByRole('button', { name: 'Activar guardado local' })).toHaveProperty('disabled', true);
+      expect(localStorage.getItem(STUDIO_RECOVERY_KEY)).toBeNull();
+
+      await act(async () => { rejectNew(new Error('No se pudo verificar la grabación.')); });
+      expect(attempt()).toBe(false);
+      expect(screen.getByRole('button', { name: 'Activar guardado local' })).toHaveProperty('disabled', false);
+      expect(localStorage.getItem(STUDIO_RECOVERY_KEY)).toBeNull();
+    } finally { cleanup(); fingerprint.mockRestore(); localStorage.removeItem(STUDIO_RECOVERY_KEY); }
+  });
+
   it('vetoes a version reload only while the current subtitle read is pending', async () => {
     selectAudio();
     const attempt = () => {
