@@ -154,7 +154,16 @@ describe('Roleplay Studio waveforms and bilingual speaker editing', () => {
       expect(screen.getByRole('button', { name: 'Papelera editorial (1)' })).toBeTruthy();
       expect(metadata(profileGroup()).role).toBe('doctor');
       expect(metadata(profileGroup()).language).toBe('en');
-      vi.spyOn(window, 'confirm').mockReturnValue(true);
+      const newerBackup = JSON.stringify({ ...JSON.parse(localStorage.getItem(STUDIO_RECOVERY_KEY)!), playhead: 7 });
+      vi.spyOn(window, 'confirm').mockImplementationOnce(() => {
+        localStorage.setItem(STUDIO_RECOVERY_KEY, newerBackup);
+        return true;
+      }).mockReturnValue(true);
+      fireEvent.click(screen.getByRole('button', { name: 'Eliminar respaldo local' }));
+      expect(localStorage.getItem(STUDIO_RECOVERY_KEY)).toBe(newerBackup);
+      expect(screen.getByRole('status', { name: 'Estado del respaldo local' }).textContent).toContain('No se eliminó el respaldo');
+      expect(screen.getByText(/Intervenciones \(1\/25\)/)).toBeTruthy();
+      // A new explicit confirmation can delete the now-current snapshot.
       fireEvent.click(screen.getByRole('button', { name: 'Eliminar respaldo local' }));
       expect(localStorage.getItem(STUDIO_RECOVERY_KEY)).toBeNull();
       expect(screen.getByText(/Intervenciones \(1\/25\)/)).toBeTruthy();
