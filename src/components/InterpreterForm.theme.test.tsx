@@ -14,7 +14,7 @@ describe('Interpreter form contrast and accessible field labels', () => {
   it('uses theme-aware fields and associates every label in create mode', () => {
     render(<InterpreterForm />);
     for (const name of [
-      'Nombre Completo', 'ID Externo', 'Email Corporativo',
+      'Nombre Completo', 'ID Externo', 'Correo corporativo',
       'Contraseña de Acceso', 'Tarifa por Hora (RD$)', 'Estado Inicial',
       'Campaña Asignada', 'Meta Mensual (Horas)', 'Frecuencia de Pago',
       'Día de Pago (1-31 o Día de la Semana)',

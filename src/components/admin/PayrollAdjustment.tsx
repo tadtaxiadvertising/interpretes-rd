@@ -51,6 +51,13 @@ interface IncentiveTier {
 // ────────────────────────────────────────────────────────────
 // Status badge
 // ────────────────────────────────────────────────────────────
+const STATUS_LABELS: Record<string, string> = {
+  PENDING: 'Pendiente',
+  APPROVED: 'Aprobado',
+  PAID: 'Pagado',
+  REJECTED: 'Rechazado',
+};
+
 function StatusBadge({ status }: { status: string }) {
   const styles: Record<string, string> = {
     PENDING: 'bg-amber-500/10 text-amber-400 border-amber-500/20',
@@ -69,7 +76,7 @@ function StatusBadge({ status }: { status: string }) {
       }`}
     >
       {(status === 'PAID' || status === 'Pagado') && <BadgeCheck size={12} />}
-      {status}
+      {STATUS_LABELS[status] ?? status}
     </span>
   );
 }
@@ -109,7 +116,7 @@ export default function PayrollAdjustment() {
       const data = await res.json();
       setRecords(data);
     } catch (err) {
-      const message = err instanceof Error ? err.message : 'Failed to fetch payroll records';
+      const message = err instanceof Error ? err.message : 'No se pudieron cargar los registros de nómina';
       setError(message);
     } finally {
       setLoading(false);
@@ -156,7 +163,7 @@ export default function PayrollAdjustment() {
 
       setTiers(tierArray);
     } catch (err) {
-      const message = err instanceof Error ? err.message : 'Failed to fetch incentive tiers';
+      const message = err instanceof Error ? err.message : 'No se pudieron cargar los niveles de incentivo';
       setTiersError(message);
     } finally {
       setTiersLoading(false);
@@ -189,10 +196,10 @@ export default function PayrollAdjustment() {
         }),
       });
       const data = await res.json();
-      if (!res.ok) throw new Error(data.error || 'Verification failed');
+      if (!res.ok) throw new Error(data.error || 'Falló la verificación');
       await fetchRecords();
     } catch (err) {
-      const message = err instanceof Error ? err.message : 'Unknown error';
+      const message = err instanceof Error ? err.message : 'Error desconocido';
       alert(message);
     } finally {
       setActionLoading(null);
@@ -217,10 +224,10 @@ export default function PayrollAdjustment() {
         }),
       });
       const data = await res.json();
-      if (!res.ok) throw new Error(data.error || 'Failed to mark as paid');
+      if (!res.ok) throw new Error(data.error || 'No se pudo marcar como pagado');
       await fetchRecords();
     } catch (err) {
-      const message = err instanceof Error ? err.message : 'Unknown error';
+      const message = err instanceof Error ? err.message : 'Error desconocido';
       alert(message);
     } finally {
       setActionLoading(null);
@@ -241,11 +248,11 @@ export default function PayrollAdjustment() {
         body: JSON.stringify({ tiers }),
       });
       const data = await res.json();
-      if (!res.ok) throw new Error(data.error || 'Failed to save tiers');
-      setTiersSuccess(data.message || 'Saved successfully');
+      if (!res.ok) throw new Error(data.error || 'No se pudieron guardar los niveles');
+      setTiersSuccess(data.message || 'Guardado correctamente');
       setTimeout(() => setTiersSuccess(null), 4000);
     } catch (err) {
-      const message = err instanceof Error ? err.message : 'Unknown error';
+      const message = err instanceof Error ? err.message : 'Error desconocido';
       setTiersError(message);
     } finally {
       setTiersSaving(false);
@@ -293,10 +300,10 @@ export default function PayrollAdjustment() {
       <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
         <div>
           <h2 className="text-2xl font-bold text-white tracking-tight">
-            Payroll Verification & Incentives
+            Verificación de nómina e incentivos
           </h2>
           <p className="text-sm text-gray-500 mt-1">
-            Verify interpreted hours, manage incentive tiers, and process payments.
+            Verifica las horas interpretadas, administra los niveles de incentivo y procesa los pagos.
           </p>
         </div>
 
@@ -305,7 +312,7 @@ export default function PayrollAdjustment() {
           className="flex items-center gap-2 bg-white/5 hover:bg-white/10 text-gray-300 px-5 py-2.5 rounded-2xl font-semibold text-sm transition-all border border-white/10"
         >
           <Settings size={16} />
-          Incentive Config
+          Configuración de incentivos
           {showIncentives ? <ChevronUp size={14} /> : <ChevronDown size={14} />}
         </button>
       </div>
@@ -314,20 +321,20 @@ export default function PayrollAdjustment() {
       {showIncentives && (
         <div className="bg-gradient-to-br from-white/[0.04] to-white/[0.01] border border-white/10 rounded-[2rem] p-6 space-y-5 animate-in slide-in-from-top-2 duration-300">
           <div className="flex items-center justify-between">
-            <h3 className="text-lg font-bold text-white">Incentive Tiers</h3>
+            <h3 className="text-lg font-bold text-white">Niveles de incentivo</h3>
             <button
               onClick={addTier}
               className="flex items-center gap-1.5 text-xs font-bold text-blue-400 hover:text-blue-300 transition-colors"
             >
               <Plus size={14} />
-              Add Tier
+              Agregar nivel
             </button>
           </div>
 
           {tiersLoading ? (
             <div className="flex items-center justify-center py-8 text-gray-500">
               <Loader2 className="animate-spin mr-2" size={18} />
-              Loading tiers…
+              Cargando niveles…
             </div>
           ) : (
             <div className="space-y-3">
@@ -337,11 +344,11 @@ export default function PayrollAdjustment() {
                   className="grid grid-cols-[auto_1fr_1fr_auto] gap-4 items-center bg-white/[0.03] rounded-2xl px-5 py-3 border border-white/5"
                 >
                   <span className="text-xs font-bold text-gray-500 uppercase tracking-widest whitespace-nowrap">
-                    Tier {tier.tierNumber}
+                    Nivel {tier.tierNumber}
                   </span>
                   <div className="space-y-1">
                     <label className="text-[10px] font-bold text-gray-600 uppercase tracking-widest">
-                      Min. Hours
+                      Horas mín.
                     </label>
                     <input
                       type="number"
@@ -353,7 +360,7 @@ export default function PayrollAdjustment() {
                   </div>
                   <div className="space-y-1">
                     <label className="text-[10px] font-bold text-gray-600 uppercase tracking-widest">
-                      Bonus (RD$)
+                      Bono (RD$)
                     </label>
                     <input
                       type="number"
@@ -367,7 +374,7 @@ export default function PayrollAdjustment() {
                   <button
                     onClick={() => removeTier(idx)}
                     className="p-2 hover:bg-red-500/10 rounded-xl text-gray-600 hover:text-red-400 transition-colors"
-                    title="Remove tier"
+                    title="Eliminar nivel"
                   >
                     <Trash2 size={14} />
                   </button>
@@ -396,7 +403,7 @@ export default function PayrollAdjustment() {
             className="flex items-center gap-2 bg-blue-600 hover:bg-blue-500 text-white px-6 py-3 rounded-2xl font-bold text-sm transition-all disabled:opacity-50 shadow-[0_0_20px_rgba(37,99,235,0.2)]"
           >
             {tiersSaving ? <Loader2 className="animate-spin" size={16} /> : <Save size={16} />}
-            Save Incentive Tiers
+            Guardar niveles de incentivo
           </button>
         </div>
       )}
@@ -408,14 +415,14 @@ export default function PayrollAdjustment() {
           onChange={(e) => setFilterStatus(e.target.value)}
           className="bg-slate-900/80 border border-white/10 rounded-xl py-2.5 px-4 text-sm text-white focus:border-blue-500/50 transition-colors outline-none appearance-none cursor-pointer"
         >
-          <option value="" className="bg-slate-900 text-white">All Statuses</option>
-          <option value="PENDING" className="bg-slate-900 text-white">PENDING</option>
-          <option value="APPROVED" className="bg-slate-900 text-white">APPROVED</option>
-          <option value="PAID" className="bg-slate-900 text-white">PAID</option>
-          <option value="REJECTED" className="bg-slate-900 text-white">REJECTED</option>
+          <option value="" className="bg-slate-900 text-white">Todos los estados</option>
+          <option value="PENDING" className="bg-slate-900 text-white">Pendiente</option>
+          <option value="APPROVED" className="bg-slate-900 text-white">Aprobado</option>
+          <option value="PAID" className="bg-slate-900 text-white">Pagado</option>
+          <option value="REJECTED" className="bg-slate-900 text-white">Rechazado</option>
         </select>
         <span className="text-xs text-gray-600">
-          {records.length} record{records.length !== 1 ? 's' : ''}
+          {records.length} registro{records.length !== 1 ? 's' : ''}
         </span>
       </div>
 
@@ -430,12 +437,12 @@ export default function PayrollAdjustment() {
       {loading ? (
         <div className="flex items-center justify-center py-16 text-gray-500">
           <Loader2 className="animate-spin mr-3" size={24} />
-          Loading payroll records…
+          Cargando registros de nómina…
         </div>
       ) : records.length === 0 ? (
         <div className="text-center py-16 text-gray-600">
           <DollarSign size={40} className="mx-auto mb-3 opacity-30" />
-          <p className="text-sm">No payroll records found.</p>
+          <p className="text-sm">No se encontraron registros de nómina.</p>
         </div>
       ) : (
         /* ── Records Table ── */
@@ -457,22 +464,22 @@ export default function PayrollAdjustment() {
                   
                   <div className="grid grid-cols-2 gap-2 text-sm pt-2 border-t border-white/5">
                     <div>
-                      <p className="text-xs text-gray-500">Period</p>
+                      <p className="text-xs text-gray-500">Período</p>
                       <p className="text-gray-300 text-[10px]">{fmtDate(r.periodStart)} — {fmtDate(r.periodEnd)}</p>
                     </div>
                     <div>
-                      <p className="text-xs text-gray-500">Net</p>
+                      <p className="text-xs text-gray-500">Neto</p>
                       <p className="text-sm font-bold text-white font-mono">{fmt(r.netTotal)}</p>
                     </div>
                   </div>
 
                   <div className="grid grid-cols-3 gap-2 text-xs pt-2 border-t border-white/5">
                     <div>
-                      <p className="text-gray-500">System Min.</p>
+                      <p className="text-gray-500">Min. sistema</p>
                       <p className="text-gray-300 font-mono">{minutesToHM(r.totalMinutes)}</p>
                     </div>
                     <div>
-                      <p className="text-gray-500">Verified</p>
+                      <p className="text-gray-500">Verificado</p>
                       {isPaid ? (
                         <span className="text-green-400 font-mono">
                           {r.verifiedMinutes != null ? minutesToHM(r.verifiedMinutes) : '—'}
@@ -491,7 +498,7 @@ export default function PayrollAdjustment() {
                       )}
                     </div>
                     <div className="text-right">
-                      <p className="text-gray-500">Incentive</p>
+                      <p className="text-gray-500">Incentivo</p>
                       <p className={`font-mono ${parseFloat(r.incentivesTotal) > 0 ? 'text-emerald-400' : 'text-gray-600'}`}>{fmt(r.incentivesTotal)}</p>
                     </div>
                   </div>
@@ -503,23 +510,23 @@ export default function PayrollAdjustment() {
                           <button
                             onClick={() => handleVerify(r.id)}
                             disabled={isActing}
-                            title="Verify minutes"
+                            title="Verificar minutos"
                             className="flex items-center gap-1 bg-blue-600/10 hover:bg-blue-600/20 text-blue-400 px-3 py-1.5 rounded-lg text-xs font-bold transition-all disabled:opacity-40"
                           >
-                            {isActing ? <Loader2 className="animate-spin" size={12} /> : <Clock size={12} />} Verify
+                            {isActing ? <Loader2 className="animate-spin" size={12} /> : <Clock size={12} />} Verificar
                           </button>
                           <button
                             onClick={() => handleMarkPaid(r.id)}
                             disabled={isActing}
-                            title="Mark as paid"
+                            title="Marcar como pagado"
                             className="flex items-center gap-1 bg-emerald-600/10 hover:bg-emerald-600/20 text-emerald-400 px-3 py-1.5 rounded-lg text-xs font-bold transition-all disabled:opacity-40"
                           >
-                            {isActing ? <Loader2 className="animate-spin" size={12} /> : <DollarSign size={12} />} Pay
+                            {isActing ? <Loader2 className="animate-spin" size={12} /> : <DollarSign size={12} />} Pagar
                           </button>
                         </>
                       )}
                       {isPaid && (
-                        <span className="text-[11px] text-gray-500">Paid {fmtDate(r.paidAt)}</span>
+                        <span className="text-[11px] text-gray-500">Pagado {fmtDate(r.paidAt)}</span>
                       )}
                     </div>
                   </div>
@@ -532,31 +539,31 @@ export default function PayrollAdjustment() {
             <thead>
               <tr className="border-b border-white/5">
                 <th className="px-5 py-4 text-left text-[10px] font-bold text-gray-500 uppercase tracking-widest">
-                  Interpreter
+                  Intérprete
                 </th>
                 <th className="px-5 py-4 text-left text-[10px] font-bold text-gray-500 uppercase tracking-widest">
-                  Period
+                  Período
                 </th>
                 <th className="px-5 py-4 text-right text-[10px] font-bold text-gray-500 uppercase tracking-widest">
-                  System Min.
+                  Min. sistema
                 </th>
                 <th className="px-5 py-4 text-right text-[10px] font-bold text-gray-500 uppercase tracking-widest">
-                  Verified Min.
+                  Min. verificados
                 </th>
                 <th className="px-5 py-4 text-right text-[10px] font-bold text-gray-500 uppercase tracking-widest">
-                  Gross
+                  Bruto
                 </th>
                 <th className="px-5 py-4 text-right text-[10px] font-bold text-gray-500 uppercase tracking-widest">
-                  Incentive
+                  Incentivo
                 </th>
                 <th className="px-5 py-4 text-right text-[10px] font-bold text-gray-500 uppercase tracking-widest">
-                  Net
+                  Neto
                 </th>
                 <th className="px-5 py-4 text-center text-[10px] font-bold text-gray-500 uppercase tracking-widest">
-                  Status
+                  Estado
                 </th>
                 <th className="px-5 py-4 text-center text-[10px] font-bold text-gray-500 uppercase tracking-widest">
-                  Actions
+                  Acciones
                 </th>
               </tr>
             </thead>
@@ -642,7 +649,7 @@ export default function PayrollAdjustment() {
                             <button
                               onClick={() => handleVerify(r.id)}
                               disabled={isActing}
-                              title="Verify minutes"
+                              title="Verificar minutos"
                               className="flex items-center gap-1 bg-blue-600/10 hover:bg-blue-600/20 text-blue-400 px-3 py-1.5 rounded-lg text-xs font-bold transition-all disabled:opacity-40"
                             >
                               {isActing ? (
@@ -650,12 +657,12 @@ export default function PayrollAdjustment() {
                               ) : (
                                 <Clock size={12} />
                               )}
-                              Verify
+                              Verificar
                             </button>
                             <button
                               onClick={() => handleMarkPaid(r.id)}
                               disabled={isActing}
-                              title="Mark as paid"
+                              title="Marcar como pagado"
                               className="flex items-center gap-1 bg-emerald-600/10 hover:bg-emerald-600/20 text-emerald-400 px-3 py-1.5 rounded-lg text-xs font-bold transition-all disabled:opacity-40"
                             >
                               {isActing ? (
@@ -663,7 +670,7 @@ export default function PayrollAdjustment() {
                               ) : (
                                 <DollarSign size={12} />
                               )}
-                              Pay
+                              Pagar
                             </button>
                           </>
                         )}

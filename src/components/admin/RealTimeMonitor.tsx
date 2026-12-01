@@ -850,14 +850,14 @@ export default function RealTimeMonitor() {
 
           <div className="grid grid-cols-2 md:grid-cols-4 gap-3 mb-5 text-xs">
             <div>
-              <p className="text-[var(--text-tertiary)] mb-1">Login</p>
+              <p className="text-[var(--text-tertiary)] mb-1">Entrada</p>
               <p className="text-[var(--text-secondary)] font-mono flex items-center gap-1">
                 <LogIn size={11} className="text-[var(--theme-success)]" />
                 {formatTime(selectedInterpreter.loginTime)}
               </p>
             </div>
             <div>
-              <p className="text-[var(--text-tertiary)] mb-1">Logout</p>
+              <p className="text-[var(--text-tertiary)] mb-1">Salida</p>
               <p className="text-[var(--text-secondary)] font-mono flex items-center gap-1">
                 <LogOut size={11} className="text-[var(--text-tertiary)]" />
                 {formatTime(selectedInterpreter.logoutTime)}

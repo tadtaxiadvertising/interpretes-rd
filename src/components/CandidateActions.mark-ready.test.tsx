@@ -29,7 +29,7 @@ afterEach(() => cleanup());
 
 function openReadyMenu() {
   fireEvent.click(screen.getByRole('button', { name: 'Acciones del candidato' }));
-  return screen.getByRole('button', { name: 'Mark Ready for Hiring' });
+  return screen.getByRole('button', { name: 'Marcar lista para contratación' });
 }
 
 describe('Mark candidate ready for hiring', () => {
@@ -42,7 +42,7 @@ describe('Mark candidate ready for hiring', () => {
     expect(error.textContent).toContain('No se pudo marcar la candidatura como lista');
     expect(error.textContent).not.toContain('private internal message');
     expect(error.className).toContain('text-[var(--theme-danger)]');
-    const retry = screen.getByRole('button', { name: 'Mark Ready for Hiring' });
+    const retry = screen.getByRole('button', { name: 'Marcar lista para contratación' });
     expect(retry.getAttribute('aria-describedby')).toBe(error.id);
     expect(error.id).toBeTruthy();
     expect(retry.hasAttribute('disabled')).toBe(false);
@@ -65,7 +65,7 @@ describe('Mark candidate ready for hiring', () => {
     render(<CandidateActions candidate={candidate} />);
 
     fireEvent.click(openReadyMenu());
-    await waitFor(() => expect(screen.queryByRole('button', { name: 'Mark Ready for Hiring' })).toBeNull());
+    await waitFor(() => expect(screen.queryByRole('button', { name: 'Marcar lista para contratación' })).toBeNull());
     expect(m.markApplicationReadyAction).toHaveBeenCalledWith(17);
     expect(m.refresh).toHaveBeenCalledTimes(1);
   });
@@ -73,7 +73,7 @@ describe('Mark candidate ready for hiring', () => {
   it('does not expose an unauthorized ready transition for closed or hired applications', () => {
     render(<CandidateActions candidate={{ ...candidate, applicationStatus: 'HIRED' }} />);
     fireEvent.click(screen.getByRole('button', { name: 'Acciones del candidato' }));
-    expect(screen.queryByRole('button', { name: 'Mark Ready for Hiring' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Marcar lista para contratación' })).toBeNull();
     expect(m.markApplicationReadyAction).not.toHaveBeenCalled();
   });
 });

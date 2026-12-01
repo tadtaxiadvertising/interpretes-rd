@@ -128,7 +128,7 @@ export function InterpreterActions({ interpreter }: InterpreterActionsProps) {
               }}
             >
               <Edit size={16} />
-              Edit Profile
+              Editar perfil
             </button>
             <button 
               className="w-full px-4 py-2 text-left text-sm text-[var(--text-secondary)] hover:bg-[var(--theme-hover)] hover:text-[var(--foreground)] flex items-center gap-3 transition-colors"
@@ -138,7 +138,7 @@ export function InterpreterActions({ interpreter }: InterpreterActionsProps) {
               }}
             >
               <Key size={16} />
-              Reset Password
+              Restablecer contraseña
             </button>
             <div className="h-px bg-[var(--border)] my-1" />
             <button 
@@ -150,7 +150,7 @@ export function InterpreterActions({ interpreter }: InterpreterActionsProps) {
               }}
             >
               <Trash2 size={16} />
-              Delete Account
+              Eliminar cuenta
             </button>
           </div>
         </>
@@ -160,7 +160,7 @@ export function InterpreterActions({ interpreter }: InterpreterActionsProps) {
       <Modal
         isOpen={showEditModal}
         onClose={() => setShowEditModal(false)}
-        title={`Edit Profile: ${interpreter.name}`}
+        title={`Editar perfil: ${interpreter.name}`}
       >
         <InterpreterForm 
           initialData={interpreter}
@@ -177,7 +177,7 @@ export function InterpreterActions({ interpreter }: InterpreterActionsProps) {
       <Modal
         isOpen={showResetModal}
         onClose={() => setShowResetModal(false)}
-        title="Reset Password"
+        title="Restablecer contraseña"
         closeDisabled={isResetting}
         maxWidth="max-w-md"
       >
@@ -189,7 +189,7 @@ export function InterpreterActions({ interpreter }: InterpreterActionsProps) {
             </div>
           )}
           <div className="space-y-2">
-            <label className="text-xs font-bold text-[var(--text-tertiary)] uppercase tracking-widest ml-1">New Password</label>
+            <label className="text-xs font-bold text-[var(--text-tertiary)] uppercase tracking-widest ml-1">Nueva contraseña</label>
             <div className="relative">
               <Key className="absolute left-4 top-1/2 -translate-y-1/2 text-[var(--text-tertiary)]" size={18} />
               <input
@@ -200,7 +200,7 @@ export function InterpreterActions({ interpreter }: InterpreterActionsProps) {
                 value={newPassword}
                 onChange={(e) => setNewPassword(e.target.value)}
                 className="w-full bg-[var(--theme-control-bg)] border border-[var(--theme-control-border)] rounded-2xl py-3 pl-12 pr-4 text-[var(--theme-control-text)] focus:border-[var(--theme-focus)] transition-all outline-none focus:ring-2 focus:ring-[var(--theme-focus)]"
-                placeholder="Min 6 characters"
+                placeholder="Mínimo 6 caracteres"
                 minLength={6}
               />
             </div>
@@ -220,7 +220,7 @@ export function InterpreterActions({ interpreter }: InterpreterActionsProps) {
       <Modal
         isOpen={showDeleteConfirm}
         onClose={() => setShowDeleteConfirm(false)}
-        title="Delete Interpreter?"
+        title="¿Eliminar intérprete?"
         closeDisabled={isDeleting}
         maxWidth="max-w-sm"
       >
@@ -247,7 +247,7 @@ export function InterpreterActions({ interpreter }: InterpreterActionsProps) {
               disabled={isDeleting}
               className="flex-1 py-3 theme-action-secondary rounded-xl font-bold transition-all"
             >
-              Cancel
+              Cancelar
             </button>
             <button 
               onClick={handleDelete}

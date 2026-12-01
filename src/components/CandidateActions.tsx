@@ -207,14 +207,14 @@ export function CandidateActions({ candidate }: CandidateActionsProps) {
               onClick={() => { setIsOpen(false); setEditError(null); setShowEdit(true); }}
             >
               <Edit size={16} />
-              Edit Application
+              Editar candidatura
             </button>
             <button 
               className="w-full px-4 py-2 text-left text-sm text-[var(--text-secondary)] hover:bg-[var(--theme-hover)] hover:text-[var(--foreground)] flex items-center gap-3 transition-colors"
               onClick={handleOpenEmail}
             >
               <Mail size={16} />
-              Send Email
+              Enviar mensaje
             </button>
             <button
               type="button"
@@ -229,7 +229,7 @@ export function CandidateActions({ candidate }: CandidateActionsProps) {
               onClick={handleCreateRoleplay}
             >
               <Mic2 size={16} />
-              Create Roleplay
+              Crear roleplay
             </button>
             {canMarkReady && (
               <>
@@ -241,7 +241,7 @@ export function CandidateActions({ candidate }: CandidateActionsProps) {
                   onClick={handleMarkReady}
                 >
                   {isMarkingReady ? <Loader2 size={16} className="animate-spin" /> : <CheckCircle2 size={16} />}
-                  Mark Ready for Hiring
+                  Marcar lista para contratación
                 </button>
                 {markReadyError && (
                   <p id={markReadyErrorId} role="alert" className="mx-3 mb-2 rounded-lg border border-red-500/20 bg-red-500/10 px-3 py-2 text-xs leading-5 text-[var(--theme-danger)]">
@@ -257,7 +257,7 @@ export function CandidateActions({ candidate }: CandidateActionsProps) {
                 onClick={() => { setHireError(null); setShowHireConfirm(true); setIsOpen(false); }}
               >
                 {isHiring ? <Loader2 size={16} className="animate-spin" /> : <UserPlus size={16} />}
-                Hire Candidate
+                Contratar candidato
               </button>
             )}
             <div className="h-px bg-[var(--border)] my-1" />
@@ -270,7 +270,7 @@ export function CandidateActions({ candidate }: CandidateActionsProps) {
               }}
             >
               <Trash2 size={16} />
-              Remove Candidate
+              Eliminar candidato
             </button>
           </div>
         </>
@@ -282,11 +282,11 @@ export function CandidateActions({ candidate }: CandidateActionsProps) {
           <div className="absolute inset-0 bg-black/70" onClick={() => { if (!isHiring) setShowHireConfirm(false); }} />
           <div role="dialog" aria-modal="true" aria-label="Confirmar contratación" className="relative max-h-[calc(100dvh-2rem)] w-full max-w-md space-y-5 overflow-y-auto rounded-3xl border border-[var(--border)] bg-[var(--theme-panel)] text-[var(--foreground)] p-5 shadow-2xl sm:p-7">
             <div className="flex h-14 w-14 items-center justify-center rounded-2xl bg-green-500/10 text-[var(--theme-success)]"><UserPlus size={28}/></div>
-            <div><h3 className="text-xl font-bold text-[var(--foreground)]">Confirm hiring</h3><p className="mt-2 text-sm leading-relaxed text-[var(--text-secondary)]">This will promote <strong className="text-[var(--foreground)]">{candidate.name}</strong> to an active interpreter, link their account and mark the recruitment application as hired. This action changes operational access.</p></div>
+            <div><h3 className="text-xl font-bold text-[var(--foreground)]">Confirmar contratación</h3><p className="mt-2 text-sm leading-relaxed text-[var(--text-secondary)]">Esto convertirá a <strong className="text-[var(--foreground)]">{candidate.name}</strong> en intérprete activo, vinculará su cuenta y marcará la postulación como contratada. Esta acción cambia el acceso operativo.</p></div>
             {hireError && <p role="alert" className="rounded-xl border border-red-500/20 bg-red-500/10 p-3 text-sm text-[var(--theme-danger)]">{hireError}</p>}
             <div className="flex flex-wrap justify-end gap-3">
               <button type="button" disabled={isHiring} onClick={() => setShowHireConfirm(false)} className="min-h-11 rounded-xl bg-[var(--theme-hover)] px-4 py-2.5 text-[var(--text-secondary)] disabled:opacity-60">Cancelar</button>
-              <button type="button" disabled={isHiring} onClick={handleHire} className="flex min-h-11 items-center gap-2 rounded-xl bg-[#047857] px-5 py-2.5 font-semibold text-white transition-colors hover:bg-[#065f46] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--theme-focus)] disabled:opacity-50">{isHiring && <Loader2 size={16} className="animate-spin"/>}Confirm hiring</button>
+              <button type="button" disabled={isHiring} onClick={handleHire} className="flex min-h-11 items-center gap-2 rounded-xl bg-[#047857] px-5 py-2.5 font-semibold text-white transition-colors hover:bg-[#065f46] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--theme-focus)] disabled:opacity-50">{isHiring && <Loader2 size={16} className="animate-spin"/>}Confirmar contratación</button>
             </div>
           </div>
         </div>
@@ -310,15 +310,15 @@ export function CandidateActions({ candidate }: CandidateActionsProps) {
 
       {showEdit && (
         <div className="theme-workspace fixed inset-0 z-50 flex items-center justify-center overflow-y-auto p-3 sm:p-4">
-          <button aria-label="Close edit dialog" className="absolute inset-0 bg-black/70" onClick={() => setShowEdit(false)} />
+          <button aria-label="Cerrar edición" className="absolute inset-0 bg-black/70" onClick={() => setShowEdit(false)} />
           <form onSubmit={handleSaveCandidate} role="dialog" aria-modal="true" aria-label="Editar candidatura" className="relative my-8 max-h-[calc(100dvh-2rem)] w-full max-w-2xl space-y-5 overflow-y-auto rounded-3xl border border-[var(--border)] bg-[var(--theme-panel)] text-[var(--foreground)] p-4 shadow-2xl sm:p-6">
             <div className="flex items-center justify-between">
-              <div><h3 className="text-xl font-bold text-[var(--foreground)]">Edit application</h3><p className="text-sm text-[var(--text-secondary)]">Update candidate profile details.</p></div>
+              <div><h3 className="text-xl font-bold text-[var(--foreground)]">Editar candidatura</h3><p className="text-sm text-[var(--text-secondary)]">Actualiza los datos del perfil del candidato.</p></div>
               <button type="button" aria-label="Cerrar edición" onClick={() => setShowEdit(false)} className="rounded-lg p-2 text-[var(--text-secondary)] hover:bg-[var(--theme-surface-muted)]"><X size={18}/></button>
             </div>
             <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
               {([
-                ['name','Full name'],['email','Email'],['telefono','Phone / WhatsApp'],['speedtestMbps','Internet speed (Mbps)'],['efsetLink','EF SET URL'],['cvUrl','CV URL']
+                ['name','Nombre completo'],['email','Correo electrónico'],['telefono','Teléfono / WhatsApp'],['speedtestMbps','Velocidad de internet (Mbps)'],['efsetLink','URL de EF SET'],['cvUrl','URL del CV']
               ] as const).map(([key,label]) => (
                 <label key={key} className="space-y-1 text-sm text-[var(--text-secondary)]">
                   <span>{label}</span>
@@ -343,7 +343,7 @@ export function CandidateActions({ candidate }: CandidateActionsProps) {
                 </select>
               </label>
               <label className="space-y-1 text-sm text-[var(--text-secondary)]">
-                <span>English level</span>
+                <span>Nivel de inglés</span>
                 <select value={editForm.englishLevel} onChange={(event) => setEditForm((prev) => ({...prev,englishLevel:event.target.value}))} className="w-full rounded-xl border border-[var(--theme-control-border)] bg-[var(--theme-control-bg)] px-3 py-2.5 text-[var(--foreground)]">
                   {['B1','B2','C1','C2'].map((level) => <option key={level} value={level}>{level}</option>)}
                 </select>
@@ -351,8 +351,8 @@ export function CandidateActions({ candidate }: CandidateActionsProps) {
             </div>
             {editError && <p role="alert" className="rounded-xl bg-red-500/10 p-3 text-sm text-[var(--theme-danger)]">{editError}</p>}
             <div className="flex justify-end gap-3">
-              <button type="button" onClick={() => setShowEdit(false)} className="rounded-xl bg-[var(--theme-hover)] px-4 py-2.5 text-[var(--text-secondary)]">Cancel</button>
-              <button disabled={isSaving} className="flex items-center gap-2 rounded-xl bg-blue-600 px-5 py-2.5 font-semibold text-white disabled:opacity-50">{isSaving && <Loader2 size={16} className="animate-spin"/>}Save changes</button>
+              <button type="button" onClick={() => setShowEdit(false)} className="rounded-xl bg-[var(--theme-hover)] px-4 py-2.5 text-[var(--text-secondary)]">Cancelar</button>
+              <button disabled={isSaving} className="flex items-center gap-2 rounded-xl bg-blue-600 px-5 py-2.5 font-semibold text-white disabled:opacity-50">{isSaving && <Loader2 size={16} className="animate-spin"/>}Guardar cambios</button>
             </div>
           </form>
         </div>
@@ -360,13 +360,13 @@ export function CandidateActions({ candidate }: CandidateActionsProps) {
 
       {showEmail && (
         <div className="theme-workspace fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4">
-          <button aria-label="Close email dialog" className="absolute inset-0 bg-black/70" onClick={() => setShowEmail(false)} />
+          <button aria-label="Cerrar mensaje" className="absolute inset-0 bg-black/70" onClick={() => setShowEmail(false)} />
           <div role="dialog" aria-modal="true" aria-label="Enviar mensaje al candidato" className="relative max-h-[calc(100dvh-2rem)] w-full max-w-lg space-y-4 overflow-y-auto rounded-3xl border border-[var(--border)] bg-[var(--theme-panel)] text-[var(--foreground)] p-4 shadow-2xl sm:p-6">
-            <div className="flex items-center justify-between"><div><h3 className="text-xl font-bold text-[var(--foreground)]">Message candidate</h3><p className="text-sm text-[var(--text-secondary)]">To: {candidate.email}</p></div><button type="button" aria-label="Cerrar mensaje" onClick={() => setShowEmail(false)} className="rounded-lg p-2 text-[var(--text-secondary)] hover:bg-[var(--theme-surface-muted)]"><X size={18}/></button></div>
-            <label className="block space-y-1 text-sm text-[var(--text-secondary)]">Subject<input value={emailSubject} onChange={(event) => setEmailSubject(event.target.value)} className="w-full rounded-xl border border-[var(--theme-control-border)] bg-[var(--theme-control-bg)] px-3 py-2.5 text-[var(--foreground)]"/></label>
-            <label className="block space-y-1 text-sm text-[var(--text-secondary)]">Message<textarea rows={6} value={emailMessage} onChange={(event) => setEmailMessage(event.target.value)} placeholder="Write your message..." className="w-full resize-y rounded-xl border border-[var(--theme-control-border)] bg-[var(--theme-control-bg)] px-3 py-2.5 text-[var(--foreground)]"/></label>
-            <p className="text-xs text-[var(--theme-warning)]">Your configured email application will open with this message ready. Sending is completed from that application.</p>
-            <div className="flex justify-end gap-3"><button onClick={() => setShowEmail(false)} className="rounded-xl bg-[var(--theme-hover)] px-4 py-2.5 text-[var(--text-secondary)]">Cancel</button><button disabled={!emailSubject.trim() || !emailMessage.trim()} onClick={handleComposeEmail} className="flex items-center gap-2 rounded-xl bg-blue-600 px-5 py-2.5 font-semibold text-white disabled:opacity-50"><Mail size={16}/>Open email app</button></div>
+            <div className="flex items-center justify-between"><div><h3 className="text-xl font-bold text-[var(--foreground)]">Mensaje al candidato</h3><p className="text-sm text-[var(--text-secondary)]">Para: {candidate.email}</p></div><button type="button" aria-label="Cerrar mensaje" onClick={() => setShowEmail(false)} className="rounded-lg p-2 text-[var(--text-secondary)] hover:bg-[var(--theme-surface-muted)]"><X size={18}/></button></div>
+            <label className="block space-y-1 text-sm text-[var(--text-secondary)]">Asunto<input value={emailSubject} onChange={(event) => setEmailSubject(event.target.value)} className="w-full rounded-xl border border-[var(--theme-control-border)] bg-[var(--theme-control-bg)] px-3 py-2.5 text-[var(--foreground)]"/></label>
+            <label className="block space-y-1 text-sm text-[var(--text-secondary)]">Mensaje<textarea rows={6} value={emailMessage} onChange={(event) => setEmailMessage(event.target.value)} placeholder="Escribe tu mensaje..." className="w-full resize-y rounded-xl border border-[var(--theme-control-border)] bg-[var(--theme-control-bg)] px-3 py-2.5 text-[var(--foreground)]"/></label>
+            <p className="text-xs text-[var(--theme-warning)]">Se abrirá tu aplicación de correo configurada con este mensaje listo. El envío se completa desde esa aplicación.</p>
+            <div className="flex justify-end gap-3"><button onClick={() => setShowEmail(false)} className="rounded-xl bg-[var(--theme-hover)] px-4 py-2.5 text-[var(--text-secondary)]">Cancelar</button><button disabled={!emailSubject.trim() || !emailMessage.trim()} onClick={handleComposeEmail} className="flex items-center gap-2 rounded-xl bg-blue-600 px-5 py-2.5 font-semibold text-white disabled:opacity-50"><Mail size={16}/>Abrir app de correo</button></div>
           </div>
         </div>
       )}
@@ -379,9 +379,9 @@ export function CandidateActions({ candidate }: CandidateActionsProps) {
             <div className="w-16 h-16 bg-red-500/10 rounded-2xl flex items-center justify-center text-red-500 mb-6">
               <AlertTriangle size={32} />
             </div>
-            <h3 className="text-xl font-bold text-[var(--foreground)] mb-2">Remove Candidate?</h3>
+            <h3 className="text-xl font-bold text-[var(--foreground)] mb-2">¿Eliminar candidato?</h3>
             <p className="text-[var(--text-secondary)] text-sm mb-8 leading-relaxed">
-              Are you sure you want to remove <span className="text-[var(--foreground)] font-bold">{candidate.name}</span>? This action will delete all interview notes and history.
+              ¿Seguro que deseas eliminar a <span className="text-[var(--foreground)] font-bold">{candidate.name}</span>? Esta acción borrará todas las notas e historial de entrevistas.
             </p>
             {deleteError && <p role="alert" className="mb-4 rounded-xl border border-red-500/20 bg-red-500/10 p-3 text-sm text-[var(--theme-danger)]">{deleteError}</p>}
             <div className="flex gap-4">
@@ -391,7 +391,7 @@ export function CandidateActions({ candidate }: CandidateActionsProps) {
                 onClick={() => setShowDeleteConfirm(false)}
                 className="flex-1 py-3 bg-[var(--theme-hover)] hover:bg-[var(--theme-surface-muted)] text-[var(--text-secondary)] rounded-xl font-bold transition-all"
               >
-                Cancel
+                Cancelar
               </button>
               <button 
                 type="button"
@@ -400,7 +400,7 @@ export function CandidateActions({ candidate }: CandidateActionsProps) {
                 className="flex-1 py-3 bg-red-600 hover:bg-red-500 text-white rounded-xl font-bold transition-all flex items-center justify-center gap-2"
               >
                 {isDeleting ? <Loader2 size={18} className="animate-spin" /> : <Trash2 size={18} />}
-                Remove
+                Eliminar
               </button>
             </div>
           </div>

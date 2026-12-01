@@ -25,10 +25,10 @@ function openAction(action: string) {
 
 describe('Candidate management dialogs in both appearances', () => {
   it.each([
-    ['Edit Application', 'Editar candidatura'],
-    ['Send Email', 'Enviar mensaje al candidato'],
-    ['Hire Candidate', 'Confirmar contratación'],
-    ['Remove Candidate', 'Eliminar candidato'],
+    ['Editar candidatura', 'Editar candidatura'],
+    ['Enviar mensaje', 'Enviar mensaje al candidato'],
+    ['Contratar candidato', 'Confirmar contratación'],
+    ['Eliminar candidato', 'Eliminar candidato'],
   ])('uses semantic surfaces for %s without executing its server action', (action, dialogName) => {
     render(<CandidateActions candidate={candidate} />);
     openAction(action);
@@ -37,15 +37,15 @@ describe('Candidate management dialogs in both appearances', () => {
     expect(dialog.className).toContain('bg-[var(--theme-panel)]');
     expect(dialog.className).toContain('text-[var(--foreground)]');
     expect(dialog.closest('.theme-workspace')).toBeTruthy();
-    if (action === 'Hire Candidate') {
+    if (action === 'Contratar candidato') {
       expect(dialog.querySelector('strong')?.className).toContain('text-[var(--foreground)]');
-      expect(screen.getByRole('button', { name: 'Confirm hiring' }).className).toContain('bg-[#047857]');
+      expect(screen.getByRole('button', { name: 'Confirmar contratación' }).className).toContain('bg-[#047857]');
     }
   });
 
   it('does not expose hiring for candidates not approved for activation', () => {
     render(<CandidateActions candidate={{ ...candidate, applicationStatus: 'APPLIED' }} />);
     fireEvent.click(screen.getByRole('button', { name: 'Acciones del candidato' }));
-    expect(screen.queryByRole('button', { name: 'Hire Candidate' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Contratar candidato' })).toBeNull();
   });
 });

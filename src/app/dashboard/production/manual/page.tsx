@@ -51,7 +51,7 @@ export default function ManualLogPage() {
           <div className="p-2 rounded-xl bg-white/5 group-hover:bg-white/10 transition-colors">
             <ArrowLeft size={18} />
           </div>
-          <span className="font-medium">Volver al Dashboard</span>
+          <span className="font-medium">Volver al panel</span>
         </Link>
         <h1 className="text-4xl font-black text-white tracking-tight mb-2">Registro de Producción</h1>
         <p className="text-slate-400 text-lg">Ingresa tus minutos trabajados de forma manual</p>
