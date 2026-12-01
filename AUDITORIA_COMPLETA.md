@@ -100,11 +100,17 @@ REQUERIMIENTO: Mantenimiento preventivo y documentación actualizada
 - 607+ tests críticos identity/transcription/admin siguen VERDES sin regressions
 ```
 
+### Smoke de producción 2026-12-01 (solo lectura)
+- Frontend `https://interpretes.rd.ibusiness.com.do`: `/health` → 200 `service: interpretes-rd`; `/api/health` → 200; `/api/version` → `buildId: 56cdaabd…`; `/no-existe` → 404 en español. Backend `https://interpretes.api.ibusiness.com.do`: `/health` → 200 `service: interpreters-api`; `/ready` → 200; `/api/version` → `buildId: 56cdaabd…`.
+- El artefacto desplegado (`56cdaabd`, PR #1435) es anterior a los commits de esta ronda (`ac3361be`, `5a8d037c`, `cd38134c`), por lo que los cambios de localización/fechas y la eliminación de código muerto **no están en producción**; requieren un despliegue manual autorizado.
+- `git ls-remote https://github.com/tadtaxiadvertising/free-interpreters-os.git` devuelve el mismo `main` (`cd38134c`) que `interpretes-rd`: el repo de origen configurado en Easypanel es el mismo (redirect de GitHub), así que no hace falta espejar commits.
+- Consulta de logs vía MCP de Easypanel (`queryServiceLogs`) **BLOQUEADA**: responde HTTP 400 BAD_REQUEST incluso con `projectName`/`serviceName` mínimos. No se inventaron conclusiones sobre errores 500.
+
 ## === PRÓXIMOS PASOS SOLICITADOS ===
 
 1. **Documentar findings tests suite completa** - 4977 passing, 14 failed (pre-existing), 6 skipped, 8 unhandled errors (todos vmThreads pool)
 2. **Continuar con fixes Fase 1** - U2: validación timeout invitación (commiteada), X3: await params pattern (ya estaba compliant)
-3. **Priorizar backlog P3** - **P3-a: centralizar `toLocaleString()` pattern** *(commiteada)* | **P3-b: textos en inglés en componentes admin** *(RESUELTO 2026-12-01)* - Se detectaron y tradujeron strings en inglés reales en `ManualCallForm.tsx` y `roleplays/[id]/page.tsx` (la suposición previa de "~95% cobertura / no encontrados" era incorrecta). Test dirigido 6/6 PASS, `tsc --noEmit` y `eslint` limpios.
+3. **Priorizar backlog P3** - **P3-a: formatos de fecha centralizados** *(RESUELTO 2026-12-01: `formatDate`/`formatTime` en `src/lib/utils.ts`, CSV y `CallHistory` incluidos)* | **P3-b: textos en inglés en componentes admin** *(RESUELTO 2026-12-01)* - Se detectaron y tradujeron strings en inglés reales en `ManualCallForm.tsx` y `roleplays/[id]/page.tsx` (la suposición previa de "~95% cobertura / no encontrados" era incorrecta). Test dirigido 6/6 PASS, `tsc --noEmit` y `eslint` limpios.
 4. **Revisar vitest.config.ts** - Confirmar que no hay `pool: 'vmThreads'` (confirmado AGENTS.md #11, ya revertido)
 5. **Actualizar documentación `docs/`** con nuevo estado tests y roadmap priorizado
 6. **Mantener `npm run lint` y `npx tsc --noEmit`** como gates de validadores pre-deploy
