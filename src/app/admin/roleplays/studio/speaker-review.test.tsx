@@ -99,6 +99,27 @@ describe('Roleplay Studio waveforms and bilingual speaker editing', () => {
         expect(screen.getByRole('status', { name: 'Estado del respaldo local' }).textContent).toContain('Cambios sin respaldar:');
         expect(profileGroup()).toBeTruthy();
       } finally { write.mockRestore(); }
+
+      const currentBackup = localStorage.getItem(STUDIO_RECOVERY_KEY)!;
+      const newerBackup = JSON.stringify({ ...JSON.parse(currentBackup), playhead: 7 });
+      act(() => {
+        window.dispatchEvent(new StorageEvent('storage', {
+          key: 'unrelated-preference', storageArea: localStorage, newValue: 'changed',
+        }));
+      });
+      expect(screen.getByRole('button', { name: 'Pausar guardado local' })).toBeTruthy();
+      act(() => {
+        localStorage.setItem(STUDIO_RECOVERY_KEY, newerBackup);
+        window.dispatchEvent(new StorageEvent('storage', {
+          key: STUDIO_RECOVERY_KEY, storageArea: localStorage, oldValue: currentBackup, newValue: newerBackup,
+        }));
+      });
+      expect(screen.getByRole('status', { name: 'Estado del respaldo local' }).textContent).toContain('Guardado detenido:');
+      expect(screen.queryByRole('button', { name: 'Pausar guardado local' })).toBeNull();
+      expect(screen.queryByRole('button', { name: 'Reanudar guardado local sin recuperar' })).toBeNull();
+      expect(profileGroup()).toBeTruthy();
+      act(() => { window.dispatchEvent(new Event('pagehide')); });
+      expect(localStorage.getItem(STUDIO_RECOVERY_KEY)).toBe(newerBackup);
       cleanup();
       expect(attempt()).toBe(false);
     } finally { fingerprint.mockRestore(); localStorage.removeItem(STUDIO_RECOVERY_KEY); }
