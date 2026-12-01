@@ -2130,6 +2130,16 @@ export default function RoleplayStudioPage() {
     currentCuePage * CUES_PER_PAGE, (currentCuePage + 1) * CUES_PER_PAGE);
   const visibleCueIndices = new Set(visibleCues.map(entry => entry.index));
   const selectedOnCuePage = chosenCueIndices.filter(index => visibleCueIndices.has(index)).length;
+  const activeSubtitleIndex = previewingId?.startsWith('subtitle-')
+    ? Number(previewingId.slice('subtitle-'.length)) : -1;
+  const activeSubtitleCue = reviewCues[activeSubtitleIndex];
+  // A new transcript must not inherit the preview identity of the old one.
+  const previousSubtitleReview = useRef(reviewCues);
+  useEffect(() => {
+    const replaced = previousSubtitleReview.current !== reviewCues;
+    previousSubtitleReview.current = reviewCues;
+    if (replaced && previewingId?.startsWith('subtitle-')) stopPreview();
+  }, [reviewCues, previewingId, stopPreview]);
 
   const coverage = useMemo(
     () => summarizeStudioCoverage(duration,
@@ -3045,6 +3055,19 @@ export default function RoleplayStudioPage() {
             Aplicar selección al editor ({chosenCueIndices.length})
           </button>
             </div>
+          {activeSubtitleCue && (
+            <div role="group" aria-label="Escucha activa de transcripción"
+              className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-[var(--theme-control-border)] bg-[var(--theme-surface-muted)] p-2">
+              <p role="status" className="min-w-0 flex-1 text-xs leading-5 text-[var(--foreground)]">
+                Escuchando turno {activeSubtitleIndex + 1} · {formatTime(activeSubtitleCue.start)}–{formatTime(activeSubtitleCue.end)}
+                {!visibleCueIndices.has(activeSubtitleIndex) && ' · Fuera de la página o filtro actual'}
+              </p>
+              <button type="button" onClick={stopPreview}
+                className="theme-action-secondary min-h-11 rounded-md px-3 py-2 text-xs font-semibold">
+                Detener escucha activa
+              </button>
+            </div>
+          )}
           {(chosenCueIndices.length > 0 || showCueReviewAlertsOnly) && (
             <div className="flex flex-wrap items-center justify-between gap-2">
               {chosenCueIndices.length > 0 && <p role="status" aria-label="Resumen de calidad de selección SRT"
