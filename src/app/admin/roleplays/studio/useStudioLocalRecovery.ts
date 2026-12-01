@@ -19,6 +19,7 @@ type Options = {
   activeProductionKeys: ReadonlyMap<string,string> | null;
   activeAudioFile: {current: File | null};
   editorRevision: {current: number};
+  editorialMetadataRevision: {current: number};
   player: {current: HTMLMediaElement | null};
   disabled: boolean;
   hasActiveEditorWork: boolean;
@@ -29,7 +30,7 @@ type Options = {
  * state, playback, and publication remain responsibilities of the editor. */
 export function useStudioLocalRecovery({
   audio,duration,segments,excludedTurns,confirmedIds,workspaceTurnId,editorialTopic,activeProductionKeys,
-  activeAudioFile,editorRevision,player,disabled,hasActiveEditorWork,onRestore,
+  activeAudioFile,editorRevision,editorialMetadataRevision,player,disabled,hasActiveEditorWork,onRestore,
 }: Options) {
   const [recoveryEnabled, setRecoveryEnabled] = useState(false);
   const [recoveryAvailable, setRecoveryAvailable] = useState(false);
@@ -71,6 +72,7 @@ export function useStudioLocalRecovery({
     if (!audio || !duration || disabled || recoveryVerification.current !== null) return;
     const source = audio;
     const revision = editorRevision.current;
+    const metadataRevision = editorialMetadataRevision.current;
     const operation = ++recoveryOperation.current;
     try {
       const raw = localStorage.getItem(STUDIO_RECOVERY_KEY);
@@ -82,7 +84,7 @@ export function useStudioLocalRecovery({
       setRecoveryStatus('Verificando grabación…');
       const hash = await fingerprintLocalMedia(source);
       if (operation !== recoveryOperation.current || activeAudioFile.current !== source) return;
-      if (revision !== editorRevision.current) {
+      if (revision !== editorRevision.current || metadataRevision !== editorialMetadataRevision.current) {
         setRecoveryStatus('El proyecto cambió durante la verificación. Inténtalo de nuevo.');
         return;
       }
