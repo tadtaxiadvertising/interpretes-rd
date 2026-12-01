@@ -1440,6 +1440,13 @@ describe('Roleplay Studio waveforms and bilingual speaker editing', () => {
     expect(navigation.getByRole('button', { name: 'Siguiente alerta' })).toHaveProperty('disabled', true);
     fireEvent.click(navigation.getByRole('button', { name: 'Alerta anterior' }));
     expect(document.activeElement?.id).toBe('studio-srt-cue-2');
+    const search = screen.getByRole('searchbox', { name: 'Buscar turnos en transcripción' });
+    fireEvent.change(search, { target: { value: 'idioma: pendiente' } });
+    expect(navigation.getByRole('status').textContent).toContain('1 turnos con alertas en la vista actual');
+    expect(navigation.getByRole('button', { name: 'Ir a primera alerta' })).toBeTruthy();
+    fireEvent.change(search, { target: { value: '' } });
+    expect(navigation.getByRole('button', { name: 'Ir a primera alerta' })).toBeTruthy();
+    expect(navigation.getByRole('button', { name: 'Alerta anterior' })).toHaveProperty('disabled', true);
     expect(player.play).not.toHaveBeenCalled();
     expect(screen.getByRole('button', { name: 'Aplicar selección al editor (4)' })).toHaveProperty('disabled', false);
     expect(screen.getByText(/Intervenciones \(0\/25\)/)).toBeTruthy();
