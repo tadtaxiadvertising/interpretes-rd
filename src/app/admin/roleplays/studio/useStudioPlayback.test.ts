@@ -99,6 +99,59 @@ describe('studio playback coordinator',()=>{
     expect(result.current.editorPlaybackRevision).toBe(revision+1);
     expect(pairPause).not.toHaveBeenCalled();
   });
+  it('ignores metadata, cursor, pause, ended and error events from a retired primary element',()=>{
+    const {result,primary,primaryPause,setDuration,setError}=setup();
+    const retired=document.createElement('audio');
+    Object.defineProperty(retired,'duration',{value:180});
+    Object.defineProperty(retired,'ended',{value:true});
+    Object.defineProperty(retired,'error',{value:{code:3}});
+    retired.currentTime=20;
+    act(()=>result.current.previewSimpleSegment(turn));
+    act(()=>{
+      const handlers=result.current.mediaHandlers;
+      handlers.onLoadedMetadata(event(retired));
+      handlers.onTimeUpdate(event(retired));
+      handlers.onPause(event(retired));
+      handlers.onEnded(event(retired));
+      handlers.onError(event(retired));
+    });
+    expect(result.current.playhead).toBe(1);
+    expect(result.current.previewingId).toBe('a');
+    expect(primaryPause).not.toHaveBeenCalled();
+    expect(setDuration).not.toHaveBeenCalled();
+    expect(setError).not.toHaveBeenCalled();
+    // The current element must still be able to update the cursor and stop.
+    act(()=>{primary.currentTime=4;result.current.mediaHandlers.onTimeUpdate(event(primary));});
+    expect(result.current.playhead).toBe(4);
+    expect(primaryPause).toHaveBeenCalledOnce();
+    expect(result.current.previewingId).toBeNull();
+  });
+  it('ignores retired auxiliary events without interrupting the current compound preview',()=>{
+    const {result,pair,pairPause,setError}=setup();
+    const retired=document.createElement('audio');
+    Object.defineProperty(retired,'ended',{value:true});
+    Object.defineProperty(retired,'error',{value:{code:3}});
+    retired.currentTime=13;
+    const plan={first:{start:1,end:4},second:{start:10,end:13},skippedSeconds:6,selectedSeconds:6};
+    act(()=>result.current.startPairPreview('a',plan,vi.fn(),vi.fn()));
+    act(()=>{
+      const handlers=result.current.pairMediaHandlers;
+      handlers.onTimeUpdate(event(retired));
+      handlers.onPause(event(retired));
+      handlers.onEnded(event(retired));
+      handlers.onError(event(retired));
+    });
+    expect(result.current.pairPreviewId).toBe('a');
+    expect(pair.currentTime).toBe(1);
+    expect(retired.currentTime).toBe(13);
+    expect(pairPause).not.toHaveBeenCalled();
+    expect(setError).not.toHaveBeenCalled();
+    act(()=>{pair.currentTime=4;result.current.pairMediaHandlers.onTimeUpdate(event(pair));});
+    expect(pair.currentTime).toBe(10);
+    act(()=>{pair.currentTime=13;result.current.pairMediaHandlers.onTimeUpdate(event(pair));});
+    expect(pairPause).toHaveBeenCalledOnce();
+    expect(result.current.pairPreviewId).toBeNull();
+  });
   it('invalidates a pending rejection on unmount',async()=>{
     const {result,primaryPlay,setError,unmount}=setup();
     let reject!: (reason: Error)=>void;
