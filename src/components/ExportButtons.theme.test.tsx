@@ -37,7 +37,7 @@ describe('shared CSV export controls', () => {
     expect(button.disabled).toBe(false);
     fireEvent.click(button);
     expect(downloadCsv).toHaveBeenCalledWith(
-      'ID,External ID,Name,Email,Status,Campaign,Tariff/Min,Tariff/Hour,Created At\n1,TEST-1,"Ejemplo",N/A,Activo,"N/A",2,120.00,' + new Date('2026-01-01T12:00:00Z').toLocaleDateString(),
+      'ID,External ID,Name,Email,Status,Campaign,Tariff/Min,Tariff/Hour,Created At\n1,TEST-1,"Ejemplo",N/A,Activo,"N/A",2,120.00,01/01/2026',
       expect.stringMatching(/^interpreters_export_\d{4}-\d{2}-\d{2}\.csv$/),
     );
   });

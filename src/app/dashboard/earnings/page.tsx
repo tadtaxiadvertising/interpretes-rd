@@ -10,6 +10,7 @@ import {
   AlertCircle
 } from 'lucide-react';
 import prisma from '@/lib/prisma';
+import { formatDate } from '@/lib/utils';
 
 export const dynamic = 'force-dynamic';
 
@@ -132,7 +133,7 @@ export default async function EarningsPage() {
                 <tr key={record.id} className="hover:bg-[var(--theme-hover)] transition-colors">
                   <td className="p-6">
                     <div className="text-[var(--foreground)] font-medium">
-                      {new Date(record.periodStart).toLocaleDateString()} - {new Date(record.periodEnd).toLocaleDateString()}
+                      {formatDate(record.periodStart)} - {formatDate(record.periodEnd)}
                     </div>
                   </td>
                   <td className="p-6 text-[var(--text-secondary)]">{(record.totalMinutes / 60).toFixed(2)}h</td>

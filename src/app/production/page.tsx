@@ -2,7 +2,7 @@ import React from 'react';
 import Link from 'next/link';
 import { Clock, Plus, Calendar, Zap, PhoneCall } from 'lucide-react';
 import prisma from '@/lib/prisma';
-import { cn } from '@/lib/utils';
+import { cn, formatDate } from '@/lib/utils';
 import { ProductionLogActions } from '@/components/admin/ProductionLogActions';
 import { ProductionLogControls } from '@/components/admin/ProductionLogControls';
 
@@ -308,7 +308,7 @@ export default async function ProductionPage({ searchParams }: { searchParams: P
                         </div>
                       </div>
                     </td>
-                    <td className="py-6 px-4 text-[var(--text-secondary)] text-sm"><span className="flex items-center gap-2"><Calendar size={14} />{row.date ? row.date.toLocaleDateString() : '—'}</span></td>
+                    <td className="py-6 px-4 text-[var(--text-secondary)] text-sm"><span className="flex items-center gap-2"><Calendar size={14} />{row.date ? formatDate(row.date) : '—'}</span></td>
                     <td className="py-6 px-4 text-[var(--foreground)] font-mono">{row.interpretedMinutes}m</td>
                     <td className="py-6 px-4 text-[var(--text-secondary)]">{row.callsAttended}</td>
                     <td className="py-6 px-4">

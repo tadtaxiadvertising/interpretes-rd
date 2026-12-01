@@ -4,6 +4,7 @@ import React from 'react';
 import { Download } from 'lucide-react';
 import { downloadCsv } from '@/lib/download-csv';
 import { csvTextCell } from '@/lib/legacy-csv-cells';
+import { formatDate } from '@/lib/utils';
 import { candidateStatusDisplay } from '@/lib/recruitment/status-display';
 
 interface Candidate {
@@ -51,7 +52,7 @@ export function ExportCandidatesButton({ data }: ExportCandidatesButtonProps) {
       csvTextCell(candidate.speedtestMbps ? `${candidate.speedtestMbps} Mbps` : 'N/A'),
       csvTextCell(candidateStatusDisplay(candidate.applicationStatus).label),
       csvTextCell(candidate.resultRoleplay ? `${candidate.resultRoleplay}%` : 'N/A'),
-      csvTextCell(new Date(candidate.fechaPostulacion).toLocaleDateString())
+      csvTextCell(formatDate(candidate.fechaPostulacion))
     ].join(','));
 
     const csvContent = [headers.join(','), ...csvRows].join('\n');

@@ -4,6 +4,7 @@ import React from 'react';
 import { Download } from 'lucide-react';
 import { downloadCsv } from '@/lib/download-csv';
 import { csvTextCell, csvNumberCell } from '@/lib/legacy-csv-cells';
+import { formatDate } from '@/lib/utils';
 
 interface Interpreter {
   id: number;
@@ -45,7 +46,7 @@ export function ExportInterpretersButton({ data }: ExportInterpretersButtonProps
       csvTextCell(interpreter.campaign || 'N/A', true),
       csvNumberCell(interpreter.tariffPerMinute),
       csvNumberCell((parseFloat(interpreter.tariffPerMinute.toString()) * 60).toFixed(2)),
-      csvTextCell(new Date(interpreter.createdAt).toLocaleDateString())
+      csvTextCell(formatDate(interpreter.createdAt))
     ].join(','));
 
     const csvContent = [headers.join(','), ...csvRows].join('\n');
