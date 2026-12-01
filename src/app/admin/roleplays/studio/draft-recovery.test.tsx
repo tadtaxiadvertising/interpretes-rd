@@ -488,7 +488,7 @@ describe('Roleplay Studio editable project recovery', () => {
   });
 
   it('does not let an invalidated draft save block or release a newer save', async () => {
-    const { upload, player } = selectSource();
+    const { upload } = selectSource();
     let finishOld!: (value: string) => void;
     let finishNew!: (value: string) => void;
     vi.mocked(sha256StudioAudio).mockImplementationOnce(() => new Promise<string>(resolve => { finishOld = resolve; }));
@@ -504,9 +504,11 @@ describe('Roleplay Studio editable project recovery', () => {
     expect(sha256StudioAudio).toHaveBeenCalledOnce();
     expect(attemptReload()).toBe(true);
 
+    vi.mocked(URL.createObjectURL).mockReturnValueOnce('blob:replacement-audio');
     fireEvent.change(upload, {
       target: { files: [new File(['ID4'], 'different.mp3', { type: 'audio/mpeg' })] },
     });
+    const player = document.querySelector<HTMLAudioElement>('audio[controls]')!;
     Object.defineProperty(player, 'duration', { configurable: true, value: 90 });
     fireEvent.loadedMetadata(player);
     expect(attemptReload()).toBe(false);
@@ -575,7 +577,7 @@ describe('Roleplay Studio editable project recovery', () => {
   });
 
   it('discards an old project if the administrator loads a different audio during hashing', async () => {
-    const { upload, player } = selectSource();
+    const { upload } = selectSource();
     let finishHash!: (value: string) => void;
     const hashPending = new Promise<string>(resolve => { finishHash = resolve; });
     vi.mocked(sha256StudioAudio).mockImplementationOnce(() => hashPending);
@@ -586,9 +588,11 @@ describe('Roleplay Studio editable project recovery', () => {
     await act(async () => { await Promise.resolve(); });
     expect(sha256StudioAudio).toHaveBeenCalledTimes(1);
 
+    vi.mocked(URL.createObjectURL).mockReturnValueOnce('blob:replacement-audio');
     fireEvent.change(upload, {
       target: { files: [new File(['ID4'], 'different.mp3', { type: 'audio/mpeg' })] },
     });
+    const player = document.querySelector<HTMLAudioElement>('audio[controls]')!;
     Object.defineProperty(player, 'duration', { configurable: true, value: 90 });
     fireEvent.loadedMetadata(player);
     await act(async () => {
