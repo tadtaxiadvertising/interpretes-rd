@@ -1519,6 +1519,7 @@ describe('Roleplay Studio waveforms and bilingual speaker editing', () => {
     expect(navigation.getByRole('status').textContent).toContain('Alerta 1 de 1 · Turno 3');
     fireEvent.click(remove);
     expect(screen.queryByRole('group', { name: 'Navegación de alertas de transcripción' })).toBeNull();
+    expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Restablecer filtros SRT' }));
     expect(screen.getByRole('button', { name: 'Aplicar selección al editor (1)' })).toHaveProperty('disabled', false);
     fireEvent.click(screen.getByRole('button', { name: 'Restablecer filtros SRT' }));
     expect(screen.getByRole('checkbox', { name: 'Seleccionar turno 1' })).toHaveProperty('checked', false);
@@ -1610,6 +1611,7 @@ describe('Roleplay Studio waveforms and bilingual speaker editing', () => {
     fireEvent.click(navigation.getByRole('button', { name: 'Ir a primera alerta' }));
     fireEvent.click(navigation.getByRole('button', { name: 'Retirar de la selección y continuar' }));
     expect(screen.queryByRole('group', { name: 'Navegación de alertas de transcripción' })).toBeNull();
+    expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Restablecer filtros SRT' }));
     expect(apply.disabled).toBe(false);
     expect(apply.textContent).toContain('(1)');
     fireEvent.click(screen.getByRole('button', { name: 'Restablecer filtros SRT' }));
