@@ -1250,6 +1250,82 @@ describe('Roleplay Studio waveforms and bilingual speaker editing', () => {
     expect(player.play).toHaveBeenCalledOnce();
   });
 
+  it('keeps a hidden transcript audition stoppable without changing the selection', async () => {
+    const player = selectAudio();
+    const source = new File(['srt'], 'hidden-preview.srt', { type: 'text/plain' });
+    const stamp = (seconds: number) =>
+      `00:${String(Math.floor(seconds / 60)).padStart(2, '0')}:${String(seconds % 60).padStart(2, '0')},000`;
+    const transcript = Array.from({ length: 80 }, (_, index) =>
+      `${index + 1}\n${stamp(index)} --> ${stamp(index + 1)}\nDoctor (EN): Turn ${index + 1}`).join('\n\n');
+    Object.defineProperty(source, 'text', { value: async () => transcript });
+    await act(async () => {
+      fireEvent.change(screen.getByLabelText(/Opcional: importar tiempos de transcripción/i), {
+        target: { files: [source] },
+      });
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Limpiar selección SRT' }));
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Seleccionar turno 2' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Escuchar solo turno 2' }));
+    const active = screen.getByRole('group', { name: 'Escucha activa de transcripción' });
+    expect(within(active).getByRole('status').textContent).toContain('Escuchando turno 2');
+    expect(player.currentTime).toBe(1);
+    fireEvent.click(screen.getByRole('button', { name: 'Siguiente página SRT' }));
+    expect(screen.queryByRole('button', { name: 'Detener escucha de turno 2' })).toBeNull();
+    expect(within(active).getByRole('status').textContent).toContain('Fuera de la página o filtro actual');
+    fireEvent.change(screen.getByRole('searchbox', { name: 'Buscar turnos en transcripción' }), {
+      target: { value: 'not present' },
+    });
+    expect(within(active).getByRole('button', { name: 'Detener escucha activa' })).toBeTruthy();
+    const pausesBefore = vi.mocked(player.pause).mock.calls.length;
+    fireEvent.click(within(active).getByRole('button', { name: 'Detener escucha activa' }));
+    expect(vi.mocked(player.pause).mock.calls.length).toBe(pausesBefore + 1);
+    expect(screen.queryByRole('group', { name: 'Escucha activa de transcripción' })).toBeNull();
+    expect(player.play).toHaveBeenCalledOnce();
+    expect(screen.getByText(/80 turnos disponibles y 1 seleccionados/)).toBeTruthy();
+    fireEvent.change(screen.getByRole('searchbox', { name: 'Buscar turnos en transcripción' }), {
+      target: { value: '' },
+    });
+    expect(screen.getByRole('checkbox', { name: 'Seleccionar turno 2' })).toHaveProperty('checked', true);
+    expect(screen.getByText(/Intervenciones \(0\/25\)/)).toBeTruthy();
+  });
+
+  it('stops an old transcript audition when a replacement transcript is accepted', async () => {
+    const player = selectAudio();
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(true);
+    const source = (name: string, offset: number) => {
+      const file = new File(['srt'], name, { type: 'text/plain' });
+      const stamp = (seconds: number) =>
+        `00:${String(Math.floor(seconds / 60)).padStart(2, '0')}:${String(seconds % 60).padStart(2, '0')},000`;
+      const transcript = Array.from({ length: 26 }, (_, index) =>
+        `${index + 1}\n${stamp(index + offset)} --> ${stamp(index + offset + 1)}\nDoctor (EN): Turn ${index + 1}`).join('\n\n');
+      Object.defineProperty(file, 'text', { value: async () => transcript });
+      return file;
+    };
+    const importFile = async (file: File) => {
+      await act(async () => {
+        fireEvent.change(screen.getByLabelText(/Opcional: importar tiempos de transcripción/i), {
+          target: { files: [file] },
+        });
+      });
+    };
+    await importFile(source('first.srt', 0));
+    fireEvent.click(screen.getByRole('button', { name: 'Escuchar solo turno 2' }));
+    expect(screen.getByRole('group', { name: 'Escucha activa de transcripción' })).toBeTruthy();
+    const pausesBefore = vi.mocked(player.pause).mock.calls.length;
+    confirm.mockReturnValue(false);
+    await importFile(source('declined.srt', 10));
+    expect(screen.getByRole('group', { name: 'Escucha activa de transcripción' })).toBeTruthy();
+    expect(vi.mocked(player.pause).mock.calls.length).toBe(pausesBefore);
+    confirm.mockReturnValue(true);
+    await importFile(source('accepted.srt', 10));
+    expect(screen.queryByRole('group', { name: 'Escucha activa de transcripción' })).toBeNull();
+    expect(vi.mocked(player.pause).mock.calls.length).toBe(pausesBefore + 1);
+    expect(player.play).toHaveBeenCalledOnce();
+    fireEvent.click(screen.getByRole('button', { name: 'Escuchar solo turno 2' }));
+    expect(player.currentTime).toBe(11);
+    expect(player.play).toHaveBeenCalledTimes(2);
+  });
+
   it('includes explicit language mismatches in the selected transcript alerts without altering cuts', async () => {
     const player = selectAudio();
     const source = new File(['srt'], 'languages.srt', { type: 'text/plain' });
