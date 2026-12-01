@@ -2,6 +2,7 @@
 
 import React, { useState } from 'react';
 import { History, Search, Clock } from 'lucide-react';
+import { formatDate, formatTime } from '@/lib/utils';
 
 interface Call {
   id: number;
@@ -18,16 +19,6 @@ function formatDuration(seconds: number): string {
   return `${m}m ${s}s`;
 }
 
-function formatDate(iso: string): string {
-  const d = new Date(iso);
-  return d.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
-}
-
-function formatTime(iso: string): string {
-  const d = new Date(iso);
-  return d.toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit' });
-}
-
 export function CallHistory({ calls }: { calls: Call[] }) {
   const [searchTerm, setSearchTerm] = useState('');
 
@@ -42,14 +33,14 @@ export function CallHistory({ calls }: { calls: Call[] }) {
       <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
         <div className="flex items-center gap-3">
           <History size={22} className="text-[var(--theme-purple)]" />
-          <h3 className="text-xl font-bold text-[var(--foreground)]">Call History</h3>
+          <h3 className="text-xl font-bold text-[var(--foreground)]">Historial de llamadas</h3>
         </div>
         
         <div className="relative flex-1 max-w-sm">
           <Search className="absolute left-3 top-1/2 -translate-y-1/2 text-[var(--text-tertiary)]" size={16} />
           <input
             type="text"
-            placeholder="Search by date (e.g. May 1)..."
+            placeholder="Buscar por fecha (ej. 28/11/2026)..."
             value={searchTerm}
             onChange={(e) => setSearchTerm(e.target.value)}
             className="w-full bg-[var(--theme-control-bg)] border border-[var(--theme-control-border)] rounded-xl py-2 pl-10 pr-4 text-sm text-[var(--theme-control-text)] focus:outline-none focus:border-[var(--theme-focus)] transition-colors"
@@ -73,14 +64,14 @@ export function CallHistory({ calls }: { calls: Call[] }) {
               </div>
               <div className="grid grid-cols-2 gap-4 pt-3 border-t border-[var(--border)]">
                 <div>
-                  <p className="text-xs text-[var(--text-tertiary)] mb-1">Duration</p>
+                  <p className="text-xs text-[var(--text-tertiary)] mb-1">Duración</p>
                   <div className="inline-flex items-center gap-1.5 px-2 py-1 rounded-lg bg-[var(--theme-surface-muted)] text-[var(--foreground)] text-xs font-mono">
                     <Clock size={12} className="text-[var(--text-secondary)]" />
                     {call.duration_seconds ? formatDuration(call.duration_seconds) : '—'}
                   </div>
                 </div>
                 <div>
-                  <p className="text-xs text-[var(--text-tertiary)] mb-1">Rate</p>
+                  <p className="text-xs text-[var(--text-tertiary)] mb-1">Tarifa</p>
                   <p className="text-[var(--text-secondary)] text-xs font-medium">RD${(Number(call.tariff_snapshot) * 60).toFixed(2)}/hr</p>
                 </div>
               </div>
@@ -92,10 +83,10 @@ export function CallHistory({ calls }: { calls: Call[] }) {
         <table className="w-full text-left hidden md:table">
           <thead>
             <tr className="text-[var(--text-tertiary)] text-xs uppercase tracking-wider border-b border-[var(--border)]">
-              <th className="pb-4 px-2 font-semibold">Date & Time</th>
-              <th className="pb-4 px-2 font-semibold text-center">Duration</th>
-              <th className="pb-4 px-2 font-semibold text-center">Hourly Rate</th>
-              <th className="pb-4 px-2 font-semibold text-right">Earnings</th>
+              <th className="pb-4 px-2 font-semibold">Fecha y hora</th>
+              <th className="pb-4 px-2 font-semibold text-center">Duración</th>
+              <th className="pb-4 px-2 font-semibold text-center">Tarifa por hora</th>
+              <th className="pb-4 px-2 font-semibold text-right">Ganancias</th>
             </tr>
           </thead>
           <tbody className="divide-y divide-[var(--border)]">
@@ -131,7 +122,7 @@ export function CallHistory({ calls }: { calls: Call[] }) {
         {filteredCalls.length === 0 && (
           <div className="py-20 text-center">
             <History size={40} className="mx-auto text-[var(--text-tertiary)] mb-4" />
-            <p className="text-[var(--text-tertiary)] font-medium">No calls found match your search.</p>
+            <p className="text-[var(--text-tertiary)] font-medium">No se encontraron llamadas que coincidan con la búsqueda.</p>
           </div>
         )}
       </div>

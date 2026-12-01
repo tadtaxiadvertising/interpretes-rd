@@ -2,7 +2,7 @@ import React from 'react';
 import { getCurrentUser } from '@/lib/auth/actions';
 import { redirect } from 'next/navigation';
 import { Phone } from 'lucide-react';
-import { cn } from '@/lib/utils';
+import { cn, formatDate, formatTime } from '@/lib/utils';
 import ManualCallForm from './ManualCallForm';
 import prisma from '@/lib/prisma';
 
@@ -82,15 +82,15 @@ export default async function AdminCallsPage() {
             <tbody className="divide-y divide-white/5">
               {calls?.map((call) => {
                 const isActive = !call.endedAt;
-                const startDate = new Date(call.startedAt || Date.now());
+                const startedAt = call.startedAt || new Date();
                 return (
                   <tr key={call.id} className="hover:bg-white/5 transition-colors">
-                    <td className="py-3 px-2 text-white font-medium">{call.interpreter?.name || nameMap.get(call.interpreterId!) || 'Unknown'}</td>
+                    <td className="py-3 px-2 text-white font-medium">{call.interpreter?.name || nameMap.get(call.interpreterId!) || 'Desconocido'}</td>
                     <td className="py-3 px-2 text-gray-400 text-sm">
-                      {startDate.toLocaleDateString('en-US', { month: 'short', day: 'numeric' })}
+                      {formatDate(startedAt)}
                     </td>
                     <td className="py-3 px-2 text-gray-400 text-sm">
-                      {startDate.toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit' })}
+                      {formatTime(startedAt)}
                     </td>
                     <td className="py-3 px-2 text-white font-medium text-sm">
                       {call.durationSeconds ? formatDuration(call.durationSeconds) : '—'}

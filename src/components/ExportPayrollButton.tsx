@@ -4,6 +4,7 @@ import React from 'react';
 import { Download } from 'lucide-react';
 import { downloadCsv } from '@/lib/download-csv';
 import { csvTextCell, csvNumberCell } from '@/lib/legacy-csv-cells';
+import { formatDate } from '@/lib/utils';
 
 interface PayrollRecord {
   id: string;
@@ -49,8 +50,8 @@ export function ExportPayrollButton({ data }: ExportPayrollButtonProps) {
     const csvRows = data.map(record => [
       csvTextCell(record.interpreter.name, true),
       csvTextCell(record.interpreter.emailCorporativo || 'N/A'),
-      csvTextCell(new Date(record.periodStart).toLocaleDateString()),
-      csvTextCell(new Date(record.periodEnd).toLocaleDateString()),
+      csvTextCell(formatDate(record.periodStart)),
+      csvTextCell(formatDate(record.periodEnd)),
       csvNumberCell(record.totalMinutes),
       csvNumberCell(record.grossTotal),
       csvNumberCell(record.qualityBonus),

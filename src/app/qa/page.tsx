@@ -4,7 +4,7 @@ import { redirect } from 'next/navigation';
 import prismaClient from '@/lib/prisma';
 import { QAEngine } from '@/components/QAEngine';
 import { ShieldAlert, CheckCircle2 } from 'lucide-react';
-import { cn } from '@/lib/utils';
+import { cn, formatDate } from '@/lib/utils';
 import { qaRecentScoreDisplay } from '@/lib/qa-recent-score-display';
 
 export const dynamic = 'force-dynamic';
@@ -109,7 +109,7 @@ export default async function QAPage(props: PageProps) {
                     </div>
                     <div className="mt-3 pt-3 border-t border-[var(--border)] flex justify-between items-center">
                       <p className="text-[10px] text-[var(--text-tertiary)] font-mono tracking-wider">
-                        QA-{score.id} • {new Date(score.auditDate).toLocaleDateString()}
+                        QA-{score.id} • {formatDate(score.auditDate)}
                       </p>
                       <p className="text-[10px] font-bold uppercase text-[var(--text-secondary)]">
                         {display.criticalLabel ? (
