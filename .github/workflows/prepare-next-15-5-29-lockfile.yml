@@ -1,0 +1,84 @@
+name: Prepare Next.js 15.5.29 lockfile (temporary)
+
+# Diagnostic candidate only. Do not merge this workflow or use it to deploy.
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - '.github/workflows/prepare-next-15-5-29-lockfile.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  prepare:
+    if: ${{ github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'security/prepare-next-15-5-29-lockfile' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Resolve exact patch versions from npm
+        shell: bash
+        run: |
+          set -euo pipefail
+          npm install --package-lock-only --ignore-scripts --legacy-peer-deps --no-audit --no-fund --save-exact next@15.5.29
+          npm install --package-lock-only --ignore-scripts --legacy-peer-deps --no-audit --no-fund --save-dev --save-exact eslint-config-next@15.5.29
+          node --input-type=module <<'NODE'
+          import { readFileSync } from 'node:fs';
+          import { execFileSync } from 'node:child_process';
+          import { isDeepStrictEqual } from 'node:util';
+          const previous = JSON.parse(execFileSync('git',['show','HEAD:package.json'],{encoding:'utf8'}));
+          const next = JSON.parse(readFileSync('package.json','utf8'));
+          if (previous.dependencies.next !== '15.5.28' || previous.devDependencies['eslint-config-next'] !== '15.5.28') throw new Error('Unexpected base');
+          previous.dependencies.next = '15.5.29';
+          previous.devDependencies['eslint-config-next'] = '15.5.29';
+          if (!isDeepStrictEqual(previous,next)) throw new Error('Unexpected manifest changes');
+          const before = JSON.parse(execFileSync('git',['show','HEAD:package-lock.json'],{encoding:'utf8'}));
+          const after = JSON.parse(readFileSync('package-lock.json','utf8'));
+          const related = /^node_modules\/(next|eslint-config-next|@next\/(env|eslint-plugin-next|swc-[^/]+))$/;
+          const changed = [];
+          for (const key of new Set([...Object.keys(before.packages),...Object.keys(after.packages)])) {
+            const old = before.packages[key], entry = after.packages[key];
+            if (isDeepStrictEqual(old,entry)) continue;
+            changed.push(key);
+            if (key === '') {
+              const expected = structuredClone(old);
+              expected.dependencies.next = '15.5.29';
+              expected.devDependencies['eslint-config-next'] = '15.5.29';
+              if (!isDeepStrictEqual(expected,entry)) throw new Error('Unexpected root lockfile change');
+              continue;
+            }
+            if (!related.test(key) || old?.version !== '15.5.28' || entry?.version !== '15.5.29') throw new Error('Unrelated or unexpected dependency change: '+key);
+            if (!/^sha512-[A-Za-z0-9+/]+={0,2}$/.test(entry.integrity??'') || !entry.resolved?.startsWith('https://registry.npmjs.org/')) throw new Error('Missing registry provenance: '+key);
+          }
+          for (const key of Object.keys(before.packages).filter(key=>related.test(key))) {
+            if (after.packages[key]?.version !== '15.5.29') throw new Error('Unpatched related package: '+key);
+          }
+          if (after.packages['node_modules/cross-spawn']?.version !== '7.1.0') throw new Error('Critical fix lost');
+          console.log('Changed entries:',JSON.stringify(changed));
+          NODE
+          git diff --stat
+          git diff -- package.json package-lock.json
+          git diff --exit-code -- interpreters-api/package.json interpreters-api/package-lock.json
+      - name: Audit and verify install without production credentials
+        shell: bash
+        run: |
+          set -euo pipefail
+          npm audit --package-lock-only --json > "$RUNNER_TEMP/next-patch-audit.json" || true
+          node scripts/ci/evaluate-dependency-audit.mjs "$RUNNER_TEMP/next-patch-audit.json"
+          node --input-type=module -e "import {readFileSync} from 'node:fs'; const a=JSON.parse(readFileSync(process.argv[1],'utf8')); if(a.vulnerabilities?.next) throw Error('Next.js advisory remains');" "$RUNNER_TEMP/next-patch-audit.json"
+          npm ci --ignore-scripts --legacy-peer-deps --no-audit --no-fund
+          node -e "if(require('next/package.json').version!=='15.5.29') process.exit(1)"
+      - name: Preserve verified candidate
+        uses: actions/upload-artifact@v4
+        with:
+          name: next-15-5-29-lockfile-candidate
+          path: |
+            package.json
+            package-lock.json
+          retention-days: 3
