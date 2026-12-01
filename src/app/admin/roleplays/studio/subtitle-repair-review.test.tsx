@@ -292,7 +292,7 @@ describe('Audio Studio repaired SRT import safety', () => {
     const captions = Array.from({ length: 30 }, (_, index) => [
       String(index + 1),
       stamp(index * 3) + ' --> ' + stamp(index * 3 + 2),
-      index === 1 ? 'Speaker without label' : 'Doctor: Verified role',
+      index === 1 ? 'Speaker without label' : 'Doctor (EN): Verified role and language label',
     ].join('\n')).join('\n\n');
     const file = new File(['srt'], 'review.srt', { type: 'text/plain' });
     Object.defineProperty(file, 'text', { value: async () => captions });
@@ -307,8 +307,9 @@ describe('Audio Studio repaired SRT import safety', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Limpiar selección SRT' }));
     fireEvent.click(screen.getByRole('checkbox', { name: 'Seleccionar turno 1' }));
     fireEvent.click(screen.getByRole('checkbox', { name: 'Seleccionar turno 2' }));
-    expect(screen.getByRole('status', { name: 'Resumen de calidad de selección SRT' })
-      .textContent).toContain('1 sin hablante identificado');
+    const summary = screen.getByRole('status', { name: 'Resumen de calidad de selección SRT' });
+    expect(summary.textContent).toContain('1 sin hablante identificado');
+    expect(summary.textContent).toContain('1 con idioma pendiente');
 
     fireEvent.click(screen.getByRole('button', { name: 'Revisar 1 turno con alerta' }));
     expect((screen.getByRole('checkbox', { name: 'Solo seleccionados' }) as HTMLInputElement).checked)
