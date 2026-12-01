@@ -1409,6 +1409,84 @@ describe('Roleplay Studio waveforms and bilingual speaker editing', () => {
     expect(screen.getByRole('checkbox', { name: 'Seleccionar turno 2' })).toHaveProperty('checked', true);
   });
 
+  it('navigates selected transcript alerts in order without playing audio or changing cuts', async () => {
+    const player = selectAudio();
+    const file = new File(['srt'], 'alert-navigation.srt', { type: 'text/plain' });
+    const stamp = (seconds: number) =>
+      `00:${String(Math.floor(seconds / 60)).padStart(2, '0')}:${String(seconds % 60).padStart(2, '0')},000`;
+    const labels = ['Doctor', 'Patient (ES)', 'Doctor (ES)', 'Speaker 1 (EN)'];
+    const transcript = Array.from({ length: 26 }, (_, index) =>
+      `${index + 1}\n${stamp(index * 2)} --> ${stamp(index * 2 + 1)}\n${labels[index % 4]}: Turn ${index + 1}`).join('\n\n');
+    Object.defineProperty(file, 'text', { value: async () => transcript });
+    await act(async () => {
+      fireEvent.change(screen.getByLabelText(/Opcional: importar tiempos de transcripción/i), {
+        target: { files: [file] },
+      });
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Limpiar selección SRT' }));
+    for (const number of [1, 2, 3, 4]) {
+      fireEvent.click(screen.getByRole('checkbox', { name: `Seleccionar turno ${number}` }));
+    }
+    fireEvent.click(screen.getByRole('button', { name: 'Revisar 3 turnos con alertas' }));
+    const navigation = within(screen.getByRole('group', { name: 'Navegación de alertas de transcripción' }));
+    expect(navigation.getByRole('button', { name: 'Alerta anterior' })).toHaveProperty('disabled', true);
+    fireEvent.click(navigation.getByRole('button', { name: 'Ir a primera alerta' }));
+    expect(document.activeElement?.id).toBe('studio-srt-cue-0');
+    expect(navigation.getByRole('status').textContent).toContain('Alerta 1 de 3 · Turno 1');
+    fireEvent.click(navigation.getByRole('button', { name: 'Siguiente alerta' }));
+    expect(document.activeElement?.id).toBe('studio-srt-cue-2');
+    fireEvent.click(navigation.getByRole('button', { name: 'Siguiente alerta' }));
+    expect(document.activeElement?.id).toBe('studio-srt-cue-3');
+    expect(navigation.getByRole('button', { name: 'Siguiente alerta' })).toHaveProperty('disabled', true);
+    fireEvent.click(navigation.getByRole('button', { name: 'Alerta anterior' }));
+    expect(document.activeElement?.id).toBe('studio-srt-cue-2');
+    const search = screen.getByRole('searchbox', { name: 'Buscar turnos en transcripción' });
+    fireEvent.change(search, { target: { value: 'idioma: pendiente' } });
+    expect(navigation.getByRole('status').textContent).toContain('1 turno con alerta en la vista actual');
+    expect(navigation.getByRole('button', { name: 'Ir a primera alerta' })).toBeTruthy();
+    fireEvent.change(search, { target: { value: '' } });
+    expect(navigation.getByRole('button', { name: 'Ir a primera alerta' })).toBeTruthy();
+    expect(navigation.getByRole('button', { name: 'Alerta anterior' })).toHaveProperty('disabled', true);
+    expect(player.play).not.toHaveBeenCalled();
+    expect(screen.getByRole('button', { name: 'Aplicar selección al editor (4)' })).toHaveProperty('disabled', false);
+    expect(screen.getByText(/Intervenciones \(0\/25\)/)).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Restablecer filtros SRT' }));
+    expect(screen.queryByRole('group', { name: 'Navegación de alertas de transcripción' })).toBeNull();
+    expect(screen.getByRole('checkbox', { name: 'Seleccionar turno 2' })).toHaveProperty('checked', true);
+  });
+
+  it('navigates alerts across pages in an expanded project without editing the selection', async () => {
+    const player = selectAudio();
+    const file = new File(['srt'], 'paged-alerts.srt', { type: 'text/plain' });
+    const stamp = (seconds: number) =>
+      `00:${String(Math.floor(seconds / 60)).padStart(2, '0')}:${String(seconds % 60).padStart(2, '0')},000`;
+    const transcript = Array.from({ length: 62 }, (_, index) =>
+      `${index + 1}\n${stamp(index)} --> ${stamp(index + 1)}\nDoctor: Turn ${index + 1}`).join('\n\n');
+    Object.defineProperty(file, 'text', { value: async () => transcript });
+    await act(async () => {
+      fireEvent.change(screen.getByLabelText(/Opcional: importar tiempos de transcripción/i), {
+        target: { files: [file] },
+      });
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Ampliar selección compatible (hasta 100)' }));
+    expect(screen.getByText(/62 turnos disponibles y 62 seleccionados/)).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Revisar 62 turnos con alertas' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Siguiente página SRT' }));
+    const navigation = within(screen.getByRole('group', { name: 'Navegación de alertas de transcripción' }));
+    fireEvent.click(navigation.getByRole('button', { name: 'Ir a primera alerta de esta página' }));
+    expect(document.activeElement?.id).toBe('studio-srt-cue-60');
+    expect(navigation.getByRole('status').textContent).toContain('Alerta 61 de 62 · Turno 61');
+    fireEvent.click(navigation.getByRole('button', { name: 'Alerta anterior' }));
+    expect(document.activeElement?.id).toBe('studio-srt-cue-59');
+    expect(screen.getByRole('spinbutton', { name: 'Página de intervenciones SRT' })).toHaveProperty('value', '1');
+    fireEvent.click(navigation.getByRole('button', { name: 'Siguiente alerta' }));
+    expect(document.activeElement?.id).toBe('studio-srt-cue-60');
+    expect(screen.getByRole('spinbutton', { name: 'Página de intervenciones SRT' })).toHaveProperty('value', '2');
+    expect(screen.getByRole('button', { name: 'Aplicar selección al editor (62)' })).toHaveProperty('disabled', false);
+    expect(screen.getByText(/Intervenciones \(0\/100\)/)).toBeTruthy();
+    expect(player.play).not.toHaveBeenCalled();
+  });
+
   it('includes known profiles without a language label in selected editorial alerts', async () => {
     const player = selectAudio();
     const source = new File(['srt'], 'pending-language.srt', { type: 'text/plain' });
