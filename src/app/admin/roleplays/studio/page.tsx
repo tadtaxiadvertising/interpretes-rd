@@ -38,6 +38,7 @@ import GroqTranscriptionPilot from './GroqTranscriptionPilot';
 import PrivateTranscriptionPanel from './PrivateTranscriptionPanel';
 import StudioFinalizationPanel from './StudioFinalizationPanel';
 import StudioFocusNavigation from './StudioFocusNavigation';
+import StudioTranscriptCueText from './StudioTranscriptCueText';
 import StudioWorkspaceHeader from './StudioWorkspaceHeader';
 import StudioInterventionCard, { type StudioIntervention as Segment } from './StudioInterventionCard';
 import { useStudioCardActions } from './useStudioCardActions';
@@ -3174,9 +3175,7 @@ export default function RoleplayStudioPage() {
                       <span className="font-semibold text-[var(--theme-warning)]"> · Solapamiento de origen</span>
                     )}
                   </p>
-                  <p className="mt-1 break-words text-xs text-[var(--text-secondary)]">
-                    {cue.text.slice(0, 200)}{cue.text.length > 200 ? '…' : ''}
-                  </p>
+                  <StudioTranscriptCueText text={cue.text} turnNumber={index + 1}/>
                 </div>
                 <button type="button" onClick={() => previewSubtitleCue(cue, index)}
                   aria-label={previewingId === `subtitle-${index}`
