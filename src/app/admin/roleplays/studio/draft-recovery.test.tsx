@@ -344,6 +344,21 @@ describe('Roleplay Studio editable project recovery', () => {
     window.dispatchEvent(unload);
     expect(unload.defaultPrevented).toBe(true);
 
+    // Opening another valid JSON also requires approval when all remaining
+    // work is in history rather than in the visible editor.
+    vi.mocked(window.confirm).mockClear();
+    vi.mocked(window.confirm).mockReturnValueOnce(false);
+    await act(async () => {
+      fireEvent.change(screen.getByLabelText(/Abrir proyecto JSON de la grabación seleccionada/i), {
+        target: { files: [project('Proyecto no autorizado')] },
+      });
+    });
+    expect(window.confirm).toHaveBeenCalledOnce();
+    expect(screen.getByText(/Importación cancelada/)).toBeTruthy();
+    expect(screen.getByText(/Intervenciones \(0\/25\)/)).toBeTruthy();
+    expect(screen.queryByDisplayValue('Proyecto no autorizado')).toBeNull();
+    expect(screen.getByRole('button', { name: 'Deshacer apertura de proyecto JSON' })).toBeTruthy();
+
     vi.mocked(window.confirm).mockClear();
     vi.mocked(window.confirm).mockReturnValueOnce(false);
     fireEvent.change(upload, {
