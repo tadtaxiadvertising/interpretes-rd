@@ -54,8 +54,23 @@ jobs:
               if (!isDeepStrictEqual(expected,metadata[field]??{})) throw new Error('Dependency requirements changed: '+name+' '+field);
               if (old[field]!==undefined) entry[field]=expected;
             }
-            for (const field of ['engines','bin','peerDependenciesMeta','os','cpu','libc','license']) {
+            for (const field of ['engines','bin','peerDependenciesMeta','os','cpu','license']) {
               if (!isDeepStrictEqual(old[field],metadata[field])) throw new Error('Package metadata changed: '+name+' '+field);
+            }
+            // Older lockfiles may omit libc metadata for optional native SWC packages.
+            // Accept only the exact libc restriction implied by their platform suffix.
+            if (!isDeepStrictEqual(old.libc,metadata.libc)) {
+              const linux = /^@next\/swc-linux-(arm64|x64)-(gnu|musl)$/.exec(name);
+              const expectedLibc = linux ? [linux[2] === 'gnu' ? 'glibc' : 'musl'] : undefined;
+              if (old.libc !== undefined || expectedLibc === undefined ||
+                  !isDeepStrictEqual(metadata.libc,expectedLibc) ||
+                  !isDeepStrictEqual(old.os,['linux']) ||
+                  !isDeepStrictEqual(old.cpu,[linux[1]]) || old.optional !== true) {
+                console.log('LIBC_METADATA_MISMATCH '+JSON.stringify({name,old:old.libc,registry:metadata.libc}));
+                throw new Error('Unexpected libc restriction: '+name);
+              }
+              entry.libc = metadata.libc;
+              console.log('VERIFIED_LIBC '+JSON.stringify({name,libc:entry.libc}));
             }
             staged.push([key,entry]);
           }
