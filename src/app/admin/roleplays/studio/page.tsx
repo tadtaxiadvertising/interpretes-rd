@@ -2885,11 +2885,11 @@ export default function RoleplayStudioPage() {
         {url && (
           <div className="mt-3 space-y-3">
             {videoSource
-              ? <video ref={attachPlayer} src={url} controls preload="metadata" playsInline
+              ? <video key={url} ref={attachPlayer} src={url} controls preload="metadata" playsInline
                   {...mediaHandlers} className="max-h-64 w-full rounded-lg bg-black"/>
-              : <audio ref={attachPlayer} src={url} controls preload="metadata"
+              : <audio key={url} ref={attachPlayer} src={url} controls preload="metadata"
                   {...mediaHandlers} className="w-full"/>}
-        {url && <audio ref={pairPlayer} src={url} preload="none"
+        {url && <audio key={`pair-${url}`} ref={pairPlayer} src={url} preload="none"
           aria-label="Reproductor de preescucha sin pausa"
           {...pairMediaHandlers}
            className="hidden" />}
