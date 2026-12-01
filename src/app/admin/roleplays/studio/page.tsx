@@ -202,7 +202,7 @@ export default function RoleplayStudioPage() {
   const subtitleImportRevision = useRef(0);
   const readingSubtitleRevision = useRef<number | null>(null);
   const draftOperationRevision = useRef(0);
-  const savingDraft = useRef(false);
+  const activeDraftOperation = useRef<number | null>(null);
   const silenceRevision = useRef(0);
   const silenceAbort = useRef<AbortController | null>(null);
   const exportRevision = useRef(0);
@@ -1361,8 +1361,9 @@ export default function RoleplayStudioPage() {
 
   const saveDraft = useCallback(async (part?: StudioPublicationPart<Segment>) => {
     // Keyboard and button activations can occur before React updates draftBusy.
-    // Only one local download may be hashing the same source at a time.
-    if (!audio || !duration || busy || draftBusy || savingDraft.current) return;
+    // Share the synchronous guard with project opening; an invalidated
+    // operation cannot block a new source or release its successor's guard.
+    if (!audio || !duration || busy || draftBusy || activeDraftOperation.current === draftOperationRevision.current) return;
     if (!segments.length && (reviewCues.length > 0 || suggestedClips.length > 0)) {
       // An empty JSON cannot restore uncommitted SRT selections or proposed
       // cuts. Do not present such a download as a successful backup.
@@ -1370,9 +1371,9 @@ export default function RoleplayStudioPage() {
       setNotice('');
       return;
     }
-    savingDraft.current = true;
     const revision = subtitleImportRevision.current;
     const operation = ++draftOperationRevision.current;
+    activeDraftOperation.current = operation;
     // Persist in timeline order even if a new gap was filled after later clips.
     const snapshot = [...(part?.turns ?? segments)].sort((a, b) => a.start - b.start);
     setDraftBusy(true);
@@ -1414,7 +1415,7 @@ export default function RoleplayStudioPage() {
         setError(cause instanceof Error ? cause.message : 'No fue posible guardar el proyecto.');
       }
     } finally {
-      savingDraft.current = false;
+      if (activeDraftOperation.current === operation) activeDraftOperation.current = null;
       if (operation === draftOperationRevision.current) setDraftBusy(false);
     }
   }, [audio, duration, busy, draftBusy, segments, allowServerZipExport,
@@ -1435,9 +1436,10 @@ export default function RoleplayStudioPage() {
   }, [audio, duration, hasActiveEditorWork, saveDraft]);
 
   const openDraftFile = async (file: File) => {
-    if (!audio || !duration || busy || draftBusy) return;
+    if (!audio || !duration || busy || draftBusy || activeDraftOperation.current === draftOperationRevision.current) return;
     const revision = ++subtitleImportRevision.current;
     const operation = ++draftOperationRevision.current;
+    activeDraftOperation.current = operation;
     setDraftBusy(true);
     setError('');
     setNotice('');
@@ -1466,10 +1468,12 @@ export default function RoleplayStudioPage() {
       // Validate the entire project and its source fingerprint before asking
       // to replace the in-memory edits. A valid project can contain zero turns;
       // accepting it would otherwise silently erase the current work.
-      if (segments.length > 0 || reviewCues.length > 0 || suggestedClips.length > 0) {
+      // An apparently empty editor can still contain trash or recoverable
+      // undo/redo work. Use the same guard as source replacement.
+      if (hasReplacementWork(audioReplacementEdits.current)) {
         const accepted = window.confirm(
           'El proyecto JSON es válido, pero abrirlo reemplazará las intervenciones, ' +
-          'referencias y sugerencias actuales. Guarda tu trabajo antes de continuar. ¿Abrir proyecto?',
+          'referencias y sugerencias actuales y puede afectar el historial recuperable. Guarda tu trabajo antes de continuar. ¿Abrir proyecto?',
         );
         if (!accepted) {
           setNotice('Importación cancelada. Se conservaron las intervenciones y el proyecto actual.');
@@ -1532,6 +1536,7 @@ export default function RoleplayStudioPage() {
         setError(cause instanceof Error ? cause.message : 'No se pudo abrir el proyecto.');
       }
     } finally {
+      if (activeDraftOperation.current === operation) activeDraftOperation.current = null;
       if (operation === draftOperationRevision.current) setDraftBusy(false);
     }
   };
@@ -2569,7 +2574,7 @@ export default function RoleplayStudioPage() {
 
   useEffect(() => {
     const beforeVersionReload = (event: Event) => {
-      if (busy || draftBusy || savingDraft.current || analyzingSilences ||
+      if (busy || draftBusy || activeDraftOperation.current === draftOperationRevision.current || analyzingSilences ||
           readingSubtitleRevision.current === subtitleImportRevision.current ||
           happyScribeImporting || happyScribeMediaImporting || waitingCombinedMetadata) {
         event.preventDefault();

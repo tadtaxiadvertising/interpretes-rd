@@ -344,6 +344,21 @@ describe('Roleplay Studio editable project recovery', () => {
     window.dispatchEvent(unload);
     expect(unload.defaultPrevented).toBe(true);
 
+    // Opening another valid JSON also requires approval when all remaining
+    // work is in history rather than in the visible editor.
+    vi.mocked(window.confirm).mockClear();
+    vi.mocked(window.confirm).mockReturnValueOnce(false);
+    await act(async () => {
+      fireEvent.change(screen.getByLabelText(/Abrir proyecto JSON de la grabación seleccionada/i), {
+        target: { files: [project('Proyecto no autorizado')] },
+      });
+    });
+    expect(window.confirm).toHaveBeenCalledOnce();
+    expect(screen.getByText(/Importación cancelada/)).toBeTruthy();
+    expect(screen.getByText(/Intervenciones \(0\/25\)/)).toBeTruthy();
+    expect(screen.queryByDisplayValue('Proyecto no autorizado')).toBeNull();
+    expect(screen.getByRole('button', { name: 'Deshacer apertura de proyecto JSON' })).toBeTruthy();
+
     vi.mocked(window.confirm).mockClear();
     vi.mocked(window.confirm).mockReturnValueOnce(false);
     fireEvent.change(upload, {
@@ -470,6 +485,47 @@ describe('Roleplay Studio editable project recovery', () => {
 
     expect(screen.getByText(/Este proyecto pertenece a otro MP3/)).toBeTruthy();
     expect((screen.getByLabelText('Título') as HTMLInputElement).value).toBe('Intervención 1');
+  });
+
+  it('does not let an invalidated draft save block or release a newer save', async () => {
+    const { upload, player } = selectSource();
+    let finishOld!: (value: string) => void;
+    let finishNew!: (value: string) => void;
+    vi.mocked(sha256StudioAudio).mockImplementationOnce(() => new Promise<string>(resolve => { finishOld = resolve; }));
+    vi.mocked(fingerprintLocalMedia).mockImplementationOnce(() => new Promise<string>(resolve => { finishNew = resolve; }));
+    const download = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {});
+    const attemptReload = () => {
+      const event = new Event('app:before-version-reload', { cancelable: true });
+      act(() => { window.dispatchEvent(event); });
+      return event.defaultPrevented;
+    };
+    fireEvent.click(screen.getByRole('button', { name: /Añadir fragmento/i }));
+    fireEvent.click(screen.getByRole('button', { name: 'Guardar proyecto JSON' }));
+    expect(sha256StudioAudio).toHaveBeenCalledOnce();
+    expect(attemptReload()).toBe(true);
+
+    fireEvent.change(upload, {
+      target: { files: [new File(['ID4'], 'different.mp3', { type: 'audio/mpeg' })] },
+    });
+    Object.defineProperty(player, 'duration', { configurable: true, value: 90 });
+    fireEvent.loadedMetadata(player);
+    expect(attemptReload()).toBe(false);
+    fireEvent.click(screen.getByRole('button', { name: /Añadir fragmento/i }));
+    fireEvent.click(screen.getByRole('button', { name: 'Guardar proyecto JSON' }));
+    expect(fingerprintLocalMedia).toHaveBeenCalledOnce();
+    expect(attemptReload()).toBe(true);
+
+    await act(async () => { finishOld(hash); });
+    expect(download).not.toHaveBeenCalled();
+    expect(attemptReload()).toBe(true);
+    const verifyingButtons = screen.getAllByRole('button', { name: 'Verificando proyecto…' });
+    expect(verifyingButtons).toHaveLength(2);
+    for (const button of verifyingButtons) expect(button).toHaveProperty('disabled', true);
+    expect(screen.getByLabelText(/Abrir proyecto JSON de la grabación seleccionada/i)).toHaveProperty('disabled', true);
+    await act(async () => { finishNew(hash); });
+    expect(download).toHaveBeenCalledOnce();
+    expect(attemptReload()).toBe(false);
+    expect(screen.getByRole('button', { name: 'Guardar proyecto JSON' })).toHaveProperty('disabled', false);
   });
 
   it('discards an old project if the administrator loads a different audio during hashing', async () => {
