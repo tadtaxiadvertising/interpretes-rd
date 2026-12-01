@@ -2131,7 +2131,7 @@ export default function RoleplayStudioPage() {
     currentCuePage * CUES_PER_PAGE, (currentCuePage + 1) * CUES_PER_PAGE);
   const visibleCueIndices = new Set(visibleCues.map(entry => entry.index));
   const selectedOnCuePage = chosenCueIndices.filter(index => visibleCueIndices.has(index)).length;
-  const alertPosition = showCueReviewAlertsOnly && cueAlertFocus
+  const alertPosition = showCueReviewAlertsOnly && cueAlertFocus && visibleCueIndices.has(cueAlertFocus.index)
     ? filteredCueEntries.findIndex(entry => entry.index === cueAlertFocus.index) : -1;
   const navigateCueAlert = (position: number) => {
     if (!showCueReviewAlertsOnly || position < 0 || position >= filteredCueEntries.length) return;
@@ -3136,7 +3136,7 @@ export default function RoleplayStudioPage() {
               ].map(filter => (
                 <button key={filter.query} type="button"
                   aria-pressed={cueSearch.trim().toLocaleLowerCase('es') === filter.query}
-                  onClick={() => { setCueSearch(filter.query); setCuePage(0); }}
+                  onClick={() => { setCueSearch(filter.query); setCueAlertFocus(null); setCuePage(0); }}
                   className={`min-h-11 rounded-md px-3 py-1.5 text-xs font-semibold ${cueSearch.trim().toLocaleLowerCase('es') === filter.query
                     ? 'theme-action-primary' : 'theme-action-secondary'}`}>
                   {filter.label}
@@ -3160,11 +3160,11 @@ export default function RoleplayStudioPage() {
             <input type="search" aria-label="Buscar turnos en transcripción"
               aria-describedby="studio-cue-search-help"
               value={cueSearch} placeholder="Buscar texto, perfil o número…"
-              onChange={event => { setCueSearch(event.currentTarget.value); setCuePage(0); }}
+              onChange={event => { setCueSearch(event.currentTarget.value); setCueAlertFocus(null); setCuePage(0); }}
               className="min-w-0 flex-1 rounded-md border border-[var(--theme-control-border)] bg-[var(--theme-control-bg)] px-2 py-1.5 text-[var(--theme-control-text)] placeholder:text-[var(--text-tertiary)]"/>
             <label className="flex shrink-0 items-center gap-1.5">
               <input type="checkbox" checked={showOnlySelectedCues}
-                onChange={event => { setShowOnlySelectedCues(event.currentTarget.checked); setShowCueReviewAlertsOnly(false); setCuePage(0); }}
+                onChange={event => { setShowOnlySelectedCues(event.currentTarget.checked); setShowCueReviewAlertsOnly(false); setCueAlertFocus(null); setCuePage(0); }}
                 className="h-4 w-4 accent-amber-400"/>
               Solo seleccionados
             </label>
@@ -3207,7 +3207,7 @@ export default function RoleplayStudioPage() {
             </span>
             <div className="flex items-center gap-2">
               <button type="button" aria-label="Anterior página SRT"
-                onClick={() => setCuePage(page => Math.max(0, page - 1))}
+                onClick={() => { setCueAlertFocus(null); setCuePage(Math.max(0, currentCuePage - 1)); }}
                 disabled={currentCuePage === 0} className="rounded border border-[var(--border)] px-2 py-1 disabled:opacity-30">
                 Anterior
               </button>
@@ -3218,6 +3218,7 @@ export default function RoleplayStudioPage() {
                   onChange={event => {
                     const requested = Number(event.currentTarget.value);
                     if (Number.isSafeInteger(requested) && requested >= 1 && requested <= pageCount) {
+                      setCueAlertFocus(null);
                       setCuePage(requested - 1);
                     }
                   }}
@@ -3225,7 +3226,7 @@ export default function RoleplayStudioPage() {
                 / {pageCount}
               </label>
               <button type="button" aria-label="Siguiente página SRT"
-                onClick={() => setCuePage(page => Math.min(pageCount - 1, page + 1))}
+                onClick={() => { setCueAlertFocus(null); setCuePage(Math.min(pageCount - 1, currentCuePage + 1)); }}
                 disabled={currentCuePage >= pageCount - 1}
                 className="rounded border border-[var(--border)] px-2 py-1 disabled:opacity-30">
                 Siguiente
@@ -3237,7 +3238,7 @@ export default function RoleplayStudioPage() {
               className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[var(--border)] p-2">
               <p role="status" className="text-xs text-[var(--text-secondary)]">
                 {alertPosition >= 0
-                  ? `Alerta ${alertPosition + 1} de ${filteredCueEntries.length} · Turno ${cueAlertFocus!.index + 1}`
+                  ? `Alerta ${alertPosition + 1} de ${filteredCueEntries.length} · Turno ${filteredCueEntries[alertPosition].index + 1}`
                   : `${filteredCueEntries.length} turnos con alertas en la vista actual`}
               </p>
               <div className="flex flex-wrap gap-2">
@@ -3259,7 +3260,7 @@ export default function RoleplayStudioPage() {
               const imported = classifyImportedSpeaker(cue.speaker);
               const profile = studioEditorialProfile(imported.speakerRole);
               return (
-              <div key={index} id={`studio-srt-cue-${index}`} tabIndex={-1}
+              <div key={index} id={`studio-srt-cue-${index}`} role="group" tabIndex={-1}
                 aria-label={`Turno ${index + 1} de transcripción`}
                 className={`grid min-w-0 grid-cols-[auto_minmax(0,1fr)] items-start gap-2 rounded-lg border p-2 sm:grid-cols-[auto_minmax(0,1fr)_auto] ${showCueReviewAlertsOnly && alertPosition >= 0 && cueAlertFocus?.index === index ? 'border-[var(--theme-link)] ring-1 ring-[var(--theme-link)]' : 'border-[var(--border)]'}`}>
                 <label className="flex min-h-11 min-w-11 cursor-pointer items-center justify-center rounded-md hover:bg-[var(--theme-hover)]">
