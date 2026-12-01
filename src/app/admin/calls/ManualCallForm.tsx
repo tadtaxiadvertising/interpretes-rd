@@ -80,7 +80,7 @@ export default function ManualCallForm({ interpreters }: ManualCallFormProps) {
         className="flex items-center gap-2 px-4 py-2 bg-green-600 hover:bg-green-500 text-white rounded-xl font-medium transition-all shadow-lg shadow-green-900/20"
       >
         <Plus size={18} />
-        Add Manual Call
+        Registrar llamada manual
       </button>
 
       {isOpen && (
@@ -93,7 +93,7 @@ export default function ManualCallForm({ interpreters }: ManualCallFormProps) {
                 <div className="p-2 bg-green-500/10 rounded-lg">
                   <Plus size={20} className="text-green-400" />
                 </div>
-                <h3 className="text-xl font-bold text-white">Manual Call Entry</h3>
+                <h3 className="text-xl font-bold text-white">Registro de llamada manual</h3>
               </div>
               <button
                 type="button"
@@ -146,14 +146,14 @@ export default function ManualCallForm({ interpreters }: ManualCallFormProps) {
             <form onSubmit={handleSubmit} className="space-y-6">
               <div>
                 <label className="block text-sm font-medium text-gray-400 mb-2 flex items-center gap-2">
-                  <User size={14} /> Interpreter
+                  <User size={14} /> Intérprete
                 </label>
                 <select
                   name="interpreterId"
                   required
                   className="w-full px-4 py-3 bg-white/5 border border-white/10 rounded-xl text-white focus:outline-none focus:ring-2 focus:ring-green-500/50 appearance-none"
                 >
-                  <option value="" className="bg-[#1a1a1f]">Select Interpreter...</option>
+                  <option value="" className="bg-[#1a1a1f]">Selecciona un intérprete...</option>
                   {interpreters.map((i) => (
                     <option key={i.id} value={i.id} className="bg-[#1a1a1f]">
                       {i.name}
@@ -165,7 +165,7 @@ export default function ManualCallForm({ interpreters }: ManualCallFormProps) {
               <div className="grid grid-cols-2 gap-4">
                 <div>
                   <label htmlFor="manual-call-start" className="block text-sm font-medium text-gray-400 mb-2 flex items-center gap-2">
-                    <Calendar size={14} /> Start Time
+                    <Calendar size={14} /> Hora de inicio
                   </label>
                   <input
                     id="manual-call-start"
@@ -180,7 +180,7 @@ export default function ManualCallForm({ interpreters }: ManualCallFormProps) {
                 </div>
                 <div>
                   <label className="block text-sm font-medium text-gray-400 mb-2 flex items-center gap-2">
-                    <Clock size={14} /> Duration (Minutes)
+                    <Clock size={14} /> Duración (minutos)
                   </label>
                   <input
                     type="number"
@@ -190,7 +190,7 @@ export default function ManualCallForm({ interpreters }: ManualCallFormProps) {
                     max="35791394"
                     disabled={isLoading}
                     required
-                    placeholder="e.g. 15.5"
+                    placeholder="p. ej. 15.5"
                     className="w-full px-4 py-3 bg-white/5 border border-white/10 rounded-xl text-white focus:outline-none focus:ring-2 focus:ring-green-500/50"
                   />
                 </div>
@@ -198,13 +198,13 @@ export default function ManualCallForm({ interpreters }: ManualCallFormProps) {
 
               <div>
                 <label className="block text-sm font-medium text-gray-400 mb-2 flex items-center gap-2">
-                  <FileText size={14} /> Notes
+                  <FileText size={14} /> Notas
                 </label>
                 <textarea
                   name="notes"
                   maxLength={2000}
                   disabled={isLoading}
-                  placeholder="Reason for manual entry..."
+                  placeholder="Motivo del registro manual..."
                   rows={3}
                   className="w-full px-4 py-3 bg-white/5 border border-white/10 rounded-xl text-white focus:outline-none focus:ring-2 focus:ring-green-500/50 resize-none"
                 />
@@ -217,7 +217,7 @@ export default function ManualCallForm({ interpreters }: ManualCallFormProps) {
                   disabled={isLoading}
                   className="flex-1 py-3 bg-white/5 hover:bg-white/10 text-white font-medium rounded-xl transition-all"
                 >
-                  Cancel
+                  Cancelar
                 </button>
                 <button
                   type="submit"
@@ -225,7 +225,7 @@ export default function ManualCallForm({ interpreters }: ManualCallFormProps) {
                   className="flex-[2] py-3 bg-green-600 hover:bg-green-500 disabled:opacity-50 text-white font-bold rounded-xl transition-all flex items-center justify-center gap-2 shadow-lg shadow-green-900/20"
                 >
                   {isLoading ? <Loader2 size={18} className="animate-spin" /> : <Plus size={18} />}
-                  Save Call Record
+                  Guardar registro de llamada
                 </button>
               </div>
             </form>

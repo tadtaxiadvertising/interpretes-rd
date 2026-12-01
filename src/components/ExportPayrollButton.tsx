@@ -73,7 +73,7 @@ export function ExportPayrollButton({ data }: ExportPayrollButtonProps) {
       className="theme-action-secondary flex items-center justify-center gap-2 px-6 py-3 rounded-2xl font-bold transition-colors"
     >
       <Download size={20} aria-hidden="true" />
-      Export CSV
+      Exportar CSV
     </button>
   );
 }

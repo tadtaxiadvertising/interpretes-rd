@@ -9,13 +9,13 @@ import ManualCallForm from './ManualCallForm';
 
 function openForm() {
   render(<ManualCallForm interpreters={[{ id: 7, name: 'Synthetic Interpreter' }]} />);
-  fireEvent.click(screen.getByRole('button', { name: 'Add Manual Call' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Registrar llamada manual' }));
   const form = document.querySelector('form') as HTMLFormElement;
   const interpreter = form.querySelector('[name="interpreterId"]') as HTMLSelectElement;
   const duration = form.querySelector('[name="durationMinutes"]') as HTMLInputElement;
   fireEvent.change(interpreter, { target: { value: '7' } });
   fireEvent.change(duration, { target: { value: '2.5' } });
-  fireEvent.change(screen.getByLabelText('Start Time'), { target: { value: '2026-11-18T09:30' } });
+  fireEvent.change(screen.getByLabelText('Hora de inicio'), { target: { value: '2026-11-18T09:30' } });
   return form;
 }
 
@@ -51,7 +51,7 @@ describe('admin manual call timezone and duplicate safeguards', () => {
     fireEvent.submit(form);
     await waitFor(() => expect(screen.getByRole('alert').textContent).toContain('Revisa el historial'));
     expect(screen.getByRole('alert').textContent).not.toContain('PRIVATE_DB_PASSWORD');
-    expect((screen.getByRole('button', { name: 'Save Call Record' }) as HTMLButtonElement).disabled).toBe(true);
+    expect((screen.getByRole('button', { name: 'Guardar registro de llamada' }) as HTMLButtonElement).disabled).toBe(true);
     expect(screen.getByText('Revisar historial').getAttribute('href')).toBe('/admin/calls');
     fireEvent.submit(form);
     expect(mocks.addManualCall).toHaveBeenCalledOnce();
@@ -71,8 +71,8 @@ describe('admin manual call timezone and duplicate safeguards', () => {
     fireEvent.click(screen.getByRole('button', {
       name: 'Confirmo que la llamada no aparece; habilitar registro',
     }));
-    expect((screen.getByRole('button', { name: 'Save Call Record' }) as HTMLButtonElement).disabled).toBe(false);
-    expect((screen.getByLabelText('Start Time') as HTMLInputElement).value).toBe('2026-11-18T09:30');
+    expect((screen.getByRole('button', { name: 'Guardar registro de llamada' }) as HTMLButtonElement).disabled).toBe(false);
+    expect((screen.getByLabelText('Hora de inicio') as HTMLInputElement).value).toBe('2026-11-18T09:30');
     mocks.addManualCall.mockResolvedValueOnce({ success: true, data: { id: 90 } });
     fireEvent.submit(form);
     await waitFor(() => expect(mocks.addManualCall).toHaveBeenCalledTimes(2));
@@ -86,9 +86,9 @@ describe('admin manual call timezone and duplicate safeguards', () => {
     const form = openForm();
     fireEvent.submit(form);
     await waitFor(() => expect(document.querySelector('form')).toBeNull());
-    fireEvent.click(screen.getByRole('button', { name: 'Add Manual Call' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Registrar llamada manual' }));
     expect(screen.queryByRole('alert')).toBeNull();
-    expect((screen.getByRole('button', { name: 'Save Call Record' }) as HTMLButtonElement).disabled).toBe(false);
+    expect((screen.getByRole('button', { name: 'Guardar registro de llamada' }) as HTMLButtonElement).disabled).toBe(false);
     expect(mocks.addManualCall).toHaveBeenCalledOnce();
   });
 
@@ -100,6 +100,6 @@ describe('admin manual call timezone and duplicate safeguards', () => {
     fireEvent.submit(form);
     await waitFor(() => expect(screen.getByRole('alert').textContent).toContain('No se guardó'));
     expect(screen.getByRole('alert').textContent).not.toContain('PRIVATE_DATABASE_MESSAGE');
-    expect((screen.getByRole('button', { name: 'Save Call Record' }) as HTMLButtonElement).disabled).toBe(false);
+    expect((screen.getByRole('button', { name: 'Guardar registro de llamada' }) as HTMLButtonElement).disabled).toBe(false);
   });
 });

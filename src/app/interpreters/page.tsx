@@ -90,7 +90,7 @@ export default async function InterpretersPage() {
         </div>
         <div className="flex items-center gap-2 w-full md:w-auto overflow-x-auto pb-2 md:pb-0 hide-scrollbar">
           <button className="whitespace-nowrap px-4 py-2 bg-blue-500/10 text-[var(--theme-active)] border border-blue-500/30 rounded-full text-sm font-medium transition-colors">
-            All
+            Todos
           </button>
           <button className="whitespace-nowrap px-4 py-2 bg-[var(--theme-panel)] text-[var(--text-secondary)] border border-[var(--border)] hover:bg-[var(--theme-hover)] rounded-full text-sm font-medium transition-colors">
             OPI Medical
@@ -100,7 +100,7 @@ export default async function InterpretersPage() {
           </button>
           <button className="flex items-center gap-2 whitespace-nowrap px-4 py-2 bg-[var(--theme-panel)] text-[var(--text-secondary)] border border-[var(--border)] hover:bg-[var(--theme-hover)] rounded-full text-sm font-medium transition-colors ml-auto md:ml-2">
             <Filter size={16} />
-            More Filters
+            Más filtros
           </button>
         </div>
       </div>
@@ -152,7 +152,7 @@ export default async function InterpretersPage() {
                 <div className="flex items-center justify-between">
                   <span className="text-sm text-[var(--text-secondary)]">Campaña</span>
                   <span className="text-sm text-[var(--text-secondary)] font-medium truncate max-w-[120px] text-right">
-                    {interpreter.campaign || 'Unassigned'}
+                    {interpreter.campaign || 'Sin asignar'}
                   </span>
                 </div>
 

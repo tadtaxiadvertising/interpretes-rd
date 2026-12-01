@@ -16,7 +16,7 @@ interface AddInterpreterButtonProps {
 }
 
 export function AddInterpreterButton({ 
-  label = "Add Interpreter", 
+  label = "Añadir intérprete", 
   mode = 'create', 
   initialData,
   variant = 'primary'
@@ -49,7 +49,7 @@ export function AddInterpreterButton({
       <Modal 
         isOpen={isOpen} 
         onClose={() => setIsOpen(false)} 
-        title={isEdit ? `Update Profile: ${initialData?.name || 'Interpreter'}` : "Register New Interpreter"}
+        title={isEdit ? `Actualizar perfil: ${initialData?.name || 'Intérprete'}` : "Registrar nuevo intérprete"}
       >
         <div className="max-h-[80vh] overflow-y-auto px-1">
           <InterpreterForm 

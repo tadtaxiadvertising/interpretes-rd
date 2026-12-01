@@ -94,13 +94,13 @@ export default async function RoleplayEvaluationPage({ params }: PageProps) {
             <div>
               <h3 className="text-sm font-bold text-gray-400 uppercase tracking-wider mb-2">Participante</h3>
               <p className="text-lg font-bold text-white">
-                {session.interpreter?.name || session.recruitmentCandidate?.name || 'Unknown'}
+                {session.interpreter?.name || session.recruitmentCandidate?.name || 'Desconocido'}
               </p>
               <p className="text-sm text-gray-400 mt-1">
                 {session.interpreter?.emailCorporativo || session.recruitmentCandidate?.email || ''}
               </p>
               <p className="text-xs text-gray-500 mt-1">
-                {session.interpreter ? 'Interpreter' : 'Candidate'}
+                {session.interpreter ? 'Intérprete' : 'Candidato'}
               </p>
             </div>
             <div>
@@ -119,7 +119,7 @@ export default async function RoleplayEvaluationPage({ params }: PageProps) {
                 {session.scenarios.length}
               </p>
               <p className="text-sm text-gray-400 mt-1">
-                {session.scenarios.filter(s => s.responses.length > 0).length} completed
+                {session.scenarios.filter(s => s.responses.length > 0).length} completados
               </p>
             </div>
           </div>
@@ -196,24 +196,24 @@ function ScenarioEvaluationCard({
           <div>
             <h3 className="text-lg font-bold text-white">{scenario.title || `Escenario ${scenarioIndex}`}</h3>
             <p className="text-sm text-gray-400">
-              {scenario.durationLimitSec ? `Time limit: ${Math.floor(scenario.durationLimitSec / 60)}:${(scenario.durationLimitSec % 60).toString().padStart(2, '0')}` : 'Default limit (5:00 max)'}
+              {scenario.durationLimitSec ? `Límite de tiempo: ${Math.floor(scenario.durationLimitSec / 60)}:${(scenario.durationLimitSec % 60).toString().padStart(2, '0')}` : 'Límite por defecto (5:00 máx.)'}
             </p>
           </div>
         </div>
         <div className="flex items-center gap-2">
           {hasResponse && (
             <span className="px-3 py-1 rounded-full text-xs font-bold bg-green-500/10 text-green-400">
-              Response Recorded
+              Respuesta registrada
             </span>
           )}
           {hasSelfAssessment && (
             <span className="px-3 py-1 rounded-full text-xs font-bold bg-blue-500/10 text-blue-400">
-              Self-Assessed
+              Autoevaluada
             </span>
           )}
           {isEvaluated && (
             <span className="px-3 py-1 rounded-full text-xs font-bold bg-purple-500/10 text-purple-400">
-              Evaluated
+              Evaluado
             </span>
           )}
         </div>
@@ -227,7 +227,7 @@ function ScenarioEvaluationCard({
             <span className="w-5 h-5 bg-blue-500/10 rounded-lg flex items-center justify-center">
               <svg className="w-4 h-4 text-blue-400" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19 11a7 7 0 01-7 7m0 0a7 7 0 01-7-7m7 7v4m0 0H8m4 0h4m-4-8a3 3 0 01-3-3V5a3 3 0 116 0v6a3 3 0 01-3 3z" /></svg>
             </span>
-            Base Audio
+            Audio base
           </h4>
           {scenario.baseAudioUrl ? (
             <audio
@@ -237,7 +237,7 @@ function ScenarioEvaluationCard({
             />
           ) : (
             <p className="text-sm text-amber-300" role="alert">
-              Base audio unavailable for playback.
+              Audio base no disponible para reproducción.
             </p>
           )}
         </div>
@@ -248,13 +248,13 @@ function ScenarioEvaluationCard({
             <span className="w-5 h-5 bg-green-500/10 rounded-lg flex items-center justify-center">
               <svg className="w-4 h-4 text-green-400" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19 11a7 7 0 01-7 7m0 0a7 7 0 01-7-7m7 7v4m0 0H8m4 0h4m-4-8a3 3 0 01-3-3V5a3 3 0 116 0v6a3 3 0 01-3 3z" /></svg>
             </span>
-            Interpreter Response
+            Respuesta del intérprete
           </h4>
           {hasResponse ? (
             <audio src={response.reviewAudioUrl ?? undefined} controls className="w-full" />
           ) : (
             <div className="w-full h-20 flex items-center justify-center text-gray-500">
-              No response recorded yet
+              Aún no hay respuesta registrada
             </div>
           )}
         </div>
@@ -265,15 +265,15 @@ function ScenarioEvaluationCard({
         <div className="glass p-4 rounded-xl border border-white/5 mb-6">
           <h4 className="text-sm font-bold text-gray-400 uppercase tracking-wider mb-3 flex items-center gap-2">
             <svg className="w-5 h-5 text-blue-400" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z" /></svg>
-            Self-Assessment
+            Autoevaluación
           </h4>
           <div className="grid grid-cols-2 md:grid-cols-5 gap-4">
             {[
-              { key: 'protocol', label: 'Protocol', weight: '35%' },
-              { key: 'interpretation', label: 'Interpretation', weight: '40%' },
-              { key: 'language', label: 'Language', weight: '15%' },
-              { key: 'service', label: 'Service', weight: '5%' },
-              { key: 'technical', label: 'Technical', weight: '5%' },
+              { key: 'protocol', label: 'Protocolo', weight: '35%' },
+              { key: 'interpretation', label: 'Interpretación', weight: '40%' },
+              { key: 'language', label: 'Idioma', weight: '15%' },
+              { key: 'service', label: 'Servicio', weight: '5%' },
+              { key: 'technical', label: 'Técnico', weight: '5%' },
             ].map(({ key, label, weight }) => (
               <div key={key} className="text-center">
                 <p className="text-xs text-gray-500 mb-1">{label} ({weight})</p>
