@@ -1213,6 +1213,43 @@ describe('Roleplay Studio waveforms and bilingual speaker editing', () => {
     expect(screen.getByText(/Intervenciones \(0\/25\)/)).toBeTruthy();
   });
 
+  it('allows selecting through the larger touch label and listening independently', async () => {
+    const player = selectAudio();
+    const source = new File(['srt'], 'touch-controls.srt', { type: 'text/plain' });
+    const stamp = (seconds: number) =>
+      `00:${String(Math.floor(seconds / 60)).padStart(2, '0')}:${String(seconds % 60).padStart(2, '0')},000`;
+    const transcript = Array.from({ length: 26 }, (_, index) =>
+      `${index + 1}\n${stamp(index * 2)} --> ${stamp(index * 2 + 1)}\nDoctor (EN): Turn ${index + 1}`).join('\n\n');
+    Object.defineProperty(source, 'text', { value: async () => transcript });
+    await act(async () => {
+      fireEvent.change(screen.getByLabelText(/Opcional: importar tiempos de transcripción/i), {
+        target: { files: [source] },
+      });
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Limpiar selección SRT' }));
+    const checkbox = screen.getByRole('checkbox', { name: 'Seleccionar turno 2' });
+    const label = checkbox.closest('label')!;
+    expect(label.className).toContain('min-h-11');
+    expect(label.className).toContain('min-w-11');
+    fireEvent.click(label);
+    expect(checkbox).toHaveProperty('checked', true);
+    expect(player.play).not.toHaveBeenCalled();
+    const listen = screen.getByRole('button', { name: 'Escuchar solo turno 2' });
+    expect(listen.className).toContain('min-h-11');
+    fireEvent.click(listen);
+    expect(player.play).toHaveBeenCalledOnce();
+    expect(player.currentTime).toBe(2);
+    expect(screen.getByRole('button', { name: 'Detener escucha de turno 2' }).getAttribute('aria-pressed')).toBe('true');
+    expect(checkbox).toHaveProperty('checked', true);
+    expect(screen.getByText(/26 turnos disponibles y 1 seleccionados/)).toBeTruthy();
+    expect(screen.getByText(/Intervenciones \(0\/25\)/)).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Detener escucha de turno 2' }));
+    expect(screen.getByRole('button', { name: 'Escuchar solo turno 2' }).getAttribute('aria-pressed')).toBe('false');
+    fireEvent.click(label);
+    expect(checkbox).toHaveProperty('checked', false);
+    expect(player.play).toHaveBeenCalledOnce();
+  });
+
   it('includes explicit language mismatches in the selected transcript alerts without altering cuts', async () => {
     const player = selectAudio();
     const source = new File(['srt'], 'languages.srt', { type: 'text/plain' });
