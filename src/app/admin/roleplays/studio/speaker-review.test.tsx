@@ -813,10 +813,12 @@ describe('Roleplay Studio waveforms and bilingual speaker editing', () => {
     expect(screen.getByText(/Intervenciones \(1\/25\)/)).toBeTruthy();
 
     confirmation.mockReturnValue(true);
-    createUrl.mockImplementation(blob => blob === replacement ? 'blob:replacement-audio' : 'blob:local-audio');
+    createUrl.mockReset();
+    createUrl.mockReturnValue('blob:replacement-audio');
     fireEvent.change(screen.getByLabelText(/Grabación original MP3/i), { target: { files: [replacement] } });
     expect(confirmation).toHaveBeenCalledTimes(2);
     expect(createUrl).toHaveBeenCalledWith(replacement);
+    expect(createUrl.mock.results[0]?.value).toBe('blob:replacement-audio');
     const current = document.querySelector<HTMLAudioElement>('audio[controls]')!;
     const currentPair = screen.getByLabelText('Reproductor de preescucha sin pausa');
     expect(current).not.toBe(original);
@@ -831,6 +833,25 @@ describe('Roleplay Studio waveforms and bilingual speaker editing', () => {
     fireEvent.loadedMetadata(current);
     expect(screen.getByText(/Intervenciones \(0\/25\)/)).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: /Añadir fragmento/i }));
+    expect(screen.getByText(/Intervenciones \(1\/25\)/)).toBeTruthy();
+  });
+
+  it('preserves the current recording and cuts when preparing a replacement URL fails', () => {
+    const original = selectAudio();
+    const originalPair = screen.getByLabelText('Reproductor de preescucha sin pausa');
+    fireEvent.click(screen.getByRole('button', { name: /Añadir fragmento/i }));
+    fireEvent.change(screen.getByLabelText('Título'), { target: { value: 'Corte que se conserva' } });
+    vi.spyOn(window, 'confirm').mockReturnValue(true);
+    vi.mocked(URL.revokeObjectURL).mockClear();
+    vi.mocked(URL.createObjectURL).mockImplementationOnce(() => { throw new Error('URL allocation failed'); });
+    fireEvent.change(screen.getByLabelText(/Grabación original MP3/i), {
+      target: { files: [new File(['ID4'], 'different.mp3', { type: 'audio/mpeg' })] },
+    });
+    expect(original.isConnected).toBe(true);
+    expect(originalPair.isConnected).toBe(true);
+    expect(URL.revokeObjectURL).not.toHaveBeenCalledWith('blob:local-audio');
+    expect(screen.getAllByText(/No se pudo preparar la nueva grabación/).length).toBeGreaterThan(0);
+    expect(screen.getByDisplayValue('Corte que se conserva')).toBeTruthy();
     expect(screen.getByText(/Intervenciones \(1\/25\)/)).toBeTruthy();
   });
 
