@@ -159,6 +159,7 @@ export function useStudioPlayback(duration: number, setDuration: (duration: numb
       setEditorPlaybackRevision(n => n + 1);
     },
     onLoadedMetadata: (event: SyntheticEvent<HTMLMediaElement>) => {
+      if (event.currentTarget !== player.current) return;
       const length = event.currentTarget.duration;
       if (!Number.isFinite(length) || length <= 0) {
         setDuration(0);
@@ -172,6 +173,7 @@ export function useStudioPlayback(duration: number, setDuration: (duration: numb
       }
     },
     onTimeUpdate: (event: SyntheticEvent<HTMLMediaElement>) => {
+      if (event.currentTarget !== player.current) return;
       setPlayhead(event.currentTarget.currentTime);
       if (previewEnd.current !== null &&
           event.currentTarget.currentTime >= previewEnd.current) stopPreview();
@@ -180,18 +182,21 @@ export function useStudioPlayback(duration: number, setDuration: (duration: numb
     // Read the element's *current* state so an obsolete event cannot cancel
     // the new bounded preview (or invalidate its play() rejection guard).
     onPause: (event: SyntheticEvent<HTMLMediaElement>) => {
+      if (event.currentTarget !== player.current) return;
       if (!event.currentTarget.paused) return;
       primaryPlaybackRevision.current += 1;
       previewEnd.current = null;
       setPreviewingId(null);
     },
     onEnded: (event: SyntheticEvent<HTMLMediaElement>) => {
+      if (event.currentTarget !== player.current) return;
       if (!event.currentTarget.ended) return;
       primaryPlaybackRevision.current += 1;
       previewEnd.current = null;
       setPreviewingId(null);
     },
     onError: (event: SyntheticEvent<HTMLMediaElement>) => {
+      if (event.currentTarget !== player.current) return;
       // MediaError may have been cleared by a newer source or playback
       // request before an old queued error event reaches this handler.
       // Never invalidate a healthy recording or its SRT review in that case.
@@ -207,6 +212,7 @@ export function useStudioPlayback(duration: number, setDuration: (duration: numb
 
   const pairMediaHandlers = {
     onTimeUpdate: (event: SyntheticEvent<HTMLAudioElement>) => {
+      if (event.currentTarget !== pairPlayer.current) return;
       const current = pairPlayback.current;
       if (!current) return;
       // Never deliberately skip the last 25 ms of a retained clip. Native
@@ -219,12 +225,15 @@ export function useStudioPlayback(duration: number, setDuration: (duration: numb
       }
     },
     onEnded: (event: SyntheticEvent<HTMLAudioElement>) => {
+      if (event.currentTarget !== pairPlayer.current) return;
       if (event.currentTarget.ended) stopPairPreview();
     },
     onPause: (event: SyntheticEvent<HTMLAudioElement>) => {
+      if (event.currentTarget !== pairPlayer.current) return;
       if (event.currentTarget.paused && pairPlayback.current) stopPairPreview();
     },
     onError: (event: SyntheticEvent<HTMLAudioElement>) => {
+      if (event.currentTarget !== pairPlayer.current) return;
       if (!pairPlayback.current || !event.currentTarget.error) return;
       stopPairPreview();
       setError('El navegador no pudo reproducir la preescucha. Comprueba el formato de la grabación.');
