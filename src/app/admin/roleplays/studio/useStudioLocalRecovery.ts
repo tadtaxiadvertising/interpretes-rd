@@ -132,11 +132,22 @@ export function useStudioLocalRecovery({
   };
 
   const clearRecovery = () => {
-    if (!window.confirm('¿Eliminar el respaldo local de este navegador? El proyecto abierto no se modificará.')) return;
-    recoveryOperation.current += 1;
-    setRecoveryEnabled(false);
-    setRecoveryFingerprint(null);
     try {
+      const raw = localStorage.getItem(STUDIO_RECOVERY_KEY);
+      if (!window.confirm('¿Eliminar el respaldo local de este navegador? El proyecto abierto no se modificará.')) return;
+      // A different tab may have written a newer backup during confirmation.
+      // Do not delete a snapshot that the operator did not agree to remove.
+      const latest = localStorage.getItem(STUDIO_RECOVERY_KEY);
+      recoveryOperation.current += 1;
+      setRecoveryEnabled(false);
+      setRecoveryFingerprint(null);
+      if (latest !== raw) {
+        recoveryExpected.current = null;
+        recoveryReceipts.current = [];
+        setRecoveryAvailable(latest !== null);
+        setRecoveryStatus('No se eliminó el respaldo: cambió en otra pestaña. Revisa el respaldo antes de volver a intentarlo.');
+        return;
+      }
       localStorage.removeItem(STUDIO_RECOVERY_KEY);
       recoveryExpected.current = null;
       recoveryReceipts.current = [];
