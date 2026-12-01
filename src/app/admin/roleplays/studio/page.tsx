@@ -434,6 +434,13 @@ export default function RoleplayStudioPage() {
 
   useEffect(() => () => { if (url) URL.revokeObjectURL(url); }, [url]);
   useEffect(() => () => {
+    // Local file reads and digests cannot always be aborted. Invalidate their
+    // results as well, so leaving the editor cannot trigger a late download.
+    subtitleImportRevision.current += 1;
+    draftOperationRevision.current += 1;
+    activeDraftOperation.current = null;
+    readingSubtitleRevision.current = null;
+    silenceRevision.current += 1;
     silenceAbort.current?.abort();
     exportRevision.current += 1;
     exportAbort.current?.abort();
