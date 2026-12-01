@@ -5,7 +5,7 @@ import { validateAction } from '@/lib/auth/actions';
 import { resolveCurrentIdentity } from '@/lib/identity/resolve-user';
 import { canBindRoleplayInvitation } from '@/lib/roleplay/invite-ownership';
 import { revalidatePath } from 'next/cache';
-import { createSignedUploadUrl, createSignedResponseUploadUrl, getBaseAudioPath, getResponseAudioPath, confirmUpload, validateAudioMetadata } from '@/lib/roleplay';
+import { createSignedResponseUploadUrl, confirmUpload, validateAudioMetadata } from '@/lib/roleplay';
 import { ROLEPLAY_RESPONSE_MAX_DURATION_SEC } from '@/lib/roleplay-limits';
 import { notifyRoleplayEvaluation } from '@/lib/notifications/notify-roleplay';
 import { z } from 'zod';
@@ -64,109 +64,6 @@ async function canAccessRoleplaySession(
     && identity.interpreterId === session.interpreterId;
 }
 
-function isUniqueConstraintConflict(error: unknown): boolean {
-  return typeof error === 'object' && error !== null && 'code' in error &&
-    (error as { code?: unknown }).code === 'P2002';
-}
-
-const CreateRoleplaySessionSchema = z.object({
-  interpreterId: z.number().int().positive().optional(),
-  recruitmentCandidateId: z.number().int().positive().optional(),
-  baseAudioMimeType: z.string(),
-  baseAudioSize: z.number().int().positive().max(15 * 1024 * 1024),
-});
-
-export type CreateRoleplaySessionInput = z.infer<typeof CreateRoleplaySessionSchema>;
-
-export async function createRoleplaySession(rawInput: CreateRoleplaySessionInput) {
-  const auth = await validateAction('admin');
-  if ('error' in auth) return { success: false, error: auth.error, code: auth.code };
-
-  const parseResult = CreateRoleplaySessionSchema.safeParse(rawInput);
-  if (!parseResult.success) return { success: false, error: 'Invalid input', code: 'VALIDATION_ERROR' };
-  const input = parseResult.data;
-
-  if (!input.interpreterId && !input.recruitmentCandidateId) {
-    return { success: false, error: 'Must assign to either interpreter or candidate', code: 'VALIDATION_ERROR' };
-  }
-  if (input.interpreterId && input.recruitmentCandidateId) {
-    return { success: false, error: 'Cannot assign to both interpreter and candidate', code: 'VALIDATION_ERROR' };
-  }
-
-  const validation = validateAudioMetadata(input.baseAudioMimeType, input.baseAudioSize);
-  if (!validation.valid || !validation.extension) {
-    return { success: false, error: validation.error, code: 'VALIDATION_ERROR' };
-  }
-
-  try {
-    const session = await db.roleplaySession.create({
-      data: {
-        interpreterId: input.interpreterId ?? null,
-        recruitmentCandidateId: input.recruitmentCandidateId ?? null,
-        baseAudioUrl: getBaseAudioPath(`pending-${randomBytes(16).toString('hex')}`, validation.extension), // temporary safe path; replaced with session ID
-        baseAudioPath: null,
-        status: 'DRAFT',
-      },
-      select: { id: true },
-    });
-
-    // If signing the upload or issuing candidate access fails, do not leave a
-    // draft session behind that blocks another active candidate session.
-    try {
-      const baseAudioPath = getBaseAudioPath(session.id, validation.extension);
-      
-      await db.roleplaySession.update({
-        where: { id: session.id },
-        data: { baseAudioUrl: baseAudioPath, baseAudioPath },
-      });
-
-      const uploadResult = await createSignedUploadUrl(session.id, input.baseAudioMimeType, true);
-
-      if (input.recruitmentCandidateId) {
-        const rawToken = randomBytes(32).toString('hex');
-        const tokenHash = createHash('sha256').update(rawToken).digest('hex');
-        const expiresAt = new Date(Date.now() + 7 * 24 * 60 * 60 * 1000); // 7 days
-
-        await db.roleplayAccess.create({
-          data: {
-            sessionId: session.id,
-            tokenHash,
-            expiresAt,
-          },
-        });
-
-        return { 
-          success: true, 
-          data: { 
-            sessionId: session.id,
-            uploadUrl: uploadResult.uploadUrl,
-            uploadPath: uploadResult.path,
-            inviteToken: rawToken,
-          } 
-        };
-      }
-
-      return { 
-        success: true, 
-        data: { 
-          sessionId: session.id,
-          uploadUrl: uploadResult.uploadUrl,
-          uploadPath: uploadResult.path,
-        } 
-      };
-    } catch (setupError) {
-      try {
-        await db.roleplaySession.delete({ where: { id: session.id } });
-      } catch (cleanupError) {
-        logRoleplayActionError('Failed to clean up incomplete Roleplay session:', cleanupError);
-      }
-      throw setupError;
-    }
-  } catch (error: unknown) {
-    logRoleplayActionError('Create Roleplay Session Error:', error);
-    return { success: false, error: 'No fue posible crear el roleplay. Inténtalo nuevamente.', code: 'INTERNAL_ERROR' };
-  }
-}
 
 export async function confirmBaseAudioUpload(sessionId: string, uploadPath: string) {
   const auth = await validateAction('admin');
