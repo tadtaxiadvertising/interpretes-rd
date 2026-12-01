@@ -2138,6 +2138,24 @@ export default function RoleplayStudioPage() {
     setCuePage(Math.floor(position / CUES_PER_PAGE));
     setCueAlertFocus({ index: filteredCueEntries[position].index });
   };
+  const removeFocusedCueAlert = () => {
+    if (alertPosition < 0) return;
+    const removedIndex = filteredCueEntries[alertPosition].index;
+    const nextSelection = chosenCueIndices.filter(index => index !== removedIndex);
+    const nextOverlaps = new Set(overlappingSelectedTimedCueIndices(reviewCues, nextSelection));
+    // Removing a turn can also resolve another turn's overlap-only alert.
+    // Recompute that condition before selecting the next visible target.
+    const remaining = filteredCueEntries.filter(({ cue, index }) =>
+      index !== removedIndex && (cueRequiresEditorialReview(cue) || nextOverlaps.has(index)));
+    const nextPosition = remaining.findIndex(entry => entry.index > removedIndex);
+    const targetPosition = nextPosition >= 0 ? nextPosition : remaining.length - 1;
+    subtitleImportRevision.current += 1;
+    setChosenCueIndices(nextSelection);
+    setError('');
+    setNotice(`Turno ${removedIndex + 1} retirado de la selección SRT. Los cortes aplicados no se han modificado.`);
+    setCuePage(targetPosition >= 0 ? Math.floor(targetPosition / CUES_PER_PAGE) : 0);
+    setCueAlertFocus(targetPosition >= 0 ? { index: remaining[targetPosition].index } : null);
+  };
   // Focus only after an explicit navigation request, not during playback or
   // automatic filtering. The row is available after the page state commits.
   useEffect(() => {
@@ -3251,6 +3269,11 @@ export default function RoleplayStudioPage() {
                   onClick={() => navigateCueAlert(alertPosition < 0 ? currentCuePage * CUES_PER_PAGE : alertPosition + 1)}
                   className="theme-action-secondary min-h-11 rounded-md px-3 py-1 text-xs disabled:opacity-40">
                   {alertPosition < 0 ? currentCuePage > 0 ? 'Ir a primera alerta de esta página' : 'Ir a primera alerta' : 'Siguiente alerta'}
+                </button>
+                <button type="button" disabled={alertPosition < 0}
+                  onClick={removeFocusedCueAlert}
+                  className="theme-action-secondary min-h-11 rounded-md px-3 py-1 text-xs disabled:opacity-40">
+                  Retirar de la selección y continuar
                 </button>
               </div>
             </div>
