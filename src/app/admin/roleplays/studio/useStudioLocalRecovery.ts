@@ -37,6 +37,8 @@ export function useStudioLocalRecovery({
   const [recoveryFingerprint, setRecoveryFingerprint] = useState<{file: File; hash: string} | null>(null);
   const recoveryExpected = useRef<string | null>(null);
   const recoveryOperation = useRef(0);
+  const recoveryVerification = useRef<number | null>(null);
+  const [recoveryVerifying, setRecoveryVerifying] = useState(false);
   const recoveryReceipts = useRef<RecoveryProductionReceipt[]>([]);
   const flushRecovery = useRef<(() => string | undefined) | null>(null);
 
@@ -49,12 +51,15 @@ export function useStudioLocalRecovery({
     window.addEventListener('storage', refresh);
     return () => {
       recoveryOperation.current += 1;
+      recoveryVerification.current = null;
       window.removeEventListener('storage', refresh);
     };
   }, []);
 
   const resetRecoveryForSource = () => {
     recoveryOperation.current += 1;
+    recoveryVerification.current = null;
+    setRecoveryVerifying(false);
     setRecoveryEnabled(false);
     setRecoveryFingerprint(null);
     recoveryExpected.current = null;
@@ -63,7 +68,7 @@ export function useStudioLocalRecovery({
   };
 
   const startRecovery = async (restore: boolean) => {
-    if (!audio || !duration || disabled) return;
+    if (!audio || !duration || disabled || recoveryVerification.current !== null) return;
     const source = audio;
     const revision = editorRevision.current;
     const operation = ++recoveryOperation.current;
@@ -72,6 +77,8 @@ export function useStudioLocalRecovery({
       if (restore && !raw) throw new Error('No hay respaldo local disponible.');
       if (!restore && raw) throw new Error('Ya existe un respaldo. Recupéralo o elimínalo explícitamente antes de activar otro.');
       if (restore && hasActiveEditorWork && !window.confirm('Recuperar el respaldo reemplazará el trabajo actual. ¿Continuar?')) return;
+      recoveryVerification.current = operation;
+      setRecoveryVerifying(true);
       setRecoveryStatus('Verificando grabación…');
       const hash = await fingerprintLocalMedia(source);
       if (operation !== recoveryOperation.current || activeAudioFile.current !== source) return;
@@ -93,6 +100,11 @@ export function useStudioLocalRecovery({
       setRecoveryStatus(restore ? 'Respaldo recuperado.' : 'Guardado local activado.');
     } catch (cause) {
       if (operation === recoveryOperation.current) setRecoveryStatus(cause instanceof Error ? cause.message : 'No fue posible verificar el respaldo.');
+    } finally {
+      if (recoveryVerification.current === operation) {
+        recoveryVerification.current = null;
+        setRecoveryVerifying(false);
+      }
     }
   };
 
@@ -103,7 +115,7 @@ export function useStudioLocalRecovery({
   // Resume the opted-in writer for the exact open file without restoring
   // older editorial state. Compare the last snapshot before allowing writes.
   const resumeRecovery = () => {
-    if (disabled || !canResumeRecovery || !audio || !duration || activeAudioFile.current !== audio) return;
+    if (disabled || recoveryVerification.current !== null || !canResumeRecovery || !audio || !duration || activeAudioFile.current !== audio) return;
     recoveryOperation.current += 1;
     try {
       if (localStorage.getItem(STUDIO_RECOVERY_KEY) !== recoveryExpected.current) {
@@ -139,6 +151,8 @@ export function useStudioLocalRecovery({
       // Do not delete a snapshot that the operator did not agree to remove.
       const latest = localStorage.getItem(STUDIO_RECOVERY_KEY);
       recoveryOperation.current += 1;
+      recoveryVerification.current = null;
+      setRecoveryVerifying(false);
       setRecoveryEnabled(false);
       setRecoveryFingerprint(null);
       if (latest !== raw) {
@@ -217,5 +231,6 @@ export function useStudioLocalRecovery({
   return {
     recoveryEnabled,recoveryAvailable,recoveryStatus,resetRecoveryForSource,
     startRecovery,pauseRecovery,clearRecovery,flushRecovery,canResumeRecovery,resumeRecovery,
+    recoveryVerification,recoveryVerifying,
   };
 }
