@@ -2128,6 +2128,11 @@ export default function RoleplayStudioPage() {
   );
   const pageCount = Math.max(1, Math.ceil(filteredCueEntries.length / CUES_PER_PAGE));
   const currentCuePage = Math.min(cuePage, pageCount - 1);
+  // Persist the displayed page when selection changes shrink the filtered list.
+  // Otherwise adding compatible turns later can resurrect an obsolete page.
+  useEffect(() => {
+    if (cuePage !== currentCuePage) setCuePage(currentCuePage);
+  }, [cuePage, currentCuePage]);
   const visibleCues = filteredCueEntries.slice(
     currentCuePage * CUES_PER_PAGE, (currentCuePage + 1) * CUES_PER_PAGE);
   const visibleCueIndices = new Set(visibleCues.map(entry => entry.index));

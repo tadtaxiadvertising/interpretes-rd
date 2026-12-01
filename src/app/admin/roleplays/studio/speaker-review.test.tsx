@@ -1500,6 +1500,17 @@ describe('Roleplay Studio waveforms and bilingual speaker editing', () => {
     expect(screen.getByRole('button', { name: 'Aplicar selección al editor (62)' })).toHaveProperty('disabled', false);
     expect(screen.getByText(/Intervenciones \(0\/100\)/)).toBeTruthy();
     expect(player.play).not.toHaveBeenCalled();
+
+    // Shrinking the visible alerts to one page must also clamp the stored page.
+    fireEvent.click(screen.getByRole('button', { name: 'Deseleccionar esta página (2)' }));
+    expect(screen.getByRole('spinbutton', { name: 'Página de intervenciones SRT' })).toHaveProperty('value', '1');
+    expect(screen.getByText(/62 turnos disponibles y 60 seleccionados/)).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Ampliar selección compatible (hasta 100)' }));
+    expect(screen.getByText(/62 turnos disponibles y 62 seleccionados/)).toBeTruthy();
+    expect(screen.getByRole('spinbutton', { name: 'Página de intervenciones SRT' })).toHaveProperty('value', '1');
+    expect(screen.getByRole('checkbox', { name: 'Seleccionar turno 1' })).toHaveProperty('checked', true);
+    expect(screen.getByText(/Intervenciones \(0\/100\)/)).toBeTruthy();
+    expect(player.play).not.toHaveBeenCalled();
   });
 
   it('removes only the focused selected alert and continues to the next remaining alert', async () => {
