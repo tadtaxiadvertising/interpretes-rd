@@ -1213,6 +1213,35 @@ describe('Roleplay Studio waveforms and bilingual speaker editing', () => {
     expect(screen.getByText(/Intervenciones \(0\/25\)/)).toBeTruthy();
   });
 
+  it('includes explicit language mismatches in the selected transcript alerts without altering cuts', async () => {
+    const player = selectAudio();
+    const source = new File(['srt'], 'languages.srt', { type: 'text/plain' });
+    const stamp = (seconds: number) =>
+      `00:${String(Math.floor(seconds / 60)).padStart(2, '0')}:${String(seconds % 60).padStart(2, '0')},000`;
+    const transcript = Array.from({ length: 26 }, (_, index) =>
+      `${index + 1}\n${stamp(index * 2)} --> ${stamp(index * 2 + 1)}\n${index === 0 ? 'Doctor (ES)' : 'Doctor (EN)'}: Turn ${index + 1}`).join('\n\n');
+    Object.defineProperty(source, 'text', { value: async () => transcript });
+    await act(async () => {
+      fireEvent.change(screen.getByLabelText(/Opcional: importar tiempos de transcripción/i), {
+        target: { files: [source] },
+      });
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Limpiar selección SRT' }));
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Seleccionar turno 1' }));
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Seleccionar turno 2' }));
+    const summary = screen.getByRole('status', { name: 'Resumen de calidad de selección SRT' });
+    expect(summary.textContent).toContain('1 con idioma incompatible con el perfil');
+    fireEvent.click(screen.getByRole('button', { name: 'Revisar 1 turno con alerta' }));
+    expect(screen.getByRole('checkbox', { name: 'Seleccionar turno 1' })).toHaveProperty('checked', true);
+    expect(screen.queryByRole('checkbox', { name: 'Seleccionar turno 2' })).toBeNull();
+    expect(screen.getByText(/26 turnos disponibles y 2 seleccionados/)).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Aplicar selección al editor (2)' })).toHaveProperty('disabled', false);
+    expect(player.play).not.toHaveBeenCalled();
+    expect(screen.getByText(/Intervenciones \(0\/25\)/)).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Volver a turnos seleccionados' }));
+    expect(screen.getByRole('checkbox', { name: 'Seleccionar turno 2' })).toHaveProperty('checked', true);
+  });
+
   it('shows invalid overlapping SRT selections before apply and enables apply after correction', async () => {
     selectAudio();
     const source = new File(['srt'], 'overlapping.srt', { type: 'text/plain' });

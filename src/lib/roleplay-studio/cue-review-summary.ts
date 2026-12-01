@@ -1,4 +1,4 @@
-import { classifySpeakerRole } from './speaker-profiles';
+import { classifyImportedSpeaker, hasStudioProfileLanguageMismatch } from './speaker-profiles';
 import type { TimedTranscriptCue } from './transcript';
 
 /**
@@ -8,6 +8,7 @@ import type { TimedTranscriptCue } from './transcript';
 export type TimedCueReviewSummary = {
   unknownSpeakers: number;
   originalInterpreters: number;
+  languageMismatches: number;
   longCues: number;
   sourceThirds: number | null;
 };
@@ -53,8 +54,9 @@ export function overlappingSelectedTimedCueIndices(
 
 /** Identify candidate turns requiring an operator's attention, without inferring voices. */
 export function cueRequiresEditorialReview(cue: TimedTranscriptCue): boolean {
-  const role = classifySpeakerRole(cue.speaker);
-  return role === 'unknown' || role === 'interpreter' ||
+  const { speakerRole, language } = classifyImportedSpeaker(cue.speaker);
+  return speakerRole === 'unknown' || speakerRole === 'interpreter' ||
+    hasStudioProfileLanguageMismatch(speakerRole, language) ||
     (Number.isFinite(cue.start) && Number.isFinite(cue.end) &&
       cue.end - cue.start > 60);
 }
@@ -68,14 +70,16 @@ export function summarizeTimedCueReview(
   const thirds = new Set<number>();
   let unknownSpeakers = 0;
   let originalInterpreters = 0;
+  let languageMismatches = 0;
   let longCues = 0;
 
   for (const index of new Set(indices)) {
     if (!Number.isSafeInteger(index) || index < 0 || index >= cues.length) continue;
     const cue = cues[index];
-    const role = classifySpeakerRole(cue.speaker);
-    if (role === 'unknown') unknownSpeakers++;
-    if (role === 'interpreter') originalInterpreters++;
+    const { speakerRole, language } = classifyImportedSpeaker(cue.speaker);
+    if (speakerRole === 'unknown') unknownSpeakers++;
+    if (speakerRole === 'interpreter') originalInterpreters++;
+    if (hasStudioProfileLanguageMismatch(speakerRole, language)) languageMismatches++;
     if (Number.isFinite(cue.start) && Number.isFinite(cue.end) &&
         cue.end - cue.start > 60) longCues++;
     if (validDuration && Number.isFinite(cue.start) &&
@@ -87,6 +91,7 @@ export function summarizeTimedCueReview(
   return {
     unknownSpeakers,
     originalInterpreters,
+    languageMismatches,
     longCues,
     sourceThirds: validDuration ? thirds.size : null,
   };
