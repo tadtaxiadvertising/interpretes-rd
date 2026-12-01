@@ -1,0 +1,77 @@
+name: Prepare cross-spawn lockfile repair (temporary)
+
+# Diagnostic only: keep this workflow out of main. No deployment or repository writes.
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - '.github/workflows/prepare-cross-spawn-lockfile-repair.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  prepare-lockfiles:
+    if: ${{ github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'security/prepare-cross-spawn-lockfile-repair' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout isolated candidate
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Set up Node 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Verify registry release and regenerate only cross-spawn
+        shell: bash
+        run: |
+          set -euo pipefail
+          npm view cross-spawn@7.1.0 version dist.integrity dist.tarball dependencies engines --json
+          npm update cross-spawn --package-lock-only --ignore-scripts --legacy-peer-deps --no-audit --no-fund
+          (cd interpreters-api && npm update cross-spawn --package-lock-only --ignore-scripts --no-audit --no-fund)
+          node --input-type=module <<'NODE'
+          import { readFileSync } from 'node:fs';
+          import { execFileSync } from 'node:child_process';
+          import { isDeepStrictEqual } from 'node:util';
+          for (const path of ['package-lock.json', 'interpreters-api/package-lock.json']) {
+            const before = JSON.parse(execFileSync('git', ['show', 'HEAD:' + path], { encoding: 'utf8' }));
+            const after = JSON.parse(readFileSync(path, 'utf8'));
+            const target = 'node_modules/cross-spawn';
+            if (before.packages[target]?.version !== '7.0.6' || after.packages[target]?.version !== '7.1.0') {
+              throw new Error('Unexpected cross-spawn version in ' + path);
+            }
+            if (!/^sha512-[A-Za-z0-9+/]+={0,2}$/.test(after.packages[target]?.integrity ?? '')) {
+              throw new Error('Missing npm registry integrity in ' + path);
+            }
+            const { [target]: oldEntry, ...oldOther } = before.packages;
+            const { [target]: newEntry, ...newOther } = after.packages;
+            console.log(path + ' candidate entry: ' + JSON.stringify(newEntry));
+            if (!isDeepStrictEqual(oldOther, newOther)) {
+              throw new Error('Unexpected unrelated dependency changes in ' + path);
+            }
+            delete before.packages;
+            delete after.packages;
+            if (!isDeepStrictEqual(before, after)) throw new Error('Unexpected lockfile metadata change');
+          }
+          NODE
+          git diff --exit-code -- package.json interpreters-api/package.json
+          git diff --stat
+          git diff -- package-lock.json interpreters-api/package-lock.json
+      - name: Audit generated lockfiles without bypassing release gate
+        shell: bash
+        run: |
+          set -euo pipefail
+          npm audit --package-lock-only --json > "$RUNNER_TEMP/cross-spawn-root-audit.json" || true
+          node scripts/ci/evaluate-dependency-audit.mjs "$RUNNER_TEMP/cross-spawn-root-audit.json"
+          (cd interpreters-api && npm audit --package-lock-only --json) > "$RUNNER_TEMP/cross-spawn-api-audit.json" || true
+          node scripts/ci/evaluate-dependency-audit.mjs "$RUNNER_TEMP/cross-spawn-api-audit.json"
+      - name: Preserve reviewed lockfile candidates
+        uses: actions/upload-artifact@v4
+        with:
+          name: cross-spawn-lockfile-candidates
+          path: |
+            package-lock.json
+            interpreters-api/package-lock.json
+          retention-days: 3
