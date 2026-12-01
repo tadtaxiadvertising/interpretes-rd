@@ -3100,9 +3100,40 @@ export default function RoleplayStudioPage() {
             </div>
           )}
           </div>
-          <p id="studio-cue-search-help" className="text-xs leading-5 text-[var(--text-secondary)]">
-            Filtra por perfil con «perfil: cliente» o por etiqueta de idioma con «idioma: en», «idioma: es» o «idioma: pendiente».
-          </p>
+          <div className="space-y-2 rounded-lg border border-[var(--border)] bg-[var(--theme-panel)] p-2.5">
+            <p id="studio-cue-search-help" className="text-xs leading-5 text-[var(--text-secondary)]">
+              Elige un filtro rápido o busca texto, hablante o número. Los idiomas provienen de las etiquetas importadas; filtrar no modifica la selección.
+            </p>
+            <div role="group" aria-label="Filtros rápidos de transcripción" className="flex flex-wrap items-center gap-2">
+              {[
+                { label: 'Cliente', query: 'perfil: cliente' },
+                { label: 'Hispanohablante', query: 'perfil: hispanohablante' },
+                { label: 'Sin perfil', query: 'perfil: sin perfil' },
+                { label: 'Inglés (EN)', query: 'idioma: en' },
+                { label: 'Español (ES)', query: 'idioma: es' },
+                { label: 'Idioma pendiente', query: 'idioma: pendiente' },
+              ].map(filter => (
+                <button key={filter.query} type="button"
+                  aria-pressed={cueSearch.trim().toLocaleLowerCase('es') === filter.query}
+                  onClick={() => { setCueSearch(filter.query); setCuePage(0); }}
+                  className={`min-h-11 rounded-md px-3 py-1.5 text-xs font-semibold ${cueSearch.trim().toLocaleLowerCase('es') === filter.query
+                    ? 'theme-action-primary' : 'theme-action-secondary'}`}>
+                  {filter.label}
+                </button>
+              ))}
+              <button type="button"
+                disabled={!cueSearch && !showOnlySelectedCues && !showCueReviewAlertsOnly}
+                onClick={() => {
+                  setCueSearch('');
+                  setShowOnlySelectedCues(false);
+                  setShowCueReviewAlertsOnly(false);
+                  setCuePage(0);
+                }}
+                className="theme-action-secondary min-h-11 rounded-md px-3 py-1.5 text-xs font-semibold disabled:cursor-not-allowed disabled:opacity-40">
+                Restablecer filtros SRT
+              </button>
+            </div>
+          </div>
           <div className="mb-2 flex flex-wrap items-center gap-2 text-xs text-[var(--text-secondary)]">
             <input type="search" aria-label="Buscar turnos en transcripción"
               aria-describedby="studio-cue-search-help"
