@@ -1571,7 +1571,7 @@ describe('Roleplay Studio waveforms and bilingual speaker editing', () => {
     const transcript = Array.from({ length: 26 }, (_, index) => {
       const start = index === 0 ? 0 : index === 1 ? 2 : 4 + (index - 2) * 2;
       const end = index === 0 ? 3 : index === 1 ? 4 : start + 1;
-      return `${index + 1}\n${stamp(start)} --> ${stamp(end)}\nDoctor: Turn ${index + 1}`;
+      return `${index + 1}\n${stamp(start)} --> ${stamp(end)}\nDoctor (EN): Turn ${index + 1}`;
     }).join('\n\n');
     Object.defineProperty(source, 'text', { value: async () => transcript });
     await act(async () => {
@@ -1601,6 +1601,20 @@ describe('Roleplay Studio waveforms and bilingual speaker editing', () => {
     fireEvent.click(screen.getByRole('checkbox', { name: 'Seleccionar turno 2' }));
     expect(status.textContent).toContain('Audio seleccionado:');
     expect(apply.disabled).toBe(false);
+
+    // Restoring the conflict creates two overlap-only alerts. Removing one
+    // resolves both, so navigation must not focus the remaining clean turn.
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Seleccionar turno 2' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Revisar 2 turnos con alertas' }));
+    const navigation = within(screen.getByRole('group', { name: 'Navegación de alertas de transcripción' }));
+    fireEvent.click(navigation.getByRole('button', { name: 'Ir a primera alerta' }));
+    fireEvent.click(navigation.getByRole('button', { name: 'Retirar de la selección y continuar' }));
+    expect(screen.queryByRole('group', { name: 'Navegación de alertas de transcripción' })).toBeNull();
+    expect(apply.disabled).toBe(false);
+    expect(apply.textContent).toContain('(1)');
+    fireEvent.click(screen.getByRole('button', { name: 'Restablecer filtros SRT' }));
+    expect(screen.getByRole('checkbox', { name: 'Seleccionar turno 1' })).toHaveProperty('checked', false);
+    expect(screen.getByRole('checkbox', { name: 'Seleccionar turno 2' })).toHaveProperty('checked', true);
   });
 
   it('expands a transcript beyond 25 turns without allowing an oversized package', async () => {
