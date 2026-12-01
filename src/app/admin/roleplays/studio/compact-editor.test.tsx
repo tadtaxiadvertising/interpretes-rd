@@ -929,10 +929,15 @@ describe('Audio Studio compact editing', () => {
     });
     fireEvent.click(screen.getByRole('checkbox', { name: 'Pendientes (1)' }));
 
+    vi.mocked(URL.createObjectURL).mockReturnValueOnce('blob:compact-replacement');
     fireEvent.change(screen.getByLabelText(/Grabación original MP3/i), {
       target: { files: [new File(['ID3'], 'replacement.mp3', { type: 'audio/mpeg' })] },
     });
-    fireEvent.loadedMetadata(player);
+    const replacement = document.querySelector<HTMLAudioElement>('audio[controls]')!;
+    expect(replacement).not.toBe(player);
+    expect(player.isConnected).toBe(false);
+    Object.defineProperty(replacement, 'duration', { configurable: true, value: 120 });
+    fireEvent.loadedMetadata(replacement);
     expect((screen.getByRole('searchbox', { name: 'Buscar intervenciones' }) as HTMLInputElement).value).toBe('');
     expect((screen.getByRole('checkbox', { name: 'Pendientes (0)' }) as HTMLInputElement).checked).toBe(false);
     expect(screen.queryByText(/Intervenciones \(1\/25\)/)).toBeNull();

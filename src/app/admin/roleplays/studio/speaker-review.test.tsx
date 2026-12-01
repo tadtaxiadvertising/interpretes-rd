@@ -796,6 +796,65 @@ describe('Roleplay Studio waveforms and bilingual speaker editing', () => {
     expect(profileGroups()).toHaveLength(3);
   });
 
+  it('isolates both media elements when a replacement recording is accepted', () => {
+    const original = selectAudio();
+    const originalPair = screen.getByLabelText('Reproductor de preescucha sin pausa');
+    const upload = screen.getByLabelText(/Grabación original MP3/i);
+    fireEvent.click(screen.getByRole('button', { name: /Añadir fragmento/i }));
+    const replacement = new File(['ID4'], 'different.mp3', { type: 'audio/mpeg' });
+    const confirmation = vi.spyOn(window, 'confirm').mockReturnValue(false);
+    const createUrl = vi.mocked(URL.createObjectURL);
+    createUrl.mockClear();
+    fireEvent.change(upload, { target: { files: [replacement] } });
+    expect(confirmation).toHaveBeenCalledOnce();
+    expect(createUrl).not.toHaveBeenCalled();
+    expect(original.isConnected).toBe(true);
+    expect(originalPair.isConnected).toBe(true);
+    expect(screen.getByText(/Intervenciones \(1\/25\)/)).toBeTruthy();
+
+    confirmation.mockReturnValue(true);
+    createUrl.mockReset();
+    createUrl.mockReturnValue('blob:replacement-audio');
+    fireEvent.change(screen.getByLabelText(/Grabación original MP3/i), { target: { files: [replacement] } });
+    expect(confirmation).toHaveBeenCalledTimes(2);
+    expect(createUrl).toHaveBeenCalledWith(replacement);
+    expect(createUrl.mock.results[0]?.value).toBe('blob:replacement-audio');
+    const current = document.querySelector<HTMLAudioElement>('audio[controls]')!;
+    const currentPair = screen.getByLabelText('Reproductor de preescucha sin pausa');
+    expect(current).not.toBe(original);
+    expect(currentPair).not.toBe(originalPair);
+    expect(original.isConnected).toBe(false);
+    expect(originalPair.isConnected).toBe(false);
+    expect(current.getAttribute('src')).toBe('blob:replacement-audio');
+    expect(currentPair.getAttribute('src')).toBe('blob:replacement-audio');
+    expect(URL.revokeObjectURL).toHaveBeenCalledWith('blob:local-audio');
+
+    Object.defineProperty(current, 'duration', { configurable: true, value: 90 });
+    fireEvent.loadedMetadata(current);
+    expect(screen.getByText(/Intervenciones \(0\/25\)/)).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: /Añadir fragmento/i }));
+    expect(screen.getByText(/Intervenciones \(1\/25\)/)).toBeTruthy();
+  });
+
+  it('preserves the current recording and cuts when preparing a replacement URL fails', () => {
+    const original = selectAudio();
+    const originalPair = screen.getByLabelText('Reproductor de preescucha sin pausa');
+    fireEvent.click(screen.getByRole('button', { name: /Añadir fragmento/i }));
+    fireEvent.change(screen.getByLabelText('Título'), { target: { value: 'Corte que se conserva' } });
+    vi.spyOn(window, 'confirm').mockReturnValue(true);
+    vi.mocked(URL.revokeObjectURL).mockClear();
+    vi.mocked(URL.createObjectURL).mockImplementationOnce(() => { throw new Error('URL allocation failed'); });
+    fireEvent.change(screen.getByLabelText(/Grabación original MP3/i), {
+      target: { files: [new File(['ID4'], 'different.mp3', { type: 'audio/mpeg' })] },
+    });
+    expect(original.isConnected).toBe(true);
+    expect(originalPair.isConnected).toBe(true);
+    expect(URL.revokeObjectURL).not.toHaveBeenCalledWith('blob:local-audio');
+    expect(screen.getAllByText(/No se pudo preparar la nueva grabación/).length).toBeGreaterThan(0);
+    expect(screen.getByDisplayValue('Corte que se conserva')).toBeTruthy();
+    expect(screen.getByText(/Intervenciones \(1\/25\)/)).toBeTruthy();
+  });
+
   it('switches between immersive editing and finalization without remounting media or losing edits', () => {
     const player = selectAudio();
     fireEvent.click(screen.getByRole('button', { name: /Añadir fragmento/i }));

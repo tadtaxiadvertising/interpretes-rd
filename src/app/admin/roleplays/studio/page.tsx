@@ -103,6 +103,7 @@ function downloadStudioBlob(blob: Blob, filename: string) {
 export default function RoleplayStudioPage() {
   const [audio, setAudio] = useState<File | null>(null);
   const [url, setUrl] = useState('');
+  const [mediaSourceRevision, setMediaSourceRevision] = useState(0);
   const [duration, setDuration] = useState(0);
   const [segments, setSegments] = useState<Segment[]>([]);
   const [excludedTurns, setExcludedTurns] = useState<Array<{ turn: Segment; caption?: string }>>([]);
@@ -513,6 +514,14 @@ export default function RoleplayStudioPage() {
         !approvedStillValid && !window.confirm(replacementPrompt)) {
       return;
     }
+    // Prepare the new browser URL before discarding the previous editor.
+    let nextUrl: string;
+    try {
+      nextUrl = URL.createObjectURL(file);
+    } catch {
+      setError('No se pudo preparar la nueva grabación en el navegador. Se conservó el proyecto actual.');
+      return;
+    }
     clearCombinedImport();
     // Stop the upstream transfer when an operator accepts a different source.
     // Otherwise a stale HappyScribe MP3 can waste up to 250 MiB of bandwidth.
@@ -576,7 +585,8 @@ export default function RoleplayStudioPage() {
     activeAudioFile.current = file;
     setListenAfterConfirm(false);
     setAudio(file);
-    setUrl(URL.createObjectURL(file));
+    setUrl(nextUrl);
+    setMediaSourceRevision(revision => revision + 1);
   };
 
   const loadSelectedCues = (
@@ -2885,11 +2895,11 @@ export default function RoleplayStudioPage() {
         {url && (
           <div className="mt-3 space-y-3">
             {videoSource
-              ? <video ref={attachPlayer} src={url} controls preload="metadata" playsInline
+              ? <video key={mediaSourceRevision} ref={attachPlayer} src={url} controls preload="metadata" playsInline
                   {...mediaHandlers} className="max-h-64 w-full rounded-lg bg-black"/>
-              : <audio ref={attachPlayer} src={url} controls preload="metadata"
+              : <audio key={mediaSourceRevision} ref={attachPlayer} src={url} controls preload="metadata"
                   {...mediaHandlers} className="w-full"/>}
-        {url && <audio ref={pairPlayer} src={url} preload="none"
+        {url && <audio key={`pair-${mediaSourceRevision}`} ref={pairPlayer} src={url} preload="none"
           aria-label="Reproductor de preescucha sin pausa"
           {...pairMediaHandlers}
            className="hidden" />}
