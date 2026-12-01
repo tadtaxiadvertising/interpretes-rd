@@ -273,11 +273,15 @@ describe('Audio Studio pause assistant is advisory, never auto-publishing', () =
     fireEvent.click(screen.getByRole('checkbox', { name: /Autorizo subir este MP3 al servidor/ }));
 
     fireEvent.click(screen.getByRole('button', { name: /Detectar pausas en servidor/i }));
+    vi.mocked(URL.createObjectURL).mockReturnValueOnce('blob:second-recording');
     fireEvent.change(input, {
       target: { files: [new File(['ID4'], 'second.mp3', { type: 'audio/mpeg' })] },
     });
-    Object.defineProperty(player, 'duration', { configurable: true, value: 12 });
-    fireEvent.loadedMetadata(player);
+    const replacement = document.querySelector<HTMLAudioElement>('audio[controls]')!;
+    expect(replacement).not.toBe(player);
+    expect(player.isConnected).toBe(false);
+    Object.defineProperty(replacement, 'duration', { configurable: true, value: 12 });
+    fireEvent.loadedMetadata(replacement);
 
     await act(async () => {
       finish({ ok: true, json: async () => result });

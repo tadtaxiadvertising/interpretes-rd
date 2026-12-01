@@ -429,11 +429,15 @@ describe('Audio Studio subtitle import lifecycle', () => {
     });
 
     // The admin selects another recording before the old subtitle file finishes.
+    vi.mocked(URL.createObjectURL).mockReturnValueOnce('blob:second-recording');
     fireEvent.change(audioInput, {
       target: { files: [new File(['ID3-b'], 'second.mp3', { type: 'audio/mpeg' })] },
     });
-    Object.defineProperty(player, 'duration', { configurable: true, value: 60 });
-    fireEvent.loadedMetadata(player);
+    const replacement = document.querySelector<HTMLAudioElement>('audio[controls]')!;
+    expect(replacement).not.toBe(player);
+    expect(player.isConnected).toBe(false);
+    Object.defineProperty(replacement, 'duration', { configurable: true, value: 60 });
+    fireEvent.loadedMetadata(replacement);
 
     await act(async () => {
       finishRead('1\n00:00:00,000 --> 00:00:01,000\nDoctor: Private old dialogue');
