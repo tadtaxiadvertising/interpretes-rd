@@ -159,16 +159,22 @@ export function useStudioLocalRecovery({
   useEffect(() => {
     if (!recoveryEnabled || !audio || recoveryFingerprint?.file !== audio || !duration) return;
     const operation = recoveryOperation.current;
+    const stopIfBackupChanged = () => {
+      const latest = localStorage.getItem(STUDIO_RECOVERY_KEY);
+      if (latest === recoveryExpected.current) return false;
+      recoveryOperation.current += 1;
+      setRecoveryEnabled(false);
+      setRecoveryFingerprint(null);
+      recoveryExpected.current = null;
+      recoveryReceipts.current = [];
+      setRecoveryAvailable(latest !== null);
+      setRecoveryStatus('Guardado detenido: el respaldo cambió en otra pestaña. Conserva tu proyecto actual antes de recuperar otro.');
+      return true;
+    };
     const write = () => {
       if (operation !== recoveryOperation.current || activeAudioFile.current !== audio) return;
       try {
-        if (localStorage.getItem(STUDIO_RECOVERY_KEY) !== recoveryExpected.current) {
-          recoveryOperation.current += 1;
-          setRecoveryEnabled(false);
-          setRecoveryAvailable(localStorage.getItem(STUDIO_RECOVERY_KEY) !== null);
-          setRecoveryStatus('Guardado detenido: el respaldo cambió en otra pestaña.');
-          return;
-        }
+        if (stopIfBackupChanged()) return;
         const receipts = mergeProductionReceipts(recoveryReceipts.current, productionReceipts(activeProductionKeys?.values() ?? []));
         const raw = createStudioRecovery(audio.size, recoveryFingerprint.hash, duration, segments,
           confirmedIds, workspaceTurnId, player.current?.currentTime ?? 0, excludedTurns.map(entry => entry.turn), receipts, editorialTopic);
@@ -185,13 +191,26 @@ export function useStudioLocalRecovery({
     flushRecovery.current = write;
     const timer = window.setTimeout(write, 650);
     const flush = () => { if (document.visibilityState === 'hidden') write(); };
+    const onStorage = (event: StorageEvent) => {
+      if (operation !== recoveryOperation.current || activeAudioFile.current !== audio) return;
+      if (event.key !== null && event.key !== STUDIO_RECOVERY_KEY) return;
+      try {
+        if (event.storageArea !== localStorage) return;
+        // Re-read the current snapshot: queued events may describe older writes.
+        stopIfBackupChanged();
+      } catch {
+        setRecoveryStatus('Cambios sin respaldar: no se pudo comprobar el almacenamiento local.');
+      }
+    };
     document.addEventListener('visibilitychange', flush);
     window.addEventListener('pagehide', write);
+    window.addEventListener('storage', onStorage);
     return () => {
       if (flushRecovery.current === write) flushRecovery.current = null;
       window.clearTimeout(timer);
       document.removeEventListener('visibilitychange', flush);
       window.removeEventListener('pagehide', write);
+      window.removeEventListener('storage', onStorage);
     };
   }, [recoveryEnabled, recoveryFingerprint, audio, duration, segments, confirmedIds, workspaceTurnId, excludedTurns, editorialTopic, activeProductionKeys, activeAudioFile, player]);
 
