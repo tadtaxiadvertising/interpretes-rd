@@ -1466,10 +1466,12 @@ export default function RoleplayStudioPage() {
       // Validate the entire project and its source fingerprint before asking
       // to replace the in-memory edits. A valid project can contain zero turns;
       // accepting it would otherwise silently erase the current work.
-      if (segments.length > 0 || reviewCues.length > 0 || suggestedClips.length > 0) {
+      // An apparently empty editor can still contain trash or recoverable
+      // undo/redo work. Use the same guard as source replacement.
+      if (hasReplacementWork(audioReplacementEdits.current)) {
         const accepted = window.confirm(
           'El proyecto JSON es válido, pero abrirlo reemplazará las intervenciones, ' +
-          'referencias y sugerencias actuales. Guarda tu trabajo antes de continuar. ¿Abrir proyecto?',
+          'referencias y sugerencias actuales y puede afectar el historial recuperable. Guarda tu trabajo antes de continuar. ¿Abrir proyecto?',
         );
         if (!accepted) {
           setNotice('Importación cancelada. Se conservaron las intervenciones y el proyecto actual.');
