@@ -278,6 +278,7 @@ function checkSessionAccess(
     interpreterId: number | null;
     recruitmentCandidateId: number | null;
     status: string;
+    access: { validatedAt: Date | null; usedAt: Date | null };
   },
   sessionCookie: string | null
 ): boolean {
@@ -293,6 +294,21 @@ function checkSessionAccess(
   if (session.recruitmentCandidateId !== null) {
     if (identity.role !== 'candidate' || identity.candidateId !== session.recruitmentCandidateId) return false;
     if (sessionCookie !== session.id) return false;
+
+    // Invitation validation timing check:
+    // - validatedAt === null: candidate hasn't validated yet; allow access to perform validation
+    // - validatedAt within 24 hours: recent validation; allow access
+    // - validatedAt older than 24 hours: invitation expired; require re-validation
+    if (session.access.validatedAt !== null) {
+      const twentyFourHoursMs = 24 * 60 * 60 * 1000;
+      const validatedAge = Date.now() - session.access.validatedAt.getTime();
+      if (validatedAge > twentyFourHoursMs) {
+        // Invitation validation has expired; require re-validation
+        return false;
+      }
+    }
+    // validatedAt is null or recent; allow access (candidate can validate or has recently validated)
+
     const candidateAccessibleStates = ['DRAFT', 'INVITED', 'STARTED', 'IN_PROGRESS', 'SUBMITTED', 'UNDER_REVIEW', 'EVALUATED', 'PASSED', 'FAILED'];
     return candidateAccessibleStates.includes(session.status);
   }
