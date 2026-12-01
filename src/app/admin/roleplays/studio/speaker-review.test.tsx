@@ -1326,6 +1326,60 @@ describe('Roleplay Studio waveforms and bilingual speaker editing', () => {
     expect(player.play).toHaveBeenCalledTimes(2);
   });
 
+  it('filters by editorial profile and explicit language without changing selected turns', async () => {
+    const player = selectAudio();
+    const file = new File(['srt'], 'profile-search.srt', { type: 'text/plain' });
+    const stamp = (seconds: number) =>
+      `00:${String(Math.floor(seconds / 60)).padStart(2, '0')}:${String(seconds % 60).padStart(2, '0')},000`;
+    const labels = ['Doctor (ES)', 'Patient (EN)', 'Doctor', 'Speaker 1 (ES)'];
+    const transcript = Array.from({ length: 26 }, (_, index) =>
+      `${index + 1}\n${stamp(index * 2)} --> ${stamp(index * 2 + 1)}\n${labels[index % 4]}: Reference ${index + 1}`).join('\n\n');
+    Object.defineProperty(file, 'text', { value: async () => transcript });
+    await act(async () => {
+      fireEvent.change(screen.getByLabelText(/Opcional: importar tiempos de transcripción/i), {
+        target: { files: [file] },
+      });
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Limpiar selección SRT' }));
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Seleccionar turno 1' }));
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Seleccionar turno 2' }));
+    const search = screen.getByRole('searchbox', { name: 'Buscar turnos en transcripción' });
+    fireEvent.change(search, { target: { value: 'perfil: cliente' } });
+    expect(screen.getByRole('checkbox', { name: 'Seleccionar turno 1' })).toHaveProperty('checked', true);
+    expect(screen.queryByRole('checkbox', { name: 'Seleccionar turno 2' })).toBeNull();
+    expect(screen.getByRole('checkbox', { name: 'Seleccionar turno 3' })).toBeTruthy();
+    fireEvent.change(search, { target: { value: 'idioma: es' } });
+    expect(screen.getByRole('checkbox', { name: 'Seleccionar turno 1' })).toHaveProperty('checked', true);
+    expect(screen.queryByRole('checkbox', { name: 'Seleccionar turno 2' })).toBeNull();
+    expect(screen.queryByRole('checkbox', { name: 'Seleccionar turno 3' })).toBeNull();
+    expect(screen.getByRole('checkbox', { name: 'Seleccionar turno 4' })).toBeTruthy();
+    fireEvent.change(search, { target: { value: 'idioma: pendiente' } });
+    expect(screen.getByRole('checkbox', { name: 'Seleccionar turno 3' })).toBeTruthy();
+    expect(screen.queryByRole('checkbox', { name: 'Seleccionar turno 1' })).toBeNull();
+    const filters = within(screen.getByRole('group', { name: 'Filtros rápidos de transcripción' }));
+    const english = filters.getByRole('button', { name: 'Inglés (EN)' });
+    fireEvent.click(english);
+    expect(english.getAttribute('aria-pressed')).toBe('true');
+    expect(search).toHaveProperty('value', 'idioma: en');
+    expect(screen.getByRole('checkbox', { name: 'Seleccionar turno 2' })).toHaveProperty('checked', true);
+    expect(screen.queryByRole('checkbox', { name: 'Seleccionar turno 1' })).toBeNull();
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Solo seleccionados' }));
+    fireEvent.click(filters.getByRole('button', { name: 'Idioma pendiente' }));
+    expect(screen.queryByRole('checkbox', { name: 'Seleccionar turno 3' })).toBeNull();
+    expect(screen.getByText(/Ningún turno coincide con los filtros/)).toBeTruthy();
+    const reset = filters.getByRole('button', { name: 'Restablecer filtros SRT' });
+    fireEvent.click(reset);
+    expect(search).toHaveProperty('value', '');
+    expect(screen.getByRole('checkbox', { name: 'Solo seleccionados' })).toHaveProperty('checked', false);
+    expect(english.getAttribute('aria-pressed')).toBe('false');
+    expect(reset).toHaveProperty('disabled', true);
+    expect(screen.getByRole('checkbox', { name: 'Seleccionar turno 1' })).toHaveProperty('checked', true);
+    expect(screen.getByRole('checkbox', { name: 'Seleccionar turno 2' })).toHaveProperty('checked', true);
+    expect(screen.getByText(/26 turnos disponibles y 2 seleccionados/)).toBeTruthy();
+    expect(screen.getByText(/Intervenciones \(0\/25\)/)).toBeTruthy();
+    expect(player.play).not.toHaveBeenCalled();
+  });
+
   it('includes explicit language mismatches in the selected transcript alerts without altering cuts', async () => {
     const player = selectAudio();
     const source = new File(['srt'], 'languages.srt', { type: 'text/plain' });

@@ -13,6 +13,7 @@ import {
 } from '@/lib/roleplay-studio/transcript';
 import { fillCompatibleTimedCueSelection, selectTimedCues, suggestRepresentativeTimedCueSelection } from '@/lib/roleplay-studio/cue-selection';
 import { cueRequiresEditorialReview, overlappingSelectedTimedCueIndices, summarizeTimedCueReview } from '@/lib/roleplay-studio/cue-review-summary';
+import { matchesTimedCueSearch } from '@/lib/roleplay-studio/cue-search';
 import { availableStudioInterval } from '@/lib/roleplay-studio/available-interval';
 import { summarizeStudioCoverage } from '@/lib/roleplay-studio/coverage';
 import { proposeStudioBoundaries } from '@/lib/roleplay-studio/boundary-proposals';
@@ -2094,8 +2095,7 @@ export default function RoleplayStudioPage() {
       if (showOnlySelectedCues && !selectedIndices.has(index)) return [];
       if (showCueReviewAlertsOnly && (!selectedIndices.has(index) ||
           (!cueRequiresEditorialReview(cue) && !overlappingSelectedCues.includes(index)))) return [];
-      if (query && ![cue.text, cue.speaker || '', String(index + 1)]
-        .some(value => value.toLocaleLowerCase().includes(query))) return [];
+      if (!matchesTimedCueSearch(cue, index, query)) return [];
       return [{ cue, index }];
     });
   }, [reviewCues, cueSearch, showOnlySelectedCues, showCueReviewAlertsOnly, chosenCueIndices, overlappingSelectedCues]);
@@ -3100,9 +3100,44 @@ export default function RoleplayStudioPage() {
             </div>
           )}
           </div>
+          <div className="space-y-2 rounded-lg border border-[var(--border)] bg-[var(--theme-panel)] p-2.5">
+            <p id="studio-cue-search-help" className="text-xs leading-5 text-[var(--text-secondary)]">
+              Elige un filtro rápido o busca texto, hablante o número. Los idiomas provienen de las etiquetas importadas; filtrar no modifica la selección.
+            </p>
+            <div role="group" aria-label="Filtros rápidos de transcripción" className="flex flex-wrap items-center gap-2">
+              {[
+                { label: 'Cliente', query: 'perfil: cliente' },
+                { label: 'Hispanohablante', query: 'perfil: hispanohablante' },
+                { label: 'Sin perfil', query: 'perfil: sin perfil' },
+                { label: 'Inglés (EN)', query: 'idioma: en' },
+                { label: 'Español (ES)', query: 'idioma: es' },
+                { label: 'Idioma pendiente', query: 'idioma: pendiente' },
+              ].map(filter => (
+                <button key={filter.query} type="button"
+                  aria-pressed={cueSearch.trim().toLocaleLowerCase('es') === filter.query}
+                  onClick={() => { setCueSearch(filter.query); setCuePage(0); }}
+                  className={`min-h-11 rounded-md px-3 py-1.5 text-xs font-semibold ${cueSearch.trim().toLocaleLowerCase('es') === filter.query
+                    ? 'theme-action-primary' : 'theme-action-secondary'}`}>
+                  {filter.label}
+                </button>
+              ))}
+              <button type="button"
+                disabled={!cueSearch && !showOnlySelectedCues && !showCueReviewAlertsOnly}
+                onClick={() => {
+                  setCueSearch('');
+                  setShowOnlySelectedCues(false);
+                  setShowCueReviewAlertsOnly(false);
+                  setCuePage(0);
+                }}
+                className="theme-action-secondary min-h-11 rounded-md px-3 py-1.5 text-xs font-semibold disabled:cursor-not-allowed disabled:opacity-40">
+                Restablecer filtros SRT
+              </button>
+            </div>
+          </div>
           <div className="mb-2 flex flex-wrap items-center gap-2 text-xs text-[var(--text-secondary)]">
             <input type="search" aria-label="Buscar turnos en transcripción"
-              value={cueSearch} placeholder="Buscar texto, hablante o número…"
+              aria-describedby="studio-cue-search-help"
+              value={cueSearch} placeholder="Buscar texto, perfil o número…"
               onChange={event => { setCueSearch(event.currentTarget.value); setCuePage(0); }}
               className="min-w-0 flex-1 rounded-md border border-[var(--theme-control-border)] bg-[var(--theme-control-bg)] px-2 py-1.5 text-[var(--theme-control-text)] placeholder:text-[var(--text-tertiary)]"/>
             <label className="flex shrink-0 items-center gap-1.5">
