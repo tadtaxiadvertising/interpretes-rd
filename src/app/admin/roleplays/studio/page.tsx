@@ -200,6 +200,7 @@ export default function RoleplayStudioPage() {
   // file with an identical name or duration does not establish this association.
   const happyScribeAudioSource = useRef<{ file: File; id: string } | null>(null);
   const subtitleImportRevision = useRef(0);
+  const readingSubtitleRevision = useRef<number | null>(null);
   const draftOperationRevision = useRef(0);
   const savingDraft = useRef(false);
   const silenceRevision = useRef(0);
@@ -898,6 +899,7 @@ export default function RoleplayStudioPage() {
     }
     if (!approval && reviewCues.length > 0 && !confirmPendingSrtReviewReplacement()) return;
     const revision = ++subtitleImportRevision.current;
+    readingSubtitleRevision.current = revision;
     setError('');
     setNotice('');
     try {
@@ -957,6 +959,9 @@ export default function RoleplayStudioPage() {
     } catch (cause) {
       if (revision !== subtitleImportRevision.current) return;
       setError(cause instanceof Error ? cause.message : 'No fue posible leer el archivo de subtítulos.');
+    } finally {
+      // An older file read must not clear a newer import's reload protection.
+      if (readingSubtitleRevision.current === revision) readingSubtitleRevision.current = null;
     }
   };
 
@@ -2565,6 +2570,7 @@ export default function RoleplayStudioPage() {
   useEffect(() => {
     const beforeVersionReload = (event: Event) => {
       if (busy || draftBusy || savingDraft.current || analyzingSilences ||
+          readingSubtitleRevision.current === subtitleImportRevision.current ||
           happyScribeImporting || happyScribeMediaImporting || waitingCombinedMetadata) {
         event.preventDefault();
         return;
