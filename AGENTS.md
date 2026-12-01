@@ -5,11 +5,11 @@ This version has breaking changes — APIs, conventions, and file structure may 
 
 ## Dependency versions (use package.json and package-lock.json as the source of truth)
 
-As of 2026-11-15 the repository declares the following versions. Verify the
+As of 2026-12-01 the repository declares the following versions. Verify the
 current manifests and lockfile before changing APIs, commands or deployment
 images. **Never downgrade dependencies merely to match this document.**
 
-- **Next.js**: `15.5.28` (exact package.json dependency)
+- **Next.js**: `15.5.29` (exact package.json dependency)
 - **React**: `19.0.3` (React 19)
 - **Prisma**: `^7.10.1` for `prisma` and `@prisma/client` (with `@prisma/adapter-pg`)
 - **Tailwind CSS**: `^4`

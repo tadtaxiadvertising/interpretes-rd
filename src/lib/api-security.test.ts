@@ -8,6 +8,13 @@ import { withSecurity } from './api-security';
 function req(query = '') {
   return new NextRequest('http://localhost/api/v1/payroll' + query);
 }
+function jsonReq(body: unknown) {
+  return new NextRequest('http://localhost/api/v1/payroll', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify(body),
+  });
+}
 function prismaError(code: string) {
   return new Prisma.PrismaClientKnownRequestError(
     'postgresql://private:PRIVATE_PASSWORD@internal.invalid/schema',
@@ -85,5 +92,34 @@ describe('shared API security wrapper: private error boundaries', () => {
     expect(res.status).toBe(200);
     expect(await res.json()).toEqual({ success: true, count: 1 });
     expect(downstream).toHaveBeenCalledOnce();
+  });
+
+  it('validates the JSON body on a clone so the handler can still read it', async () => {
+    const bodySchema = z.object({ name: z.string().min(1) });
+    const downstream = vi.fn(async (request: NextRequest) => {
+      const body = await request.json();
+      return NextResponse.json({ success: true, body });
+    });
+    const handler = withSecurity(downstream, { body: bodySchema });
+
+    const res = await handler(jsonReq({ name: 'Ana' }), undefined);
+
+    expect(res.status).toBe(200);
+    expect((await res.json()).body).toEqual({ name: 'Ana' });
+    expect(downstream).toHaveBeenCalledOnce();
+  });
+
+  it('rejects an invalid JSON body before the handler runs', async () => {
+    const bodySchema = z.object({ name: z.string().min(1) });
+    const downstream = vi.fn(async () => NextResponse.json({ success: true }));
+    const handler = withSecurity(downstream, { body: bodySchema });
+    const spy = vi.spyOn(console, 'error').mockImplementation(() => {});
+    try {
+      const res = await handler(jsonReq({ name: '' }), undefined);
+      expect(res.status).toBe(400);
+      expect(downstream).not.toHaveBeenCalled();
+    } finally {
+      spy.mockRestore();
+    }
   });
 });
