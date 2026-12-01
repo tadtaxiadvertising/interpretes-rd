@@ -174,6 +174,7 @@ export default function RoleplayStudioPage() {
   const [cueSearch, setCueSearch] = useState('');
   const [showOnlySelectedCues, setShowOnlySelectedCues] = useState(false);
   const [showCueReviewAlertsOnly, setShowCueReviewAlertsOnly] = useState(false);
+  const [cueAlertFocus, setCueAlertFocus] = useState<{ index: number } | null>(null);
   const [happyScribeItems, setHappyScribeItems] = useState<HappyScribeLibraryItem[]>([]);
   const [happyScribeFilterEpoch, setHappyScribeFilterEpoch] = useState(0);
   const happyScribeOrigins = useRef(new Map<string,number>());
@@ -2130,6 +2131,21 @@ export default function RoleplayStudioPage() {
     currentCuePage * CUES_PER_PAGE, (currentCuePage + 1) * CUES_PER_PAGE);
   const visibleCueIndices = new Set(visibleCues.map(entry => entry.index));
   const selectedOnCuePage = chosenCueIndices.filter(index => visibleCueIndices.has(index)).length;
+  const alertPosition = showCueReviewAlertsOnly && cueAlertFocus
+    ? filteredCueEntries.findIndex(entry => entry.index === cueAlertFocus.index) : -1;
+  const navigateCueAlert = (position: number) => {
+    if (!showCueReviewAlertsOnly || position < 0 || position >= filteredCueEntries.length) return;
+    setCuePage(Math.floor(position / CUES_PER_PAGE));
+    setCueAlertFocus({ index: filteredCueEntries[position].index });
+  };
+  // Focus only after an explicit navigation request, not during playback or
+  // automatic filtering. The row is available after the page state commits.
+  useEffect(() => {
+    if (!cueAlertFocus) return;
+    const row = document.getElementById(`studio-srt-cue-${cueAlertFocus.index}`);
+    row?.focus({ preventScroll: true });
+    row?.scrollIntoView?.({ block: 'nearest' });
+  }, [cueAlertFocus]);
   const activeSubtitleIndex = previewingId?.startsWith('subtitle-')
     ? Number(previewingId.slice('subtitle-'.length)) : -1;
   const activeSubtitleCue = reviewCues[activeSubtitleIndex];
@@ -2138,7 +2154,10 @@ export default function RoleplayStudioPage() {
   useEffect(() => {
     const replaced = previousSubtitleReview.current !== reviewCues;
     previousSubtitleReview.current = reviewCues;
-    if (replaced && previewingId?.startsWith('subtitle-')) stopPreview();
+    if (replaced) {
+      setCueAlertFocus(null);
+      if (previewingId?.startsWith('subtitle-')) stopPreview();
+    }
   }, [reviewCues, previewingId, stopPreview]);
 
   const coverage = useMemo(
@@ -3087,6 +3106,7 @@ export default function RoleplayStudioPage() {
                   onClick={() => {
                     const nextAlertsOnly = !showCueReviewAlertsOnly;
                     setShowCueReviewAlertsOnly(nextAlertsOnly);
+                    setCueAlertFocus(null);
                     setShowOnlySelectedCues(nextAlertsOnly || chosenCueIndices.length > 0);
                     setCueSearch('');
                     setCuePage(0);
@@ -3128,6 +3148,7 @@ export default function RoleplayStudioPage() {
                   setCueSearch('');
                   setShowOnlySelectedCues(false);
                   setShowCueReviewAlertsOnly(false);
+                  setCueAlertFocus(null);
                   setCuePage(0);
                 }}
                 className="theme-action-secondary min-h-11 rounded-md px-3 py-1.5 text-xs font-semibold disabled:cursor-not-allowed disabled:opacity-40">
@@ -3211,12 +3232,36 @@ export default function RoleplayStudioPage() {
               </button>
             </div>
           </div>
+          {showCueReviewAlertsOnly && filteredCueEntries.length > 0 && (
+            <div role="group" aria-label="Navegación de alertas de transcripción"
+              className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[var(--border)] p-2">
+              <p role="status" className="text-xs text-[var(--text-secondary)]">
+                {alertPosition >= 0
+                  ? `Alerta ${alertPosition + 1} de ${filteredCueEntries.length} · Turno ${cueAlertFocus!.index + 1}`
+                  : `${filteredCueEntries.length} turnos con alertas en la vista actual`}
+              </p>
+              <div className="flex flex-wrap gap-2">
+                <button type="button" disabled={alertPosition <= 0}
+                  onClick={() => navigateCueAlert(alertPosition - 1)}
+                  className="theme-action-secondary min-h-11 rounded-md px-3 py-1 text-xs disabled:opacity-40">
+                  Alerta anterior
+                </button>
+                <button type="button" disabled={alertPosition >= filteredCueEntries.length - 1}
+                  onClick={() => navigateCueAlert(alertPosition + 1)}
+                  className="theme-action-secondary min-h-11 rounded-md px-3 py-1 text-xs disabled:opacity-40">
+                  {alertPosition < 0 ? 'Ir a primera alerta' : 'Siguiente alerta'}
+                </button>
+              </div>
+            </div>
+          )}
           <div className="max-h-80 space-y-2 overflow-y-auto rounded-xl border border-[var(--border)] bg-[var(--theme-surface-muted)] p-3">
             {visibleCues.map(({ cue, index }) => {
               const imported = classifyImportedSpeaker(cue.speaker);
               const profile = studioEditorialProfile(imported.speakerRole);
               return (
-              <div key={index} className="grid min-w-0 grid-cols-[auto_minmax(0,1fr)] items-start gap-2 rounded-lg border border-[var(--border)] p-2 sm:grid-cols-[auto_minmax(0,1fr)_auto]">
+              <div key={index} id={`studio-srt-cue-${index}`} tabIndex={-1}
+                aria-label={`Turno ${index + 1} de transcripción`}
+                className={`grid min-w-0 grid-cols-[auto_minmax(0,1fr)] items-start gap-2 rounded-lg border p-2 sm:grid-cols-[auto_minmax(0,1fr)_auto] ${showCueReviewAlertsOnly && alertPosition >= 0 && cueAlertFocus?.index === index ? 'border-[var(--theme-link)] ring-1 ring-[var(--theme-link)]' : 'border-[var(--border)]'}`}>
                 <label className="flex min-h-11 min-w-11 cursor-pointer items-center justify-center rounded-md hover:bg-[var(--theme-hover)]">
                   <input type="checkbox" checked={chosenCueIndices.includes(index)}
                     aria-label={`Seleccionar turno ${index + 1}`}
