@@ -18,7 +18,7 @@ import {
   CalendarCheck,
   CalendarX,
 } from 'lucide-react';
-import { cn } from '@/lib/utils';
+import { cn, formatDate } from '@/lib/utils';
 import {
   getOnboardingDetails,
   adminUpdateOnboardingDetails,
@@ -256,7 +256,7 @@ export function InterpreterOnboardingPanel({ userId, onClose }: InterpreterOnboa
                   <p className="text-sm font-bold text-white">Acuerdo Legal</p>
                   <p className={cn('text-xs', details.termsAcceptedAt ? 'text-emerald-400' : 'text-red-400')}>
                     {details.termsAcceptedAt
-                      ? `Aceptado: ${new Date(details.termsAcceptedAt).toLocaleDateString()}`
+                      ? `Aceptado: ${formatDate(details.termsAcceptedAt)}`
                       : 'No aceptado'}
                   </p>
                 </div>

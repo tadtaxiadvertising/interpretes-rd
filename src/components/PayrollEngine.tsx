@@ -3,7 +3,7 @@
 import React, { useState, useActionState, useMemo } from 'react';
 import { useFormStatus } from 'react-dom';
 import { Search, DollarSign, CheckCircle2, AlertTriangle, Loader2, Edit3, ShieldCheck } from 'lucide-react';
-import { cn } from '@/lib/utils';
+import { cn, formatDate } from '@/lib/utils';
 import { Modal } from '@/components/Modal';
 import { isApprovedPayrollStatus, isEditablePayrollStatus, isPaidPayrollStatus } from '@/lib/payroll-validation';
 import { updatePayrollAdjustments, verifyPayrollMinutes, markPayrollAsPaid } from '@/app/actions/payroll.actions';
@@ -132,7 +132,7 @@ export function PayrollEngine({ initialRecords }: { initialRecords: any[] }) {
                 <div className="grid grid-cols-2 gap-2 text-sm pt-2 border-t border-[var(--border)]">
                   <div>
                     <p className="text-xs text-[var(--text-tertiary)]">Período</p>
-                    <p className="text-[var(--text-secondary)] text-[10px]">{new Date(record.periodStart).toLocaleDateString()} - {new Date(record.periodEnd).toLocaleDateString()}</p>
+                    <p className="text-[var(--text-secondary)] text-[10px]">{formatDate(record.periodStart)} - {formatDate(record.periodEnd)}</p>
                   </div>
                   <div>
                     <p className="text-xs text-[var(--text-tertiary)]">Minutos</p>
@@ -198,7 +198,7 @@ export function PayrollEngine({ initialRecords }: { initialRecords: any[] }) {
                       <p className="text-[10px] text-[var(--text-tertiary)] font-mono">Pago: {record.interpreter?.metodoPago}</p>
                     </td>
                     <td className="py-4 px-4 text-xs text-[var(--text-secondary)]">
-                      {new Date(record.periodStart).toLocaleDateString()} - {new Date(record.periodEnd).toLocaleDateString()}
+                      {formatDate(record.periodStart)} - {formatDate(record.periodEnd)}
                     </td>
                     <td className="py-4 px-4">
                       <p className="text-sm text-[var(--foreground)]">{record.verifiedMinutes || record.totalMinutes}</p>

@@ -13,6 +13,7 @@ import type { AdminUserWithInterpreter } from '@/lib/admin-user-summary';
 import { RoleBadge } from '../RoleBadge';
 import { UserActions } from './UserActions';
 import { InterpreterOnboardingPanel } from './InterpreterOnboardingPanel';
+import { formatDate } from '@/lib/utils';
 
 export function AdminUsersClientTable({ users }: { users: AdminUserWithInterpreter[] }) {
   const [selectedUserId, setSelectedUserId] = useState<string | null>(null);
@@ -99,7 +100,7 @@ export function AdminUsersClientTable({ users }: { users: AdminUserWithInterpret
                     )}
                   </td>
                   <td className="py-6 px-6 text-slate-400 text-sm font-medium">
-                    {user.createdAt ? new Date(user.createdAt).toLocaleDateString() : '—'}
+                    {user.createdAt ? formatDate(user.createdAt) : '—'}
                   </td>
                   <td className="py-6 px-10 text-right">
                     <UserActions user={user} onViewOnboarding={() => setSelectedUserId(user.id)} />
