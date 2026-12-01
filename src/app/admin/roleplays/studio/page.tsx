@@ -2578,6 +2578,7 @@ export default function RoleplayStudioPage() {
   const {
     recoveryEnabled, recoveryAvailable, recoveryStatus, resetRecoveryForSource,
     startRecovery, pauseRecovery, clearRecovery, flushRecovery, canResumeRecovery, resumeRecovery,
+    recoveryVerification, recoveryVerifying,
   } = useStudioLocalRecovery({
     audio, duration, segments, excludedTurns, confirmedIds, workspaceTurnId, editorialTopic, activeProductionKeys,
     activeAudioFile, editorRevision: subtitleImportRevision, player,
@@ -2598,7 +2599,7 @@ export default function RoleplayStudioPage() {
   useEffect(() => {
     const beforeVersionReload = (event: Event) => {
       if (busy || draftBusy || activeDraftOperation.current === draftOperationRevision.current || analyzingSilences ||
-          readingSubtitleRevision.current === subtitleImportRevision.current ||
+          readingSubtitleRevision.current === subtitleImportRevision.current || recoveryVerification.current !== null ||
           happyScribeImporting || happyScribeMediaImporting || waitingCombinedMetadata) {
         event.preventDefault();
         return;
@@ -2610,7 +2611,7 @@ export default function RoleplayStudioPage() {
     window.addEventListener('app:before-version-reload', beforeVersionReload);
     return () => window.removeEventListener('app:before-version-reload', beforeVersionReload);
   }, [busy, draftBusy, analyzingSilences, happyScribeImporting, happyScribeMediaImporting,
-    waitingCombinedMetadata, recoveryEnabled, flushRecovery]);
+    waitingCombinedMetadata, recoveryEnabled, flushRecovery, recoveryVerification]);
 
   useEffect(() => {
     if (!hasActiveEditorWork && !recoveryEnabled) return;
@@ -2837,11 +2838,11 @@ export default function RoleplayStudioPage() {
             <p className="mt-1">Guarda cortes, títulos, instrucciones, confirmaciones, tema editorial y huellas de intentos de producción sin audio, destinatarios, enlaces privados ni transcripción privada. Para recuperar, selecciona la misma grabación.</p>
           </details>
           <div className="flex flex-wrap gap-2">
-            {!recoveryEnabled && !recoveryAvailable && <button type="button" disabled={!sourceReady || busy || draftBusy || analyzingSilences}
+            {!recoveryEnabled && !recoveryAvailable && <button type="button" disabled={!sourceReady || busy || draftBusy || analyzingSilences || recoveryVerifying}
               onClick={() => void startRecovery(false)} className="theme-action-secondary rounded-lg px-3 py-2 text-xs font-semibold">Activar guardado local</button>}
-            {canResumeRecovery && <button type="button" disabled={!sourceReady || busy || draftBusy || analyzingSilences}
+            {canResumeRecovery && <button type="button" disabled={!sourceReady || busy || draftBusy || analyzingSilences || recoveryVerifying}
               onClick={resumeRecovery} className="theme-action-primary min-h-11 rounded-lg px-3 py-2 text-xs font-semibold">Reanudar guardado local sin recuperar</button>}
-            {!recoveryEnabled && recoveryAvailable && <button type="button" disabled={!sourceReady || busy || draftBusy || analyzingSilences}
+            {!recoveryEnabled && recoveryAvailable && <button type="button" disabled={!sourceReady || busy || draftBusy || analyzingSilences || recoveryVerifying}
               onClick={() => void startRecovery(true)} className="theme-action-primary rounded-lg px-3 py-2 text-xs font-semibold">Recuperar respaldo local</button>}
             {recoveryEnabled && <button type="button" onClick={pauseRecovery}
               className="theme-action-secondary rounded-lg px-3 py-2 text-xs font-semibold">Pausar guardado local</button>}
@@ -3973,7 +3974,7 @@ export default function RoleplayStudioPage() {
                 className="theme-action-secondary min-h-11 rounded-lg px-3 py-2 text-sm font-semibold">Guardar proyecto maestro (JSON)</button>
               {recoveryEnabled && <button type="button" disabled={busy || draftBusy || analyzingSilences} onClick={() => { flushRecovery.current?.(); }}
                 className="theme-action-secondary min-h-11 rounded-lg px-3 py-2 text-sm font-semibold">Actualizar respaldo local ahora</button>}
-              {canResumeRecovery && <button type="button" disabled={busy || draftBusy || analyzingSilences} onClick={resumeRecovery}
+              {canResumeRecovery && <button type="button" disabled={busy || draftBusy || analyzingSilences || recoveryVerifying} onClick={resumeRecovery}
                 className="theme-action-secondary min-h-11 rounded-lg px-3 py-2 text-sm font-semibold">Reanudar respaldo del proyecto actual</button>}
             </div>
             <p role="status" aria-label="Respaldo antes de asignar" className="text-xs text-[var(--text-secondary)]">{recoveryStatus || (recoveryEnabled ? 'Guardado local activo.' : 'Guardado local no activo. Conserva el JSON antes de salir.')}</p>
