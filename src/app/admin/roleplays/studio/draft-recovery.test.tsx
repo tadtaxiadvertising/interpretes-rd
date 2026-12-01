@@ -528,6 +528,24 @@ describe('Roleplay Studio editable project recovery', () => {
     expect(screen.getByRole('button', { name: 'Guardar proyecto JSON' })).toHaveProperty('disabled', false);
   });
 
+  it('does not download a stale project after leaving the editor during hashing', async () => {
+    selectSource();
+    let finishHash!: (value: string) => void;
+    vi.mocked(sha256StudioAudio).mockImplementationOnce(() => new Promise<string>(resolve => { finishHash = resolve; }));
+    const download = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {});
+    fireEvent.click(screen.getByRole('button', { name: /Añadir fragmento/i }));
+    fireEvent.click(screen.getByRole('button', { name: 'Guardar proyecto JSON' }));
+    expect(sha256StudioAudio).toHaveBeenCalledOnce();
+    expect(download).not.toHaveBeenCalled();
+
+    // Next.js navigation can unmount the editor without a full page reload.
+    cleanup();
+    vi.mocked(URL.createObjectURL).mockClear();
+    await act(async () => { finishHash(hash); });
+    expect(download).not.toHaveBeenCalled();
+    expect(URL.createObjectURL).not.toHaveBeenCalled();
+  });
+
   it('discards an old project if the administrator loads a different audio during hashing', async () => {
     const { upload, player } = selectSource();
     let finishHash!: (value: string) => void;
