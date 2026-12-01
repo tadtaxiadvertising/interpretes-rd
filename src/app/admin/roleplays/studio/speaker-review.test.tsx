@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import { STUDIO_RECOVERY_KEY } from '@/lib/roleplay-studio/recovery';
+import { STUDIO_RECOVERY_KEY, createStudioRecovery } from '@/lib/roleplay-studio/recovery';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import RoleplayStudioPage from './page';
 import * as longMedia from '@/lib/roleplay-studio/long-media';
@@ -117,6 +117,47 @@ describe('Roleplay Studio waveforms and bilingual speaker editing', () => {
       expect(attempt()).toBe(false);
       expect(screen.getByRole('button', { name: 'Activar guardado local' })).toHaveProperty('disabled', false);
       expect(localStorage.getItem(STUDIO_RECOVERY_KEY)).toBeNull();
+    } finally { cleanup(); fingerprint.mockRestore(); localStorage.removeItem(STUDIO_RECOVERY_KEY); }
+  });
+
+  it.each(['confirmation', 'topic'] as const)('does not overwrite a new editorial %s during backup verification', async change => {
+    const hash = 'ab'.repeat(32);
+    const raw = createStudioRecovery(3, hash, 120, [{
+      id: 'old', title: 'Respaldo anterior', start: 0, end: 5,
+      scriptPrompt: 'Interpretar con fidelidad', responseLimit: 120, speakerRole: 'doctor', language: 'en',
+    }], new Set<string>(), undefined, 0);
+    localStorage.setItem(STUDIO_RECOVERY_KEY, raw);
+    let finish!: (value: string) => void;
+    const fingerprint = vi.spyOn(longMedia, 'fingerprintLocalMedia')
+      .mockImplementationOnce(() => new Promise<string>(resolve => { finish = resolve; }));
+    vi.spyOn(window, 'confirm').mockReturnValue(true);
+    try {
+      selectAudio();
+      fireEvent.click(screen.getByRole('button', { name: /Añadir fragmento/i }));
+      chooseProfile('doctor');
+      if (change === 'confirmation') fireEvent.click(screen.getByRole('button', { name: 'Modo enfoque' }));
+      fireEvent.click(screen.getByRole('button', { name: 'Recuperar respaldo local' }));
+      expect(fingerprint).toHaveBeenCalledOnce();
+      let topic = '';
+      if (change === 'confirmation') {
+        fireEvent.click(screen.getByRole('button', { name: 'Confirmar y avanzar' }));
+        expect(screen.getByRole('status', { name: 'Confirmaciones editoriales' }).textContent).toContain('1/1');
+      } else {
+        const select = screen.getByLabelText('Tema principal') as HTMLSelectElement;
+        topic = Array.from(select.options).find(option => option.value)!.value;
+        fireEvent.change(select, { target: { value: topic } });
+        expect(select.value).toBe(topic);
+      }
+      await act(async () => { finish(hash); });
+      expect(screen.getByRole('status', { name: 'Estado del respaldo local' }).textContent).toContain('El proyecto cambió durante la verificación');
+      expect(screen.queryByDisplayValue('Respaldo anterior')).toBeNull();
+      expect(localStorage.getItem(STUDIO_RECOVERY_KEY)).toBe(raw);
+      expect(screen.getByRole('button', { name: 'Recuperar respaldo local' })).toHaveProperty('disabled', false);
+      if (change === 'confirmation') {
+        expect(screen.getByRole('status', { name: 'Confirmaciones editoriales' }).textContent).toContain('1/1');
+      } else {
+        expect(screen.getByLabelText('Tema principal')).toHaveProperty('value', topic);
+      }
     } finally { cleanup(); fingerprint.mockRestore(); localStorage.removeItem(STUDIO_RECOVERY_KEY); }
   });
 
