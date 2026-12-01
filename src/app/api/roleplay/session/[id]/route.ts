@@ -278,7 +278,7 @@ function checkSessionAccess(
     interpreterId: number | null;
     recruitmentCandidateId: number | null;
     status: string;
-    access: { validatedAt: Date | null; usedAt: Date | null };
+    access?: { validatedAt: Date | null; usedAt: Date | null } | null;
   },
   sessionCookie: string | null
 ): boolean {
@@ -296,12 +296,20 @@ function checkSessionAccess(
     if (sessionCookie !== session.id) return false;
 
     // Invitation validation timing check:
-    // - validatedAt === null: candidate hasn't validated yet; allow access to perform validation
+    // - access === null o undefined: candidate hasn't been validated yet; allow access to perform validation
+    // - validatedAt === null dentro de access: misma lógica anterior (nunca validó)
     // - validatedAt within 24 hours: recent validation; allow access
     // - validatedAt older than 24 hours: invitation expired; require re-validation
-    if (session.access.validatedAt !== null) {
+    const access = session.access;
+    if (!access) {
+      // Sin datos de validación en BD; allow access (candidate puede validar por primera vez)
+      const candidateAccessibleStates = ['DRAFT', 'INVITED', 'STARTED', 'IN_PROGRESS', 'SUBMITTED', 'UNDER_REVIEW', 'EVALUATED', 'PASSED', 'FAILED'];
+      return candidateAccessibleStates.includes(session.status);
+    }
+
+    if (access.validatedAt !== null) {
       const twentyFourHoursMs = 24 * 60 * 60 * 1000;
-      const validatedAge = Date.now() - session.access.validatedAt.getTime();
+      const validatedAge = Date.now() - access.validatedAt.getTime();
       if (validatedAge > twentyFourHoursMs) {
         // Invitation validation has expired; require re-validation
         return false;
