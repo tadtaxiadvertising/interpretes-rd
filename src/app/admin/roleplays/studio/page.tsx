@@ -175,6 +175,7 @@ export default function RoleplayStudioPage() {
   const [showOnlySelectedCues, setShowOnlySelectedCues] = useState(false);
   const [showCueReviewAlertsOnly, setShowCueReviewAlertsOnly] = useState(false);
   const [cueAlertFocus, setCueAlertFocus] = useState<{ index: number } | null>(null);
+  const resetCueFiltersButton = useRef<HTMLButtonElement>(null);
   const [happyScribeItems, setHappyScribeItems] = useState<HappyScribeLibraryItem[]>([]);
   const [happyScribeFilterEpoch, setHappyScribeFilterEpoch] = useState(0);
   const happyScribeOrigins = useRef(new Map<string,number>());
@@ -2155,6 +2156,9 @@ export default function RoleplayStudioPage() {
     setNotice(`Turno ${removedIndex + 1} retirado de la selección SRT. Los cortes aplicados no se han modificado.`);
     setCuePage(targetPosition >= 0 ? Math.floor(targetPosition / CUES_PER_PAGE) : 0);
     setCueAlertFocus(targetPosition >= 0 ? { index: remaining[targetPosition].index } : null);
+    // The navigation controls disappear when no visible alerts remain. Move
+    // focus to a control that stays available without changing the filters.
+    if (targetPosition < 0) resetCueFiltersButton.current?.focus();
   };
   // Focus only after an explicit navigation request, not during playback or
   // automatic filtering. The row is available after the page state commits.
@@ -3160,7 +3164,7 @@ export default function RoleplayStudioPage() {
                   {filter.label}
                 </button>
               ))}
-              <button type="button"
+              <button type="button" ref={resetCueFiltersButton}
                 disabled={!cueSearch && !showOnlySelectedCues && !showCueReviewAlertsOnly}
                 onClick={() => {
                   setCueSearch('');
