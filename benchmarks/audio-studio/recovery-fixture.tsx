@@ -31,10 +31,10 @@ function Fixture() {
   const [confirmed,setConfirmed]=useState<ReadonlySet<string>>(new Set());
   const [report,setReport]=useState('');
   const [busy,setBusy]=useState(false);
-  const activeAudioFile=useRef<File|null>(source), editorRevision=useRef(0),player=useRef<HTMLMediaElement|null>(null);
+  const activeAudioFile=useRef<File|null>(source), editorRevision=useRef(0),editorialMetadataRevision=useRef(0),player=useRef<HTMLMediaElement|null>(null);
   const recovery=useStudioLocalRecovery({audio:source,duration:10,segments:turns,
     excludedTurns:[],confirmedIds:confirmed,workspaceTurnId:'a',activeProductionKeys:null,
-    activeAudioFile,editorRevision,player,disabled:busy,hasActiveEditorWork:false,
+    activeAudioFile,editorRevision,editorialMetadataRevision,player,disabled:busy,hasActiveEditorWork:false,
     onRestore:saved=>{
       const restored=saved.segments.map((turn,index)=>({...turn,id:initial[index].id}));
       setTurns(restored);setConfirmed(new Set(restored.filter((_,index)=>saved.confirmed.has(index)).map(turn=>turn.id)));
@@ -67,13 +67,13 @@ function Fixture() {
   return <main className="space-y-3 p-3">
     <h1>Prueba aislada de recuperación</h1>
     <label>Título<input value={turns[0].title} onChange={e=>{editorRevision.current++;setTurns(prev=>prev.map((t,i)=>i===0?{...t,title:e.target.value}:t));}}/></label>
-    <button onClick={()=>setConfirmed(new Set(turns.map(t=>t.id)))}>Confirmar cortes sintéticos</button>
+    <button onClick={()=>{editorialMetadataRevision.current++;setConfirmed(new Set(turns.map(t=>t.id)));}}>Confirmar cortes sintéticos</button>
     <p role="status" aria-label="Confirmaciones">{confirmed.size}/{turns.length}</p>
     <p role="status" aria-label="Respaldo">{recovery.recoveryStatus}</p>
-    {!recovery.recoveryEnabled&&!recovery.recoveryAvailable&&<button onClick={()=>void recovery.startRecovery(false)}>Activar respaldo</button>}
-    {!recovery.recoveryEnabled&&recovery.recoveryAvailable&&<button onClick={()=>void recovery.startRecovery(true)}>Recuperar respaldo</button>}
+    {!recovery.recoveryEnabled&&!recovery.recoveryAvailable&&<button disabled={busy||recovery.recoveryVerifying} onClick={()=>void recovery.startRecovery(false)}>Activar respaldo</button>}
+    {!recovery.recoveryEnabled&&recovery.recoveryAvailable&&<button disabled={busy||recovery.recoveryVerifying} onClick={()=>void recovery.startRecovery(true)}>Recuperar respaldo</button>}
     {recovery.recoveryEnabled&&<><button onClick={recovery.pauseRecovery}>Pausar respaldo</button><button onClick={()=>recovery.flushRecovery.current?.()}>Actualizar respaldo</button></>}
-    {recovery.canResumeRecovery&&<button onClick={recovery.resumeRecovery}>Reanudar respaldo</button>}
+    {recovery.canResumeRecovery&&<button disabled={busy||recovery.recoveryVerifying} onClick={recovery.resumeRecovery}>Reanudar respaldo</button>}
     <button disabled={busy||confirmed.size!==turns.length} onClick={()=>void prepare()}>Preparar y verificar WAV</button>
     <output aria-label="Informe">{report}</output>
     <span hidden>{STUDIO_RECOVERY_KEY}</span>
