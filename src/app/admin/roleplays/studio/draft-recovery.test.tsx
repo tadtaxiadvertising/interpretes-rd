@@ -503,7 +503,10 @@ describe('Roleplay Studio editable project recovery', () => {
     await act(async () => { finishOld(hash); });
     expect(download).not.toHaveBeenCalled();
     expect(attemptReload()).toBe(true);
-    expect(screen.getByRole('button', { name: 'Verificando proyecto…' })).toHaveProperty('disabled', true);
+    const verifyingButtons = screen.getAllByRole('button', { name: 'Verificando proyecto…' });
+    expect(verifyingButtons).toHaveLength(2);
+    for (const button of verifyingButtons) expect(button).toHaveProperty('disabled', true);
+    expect(screen.getByLabelText(/Abrir proyecto JSON de la grabación seleccionada/i)).toHaveProperty('disabled', true);
     await act(async () => { finishNew(hash); });
     expect(download).toHaveBeenCalledOnce();
     expect(attemptReload()).toBe(false);
