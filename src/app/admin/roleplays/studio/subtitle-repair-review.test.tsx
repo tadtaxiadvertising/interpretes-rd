@@ -330,6 +330,10 @@ describe('Audio Studio repaired SRT import safety', () => {
     fireEvent.click(screen.getByRole('checkbox', { name: 'Seleccionar turno 1' }));
     fireEvent.click(screen.getByRole('button', { name: 'Revisar 1 turno con alerta' }));
     fireEvent.click(screen.getByRole('checkbox', { name: 'Seleccionar turno 2' }));
+    expect(screen.getByRole('status', { name: 'Estado de revisión de alertas SRT' }).textContent)
+      .toContain('No hay turnos seleccionados');
+    expect(screen.queryByRole('button', { name: 'Ir a aplicar selección' })).toBeNull();
+    expect(screen.getByRole('button', { name: 'Aplicar selección al editor (0)' })).toHaveProperty('disabled', true);
     expect(screen.getByRole('button', { name: 'Mostrar todos los turnos' })).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: 'Mostrar todos los turnos' }));
     expect((screen.getByRole('checkbox', { name: 'Solo seleccionados' }) as HTMLInputElement).checked)
