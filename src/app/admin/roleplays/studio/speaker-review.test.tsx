@@ -77,6 +77,31 @@ describe('Roleplay Studio waveforms and bilingual speaker editing', () => {
     } finally { fingerprint.mockRestore(); }
   });
 
+  it('vetoes a version reload only while the current subtitle read is pending', async () => {
+    selectAudio();
+    const attempt = () => {
+      const event = new Event('app:before-version-reload', { cancelable: true });
+      act(() => { window.dispatchEvent(event); });
+      return event.defaultPrevented;
+    };
+    let resolveOld!: (value: string) => void;
+    let resolveNew!: (value: string) => void;
+    const oldFile = new File(['srt'], 'old.srt', { type: 'text/plain' });
+    const newFile = new File(['srt'], 'new.srt', { type: 'text/plain' });
+    Object.defineProperty(oldFile, 'text', { value: () => new Promise<string>(resolve => { resolveOld = resolve; }) });
+    Object.defineProperty(newFile, 'text', { value: () => new Promise<string>(resolve => { resolveNew = resolve; }) });
+    const input = screen.getByLabelText(/Opcional: importar tiempos de transcripción/i);
+    fireEvent.change(input, { target: { files: [oldFile] } });
+    expect(attempt()).toBe(true);
+    fireEvent.change(input, { target: { files: [newFile] } });
+    await act(async () => { resolveOld('1\n00:00:00,000 --> 00:00:02,000\nDoctor: Old turn'); });
+    expect(attempt()).toBe(true);
+    expect(screen.queryByText('Doctor: Old turn')).toBeNull();
+    await act(async () => { resolveNew('1\n00:00:00,000 --> 00:00:02,000\nDoctor: New turn'); });
+    expect(screen.getByText('Doctor: New turn')).toBeTruthy();
+    expect(attempt()).toBe(false);
+  });
+
   it('respects recovery consent and vetoes version reload when the latest backup cannot be written', async () => {
     localStorage.removeItem(STUDIO_RECOVERY_KEY);
     const fingerprint = vi.spyOn(longMedia, 'fingerprintLocalMedia').mockResolvedValue('ab'.repeat(32));
