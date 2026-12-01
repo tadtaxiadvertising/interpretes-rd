@@ -500,6 +500,20 @@ describe('Audio Studio compact editing', () => {
       name: 'Buscar turnos en transcripción',
     }) as HTMLInputElement).value).toBe('Source turn 2');
     expect(screen.queryByRole('button', { name: 'Deshacer importación de subtítulos' })).toBeNull();
+
+    // Redo must restore the already accepted import without asking again,
+    // and a second undo must still recover the pending draft and SRT filter.
+    fireEvent.click(screen.getByRole('button', { name: 'Rehacer último cambio' }));
+    expect(screen.getByText(/Intervenciones \(25\/25\)/)).toBeTruthy();
+    expect(screen.queryByText('Seleccionar turnos de la transcripción')).toBeNull();
+    expect(screen.queryByDisplayValue('Edición pendiente')).toBeNull();
+    expect(window.confirm).toHaveBeenCalledTimes(2);
+    fireEvent.click(screen.getByRole('button', { name: 'Deshacer importación de subtítulos' }));
+    expect(screen.getByText(/Intervenciones \(1\/25\)/)).toBeTruthy();
+    expect(screen.getByLabelText('Título')).toHaveProperty('value', 'Edición pendiente');
+    expect(screen.getByText(/26 turnos disponibles y 25 seleccionados/)).toBeTruthy();
+    expect(screen.getByRole('searchbox', { name: 'Buscar turnos en transcripción' })).toHaveProperty('value', 'Source turn 2');
+    expect(window.confirm).toHaveBeenCalledTimes(2);
   });
 
   it('keeps playback when SRT replacement is declined but stops it on acceptance', async () => {
