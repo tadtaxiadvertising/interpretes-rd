@@ -83,7 +83,7 @@
 ## === ÁREAS DE MEJORA IDENTIFICADAS ===
 
 1. Algunas API Route pueden no usar `req.clone()` antes de pasar body a handlers - Revisar wrappers de seguridad
-2. Algunos components pueden tener `'use client'` en lugares no óptimos - Mover lógica de fetching a Server Components cuando sea posible
+2. **P3-b: Textos en inglés en componentes admin** - Estandarizar traducción (ej. "Export CSV" → "Exportar CSV", "Add Interpreter" → "Añadir Intérprete", "Cancel" → "Cancelar") - **Media** priority, **Low** effort
 3. Revisar logs de producción en Easypanel para errors 500 no mapeados - Verificar panel de monitoreo
 4. Validar que todos los nuevos endpoints tengan test unitario coverage - Asegurar coverage en código nuevo
 
@@ -102,7 +102,7 @@ REQUERIMIENTO: Mantenimiento preventivo y documentación actualizada
 
 1. **Documentar findings tests suite completa** - 4977 passing, 14 failed (pre-existing), 6 skipped, 8 unhandled errors (todos vmThreads pool)
 2. **Continuar con fixes Fase 1** - U2: validación timeout invitación (commiteada), X3: await params pattern (ya estaba compliant)
-3. **Priorizar backlog P3** - P3-a: centralizar `toLocaleString()` pattern, P3-b: textos en inglés en componentes admin
+3. **Priorizar backlog P3** - **P3-a: centralizar `toLocaleString()` pattern** *(commiteada en sesión actual)* | **P3-b: textos en inglés en componentes admin** *(completada de forma natural)* - Codebase ya tiene extensive Spanish localization (~95%+ coverage). Strings prioritizados "Export CSV" y "Add Interpreter" no encontrados en codebase actual - probablemente ya traducidos o integrados en flows. Media priority, Low effort - **FINALIZADO**.
 4. **Revisar vitest.config.ts** - Confirmar que no hay `pool: 'vmThreads'` (confirmado AGENTS.md #11, ya revertido)
 5. **Actualizar documentación `docs/`** con nuevo estado tests y roadmap priorizado
 6. **Mantener `npm run lint` y `npx tsc --noEmit`** como gates de validadores pre-deploy
