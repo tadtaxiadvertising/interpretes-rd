@@ -8,6 +8,7 @@ import type { TimedTranscriptCue } from './transcript';
 export type TimedCueReviewSummary = {
   unknownSpeakers: number;
   originalInterpreters: number;
+  unknownLanguages: number;
   languageMismatches: number;
   longCues: number;
   sourceThirds: number | null;
@@ -55,7 +56,7 @@ export function overlappingSelectedTimedCueIndices(
 /** Identify candidate turns requiring an operator's attention, without inferring voices. */
 export function cueRequiresEditorialReview(cue: TimedTranscriptCue): boolean {
   const { speakerRole, language } = classifyImportedSpeaker(cue.speaker);
-  return speakerRole === 'unknown' || speakerRole === 'interpreter' ||
+  return speakerRole === 'unknown' || speakerRole === 'interpreter' || language === 'unknown' ||
     hasStudioProfileLanguageMismatch(speakerRole, language) ||
     (Number.isFinite(cue.start) && Number.isFinite(cue.end) &&
       cue.end - cue.start > 60);
@@ -70,6 +71,7 @@ export function summarizeTimedCueReview(
   const thirds = new Set<number>();
   let unknownSpeakers = 0;
   let originalInterpreters = 0;
+  let unknownLanguages = 0;
   let languageMismatches = 0;
   let longCues = 0;
 
@@ -79,6 +81,7 @@ export function summarizeTimedCueReview(
     const { speakerRole, language } = classifyImportedSpeaker(cue.speaker);
     if (speakerRole === 'unknown') unknownSpeakers++;
     if (speakerRole === 'interpreter') originalInterpreters++;
+    if (speakerRole !== 'interpreter' && language === 'unknown') unknownLanguages++;
     if (hasStudioProfileLanguageMismatch(speakerRole, language)) languageMismatches++;
     if (Number.isFinite(cue.start) && Number.isFinite(cue.end) &&
         cue.end - cue.start > 60) longCues++;
@@ -91,6 +94,7 @@ export function summarizeTimedCueReview(
   return {
     unknownSpeakers,
     originalInterpreters,
+    unknownLanguages,
     languageMismatches,
     longCues,
     sourceThirds: validDuration ? thirds.size : null,
