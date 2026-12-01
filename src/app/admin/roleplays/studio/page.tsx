@@ -3086,7 +3086,7 @@ export default function RoleplayStudioPage() {
               ? `Selección no válida: ${cueSelectionStatus.issue}`
               : `Audio seleccionado: ${formatTime(cueSelectionStatus.seconds)}${expandedEditor ? ' (proyecto editorial; exportación limitada a 15:00)' : ' de 15:00 como máximo'}. Verifica los roles antes de aplicar.`}
           </p>
-          <button type="button" onClick={applyCueSelection}
+          <button id="studio-apply-cue-selection" type="button" onClick={applyCueSelection}
             disabled={cueSelectionStatus.issue !== null}
             className="theme-action-primary min-h-11 rounded-lg px-4 py-2 text-sm font-semibold disabled:cursor-not-allowed disabled:opacity-40">
             Aplicar selección al editor ({chosenCueIndices.length})
@@ -3251,6 +3251,33 @@ export default function RoleplayStudioPage() {
               </button>
             </div>
           </div>
+          {showCueReviewAlertsOnly && filteredCueEntries.length === 0 && (
+            <div className="space-y-2 rounded-lg border border-[var(--border)] bg-[var(--theme-panel)] p-3">
+              <p role="status" aria-label="Estado de revisión de alertas SRT" className="text-xs leading-5 text-[var(--foreground)]">
+                {selectedCueReviewAlerts > 0
+                  ? 'Los filtros actuales ocultan alertas de la selección. No se han resuelto todavía.'
+                  : chosenCueIndices.length === 0
+                    ? 'No hay turnos seleccionados. Muestra todos los turnos para elegir otra intervención.'
+                    : cueSelectionStatus.issue
+                      ? 'No quedan alertas editoriales detectadas, pero la selección no es válida. Revisa el estado de selección antes de aplicar.'
+                      : 'No quedan alertas editoriales detectadas en la selección. Escucha y confirma las voces y los tiempos; esta comprobación no sustituye la revisión humana.'}
+              </p>
+              {selectedCueReviewAlerts > 0 ? (
+                <button type="button" onClick={() => { setCueSearch(''); setCuePage(0); setCueAlertFocus(null); }}
+                  className="theme-action-secondary min-h-11 rounded-md px-3 py-2 text-xs font-semibold">
+                  Mostrar todas las alertas seleccionadas
+                </button>
+              ) : chosenCueIndices.length > 0 && !cueSelectionStatus.issue && (
+                <button type="button" onClick={() => {
+                  const apply = document.getElementById('studio-apply-cue-selection');
+                  apply?.focus({ preventScroll: true });
+                  apply?.scrollIntoView?.({ block: 'nearest' });
+                }} className="theme-action-secondary min-h-11 rounded-md px-3 py-2 text-xs font-semibold">
+                  Ir a aplicar selección
+                </button>
+              )}
+            </div>
+          )}
           {showCueReviewAlertsOnly && filteredCueEntries.length > 0 && (
             <div role="group" aria-label="Navegación de alertas de transcripción"
               className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[var(--border)] p-2">
