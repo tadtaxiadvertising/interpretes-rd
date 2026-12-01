@@ -3239,7 +3239,7 @@ export default function RoleplayStudioPage() {
               <p role="status" className="text-xs text-[var(--text-secondary)]">
                 {alertPosition >= 0
                   ? `Alerta ${alertPosition + 1} de ${filteredCueEntries.length} · Turno ${filteredCueEntries[alertPosition].index + 1}`
-                  : `${filteredCueEntries.length} turnos con alertas en la vista actual`}
+                  : filteredCueEntries.length === 1 ? '1 turno con alerta en la vista actual' : `${filteredCueEntries.length} turnos con alertas en la vista actual`}
               </p>
               <div className="flex flex-wrap gap-2">
                 <button type="button" disabled={alertPosition <= 0}
@@ -3248,9 +3248,9 @@ export default function RoleplayStudioPage() {
                   Alerta anterior
                 </button>
                 <button type="button" disabled={alertPosition >= filteredCueEntries.length - 1}
-                  onClick={() => navigateCueAlert(alertPosition + 1)}
+                  onClick={() => navigateCueAlert(alertPosition < 0 ? currentCuePage * CUES_PER_PAGE : alertPosition + 1)}
                   className="theme-action-secondary min-h-11 rounded-md px-3 py-1 text-xs disabled:opacity-40">
-                  {alertPosition < 0 ? 'Ir a primera alerta' : 'Siguiente alerta'}
+                  {alertPosition < 0 ? currentCuePage > 0 ? 'Ir a primera alerta de esta página' : 'Ir a primera alerta' : 'Siguiente alerta'}
                 </button>
               </div>
             </div>
