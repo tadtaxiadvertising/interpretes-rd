@@ -1541,6 +1541,35 @@ describe('Roleplay Studio waveforms and bilingual speaker editing', () => {
     expect(player.play).not.toHaveBeenCalled();
   });
 
+  it('does not present a clean but over-budget selection as ready to apply', async () => {
+    const player = selectAudio(1400);
+    const file = new File(['srt'], 'budget-alerts.srt', { type: 'text/plain' });
+    const stamp = (seconds: number) =>
+      `00:${String(Math.floor(seconds / 60)).padStart(2, '0')}:${String(seconds % 60).padStart(2, '0')},000`;
+    const transcript = Array.from({ length: 26 }, (_, index) =>
+      `${index + 1}\n${stamp(index * 50)} --> ${stamp(index * 50 + 50)}\n${index === 0 ? 'Doctor' : 'Doctor (EN)'}: Turn ${index + 1}`).join('\n\n');
+    Object.defineProperty(file, 'text', { value: async () => transcript });
+    await act(async () => {
+      fireEvent.change(screen.getByLabelText(/Opcional: importar tiempos de transcripción/i), {
+        target: { files: [file] },
+      });
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Limpiar selección SRT' }));
+    for (let number = 1; number <= 20; number++) {
+      fireEvent.click(screen.getByRole('checkbox', { name: `Seleccionar turno ${number}` }));
+    }
+    fireEvent.click(screen.getByRole('button', { name: 'Revisar 1 turno con alerta' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Ir a primera alerta' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Retirar de la selección y continuar' }));
+    expect(screen.getByRole('status', { name: 'Estado de revisión de alertas SRT' }).textContent)
+      .toContain('pero la selección no es válida');
+    expect(screen.getByRole('status', { name: 'Estado de selección SRT' }).textContent).toContain('15 minutos');
+    expect(screen.getByRole('button', { name: 'Aplicar selección al editor (19)' })).toHaveProperty('disabled', true);
+    expect(screen.queryByRole('button', { name: 'Ir a aplicar selección' })).toBeNull();
+    expect(screen.getByText(/Intervenciones \(0\/25\)/)).toBeTruthy();
+    expect(player.play).not.toHaveBeenCalled();
+  });
+
   it('includes known profiles without a language label in selected editorial alerts', async () => {
     const player = selectAudio();
     const source = new File(['srt'], 'pending-language.srt', { type: 'text/plain' });
