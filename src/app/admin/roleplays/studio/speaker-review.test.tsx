@@ -802,14 +802,21 @@ describe('Roleplay Studio waveforms and bilingual speaker editing', () => {
     const upload = screen.getByLabelText(/Grabación original MP3/i);
     fireEvent.click(screen.getByRole('button', { name: /Añadir fragmento/i }));
     const replacement = new File(['ID4'], 'different.mp3', { type: 'audio/mpeg' });
-    vi.spyOn(window, 'confirm').mockReturnValueOnce(false).mockReturnValue(true);
-    vi.mocked(URL.createObjectURL).mockReturnValueOnce('blob:replacement-audio');
+    const confirmation = vi.spyOn(window, 'confirm').mockReturnValue(false);
+    const createUrl = vi.mocked(URL.createObjectURL);
+    createUrl.mockClear();
     fireEvent.change(upload, { target: { files: [replacement] } });
+    expect(confirmation).toHaveBeenCalledOnce();
+    expect(createUrl).not.toHaveBeenCalled();
     expect(original.isConnected).toBe(true);
     expect(originalPair.isConnected).toBe(true);
     expect(screen.getByText(/Intervenciones \(1\/25\)/)).toBeTruthy();
 
-    fireEvent.change(upload, { target: { files: [replacement] } });
+    confirmation.mockReturnValue(true);
+    createUrl.mockImplementation(blob => blob === replacement ? 'blob:replacement-audio' : 'blob:local-audio');
+    fireEvent.change(screen.getByLabelText(/Grabación original MP3/i), { target: { files: [replacement] } });
+    expect(confirmation).toHaveBeenCalledTimes(2);
+    expect(createUrl).toHaveBeenCalledWith(replacement);
     const current = document.querySelector<HTMLAudioElement>('audio[controls]')!;
     const currentPair = screen.getByLabelText('Reproductor de preescucha sin pausa');
     expect(current).not.toBe(original);
