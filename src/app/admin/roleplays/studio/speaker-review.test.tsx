@@ -1487,6 +1487,48 @@ describe('Roleplay Studio waveforms and bilingual speaker editing', () => {
     expect(player.play).not.toHaveBeenCalled();
   });
 
+  it('removes only the focused selected alert and continues to the next remaining alert', async () => {
+    const player = selectAudio();
+    const file = new File(['srt'], 'remove-alert.srt', { type: 'text/plain' });
+    const stamp = (seconds: number) =>
+      `00:${String(Math.floor(seconds / 60)).padStart(2, '0')}:${String(seconds % 60).padStart(2, '0')},000`;
+    const labels = ['Doctor', 'Patient (ES)', 'Doctor (ES)', 'Speaker 1 (EN)'];
+    const transcript = Array.from({ length: 26 }, (_, index) =>
+      `${index + 1}\n${stamp(index * 2)} --> ${stamp(index * 2 + 1)}\n${labels[index % 4]}: Turn ${index + 1}`).join('\n\n');
+    Object.defineProperty(file, 'text', { value: async () => transcript });
+    await act(async () => {
+      fireEvent.change(screen.getByLabelText(/Opcional: importar tiempos de transcripción/i), {
+        target: { files: [file] },
+      });
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Limpiar selección SRT' }));
+    for (const number of [1, 2, 3, 4]) {
+      fireEvent.click(screen.getByRole('checkbox', { name: `Seleccionar turno ${number}` }));
+    }
+    fireEvent.click(screen.getByRole('button', { name: 'Revisar 3 turnos con alertas' }));
+    const navigation = within(screen.getByRole('group', { name: 'Navegación de alertas de transcripción' }));
+    const remove = navigation.getByRole('button', { name: 'Retirar de la selección y continuar' });
+    expect(remove).toHaveProperty('disabled', true);
+    fireEvent.click(navigation.getByRole('button', { name: 'Ir a primera alerta' }));
+    fireEvent.click(remove);
+    expect(document.activeElement?.id).toBe('studio-srt-cue-2');
+    expect(navigation.getByRole('status').textContent).toContain('Alerta 1 de 2 · Turno 3');
+    fireEvent.click(navigation.getByRole('button', { name: 'Siguiente alerta' }));
+    fireEvent.click(remove);
+    expect(document.activeElement?.id).toBe('studio-srt-cue-2');
+    expect(navigation.getByRole('status').textContent).toContain('Alerta 1 de 1 · Turno 3');
+    fireEvent.click(remove);
+    expect(screen.queryByRole('group', { name: 'Navegación de alertas de transcripción' })).toBeNull();
+    expect(screen.getByRole('button', { name: 'Aplicar selección al editor (1)' })).toHaveProperty('disabled', false);
+    fireEvent.click(screen.getByRole('button', { name: 'Restablecer filtros SRT' }));
+    expect(screen.getByRole('checkbox', { name: 'Seleccionar turno 1' })).toHaveProperty('checked', false);
+    expect(screen.getByRole('checkbox', { name: 'Seleccionar turno 2' })).toHaveProperty('checked', true);
+    expect(screen.getByRole('checkbox', { name: 'Seleccionar turno 3' })).toHaveProperty('checked', false);
+    expect(screen.getByRole('checkbox', { name: 'Seleccionar turno 4' })).toHaveProperty('checked', false);
+    expect(screen.getByText(/Intervenciones \(0\/25\)/)).toBeTruthy();
+    expect(player.play).not.toHaveBeenCalled();
+  });
+
   it('includes known profiles without a language label in selected editorial alerts', async () => {
     const player = selectAudio();
     const source = new File(['srt'], 'pending-language.srt', { type: 'text/plain' });
