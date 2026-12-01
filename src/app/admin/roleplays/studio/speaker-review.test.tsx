@@ -796,6 +796,37 @@ describe('Roleplay Studio waveforms and bilingual speaker editing', () => {
     expect(profileGroups()).toHaveLength(3);
   });
 
+  it('isolates both media elements when a replacement recording is accepted', () => {
+    const original = selectAudio();
+    const originalPair = screen.getByLabelText('Reproductor de preescucha sin pausa');
+    const upload = screen.getByLabelText(/Grabación original MP3/i);
+    fireEvent.click(screen.getByRole('button', { name: /Añadir fragmento/i }));
+    const replacement = new File(['ID4'], 'different.mp3', { type: 'audio/mpeg' });
+    vi.spyOn(window, 'confirm').mockReturnValueOnce(false).mockReturnValue(true);
+    vi.mocked(URL.createObjectURL).mockReturnValueOnce('blob:replacement-audio');
+    fireEvent.change(upload, { target: { files: [replacement] } });
+    expect(original.isConnected).toBe(true);
+    expect(originalPair.isConnected).toBe(true);
+    expect(screen.getByText(/Intervenciones \(1\/25\)/)).toBeTruthy();
+
+    fireEvent.change(upload, { target: { files: [replacement] } });
+    const current = document.querySelector<HTMLAudioElement>('audio[controls]')!;
+    const currentPair = screen.getByLabelText('Reproductor de preescucha sin pausa');
+    expect(current).not.toBe(original);
+    expect(currentPair).not.toBe(originalPair);
+    expect(original.isConnected).toBe(false);
+    expect(originalPair.isConnected).toBe(false);
+    expect(current.getAttribute('src')).toBe('blob:replacement-audio');
+    expect(currentPair.getAttribute('src')).toBe('blob:replacement-audio');
+    expect(URL.revokeObjectURL).toHaveBeenCalledWith('blob:local-audio');
+
+    Object.defineProperty(current, 'duration', { configurable: true, value: 90 });
+    fireEvent.loadedMetadata(current);
+    expect(screen.getByText(/Intervenciones \(0\/25\)/)).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: /Añadir fragmento/i }));
+    expect(screen.getByText(/Intervenciones \(1\/25\)/)).toBeTruthy();
+  });
+
   it('switches between immersive editing and finalization without remounting media or losing edits', () => {
     const player = selectAudio();
     fireEvent.click(screen.getByRole('button', { name: /Añadir fragmento/i }));
