@@ -13,6 +13,7 @@ import {
 } from '@/lib/roleplay-studio/transcript';
 import { fillCompatibleTimedCueSelection, selectTimedCues, suggestRepresentativeTimedCueSelection } from '@/lib/roleplay-studio/cue-selection';
 import { cueRequiresEditorialReview, overlappingSelectedTimedCueIndices, summarizeTimedCueReview } from '@/lib/roleplay-studio/cue-review-summary';
+import { matchesTimedCueSearch } from '@/lib/roleplay-studio/cue-search';
 import { availableStudioInterval } from '@/lib/roleplay-studio/available-interval';
 import { summarizeStudioCoverage } from '@/lib/roleplay-studio/coverage';
 import { proposeStudioBoundaries } from '@/lib/roleplay-studio/boundary-proposals';
@@ -2094,8 +2095,7 @@ export default function RoleplayStudioPage() {
       if (showOnlySelectedCues && !selectedIndices.has(index)) return [];
       if (showCueReviewAlertsOnly && (!selectedIndices.has(index) ||
           (!cueRequiresEditorialReview(cue) && !overlappingSelectedCues.includes(index)))) return [];
-      if (query && ![cue.text, cue.speaker || '', String(index + 1)]
-        .some(value => value.toLocaleLowerCase().includes(query))) return [];
+      if (!matchesTimedCueSearch(cue, index, query)) return [];
       return [{ cue, index }];
     });
   }, [reviewCues, cueSearch, showOnlySelectedCues, showCueReviewAlertsOnly, chosenCueIndices, overlappingSelectedCues]);
@@ -3100,9 +3100,13 @@ export default function RoleplayStudioPage() {
             </div>
           )}
           </div>
+          <p id="studio-cue-search-help" className="text-xs leading-5 text-[var(--text-secondary)]">
+            Filtra por perfil con «perfil: cliente» o por etiqueta de idioma con «idioma: en», «idioma: es» o «idioma: pendiente».
+          </p>
           <div className="mb-2 flex flex-wrap items-center gap-2 text-xs text-[var(--text-secondary)]">
             <input type="search" aria-label="Buscar turnos en transcripción"
-              value={cueSearch} placeholder="Buscar texto, hablante o número…"
+              aria-describedby="studio-cue-search-help"
+              value={cueSearch} placeholder="Buscar texto, perfil o número…"
               onChange={event => { setCueSearch(event.currentTarget.value); setCuePage(0); }}
               className="min-w-0 flex-1 rounded-md border border-[var(--theme-control-border)] bg-[var(--theme-control-bg)] px-2 py-1.5 text-[var(--theme-control-text)] placeholder:text-[var(--text-tertiary)]"/>
             <label className="flex shrink-0 items-center gap-1.5">
