@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   classifySpeakerRole,
+  interpreterReviewLabel,
   classifyImportedSpeaker,
   hasStudioProfileLanguageMismatch,
   filterInterpreterCues,
@@ -30,6 +31,14 @@ describe('Studio three-party speaker review with bilingual role labels', () => {
     expect(studioProfileSelection('unknown', 'doctor')).toEqual({ speakerRole: 'doctor', language: 'en' });
     expect(studioProfileSelection('doctor', 'patient')).toEqual({ speakerRole: 'patient', language: 'es' });
     expect(studioProfileSelection('patient', 'interpreter')).toEqual({ speakerRole: 'interpreter', language: 'en' });
+  });
+
+  it('retains an explicit interpreter language and supports both directions without inferring one', () => {
+    expect(interpreterReviewLabel('Speaker 2 (ES)')).toBe('Intérprete (es)');
+    expect(interpreterReviewLabel('Interpreter (EN)')).toBe('Intérprete (en)');
+    expect(interpreterReviewLabel(null)).toBe('Intérprete');
+    expect(interpreterReviewLabel('Intérprete (es)', 'en')).toBe('Intérprete (en)');
+    expect(interpreterReviewLabel('Intérprete (en)', 'unknown')).toBe('Intérprete');
   });
 
   it('leaves unknown roles pending without inferring a profile', () => {

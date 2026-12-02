@@ -74,6 +74,14 @@ describe('Audio Studio stale subtitle playback requests', () => {
     fireEvent.click(within(first).getByRole('button', { name: 'Intérprete original' }));
     expect(within(first).getByRole('button', { name: 'Intérprete original' }).getAttribute('aria-pressed')).toBe('true');
     expect(screen.getByRole('checkbox', { name: 'Seleccionar turno 1' })).toHaveProperty('checked', false);
+    const interpreterLanguage = screen.getByRole('group', { name: 'Idioma del intérprete, turno 1' });
+    fireEvent.click(within(interpreterLanguage).getByRole('button',{name:'Español'}));
+    expect(within(interpreterLanguage).getByRole('button',{name:'Español'}).getAttribute('aria-pressed')).toBe('true');
+    fireEvent.click(within(first).getByRole('button',{name:'Intérprete original'}));
+    expect(within(interpreterLanguage).getByRole('button',{name:'Español'}).getAttribute('aria-pressed')).toBe('true');
+    fireEvent.click(within(interpreterLanguage).getByRole('button',{name:'Inglés'}));
+    expect(within(interpreterLanguage).getByRole('button',{name:'Inglés'}).getAttribute('aria-pressed')).toBe('true');
+    expect(screen.getByRole('checkbox', { name: 'Seleccionar turno 1' })).toHaveProperty('checked', false);
     fireEvent.click(within(second).getByRole('button', { name: 'Hispanohablante · es' }));
     expect(within(second).getByRole('button', { name: 'Hispanohablante · es' }).getAttribute('aria-pressed')).toBe('true');
     expect(screen.getByText('Intervenciones (0/25)')).toBeTruthy();

@@ -67,7 +67,7 @@ import {
   usesLocalLongMode, validateLocalMedia,
 } from '@/lib/roleplay-studio/long-media';
 import {
-  classifyImportedSpeaker, filterInterpreterCues, makeNeutralSegmentTitle,
+  classifyImportedSpeaker, filterInterpreterCues, makeNeutralSegmentTitle, interpreterReviewLabel,
   titleAfterProfileChange, studioProfileSearchText, studioEditorialProfile, studioProfileSelection, hasStudioProfileLanguageMismatch, type StudioLanguage,
 } from '@/lib/roleplay-studio/speaker-profiles';
 
@@ -3408,9 +3408,16 @@ export default function RoleplayStudioPage() {
                       ['Intérprete original','Intérprete'],
                       ['Sin asignar',null],
                     ] as const).map(([label,value]) => <button key={label} type="button"
-                      aria-pressed={cue.speaker === value}
-                      onClick={() => assignReviewCueProfile(index,value)}
-                      className={`min-h-11 rounded-md px-2 text-xs font-semibold ${cue.speaker === value ? 'theme-action-primary' : 'theme-action-secondary'}`}>{label}</button>)}
+                      aria-pressed={value === 'Intérprete' ? imported.speakerRole === 'interpreter' : cue.speaker === value}
+                      onClick={() => assignReviewCueProfile(index,value === 'Intérprete' ? interpreterReviewLabel(cue.speaker) : value)}
+                      className={`min-h-11 rounded-md px-2 text-xs font-semibold ${(value === 'Intérprete' ? imported.speakerRole === 'interpreter' : cue.speaker === value) ? 'theme-action-primary' : 'theme-action-secondary'}`}>{label}</button>)}
+                  </div>}
+                  {imported.speakerRole === 'interpreter' && <div role="group" aria-label={`Idioma del intérprete, turno ${index + 1}`} className="mt-2 flex flex-wrap items-center gap-1.5">
+                    <span className="text-xs text-[var(--text-secondary)]">Idioma hablado:</span>
+                    {([['en','Inglés'],['es','Español'],['unknown','Por revisar']] as const).map(([language,label])=>
+                      <button key={language} type="button" aria-pressed={imported.language===language}
+                        onClick={()=>assignReviewCueProfile(index,interpreterReviewLabel(cue.speaker,language))}
+                        className={`min-h-11 rounded-md px-2 text-xs font-semibold ${imported.language===language?'theme-action-primary':'theme-action-secondary'}`}>{label}</button>)}
                   </div>}
                   {imported.speakerRole === 'interpreter' && excludeInterpreter && <p className="mt-1 text-xs text-[var(--theme-warning)]">Intérprete original: excluido al aplicar mientras esté activa esa preferencia.</p>}
                 </div>
