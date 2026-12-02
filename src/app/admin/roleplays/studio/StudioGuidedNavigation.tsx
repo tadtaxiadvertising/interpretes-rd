@@ -1,0 +1,51 @@
+'use client';
+import type { RefObject } from 'react';
+import { ArrowLeft, ArrowRight, Check } from 'lucide-react';
+import styles from './studio-guided.module.css';
+
+export type StudioGuidedStage = 'source' | 'transcript' | 'edit' | 'finish';
+export function stageForStudioAnchor(anchor:string):StudioGuidedStage|null {
+  switch(anchor.replace(/^#/,'').trim()){
+    case 'studio-source':case 'studio-happyscribe':return 'source';
+    case 'studio-subtitles':case 'studio-transcript-review':return 'transcript';
+    case 'studio-turns':case 'studio-turns-heading':case 'studio-review-center':case 'studio-editorial-trash':return 'edit';
+    case 'studio-export':return 'finish';
+    default:return null;
+  }
+}
+type Step={stage:StudioGuidedStage;title:string;detail:string;available:boolean;done:boolean};
+type Props={steps:Step[];active:StudioGuidedStage;recommended:StudioGuidedStage|null;disabled:boolean;onChange:(stage:StudioGuidedStage)=>void;headingRef?:RefObject<HTMLHeadingElement|null>;compact?:boolean};
+export function StudioGuidedNavigation({steps,active,recommended,disabled,onChange,headingRef,compact=false}:Props){
+  const index=steps.findIndex(s=>s.stage===active);
+  const current=steps[index];
+  if(!current)return null;
+  const previous=steps[index-1],next=steps[index+1];
+  return <nav aria-label={compact?'Navegación inferior del flujo guiado':'Etapas del flujo guiado'} className="space-y-3 rounded-xl border border-[var(--border)] bg-[var(--theme-panel)] p-3 sm:p-4">
+    {!compact&&<>
+      <div className="flex items-center justify-between gap-2">
+        <p className="text-xs font-semibold text-[var(--theme-link)]">PASO {index+1} DE {steps.length}</p>
+        <p className="text-xs text-[var(--text-secondary)]">{steps.filter(s=>s.done).length} completados</p>
+      </div>
+      <div role="progressbar" aria-label="Etapa actual" aria-valuemin={1} aria-valuemax={steps.length} aria-valuenow={index+1} className="h-1.5 overflow-hidden rounded-full bg-[var(--theme-surface-muted)]">
+        <div className={styles.progress+' h-full rounded-full bg-[var(--theme-link)]'} style={{width:((index+1)/steps.length*100)+'%'}}/>
+      </div>
+      <ol className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+        {steps.map(step=><li key={step.stage} className="min-w-0">
+          <button type="button" aria-current={active===step.stage?'step':undefined} disabled={disabled||!step.available} onClick={()=>onChange(step.stage)} className={'min-h-14 w-full rounded-lg border p-2 text-left text-xs disabled:opacity-50 '+(active===step.stage?'border-[var(--theme-link)] ring-1 ring-[var(--theme-link)]':'border-[var(--border)]')}>
+            <span className="flex items-center gap-1 font-semibold text-[var(--foreground)]">{step.done&&<Check size={14} aria-hidden="true"/>}{step.title}</span>
+            <span className="mt-1 block text-[var(--text-secondary)]">{step.detail}</span>
+            {recommended===step.stage&&active!==step.stage&&<span className="mt-1 block font-semibold text-[var(--theme-link)]">Recomendado</span>}
+          </button>
+        </li>)}
+      </ol>
+      <div className={styles.enter}>
+        <h2 ref={headingRef} tabIndex={-1} className="text-lg font-semibold text-[var(--foreground)]">{current.title}</h2>
+        <p className="text-xs text-[var(--text-secondary)]">{current.detail}</p>
+      </div>
+    </>}
+    <div className="flex flex-wrap items-center justify-between gap-2">
+      <button type="button" disabled={disabled||!previous?.available} onClick={()=>previous&&onChange(previous.stage)} className="theme-action-secondary inline-flex min-h-11 items-center gap-2 rounded-lg px-3 py-2 text-sm font-semibold disabled:opacity-40"><ArrowLeft size={16} aria-hidden="true"/>Anterior</button>
+      {next&&<button type="button" disabled={disabled||!next.available} onClick={()=>onChange(next.stage)} className="theme-action-primary inline-flex min-h-11 items-center gap-2 rounded-lg px-3 py-2 text-sm font-semibold disabled:opacity-40">Siguiente: {next.title.replace(/^\d+\.\s*/,'')}<ArrowRight size={16} aria-hidden="true"/></button>}
+    </div>
+  </nav>;
+}
