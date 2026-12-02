@@ -22,6 +22,33 @@ const configurationErrors = new Set([
   'vault_selection_required','vault_selection_unavailable','quota_ledger_unavailable',
 ]);
 
+/** Admin-only, read-only composition check. Does not reserve quota or call Groq. */
+export async function GET(req: NextRequest) {
+  const auth = await validateAction('admin');
+  if ('error' in auth) return fail('Forbidden',403);
+  if (req.headers.has('authorization')) {
+    const bearer = await actorFromBearer(req);
+    if (!bearer || bearer.role !== 'admin' || bearer.userId !== auth.user.userId) return fail('Forbidden',403);
+  }
+  const origin = process.env.FRONTEND_ORIGIN;
+  const suppliedOrigin = req.headers.get('origin');
+  const fetchSite = req.headers.get('sec-fetch-site');
+  if ((suppliedOrigin && suppliedOrigin !== origin) ||
+      (fetchSite && fetchSite !== 'same-origin' && fetchSite !== 'none')) return fail('Origen no permitido.',403);
+  const rate = applyRateLimit(req,{...RATE_LIMITS.sessionAccess,maxRequests:10,keyPrefix:'studio-transcription-readiness'},auth.user.userId);
+  if (!rate.success) return fail('Demasiadas consultas de configuración.',429);
+  if (process.env.TRANSCRIPTION_STUDIO_PILOT_ENABLED !== 'true' ||
+      process.env.TRANSCRIPTION_ENABLED !== 'true') return fail('Transcripción piloto desactivada.',503,'TRANSCRIPTION_DISABLED');
+  if (active) return fail('Hay una transcripción en curso.',503,'TRANSCRIPTION_BUSY');
+  try {
+    if (!origin || new URL(origin).origin !== origin || !/^https?:\\/\\//.test(origin)) throw new Error('origin');
+    await getRuntimeTranscriptionManager();
+    return privateRoleplayResponse({success:true,configurationReady:true,providerVerified:false});
+  } catch {
+    return fail('Configuración de transcripción no disponible.',503,'TRANSCRIPTION_CONFIGURATION_UNAVAILABLE');
+  }
+}
+
 /** Explicit admin pilot for non-sensitive, synthetic MP3 only; no persistence or automatic retry. */
 export async function POST(req: NextRequest) {
   const auth = await validateAction('admin');

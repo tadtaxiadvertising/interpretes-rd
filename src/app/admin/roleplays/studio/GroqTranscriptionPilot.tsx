@@ -14,6 +14,7 @@ type Props = {
 export default function GroqTranscriptionPilot({audio,duration,disabled,getRevision,onImport}: Props) {
   const [consent,setConsent] = useState(false);
   const [busy,setBusy] = useState(false);
+  const [checking,setChecking] = useState(false);
   const [status,setStatus] = useState('');
   const [result,setResult] = useState<PilotResult | null>(null);
   const request = useRef<AbortController | null>(null);
@@ -23,6 +24,32 @@ export default function GroqTranscriptionPilot({audio,duration,disabled,getRevis
   const eligible = /\.mp3$/i.test(audio.name) && ['','audio/mpeg','audio/mp3'].includes(audio.type) &&
     audio.size > 0 && audio.size <= 15 * 1024 * 1024 && duration > 0 && duration <= 1800;
   const current = result?.source === audio && result.revision === getRevision() ? result : null;
+  async function checkConfiguration() {
+    if (disabled || request.current) return;
+    const controller = new AbortController();
+    request.current = controller;
+    setChecking(true);
+    setStatus('Comprobando configuración del servidor…');
+    try {
+      const response = await fetch('/api/admin/roleplays/studio/transcription',{
+        method:'GET', credentials:'same-origin', cache:'no-store', signal:controller.signal,
+      });
+      const body = await response.json().catch(()=>null);
+      if (controller.signal.aborted || request.current !== controller) return;
+      setStatus(response.ok && body?.success === true && body.configurationReady === true ?
+        'Configuración del servidor válida. Falta una transcripción real para verificar Groq y las cuotas.' :
+        body?.code === 'TRANSCRIPTION_DISABLED' ? 'La transcripción está desactivada en el servidor.' :
+        body?.code === 'TRANSCRIPTION_BUSY' ? 'Hay otra transcripción en curso.' :
+        response.status === 429 ? 'Límite de consultas. Inténtalo más tarde.' :
+        response.status === 401 || response.status === 403 ? 'No se autorizó la consulta de configuración.' :
+        'No se confirmó la configuración. Revisa Configuración Audio Studio.');
+    } catch {
+      if (!controller.signal.aborted) setStatus('No fue posible consultar la configuración del servidor.');
+    } finally {
+      if (request.current === controller) {request.current = null; setChecking(false);}
+      else if (!request.current) setChecking(false);
+    }
+  }
   async function generate() {
     if (!consent || !eligible || disabled || request.current) return;
     const controller = new AbortController();
@@ -75,13 +102,14 @@ export default function GroqTranscriptionPilot({audio,duration,disabled,getRevis
     <p className="mt-2 text-xs text-[var(--text-secondary)]">Solo audios sintéticos sin datos personales. El archivo se enviará a Groq; cancelar la espera no revoca el envío. El piloto puede estar desactivado por el administrador. No identifica hablantes de forma fiable.</p>
     {!eligible && <p className="mt-2 text-xs">Requiere MP3 de hasta 15 MiB y 30 minutos.</p>}
     <label className="mt-3 flex items-start gap-2 text-sm">
-      <input type="checkbox" checked={consent} disabled={!eligible || busy || disabled} onChange={e=>setConsent(e.currentTarget.checked)}/>
+      <input type="checkbox" checked={consent} disabled={!eligible || busy || checking || disabled} onChange={e=>setConsent(e.currentTarget.checked)}/>
       Confirmo que este audio es sintético y no contiene datos personales.
     </label>
     <div className="mt-3 flex flex-wrap gap-2">
-      <button type="button" disabled={!consent || !eligible || busy || disabled} onClick={()=>void generate()} className="theme-action-secondary min-h-11 rounded-lg px-3 py-2 text-sm font-semibold">Generar SRT con Groq</button>
+      <button type="button" disabled={checking || busy || disabled} onClick={()=>void checkConfiguration()} className="theme-action-secondary min-h-11 rounded-lg px-3 py-2 text-sm font-semibold">{checking?'Comprobando…':'Comprobar configuración'}</button>
+      <button type="button" disabled={!consent || !eligible || busy || checking || disabled} onClick={()=>void generate()} className="theme-action-secondary min-h-11 rounded-lg px-3 py-2 text-sm font-semibold">Generar SRT con Groq</button>
       {busy && <button type="button" onClick={cancel} className="theme-action-secondary min-h-11 rounded-lg px-3 py-2 text-sm">Cancelar espera</button>}
-      {current && <button type="button" disabled={disabled || busy} onClick={()=>{setResult(null);void onImport(new File([current.srt],'groq-pilot.srt',{type:'application/x-subrip'}),current.source,current.revision);}} className="theme-action-primary min-h-11 rounded-lg px-3 py-2 text-sm font-semibold">Revisar e importar SRT</button>}
+      {current && <button type="button" disabled={disabled || busy || checking} onClick={()=>{setResult(null);void onImport(new File([current.srt],'groq-pilot.srt',{type:'application/x-subrip'}),current.source,current.revision);}} className="theme-action-primary min-h-11 rounded-lg px-3 py-2 text-sm font-semibold">Revisar e importar SRT</button>}
     </div>
     {status && <p role="status" className="mt-2 text-xs text-[var(--text-secondary)]">{status}</p>}
   </details>;

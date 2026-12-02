@@ -2,10 +2,10 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 vi.mock('@/lib/auth/actions',()=>({validateAction:vi.fn()}));
 vi.mock('@/lib/api-auth',()=>({actorFromBearer:vi.fn()}));
-vi.mock('@/lib/security/rate-limit',()=>({applyRateLimit:vi.fn(),RATE_LIMITS:{audioUpload:{}}}));
+vi.mock('@/lib/security/rate-limit',()=>({applyRateLimit:vi.fn(),RATE_LIMITS:{audioUpload:{},sessionAccess:{}}}));
 vi.mock('@/lib/transcription/runtime',()=>({getRuntimeTranscriptionManager:vi.fn()}));
 vi.mock('@/lib/transcription/inspect-audio',()=>({inspectTranscriptionMp3:vi.fn()}));
-import { POST } from './route';
+import { GET, POST } from './route';
 import { validateAction } from '@/lib/auth/actions';
 import { actorFromBearer } from '@/lib/api-auth';
 import { applyRateLimit } from '@/lib/security/rate-limit';
@@ -35,6 +35,56 @@ describe('Groq Studio pilot',()=>{
     transcribe.mockResolvedValue({provider:'groq',text:'Hola',segments:[{start:0,end:1,text:'Hola'}]});
   });
   afterEach(()=>vi.unstubAllEnvs());
+  function readiness(headers: HeadersInit = {}) {
+    return GET(new Request(origin+'/api/admin/roleplays/studio/transcription',{headers}) as never);
+  }
+  it('checks effective configuration without sending audio or reserving quota',async()=>{
+    const response=await readiness();
+    expect(response.status).toBe(200);
+    expect(response.headers.get('cache-control')).toBe('private, no-store');
+    expect(await response.json()).toEqual({success:true,configurationReady:true,providerVerified:false});
+    expect(getRuntimeTranscriptionManager).toHaveBeenCalledOnce();
+    expect(inspectTranscriptionMp3).not.toHaveBeenCalled();
+    expect(transcribe).not.toHaveBeenCalled();
+  });
+  it('rejects unauthorized readiness checks before constructing the manager',async()=>{
+    vi.mocked(validateAction).mockResolvedValue({error:'Forbidden',code:'UNAUTHORIZED'});
+    expect((await readiness()).status).toBe(403);
+    expect(getRuntimeTranscriptionManager).not.toHaveBeenCalled();
+  });
+  it('rejects foreign origin and mismatched bearer for readiness',async()=>{
+    expect((await readiness({origin:'https://other.example'})).status).toBe(403);
+    expect((await readiness({'sec-fetch-site':'cross-site'})).status).toBe(403);
+    vi.mocked(actorFromBearer).mockResolvedValue({role:'admin',userId:'other'} as never);
+    expect((await readiness({authorization:'Bearer fixture'})).status).toBe(403);
+    expect(getRuntimeTranscriptionManager).not.toHaveBeenCalled();
+  });
+  it('rate-limits readiness without reading credentials',async()=>{
+    vi.mocked(applyRateLimit).mockReturnValue({success:false} as never);
+    expect((await readiness()).status).toBe(429);
+    expect(getRuntimeTranscriptionManager).not.toHaveBeenCalled();
+  });
+  it('reports disabled readiness without reading credentials',async()=>{
+    vi.stubEnv('TRANSCRIPTION_STUDIO_PILOT_ENABLED','false');
+    const response=await readiness();
+    expect(response.status).toBe(503);
+    expect(await response.json()).toMatchObject({code:'TRANSCRIPTION_DISABLED'});
+    expect(getRuntimeTranscriptionManager).not.toHaveBeenCalled();
+  });
+  it('rejects a malformed runtime origin',async()=>{
+    vi.stubEnv('FRONTEND_ORIGIN','https://studio.example.test/');
+    expect((await readiness()).status).toBe(503);
+    expect(getRuntimeTranscriptionManager).not.toHaveBeenCalled();
+  });
+  it('redacts composition failures and never sends audio',async()=>{
+    vi.mocked(getRuntimeTranscriptionManager).mockRejectedValue(new Error('private-fixture-secret'));
+    const response=await readiness();
+    expect(response.status).toBe(503);
+    const body=await response.json();
+    expect(body).toMatchObject({code:'TRANSCRIPTION_CONFIGURATION_UNAVAILABLE'});
+    expect(JSON.stringify(body)).not.toContain('private-fixture-secret');
+    expect(transcribe).not.toHaveBeenCalled();
+  });
   it('denies non-admin before inspecting audio',async()=>{
     vi.mocked(validateAction).mockResolvedValue({error:'Forbidden',code:'UNAUTHORIZED'});
     expect((await POST(request() as never)).status).toBe(403);
