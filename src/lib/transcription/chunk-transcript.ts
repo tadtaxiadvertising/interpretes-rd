@@ -28,7 +28,7 @@ export function reconstructChunkTranscript(plan:ChunkPlan,results:readonly Chunk
     for(const segment of result.segments){
       if(typeof segment?.text!=='string'||!segment.text.trim()||!Number.isFinite(segment.start)||
          !Number.isFinite(segment.end)||segment.start<0||segment.start<previousStart||
-         segment.end<=segment.start||segment.end>duration+0.1||segment.start>=duration)
+         segment.end<=segment.start||segment.end>duration+0.5||segment.start>=duration)
         throw new TranscriptionError('invalid_chunk_timestamp');
       const start=offset+segment.start,end=offset+Math.min(segment.end,duration);
       if(Math.round(end*1000)<=Math.round(start*1000))throw new TranscriptionError('invalid_chunk_timestamp');

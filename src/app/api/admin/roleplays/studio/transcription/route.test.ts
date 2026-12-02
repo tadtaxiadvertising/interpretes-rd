@@ -165,4 +165,36 @@ describe('Groq Studio pilot',()=>{
     expect((await POST(request() as never)).status).toBe(429);
     expect(transcribe).toHaveBeenCalledOnce();
   });
+  it('returns sanitized metadata when details=1 is requested',async()=>{
+    vi.stubEnv('GROQ_TRANSCRIPTION_MODEL','whisper-large-v3-turbo');
+    vi.stubEnv('TRANSCRIPTION_CREDENTIAL_SOURCE','vault');
+    vi.stubEnv('GROQ_AUDIO_SECONDS_PER_HOUR','6480');
+    const response=await GET(new Request(origin+'/api/admin/roleplays/studio/transcription?details=1') as never);
+    expect(response.status).toBe(200);
+    expect(await response.json()).toMatchObject({
+      success:true,
+      configurationReady:true,
+      providerVerified:false,
+      provider:'groq',
+      model:'whisper-large-v3-turbo',
+      credentialSource:'vault',
+      limits:{secondsPerHour:6480},
+    });
+  });
+  it('clamps minor Whisper tail overshoot onto decoded duration and maps empty/network errors',async()=>{
+    transcribe.mockResolvedValueOnce({provider:'groq',text:'Hola',segments:[{start:10,end:12.4,text:'Hola'}]});
+    const ok=await POST(request() as never);
+    expect(ok.status).toBe(200);
+    expect((await ok.json()).srt).toContain('00:00:10,000 --> 00:00:12,000');
+
+    transcribe.mockResolvedValueOnce({provider:'groq',text:'',segments:[]});
+    const empty=await POST(request() as never);
+    expect(empty.status).toBe(422);
+    expect(await empty.json()).toMatchObject({code:'TRANSCRIPTION_EMPTY'});
+
+    transcribe.mockRejectedValueOnce(new TranscriptionError('provider_failure'));
+    const net=await POST(request() as never);
+    expect(net.status).toBe(502);
+    expect(await net.json()).toMatchObject({code:'TRANSCRIPTION_NETWORK_ERROR'});
+  });
 });

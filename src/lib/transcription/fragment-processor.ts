@@ -80,7 +80,7 @@ export async function processStudioFragment(deps:Dependencies,actor:Actor,id:str
         if(!await deps.ledger.confirmDispatch(lease)||signal?.aborted)throw new TranscriptionError('fragment_lease_lost');
         let result;
         try{
-          result=await manager.transcribe({audio,filename:input.filename,language:language==='auto'?undefined:language},input.audioSeconds);
+          result=await manager.transcribe({audio,filename:input.filename,language:language==='auto'?undefined:language,signal},input.audioSeconds);
         }catch(error){
           // This code is emitted only by the approved manager after a proven
           // local reservation denial, never by an HTTP 429 or transport error.
@@ -88,7 +88,14 @@ export async function processStudioFragment(deps:Dependencies,actor:Actor,id:str
             return {status:await deps.ledger.deferLocalQuota(lease)?'deferred':'lease_lost',batchId};
           throw error;
         }
-        return {status:await deps.ledger.complete(lease,result,result.provider)?'completed':'lease_lost',batchId};
+        // Clamp minor Whisper frame-tail overshoot onto the exact decoded chunk boundary.
+        const needsClamp=result.segments.some(s=>s.start<input.audioSeconds&&s.end>input.audioSeconds&&s.end<=input.audioSeconds+1.5);
+        const normalized=needsClamp
+          ?{...result,segments:result.segments.map(s=>s.start<input.audioSeconds&&s.end>input.audioSeconds&&s.end<=input.audioSeconds+1.5
+            ?{start:s.start,end:input.audioSeconds,text:s.text}
+            :s)}
+          :result;
+        return {status:await deps.ledger.complete(lease,normalized,result.provider)?'completed':'lease_lost',batchId};
       }catch{
         return {status:await deps.ledger.requireReview(lease)?'review_required':'lease_lost',batchId};
       }
