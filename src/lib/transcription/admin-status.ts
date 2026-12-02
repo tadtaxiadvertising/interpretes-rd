@@ -26,9 +26,12 @@ export function getTranscriptionAdminStatus(env: Env = process.env) {
   })();
   const audioModel = env.GROQ_TRANSCRIPTION_MODEL ?? 'whisper-large-v3-turbo';
   const textModel = env.GROQ_TEXT_MODEL ?? 'openai/gpt-oss-20b';
+  const rawSource = env.TRANSCRIPTION_CREDENTIAL_SOURCE ?? 'environment';
+  const credentialSource = rawSource === 'vault' || rawSource === 'environment' ? rawSource : ('invalid' as const);
   return {
     provider:'groq' as const,
     credentialPresent:Boolean(env.GROQ_API_KEY?.trim()),
+    credentialSource,
     enabled:env.TRANSCRIPTION_ENABLED === 'true',
     freeTierConfirmed:env.TRANSCRIPTION_FREE_ONLY === 'true' && env.GROQ_FREE_TIER_CONFIRMED === 'true',
     audioApproved:env.GROQ_EXTERNAL_AUDIO_APPROVED === 'true',
@@ -36,6 +39,14 @@ export function getTranscriptionAdminStatus(env: Env = process.env) {
     pilotEnabled:env.TRANSCRIPTION_STUDIO_PILOT_ENABLED === 'true',
     workerEnabled:env.TRANSCRIPTION_WORKER_ENABLED === 'true',
     textEnabled:env.TRANSCRIPTION_TEXT_ENABLED === 'true',
+    usageMonitorEnabled:env.TRANSCRIPTION_USAGE_MONITOR_ENABLED === 'true',
+    privateFlowEnabled:
+      env.TRANSCRIPTION_ENABLED === 'true' &&
+      env.TRANSCRIPTION_PRIVATE_SOURCE_ENABLED === 'true' &&
+      env.TRANSCRIPTION_PRIVATE_UPLOAD_ENABLED === 'true' &&
+      env.TRANSCRIPTION_STORAGE_APPROVED === 'true' &&
+      env.TRANSCRIPTION_FRAGMENT_PROCESSOR_ENABLED === 'true' &&
+      env.TRANSCRIPTION_STORAGE_MAINTENANCE !== 'true',
     audioModel:audioModel === 'whisper-large-v3-turbo' || audioModel === 'whisper-large-v3' ? audioModel : null,
     textModel:textModel === 'openai/gpt-oss-20b' || textModel === 'openai/gpt-oss-120b' ? textModel : null,
     priorityValid, originConfigured, quotasConfigured, limits,

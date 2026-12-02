@@ -73,6 +73,21 @@ export function createTranscriptionJobs(db: Database) {
         lease_until=statement_timestamp()+interval '5 minutes',updated_at=statement_timestamp()
         WHERE id=$1 AND lease_token=$2 AND status='PREPARING' AND lease_until>statement_timestamp()`, [lease.id,lease.token]);
     },
+    async renewLease(lease: Lease): Promise<boolean> {
+      validateLease(lease);
+      return update(`UPDATE transcription_private.jobs SET lease_until=statement_timestamp()+interval '5 minutes',
+        updated_at=statement_timestamp()
+        WHERE id=$1 AND lease_token=$2 AND status='PROCESSING' AND lease_until>statement_timestamp()`, [lease.id,lease.token]);
+    },
+    async deferContinuation(lease: Lease): Promise<boolean> {
+      validateLease(lease);
+      // Release the job cleanly between already-committed fragments when the
+      // invocation time budget is reached so the next cron run resumes safely.
+      return update(`UPDATE transcription_private.jobs SET status='PENDING',
+        attempts=GREATEST(0,attempts-1),available_at=statement_timestamp(),
+        lease_token=NULL,lease_until=NULL,error_code=NULL,updated_at=statement_timestamp()
+        WHERE id=$1 AND lease_token=$2 AND status='PROCESSING' AND lease_until>statement_timestamp()`, [lease.id,lease.token]);
+    },
     async deferLocalQuota(lease: Lease): Promise<boolean> {
       validateLease(lease);
       // Only call for a proven pre-network denial from the approved manager.

@@ -21,4 +21,12 @@ describe('Groq provider', () => {
     await expect(createGroqProvider({apiKey:'',fetcher}).transcribe({audio,filename:'test.wav'})).rejects.toMatchObject({code:'missing_credentials'});
     expect(fetcher).not.toHaveBeenCalled();
   });
+  it('filters blank and zero-millisecond Whisper segments', async () => {
+    const fetcher = vi.fn<typeof fetch>().mockResolvedValue(new Response(JSON.stringify({
+      text:'Hola',
+      segments:[{start:0,end:0,text:'x'},{start:0.1,end:0.5,text:'   '},{start:0.5,end:1.2,text:'Hola'}],
+    })));
+    const result = await createGroqProvider({apiKey:'test',fetcher}).transcribe({audio,filename:'test.wav'});
+    expect(result.segments).toEqual([{start:0.5,end:1.2,text:'Hola'}]);
+  });
 });

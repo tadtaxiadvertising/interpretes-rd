@@ -24,7 +24,7 @@ type Suggestion = { excerpt: string; suggestion: string; reason: string };
 
 const MAX_BYTES = 32 * 1024 * 1024;
 const MAX_SRT_BYTES = 1_000_000;
-const POLL_MS = 3_000;
+const POLL_MS = 5_000;
 const MAX_VISIBLE_SUGGESTIONS = 10;
 
 export default function PrivateTranscriptionPanel({ audio, duration, disabled, getRevision, onImport }: Props) {
@@ -78,7 +78,7 @@ export default function PrivateTranscriptionPanel({ audio, duration, disabled, g
   }, [audio]);
 
   const eligible = /\.mp3$/i.test(audio.name) && ['', 'audio/mpeg', 'audio/mp3'].includes(audio.type) &&
-    audio.size > 0 && audio.size <= MAX_BYTES && duration > 0 && duration <= 1800;
+    audio.size > 0 && audio.size <= MAX_BYTES && duration > 0 && duration <= 7200;
 
   async function start() {
     if (!consent || !eligible || disabled || upload.current) return;
@@ -90,7 +90,8 @@ export default function PrivateTranscriptionPanel({ audio, duration, disabled, g
     setStatus('Reservando almacenamiento privado para el audio sintético…');
     try {
       const form = new FormData();
-      form.append('audio', audio, 'private-source.mp3');
+      const uploadAudio = audio.type ? audio : new File([audio], 'private-source.mp3', { type: 'audio/mpeg' });
+      form.append('audio', uploadAudio, 'private-source.mp3');
       const response = await fetch('/api/admin/roleplays/studio/transcription/sources', {
         method: 'POST', credentials: 'same-origin', signal: controller.signal,
         headers: { 'x-transcription-consent': 'synthetic-only' }, body: form,
@@ -222,6 +223,8 @@ export default function PrivateTranscriptionPanel({ audio, duration, disabled, g
           await fetchResult(sourceId, ready.id);
         } else if (rows.some(row => row.waitingQuota > 0)) {
           setStatus('Sin cuota disponible. La revisión esperará sin reenviar automáticamente.');
+        } else if (rows.length === 0) {
+          setStatus('Fuente registrada en cola privada. Esperando ejecución del worker…');
         } else {
           setStatus('Procesando audio…');
         }
@@ -259,7 +262,7 @@ export default function PrivateTranscriptionPanel({ audio, duration, disabled, g
   return <details className="mt-4 rounded-lg border border-[var(--border)] p-3">
     <summary className="cursor-pointer text-sm font-semibold text-[var(--foreground)]">Transcripción privada · flujo completo</summary>
     <p className="mt-2 text-xs text-[var(--text-secondary)]">Sólo MP3 sintéticos sin datos personales. El audio se guarda en almacenamiento privado y se procesa por etapas; cancelar la espera no revoca trabajos ya iniciados. El administrador puede mantener esta función desactivada.</p>
-    {!eligible && <p className="mt-2 text-xs">Requiere MP3 de hasta 32 MiB y 30 minutos.</p>}
+    {!eligible && <p className="mt-2 text-xs">Requiere MP3 de hasta 32 MiB y 2 horas.</p>}
     <label className="mt-3 flex items-start gap-2 text-sm">
       <input type="checkbox" checked={consent} disabled={!eligible || busy || disabled} onChange={event => setConsent(event.currentTarget.checked)}/>
       Confirmo que este MP3 es sintético y no contiene datos personales.

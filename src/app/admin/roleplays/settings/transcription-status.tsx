@@ -26,6 +26,8 @@ export default function TranscriptionStatus({status}: {status:TranscriptionAdmin
       <div><dt className="text-[var(--text-secondary)]">Modelo de texto</dt><dd className="break-words font-medium">{status.textModel ?? 'No válido'}</dd></div>
       <div><dt className="text-[var(--text-secondary)]">Piloto Studio</dt><dd>{status.pilotEnabled ? 'Habilitado por configuración' : 'Desactivado'}</dd></div>
       <div><dt className="text-[var(--text-secondary)]">Worker / revisión IA</dt><dd>{status.workerEnabled ? 'Worker habilitado' : 'Worker desactivado'} · {status.textEnabled && status.textApproved ? 'Texto autorizado por configuración' : 'Texto no habilitado o no autorizado'}</dd></div>
+      <div><dt className="text-[var(--text-secondary)]">Origen de credencial</dt><dd>{status.credentialSource === 'vault' ? 'Bóveda cifrada' : status.credentialSource === 'environment' ? 'Entorno del servidor' : 'No válido'}</dd></div>
+      <div><dt className="text-[var(--text-secondary)]">Monitor de presupuesto</dt><dd>{status.usageMonitorEnabled ? 'Habilitado' : 'Desactivado'}</dd></div>
     </dl>
     <details open={!status.configurationReady} className="rounded-lg border border-[var(--border)] p-3">
       <summary className="cursor-pointer text-sm font-semibold">Requisitos de configuración</summary>

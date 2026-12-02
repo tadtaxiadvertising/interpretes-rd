@@ -80,9 +80,17 @@ async function processStudioJob(
   };
 
   let batchId: string | null = null;
+  const startedAt = Date.now();
+  const TIME_BUDGET_MS = 210_000;
   try {
     for (let index = 0; index < MAX_FRAGMENTS; index += 1) {
       if (signal?.aborted) throw new TranscriptionError('service_worker_cancelled');
+      if (index > 0) {
+        if (Date.now() - startedAt > TIME_BUDGET_MS) {
+          return (await jobs.deferContinuation?.(job)) ? 'deferred' : 'lease_lost';
+        }
+        if (jobs.renewLease && !(await jobs.renewLease(job))) return 'lease_lost';
+      }
       const outcome = await processStudioFragment(fragmentDeps, serviceActor, job.source_id, 'auto', env, signal);
       if ('batchId' in outcome) batchId = outcome.batchId;
       if (outcome.status === 'completed') continue;

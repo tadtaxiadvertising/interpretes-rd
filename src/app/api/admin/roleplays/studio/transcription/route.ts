@@ -5,6 +5,7 @@ import { privateRoleplayResponse } from '@/lib/roleplay/private-response';
 import { applyRateLimit, RATE_LIMITS } from '@/lib/security/rate-limit';
 import { readBoundedMultipartFormData, MultipartBodyTooLargeError } from '@/lib/roleplay-studio/bounded-multipart';
 import { getRuntimeTranscriptionManager } from '@/lib/transcription/runtime';
+import { getTranscriptionAdminStatus } from '@/lib/transcription/admin-status';
 import { inspectTranscriptionMp3 } from '@/lib/transcription/inspect-audio';
 import { exportTranscriptSubtitles } from '@/lib/transcription/subtitles';
 import { TranscriptionError } from '@/lib/transcription/groq';
@@ -45,6 +46,19 @@ export async function GET(req: NextRequest) {
     const parsedOrigin = new URL(origin);
     if (parsedOrigin.origin !== origin || !['http:', 'https:'].includes(parsedOrigin.protocol)) throw new Error('origin');
     await getRuntimeTranscriptionManager();
+    if (new URL(req.url).searchParams.get('details') === '1') {
+      const adminStatus = getTranscriptionAdminStatus(process.env);
+      return privateRoleplayResponse({
+        success: true,
+        configurationReady: true,
+        providerVerified: false,
+        provider: adminStatus.provider,
+        model: adminStatus.audioModel,
+        credentialSource: adminStatus.credentialSource,
+        limits: adminStatus.limits,
+        privateFlowEnabled: adminStatus.privateFlowEnabled,
+      });
+    }
     return privateRoleplayResponse({success:true,configurationReady:true,providerVerified:false});
   } catch {
     return fail('Configuración de transcripción no disponible.',503,'TRANSCRIPTION_CONFIGURATION_UNAVAILABLE');
@@ -77,8 +91,14 @@ export async function POST(req: NextRequest) {
     const duration = await inspectTranscriptionMp3(audio,req.signal);
     if (req.signal.aborted) return fail('Solicitud cancelada.',499);
     // Do not forward an original filename or any client-provided metadata.
-    const result = await manager.transcribe({audio,filename:'pilot.mp3'},duration);
-    const srt = exportTranscriptSubtitles(result.segments,'srt');
+    const result = await manager.transcribe({audio,filename:'pilot.mp3',signal:req.signal},duration);
+    // Clamp minor Whisper frame-tail overshoot onto the decoded duration without inventing timestamps.
+    const normalizedSegments = result.segments
+      .map(s => (s.start < duration && s.end > duration && s.end <= duration + 1.5
+        ? { start: s.start, end: duration, text: s.text }
+        : s))
+      .filter(s => s.text.trim().length > 0 && Math.round(s.end * 1000) > Math.round(s.start * 1000));
+    const srt = exportTranscriptSubtitles(normalizedSegments,'srt');
     return privateRoleplayResponse({success:true,provider:result.provider,durationSeconds:duration,text:result.text,srt,notice:'Revisa los tiempos y hablantes manualmente. No se guardó el audio ni la transcripción en la plataforma.'},{headers:{'Cache-Control':'private, no-store',Vary:'Cookie'}});
   } catch (error) {
     if (error instanceof MultipartBodyTooLargeError) return fail('El MP3 supera el límite permitido.',413);
@@ -87,6 +107,12 @@ export async function POST(req: NextRequest) {
       if (configurationErrors.has(error.code)) return fail('Configuración de transcripción o registro de cuota no disponible.',503,'TRANSCRIPTION_CONFIGURATION_UNAVAILABLE');
       if (error.code === 'provider_error' && (error.status === 401 || error.status === 403)) return fail('Groq rechazó las credenciales o los permisos.',502,'TRANSCRIPTION_PROVIDER_AUTH');
       if (error.code === 'provider_error' && error.status !== undefined && error.status >= 500) return fail('Groq no está disponible temporalmente.',502,'TRANSCRIPTION_PROVIDER_UNAVAILABLE');
+      if (error.code === 'provider_error' && error.status !== undefined && error.status >= 400 && error.status < 500) return fail('Groq rechazó el formato o la solicitud del audio.',422,'TRANSCRIPTION_PROVIDER_REJECTED');
+      if (error.code === 'invalid_response') return fail('Groq devolvió una respuesta incompleta o inesperada.',502,'TRANSCRIPTION_PROVIDER_INVALID_RESPONSE');
+      if (error.code === 'provider_failure') return fail('Error de conexión con Groq. No se reenviará automáticamente.',502,'TRANSCRIPTION_NETWORK_ERROR');
+      if (error.code === 'missing_segments') return fail('No se detectó habla utilizable en el audio (transcripción vacía).',422,'TRANSCRIPTION_EMPTY');
+      if (error.code === 'invalid_segment') return fail('Groq devolvió segmentos de tiempo incompatibles; no se modificó el editor.',422,'TRANSCRIPTION_INVALID_SEGMENTS');
+      if (error.code === 'audio_inspection_failed' || error.code === 'audio_inspection_unavailable') return fail('No se pudo decodificar el archivo MP3. Comprueba que el audio sea válido.',422,'TRANSCRIPTION_AUDIO_INVALID');
     }
     return fail('No se pudo completar la transcripción. Comprueba la configuración antes de repetir.',422);
   } finally { active = false; }

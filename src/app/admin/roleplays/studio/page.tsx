@@ -959,7 +959,7 @@ export default function RoleplayStudioPage() {
       if (!selected.length) {
         throw new Error('No quedan intervenciones del médico o paciente después de excluir las del intérprete.');
       }
-      if (selected.some(cue => cue.end > duration + 0.1)) {
+      if (selected.some(cue => cue.end > duration + 0.5)) {
         throw new Error('Los subtítulos contienen intervalos posteriores al final de la grabación.');
       }
       // The long source transcript is only browser-side reference material.

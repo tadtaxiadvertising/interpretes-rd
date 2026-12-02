@@ -3,6 +3,17 @@
 import { useEffect, useRef, useState } from 'react';
 
 type PilotResult = { source: File; revision: number; srt: string };
+type ConfigDetails = {
+  provider: string;
+  model: string | null;
+  credentialSource: 'vault' | 'environment' | 'invalid';
+  limits: {
+    secondsPerHour: number | null;
+    secondsPerDay: number | null;
+    requestsPerMinute: number | null;
+    requestsPerDay: number | null;
+  };
+};
 type Props = {
   audio: File;
   duration: number;
@@ -16,6 +27,7 @@ export default function GroqTranscriptionPilot({audio,duration,disabled,getRevis
   const [busy,setBusy] = useState(false);
   const [checking,setChecking] = useState(false);
   const [status,setStatus] = useState('');
+  const [config,setConfig] = useState<ConfigDetails | null>(null);
   const [result,setResult] = useState<PilotResult | null>(null);
   const request = useRef<AbortController | null>(null);
   useEffect(() => {
@@ -31,18 +43,31 @@ export default function GroqTranscriptionPilot({audio,duration,disabled,getRevis
     setChecking(true);
     setStatus('Comprobando configuración del servidor…');
     try {
-      const response = await fetch('/api/admin/roleplays/studio/transcription',{
+      const response = await fetch('/api/admin/roleplays/studio/transcription?details=1',{
         method:'GET', credentials:'same-origin', cache:'no-store', signal:controller.signal,
       });
       const body = await response.json().catch(()=>null);
       if (controller.signal.aborted || request.current !== controller) return;
-      setStatus(response.ok && body?.success === true && body.configurationReady === true ?
-        'Configuración del servidor válida. Falta una transcripción real para verificar Groq y las cuotas.' :
-        body?.code === 'TRANSCRIPTION_DISABLED' ? 'La transcripción está desactivada en el servidor.' :
-        body?.code === 'TRANSCRIPTION_BUSY' ? 'Hay otra transcripción en curso.' :
-        response.status === 429 ? 'Límite de consultas. Inténtalo más tarde.' :
-        response.status === 401 || response.status === 403 ? 'No se autorizó la consulta de configuración.' :
-        'No se confirmó la configuración. Revisa Configuración Audio Studio.');
+      if (response.ok && body?.success === true && body.configurationReady === true) {
+        if (typeof body.provider === 'string' && body.limits && typeof body.limits === 'object') {
+          setConfig({
+            provider: body.provider,
+            model: typeof body.model === 'string' ? body.model : null,
+            credentialSource: body.credentialSource === 'vault' || body.credentialSource === 'environment' ? body.credentialSource : 'invalid',
+            limits: body.limits,
+          });
+        }
+        setStatus('Configuración del servidor válida. Falta una transcripción real para verificar Groq y las cuotas.');
+      } else {
+        setConfig(null);
+        setStatus(
+          body?.code === 'TRANSCRIPTION_DISABLED' ? 'La transcripción está desactivada en el servidor.' :
+          body?.code === 'TRANSCRIPTION_BUSY' ? 'Hay otra transcripción en curso.' :
+          response.status === 429 ? 'Límite de consultas. Inténtalo más tarde.' :
+          response.status === 401 || response.status === 403 ? 'No se autorizó la consulta de configuración.' :
+          'No se confirmó la configuración. Revisa Configuración Audio Studio.',
+        );
+      }
     } catch {
       if (!controller.signal.aborted) setStatus('No fue posible consultar la configuración del servidor.');
     } finally {
@@ -55,7 +80,7 @@ export default function GroqTranscriptionPilot({audio,duration,disabled,getRevis
     const controller = new AbortController();
     request.current = controller;
     const revision = getRevision();
-    setBusy(true); setResult(null); setConsent(false); setStatus('Transcribiendo el audio de prueba…');
+    setBusy(true); setResult(null); setConsent(false); setStatus('Transcribiendo el audio de prueba con Groq…');
     try {
       const form = new FormData();
       form.append('audio',audio,'pilot.mp3');
@@ -75,6 +100,12 @@ export default function GroqTranscriptionPilot({audio,duration,disabled,getRevis
           TRANSCRIPTION_CONFIGURATION_UNAVAILABLE: 'No está disponible la configuración de Groq o el registro de cuota. Revisa Configuración Audio Studio.',
           TRANSCRIPTION_PROVIDER_AUTH: 'Groq rechazó las credenciales o los permisos. Verifica la conexión en Configuración Audio Studio.',
           TRANSCRIPTION_PROVIDER_UNAVAILABLE: 'Groq no está disponible temporalmente. No se reenviará automáticamente.',
+          TRANSCRIPTION_PROVIDER_REJECTED: 'Groq rechazó el formato o la solicitud del audio.',
+          TRANSCRIPTION_PROVIDER_INVALID_RESPONSE: 'Groq devolvió una respuesta incompleta o inesperada.',
+          TRANSCRIPTION_NETWORK_ERROR: 'Error de conexión con Groq. No se reenviará automáticamente.',
+          TRANSCRIPTION_EMPTY: 'No se detectó habla utilizable en el audio (transcripción vacía).',
+          TRANSCRIPTION_INVALID_SEGMENTS: 'Groq devolvió segmentos de tiempo incompatibles; no se modificó el editor.',
+          TRANSCRIPTION_AUDIO_INVALID: 'No se pudo decodificar el archivo MP3. Comprueba que el audio sea válido.',
         };
         const code = typeof body?.code === 'string' ? body.code : '';
         setStatus(!response.ok && Object.hasOwn(messages,code) ? messages[code] :
@@ -97,9 +128,20 @@ export default function GroqTranscriptionPilot({audio,duration,disabled,getRevis
     request.current?.abort(); request.current = null; setBusy(false);
     setStatus('Espera cancelada. El proveedor podría haber recibido el audio; no se reenviará automáticamente.');
   }
-  return <details className="mt-4 rounded-lg border border-[var(--border)] p-3">
+  return <details className="mt-4 rounded-lg border border-[var(--border)] p-3" onToggle={event => {
+    if (event.currentTarget.open && !config && !checking && !busy && !disabled) {
+      void checkConfiguration();
+    }
+  }}>
     <summary className="cursor-pointer text-sm font-semibold text-[var(--foreground)]">Groq · Transcripción piloto</summary>
     <p className="mt-2 text-xs text-[var(--text-secondary)]">Solo audios sintéticos sin datos personales. El archivo se enviará a Groq; cancelar la espera no revoca el envío. El piloto puede estar desactivado por el administrador. No identifica hablantes de forma fiable.</p>
+    {config && <dl className="mt-2 grid grid-cols-2 gap-2 rounded-md border border-[var(--border)] bg-[var(--theme-surface-muted)] p-2 text-xs">
+      <div><dt className="text-[var(--text-secondary)]">Proveedor / Modelo</dt><dd className="font-medium">{config.provider} · {config.model ?? 'No válido'}</dd></div>
+      <div><dt className="text-[var(--text-secondary)]">Credencial</dt><dd className="font-medium">{config.credentialSource === 'vault' ? 'Bóveda cifrada' : config.credentialSource === 'environment' ? 'Entorno del servidor' : 'No válida'}</dd></div>
+      <div className="col-span-2"><dt className="text-[var(--text-secondary)]">Límites internos</dt><dd className="font-medium">
+        {config.limits.secondsPerHour ?? '—'} s/h · {config.limits.secondsPerDay ?? '—'} s/día · {config.limits.requestsPerMinute ?? '—'} req/min · {config.limits.requestsPerDay ?? '—'} req/día
+      </dd></div>
+    </dl>}
     {!eligible && <p className="mt-2 text-xs">Requiere MP3 de hasta 15 MiB y 30 minutos.</p>}
     <label className="mt-3 flex items-start gap-2 text-sm">
       <input type="checkbox" checked={consent} disabled={!eligible || busy || checking || disabled} onChange={e=>setConsent(e.currentTarget.checked)}/>
