@@ -20,8 +20,8 @@ describe('workspace stage navigation', () => {
     }
     render(<Harness/>);
     const group = within(screen.getByRole('group', { name: 'Etapas del escritorio' }));
-    const edit = group.getByRole('button', { name: 'Editar' });
-    const finish = group.getByRole('button', { name: 'Finalizar' });
+    const edit = group.getByRole('button', { name: 'Editar proyecto' });
+    const finish = group.getByRole('button', { name: 'Finalizar y exportar' });
     expect(edit.getAttribute('aria-pressed')).toBe('true');
     expect(finish.getAttribute('aria-pressed')).toBe('false');
     fireEvent.click(finish);
@@ -31,7 +31,7 @@ describe('workspace stage navigation', () => {
     fireEvent.click(edit);
     expect(change).toHaveBeenLastCalledWith('edit');
     expect(exit).not.toHaveBeenCalled();
-    const exitButton = group.getByRole('button', { name: 'Salir del escritorio' });
+    const exitButton = group.getByRole('button', { name: 'Cerrar sin guardar' });
     expect(exitRef.current).toBe(exitButton);
     exitRef.current?.focus();
     expect(document.activeElement).toBe(exitButton);
