@@ -38,7 +38,7 @@ export function StudioGuidedNavigation({steps,active,recommended,disabled,onChan
           </button>
         </li>)}
       </ol>
-      <div className={styles.enter}>
+      <div key={active} className={styles.enter}>
         <h2 ref={headingRef} tabIndex={-1} className="text-lg font-semibold text-[var(--foreground)]">{current.title}</h2>
         <p className="text-xs text-[var(--text-secondary)]">{current.detail}</p>
       </div>

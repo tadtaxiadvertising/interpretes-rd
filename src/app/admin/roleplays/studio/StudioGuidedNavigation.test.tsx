@@ -1,8 +1,10 @@
-import { describe,it,expect,vi } from 'vitest';
-import { render,screen,fireEvent } from '@testing-library/react';
+// @vitest-environment jsdom
+import { describe,it,expect,vi,afterEach } from 'vitest';
+import { render,screen,fireEvent,cleanup } from '@testing-library/react';
 import { StudioGuidedNavigation,stageForStudioAnchor } from './StudioGuidedNavigation';
 const steps=[{stage:'source',title:'1. Grabación',detail:'Lista',available:true,done:true},{stage:'transcript',title:'2. Transcripción',detail:'Opcional',available:true,done:false},{stage:'edit',title:'3. Intervenciones',detail:'Revisar',available:true,done:false},{stage:'finish',title:'4. Exportación',detail:'Pendiente',available:false,done:false}] as const;
 describe('guided studio navigation',()=>{
+ afterEach(cleanup);
  it('maps existing anchors to stable stages',()=>{
    expect(stageForStudioAnchor('#studio-subtitles')).toBe('transcript');
    expect(stageForStudioAnchor('#studio-transcript-review')).toBe('transcript');

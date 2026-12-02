@@ -294,9 +294,16 @@ export default function RoleplayStudioPage() {
   const [immersiveMode, setImmersiveMode] = useState(false);
   const [workspaceTab, setWorkspaceTab] = useState<'edit' | 'finish'>('edit');
   const [guidedStage, setGuidedStage] = useState<StudioGuidedStage | null>(null);
+  const [showGuidedImportTools, setShowGuidedImportTools] = useState(false);
   const guidedHeading = useRef<HTMLHeadingElement>(null);
   const requestGuideFocus = useRef(false);
-  const revealGuidedStage = (stage: StudioGuidedStage) => setGuidedStage(previous => previous === null ? null : stage);
+  const revealGuidedStage = (stage: StudioGuidedStage, advanceFocus = false) => {
+    if (guidedStage !== null && advanceFocus && stage !== guidedStage) {
+      requestGuideFocus.current = true;
+      if (stage === 'edit') setFocusMode(true);
+    }
+    setGuidedStage(previous => previous === null ? null : stage);
+  };
   const [finalizationFocusRequested, setFinalizationFocusRequested] = useState(false);
   const workspaceContent = useRef<HTMLDivElement>(null);
   const workspaceExit = useRef<HTMLButtonElement>(null);
@@ -441,6 +448,7 @@ export default function RoleplayStudioPage() {
       setShowCueReviewAlertsOnly(review.alertsOnly);
       setSegmentSearch(review.segmentSearch);
       setShowPendingReview(review.pendingOnly);
+      if (review.cues.length) revealGuidedStage('transcript', true);
     }
     setNotice(direction === 'redo' ? `Rehecha: ${snapshot.kind}. Revisa los cortes antes de exportar.` : snapshot.kind === 'idiomas'
       ? 'Asignación masiva de idiomas deshecha. Revisa los idiomas pendientes.'
@@ -567,6 +575,8 @@ export default function RoleplayStudioPage() {
     setError('');
     setNotice('');
     resetRecoveryForSource();
+    revealGuidedStage('source');
+    setShowGuidedImportTools(false);
     setEditorialTopic({ topic: '', subtopic: '' });
     setSegments([]);
     setExcludedTurns([]);
@@ -677,7 +687,7 @@ export default function RoleplayStudioPage() {
       // replacement. A declined confirmation must preserve the selection.
       if (!loadSelectedCues(selected, excludedCount)) return;
       if (expandedEditor) setFocusMode(true);
-      revealGuidedStage('edit');
+      revealGuidedStage('edit', true);
       setReviewCues([]);
       setChosenCueIndices([]);
       setCuePage(0);
@@ -915,6 +925,7 @@ export default function RoleplayStudioPage() {
     setSuggestedClips([]);
     setOmittedSuggestions(0);
     setError('');
+    revealGuidedStage('edit', true);
     setNotice('Cortes sugeridos aplicados. Puedes deshacer esta sustitución. Son aproximaciones basadas en pausas, no separación de voces; revisa cada inicio, fin, rol e idioma antes de exportar.');
   };
 
@@ -1002,7 +1013,7 @@ export default function RoleplayStudioPage() {
       if (canApplyAll) {
         // Confirm before changing existing cuts, cue-review state or filters.
         if (!loadSelectedCues(selected, excludedCount, Boolean(approval))) return;
-        revealGuidedStage('edit');
+        revealGuidedStage('edit', true);
         setCueSearch('');
         setShowOnlySelectedCues(false);
         setShowCueReviewAlertsOnly(false);
@@ -1015,7 +1026,8 @@ export default function RoleplayStudioPage() {
         setShowCueReviewAlertsOnly(false);
         setCuePage(0);
         setReviewCues(selected);
-        revealGuidedStage('transcript');
+        setShowGuidedImportTools(false);
+        revealGuidedStage('transcript', true);
         const compatible = suggestRepresentativeTimedCueSelection(selected, allIndices);
         setChosenCueIndices(compatible);
         const repairedNotice = timingWasRepaired
@@ -2578,6 +2590,7 @@ export default function RoleplayStudioPage() {
   const activeGuideStage = guidedStage === null ? null : !sourceReady ? 'source' : guidedStage === 'finish' && !segments.length ? 'edit' : guidedStage;
   const guidedEditing = activeGuideStage === null || activeGuideStage === 'edit';
   const guidedFinishing = activeGuideStage === null || activeGuideStage === 'finish';
+  const guidedTranscriptTools = activeGuideStage === null || (activeGuideStage === 'transcript' && (!reviewCues.length || showGuidedImportTools));
   useEffect(() => {
     if (!requestGuideFocus.current || !activeGuideStage || workspaceActive) return;
     requestGuideFocus.current = false;
@@ -2743,6 +2756,7 @@ export default function RoleplayStudioPage() {
   const goGuidedStage = (stage: StudioGuidedStage) => {
     if (!guidedSteps.some(step => step.stage === stage && step.available) || busy || draftBusy || analyzingSilences) return;
     if (activeGuideStage === stage) { guidedHeading.current?.focus({preventScroll:true}); return; }
+    if (stage === 'transcript') setShowGuidedImportTools(false);
     stopPreview();
     stopPairPreview();
     pauseEditorialAudio();
@@ -2772,7 +2786,7 @@ export default function RoleplayStudioPage() {
         }
       }}
       onKeyDown={event => {
-        if (!focusMode || (workspaceActive && workspaceTab !== 'edit') || event.defaultPrevented || event.repeat || event.nativeEvent.isComposing ||
+        if (!focusMode || (workspaceActive ? workspaceTab !== 'edit' : !guidedEditing) || event.defaultPrevented || event.repeat || event.nativeEvent.isComposing ||
             !isStudioShortcutTarget(event.target)) return;
         // Single-key shortcuts are scoped to the explicitly focused article,
         // never to buttons, fields or the rest of the document.
@@ -2976,7 +2990,8 @@ export default function RoleplayStudioPage() {
           aria-label="Reproductor de preescucha sin pausa"
           {...pairMediaHandlers}
            className="hidden" />}
-            <div hidden={activeGuideStage !== null && activeGuideStage !== 'transcript'} className={activeGuideStage !== null ? guidedStyles.enter : undefined}>
+            {activeGuideStage === 'transcript' && reviewCues.length > 0 && <button type="button" aria-expanded={showGuidedImportTools} aria-controls="studio-guided-import-tools" onClick={()=>setShowGuidedImportTools(previous=>!previous)} className="theme-action-secondary min-h-11 rounded-lg px-3 py-2 text-xs font-semibold">{showGuidedImportTools ? 'Ocultar herramientas de importación' : 'Opciones de transcripción y detección de pausas'}</button>}
+            <div id="studio-guided-import-tools" hidden={!guidedTranscriptTools} className={activeGuideStage !== null ? guidedStyles.enter : undefined}>
             <div id="studio-subtitles" tabIndex={-1} className="scroll-mt-6 rounded-xl border border-[var(--theme-control-border)] bg-[var(--theme-surface-muted)] p-3">
               <label htmlFor="studio-transcript" className="block text-sm font-semibold text-[var(--theme-link)]">
                 Opcional: importar tiempos de transcripción SRT / WebVTT
@@ -3026,7 +3041,7 @@ export default function RoleplayStudioPage() {
               </details>
             </div>
             </div>
-            <div hidden={activeGuideStage === 'source' || activeGuideStage === 'finish'} className="space-y-3">
+            <div hidden={activeGuideStage === 'source' || activeGuideStage === 'finish' || (activeGuideStage === 'transcript' && !guidedTranscriptTools)} className="space-y-3">
             {audio && duration > 0 && (
               <StudioWaveform
                 file={audio}
@@ -3085,7 +3100,7 @@ export default function RoleplayStudioPage() {
                 )}
               </section>
             )}
-            <div hidden={activeGuideStage !== null && activeGuideStage !== 'transcript'} className="space-y-3">
+            <div hidden={!guidedTranscriptTools} className="space-y-3">
             {audio && !sourceRequiresLocal && (
               <LocalVadAssistant
                 key={url}
@@ -3112,6 +3127,7 @@ export default function RoleplayStudioPage() {
                     speakerRole: 'unknown' as const,
                     language: 'unknown' as const,
                   }))]);
+                  revealGuidedStage('edit', true);
                   setNotice('Cortes VAD añadidos sin solaparse con los anteriores. Puedes deshacer esta adición; revisa hablantes, idioma y límites antes de exportar.');
                 }}
               />
