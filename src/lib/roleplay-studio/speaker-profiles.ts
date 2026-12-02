@@ -96,6 +96,13 @@ function importedSpeaker(label: string | null): { role: StudioSpeakerRole; label
   return { ...alias, language };
 }
 
+/** Choosing the interpreter role must not overwrite an explicit spoken
+ * language. The same voice can interpret in either direction. */
+export function interpreterReviewLabel(current: string | null, language?: StudioLanguage): string {
+  const next = language ?? classifyImportedSpeaker(current).language;
+  return next === 'unknown' ? 'Intérprete' : 'Intérprete (' + next + ')';
+}
+
 export function classifySpeakerRole(label: string | null): StudioSpeakerRole {
   return importedSpeaker(label).role;
 }
