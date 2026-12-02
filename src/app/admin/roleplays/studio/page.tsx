@@ -53,6 +53,8 @@ import { parseEditorialRoleplayTopic } from '@/lib/roleplay-library-topics';
 import { stageStudioHandoff, stageLocalWavHandoff, STUDIO_HANDOFF_MAX_BYTES, type StudioTopicSelection } from '@/lib/roleplay-studio/assignment-handoff';
 import FocusTimeline from './FocusTimeline';
 import StudioTranscriptLanes from './StudioTranscriptLanes';
+import StudioAcousticReview from './StudioAcousticReview';
+import { assignAcousticGroupRole, cueAcousticGroup } from '@/lib/roleplay-studio/acoustic-groups';
 import type { LocalVadSnapshot } from '@/lib/roleplay-studio/local-vad';
 import LocalVadAssistant from './LocalVadAssistant';
 import StudioConsecutivePreview from './StudioConsecutivePreview';
@@ -603,7 +605,7 @@ export default function RoleplayStudioPage() {
         ...profile,
         title: profile.language === 'unknown' ? segment.title : makeNeutralSegmentTitle(profile.speakerRole, profile.language, index),
         id: crypto.randomUUID(),
-        sourceSpeakerGroup: sourceSpeakerGroup(selected[index].speaker),
+        sourceSpeakerGroup: cueAcousticGroup(selected[index]),
       };
     });
     // Importing a valid SRT/VTT can replace all existing edited cuts. Prompt
@@ -684,9 +686,9 @@ export default function RoleplayStudioPage() {
   // groups intact so their original acoustic reference is not overwritten.
   const assignReviewCueProfile = (index: number, label: string | null) => {
     const cue = reviewCues[index];
-    if (!cue || sourceSpeakerGroup(cue.speaker)) return;
+    if (!cue) return;
     subtitleImportRevision.current += 1;
-    setReviewCues(previous => previous.map((item, i) => i === index ? { ...item, speaker: label } : item));
+    setReviewCues(previous => previous.map((item, i) => i === index ? { ...item, acousticGroup: cueAcousticGroup(item), speaker: label } : item));
     if (excludeInterpreter && classifyImportedSpeaker(label).speakerRole === 'interpreter') {
       setChosenCueIndices(previous => previous.filter(i => i !== index));
     }
@@ -3349,6 +3351,26 @@ export default function RoleplayStudioPage() {
               </div>
             </div>
           )}
+          <StudioAcousticReview key={url} cues={reviewCues} duration={duration}
+            getRevision={()=>subtitleImportRevision.current}
+            onApply={(next,revision)=>{
+              if (revision!==subtitleImportRevision.current) return;
+              subtitleImportRevision.current+=1;
+              setReviewCues(next);
+              setNotice('Grupos acústicos añadidos a la revisión. Los cortes aplicados no se modificaron.');
+            }}
+            onAssign={(group,label)=>{
+              const result=assignAcousticGroupRole(reviewCues,group,label);
+              if (!result.changed.length) return;
+              subtitleImportRevision.current+=1;
+              setReviewCues(result.cues);
+              if (excludeInterpreter&&label==='Intérprete') {
+                const removed=new Set(result.changed);
+                setChosenCueIndices(previous=>previous.filter(i=>!removed.has(i)));
+              }
+              setNotice(result.changed.length+' turnos clasificados por grupo tras revisión. Confirma el idioma y los límites.');
+            }}
+            onListen={(cue,index)=>previewSubtitleCue(cue,index)}/>
           <StudioTranscriptLanes cues={reviewCues} visible={visibleCues} chosen={chosenCueIndices}
             activeIndex={activeSubtitleIndex} playhead={playhead} duration={duration}
             onListen={(cue,index)=>previewSubtitleCue(cue,index)}/>
@@ -3378,7 +3400,8 @@ export default function RoleplayStudioPage() {
                     )}
                   </p>
                   <StudioTranscriptCueText text={cue.text} turnNumber={index + 1}/>
-                  {!sourceSpeakerGroup(cue.speaker) && <div role="group" aria-label={`Asignar perfil al turno ${index + 1}`} className="mt-2 flex flex-wrap gap-1.5">
+                  {cueAcousticGroup(cue) && <p className="mt-1 text-xs text-[var(--text-secondary)]">Grupo de origen: {cueAcousticGroup(cue)}</p>}
+                  {<div role="group" aria-label={`Asignar perfil al turno ${index + 1}`} className="mt-2 flex flex-wrap gap-1.5">
                     {([
                       ['Cliente · en','Cliente (en)'],
                       ['Hispanohablante · es','Hispanohablante (es)'],

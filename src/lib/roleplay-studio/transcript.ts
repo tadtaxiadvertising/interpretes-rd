@@ -6,6 +6,8 @@ export interface TimedTranscriptCue {
   end: number;
   text: string;
   speaker: string | null;
+  /** Private local acoustic group, never published as a person or title. */
+  acousticGroup?: string;
 }
 
 const MAX_TRANSCRIPT_CHARS = 1_000_000;
