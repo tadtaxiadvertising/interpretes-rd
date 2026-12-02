@@ -9,11 +9,13 @@ const { inspectMonoPcm } = require('./wav.cjs');
 // Deliberately separate from Next.js and its production dependency graph.
 // Run in an isolated local environment with model files already approved.
 function run(argv) {
-  if (argv.length !== 5 && argv.length !== 6) throw new Error('usage');
-  const [wav,segmentation,embedding,output,engineDir,count] = argv;
+  if (argv.length < 5 || argv.length > 7) throw new Error('usage');
+  const [wav,segmentation,embedding,output,engineDir,count,rawThreshold] = argv;
   if (extname(wav).toLowerCase() !== '.wav' || extname(output).toLowerCase() !== '.rttm') throw new Error('file_extension');
   const speakers = count === undefined ? -1 : Number(count);
   if (speakers !== -1 && (!Number.isSafeInteger(speakers)||speakers<1||speakers>10)) throw new Error('speaker_count');
+  const threshold = rawThreshold === undefined ? 0.5 : Number(rawThreshold);
+  if (!Number.isFinite(threshold) || threshold < 0.1 || threshold > 0.9 || (rawThreshold !== undefined && speakers !== -1)) throw new Error('clustering_threshold');
   const audio = resolve(wav);
   const models = [resolve(segmentation),resolve(embedding)];
   for (const model of models) {
@@ -32,7 +34,7 @@ function run(argv) {
   const diarizer=new sherpa.OfflineSpeakerDiarization({
     segmentation:{pyannote:{model:models[0]},provider:'cpu',numThreads:1,debug:false},
     embedding:{model:models[1],provider:'cpu',numThreads:1,debug:false},
-    clustering:{numClusters:speakers,threshold:0.5},
+    clustering:{numClusters:speakers,threshold},
     minDurationOn:0.2,minDurationOff:0.3,
   });
   if(diarizer.sampleRate!==wave.sampleRate)throw new Error('model_sample_rate');
@@ -45,9 +47,9 @@ function run(argv) {
 if(require.main===module){
   try{run(process.argv.slice(2));}
   catch(error){
-    const known=new Set(['usage','file_extension','speaker_count','model_file','audio_size','audio_format','audio_samples','model_sample_rate','invalid_segments','invalid_segment','invalid_rounded_segment','too_many_groups']);
+    const known=new Set(['usage','file_extension','speaker_count','clustering_threshold','model_file','audio_size','audio_format','audio_samples','model_sample_rate','invalid_segments','invalid_segment','invalid_rounded_segment','too_many_groups']);
     console.error('Diarización local no completada: '+(known.has(error?.message)?error.message:'engine_or_file_error'));
-    console.error('Uso: node diarize.cjs audio.wav segmentacion.onnx embedding.onnx resultado.rttm directorio_motor [numero_voces]');
+    console.error('Uso: node diarize.cjs audio.wav segmentacion.onnx embedding.onnx resultado.rttm directorio_motor [numero_voces [-1 para automático] [umbral]]');
     process.exitCode=1;
   }
 }

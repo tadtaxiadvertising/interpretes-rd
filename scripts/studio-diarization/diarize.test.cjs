@@ -29,7 +29,8 @@ test('runs CLI contract with a simulated local engine, preserves groups and refu
     writeFileSync(join(engine,'index.js'),"exports.readWave=()=>({sampleRate:16000,samples:new Float32Array(16000)});exports.OfflineSpeakerDiarization=class{constructor(config){if(config.clustering.numClusters!==-1||config.segmentation.numThreads!==1)throw Error('config');this.sampleRate=16000;}process(samples){if(samples.length!==16000)throw Error('samples');return [{start:0,end:0.3,speaker:0},{start:0.3,end:0.7,speaker:1},{start:0.7,end:1,speaker:0}];}};");
     const audio=join(dir,'audio.wav'),a=join(dir,'a.onnx'),b=join(dir,'b.onnx'),out=join(dir,'result.rttm');
     writeFileSync(audio,fixture());writeFileSync(a,'fake');writeFileSync(b,'fake');
-    const run=()=>spawnSync(process.execPath,[join(__dirname,'diarize.cjs'),audio,a,b,out,dir],{encoding:'utf8',timeout:10000});
+    const run=(...extra)=>spawnSync(process.execPath,[join(__dirname,'diarize.cjs'),audio,a,b,out,dir,...extra],{encoding:'utf8',timeout:10000});
+    for(const args of [['-1','0'],['-1','NaN'],['3','0.35']]) assert.match(run(...args).stderr,/clustering_threshold/);
     assert.equal(run().status,0);
     const original=readFileSync(out,'utf8');
     assert.deepEqual(original.trim().split('\n').map(line=>line.split(' ')[7]),['voice_1','voice_2','voice_1']);
