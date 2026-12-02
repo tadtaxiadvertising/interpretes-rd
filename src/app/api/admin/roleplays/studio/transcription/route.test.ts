@@ -47,7 +47,9 @@ describe('Groq Studio pilot',()=>{
   });
   it('stays disabled by default',async()=>{
     vi.stubEnv('TRANSCRIPTION_STUDIO_PILOT_ENABLED','false');
-    expect((await POST(request() as never)).status).toBe(503);
+    const response=await POST(request() as never);
+    expect(response.status).toBe(503);
+    expect(await response.json()).toMatchObject({code:'TRANSCRIPTION_DISABLED'});
     expect(getRuntimeTranscriptionManager).not.toHaveBeenCalled();
   });
   it('requires consent and same origin',async()=>{
@@ -73,6 +75,40 @@ describe('Groq Studio pilot',()=>{
     vi.mocked(inspectTranscriptionMp3).mockRejectedValue(new Error('invalid'));
     expect((await POST(request() as never)).status).toBe(422);
     expect(transcribe).not.toHaveBeenCalled();
+  });
+  it.each(['missing_credentials','vault_selection_required','quota_ledger_unavailable','invalid_quota_configuration'])('reports safe configuration error %s',async(code)=>{
+    vi.mocked(getRuntimeTranscriptionManager).mockRejectedValue(new TranscriptionError(code));
+    const response=await POST(request() as never);
+    expect(response.status).toBe(503);
+    expect(response.headers.get('cache-control')).toBe('private, no-store');
+    const body=await response.json();
+    expect(body.code).toBe('TRANSCRIPTION_CONFIGURATION_UNAVAILABLE');
+    expect(JSON.stringify(body)).not.toContain(code);
+    expect(transcribe).not.toHaveBeenCalled();
+  });
+  it.each([[401,'TRANSCRIPTION_PROVIDER_AUTH'],[403,'TRANSCRIPTION_PROVIDER_AUTH'],[500,'TRANSCRIPTION_PROVIDER_UNAVAILABLE'],[503,'TRANSCRIPTION_PROVIDER_UNAVAILABLE']] as const)('classifies provider HTTP %i without retrying',async(status,code)=>{
+    transcribe.mockRejectedValue(new TranscriptionError('provider_error',status));
+    const response=await POST(request() as never);
+    expect(response.status).toBe(502);
+    expect(await response.json()).toMatchObject({code});
+    expect(transcribe).toHaveBeenCalledOnce();
+  });
+  it('distinguishes an in-flight request from disabled configuration',async()=>{
+    let finish!: (value: unknown)=>void;
+    let started!: ()=>void;
+    const ready = new Promise<void>(resolve=>{started=resolve;});
+    transcribe.mockImplementationOnce(()=>new Promise(resolve=>{finish=resolve;started();}));
+    const first = POST(request() as never);
+    await ready;
+    try {
+      const response=await POST(request() as never);
+      expect(response.status).toBe(503);
+      expect(await response.json()).toMatchObject({code:'TRANSCRIPTION_BUSY'});
+      expect(transcribe).toHaveBeenCalledOnce();
+    } finally {
+      finish({provider:'groq',text:'Hola',segments:[{start:0,end:1,text:'Hola'}]});
+      expect((await first).status).toBe(200);
+    }
   });
   it('reports quota exhaustion without retrying',async()=>{
     transcribe.mockRejectedValue(new TranscriptionError('all_local_quotas_exhausted'));

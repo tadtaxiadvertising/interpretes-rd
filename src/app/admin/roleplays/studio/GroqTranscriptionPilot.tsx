@@ -41,8 +41,19 @@ export default function GroqTranscriptionPilot({audio,duration,disabled,getRevis
       if (!response.ok || body?.success !== true || typeof body.srt !== 'string' || !body.srt.trim() ||
           new Blob([body.srt]).size > 1_000_000 || !Number.isFinite(body.durationSeconds) ||
           Math.abs(body.durationSeconds-duration) > Math.max(1,duration*0.03)) {
-        setStatus(response.status === 503 ? 'Piloto no disponible o desactivado.' :
-          response.status === 429 ? 'Cuota agotada. No se reenviará automáticamente.' :
+        // Use only allowlisted codes, never display arbitrary upstream errors.
+        const messages: Record<string,string> = {
+          TRANSCRIPTION_DISABLED: 'La transcripción está desactivada en el servidor. Revisa Configuración Audio Studio.',
+          TRANSCRIPTION_BUSY: 'Hay otra transcripción en curso. No se reenviará automáticamente.',
+          TRANSCRIPTION_CONFIGURATION_UNAVAILABLE: 'No está disponible la configuración de Groq o el registro de cuota. Revisa Configuración Audio Studio.',
+          TRANSCRIPTION_PROVIDER_AUTH: 'Groq rechazó las credenciales o los permisos. Verifica la conexión en Configuración Audio Studio.',
+          TRANSCRIPTION_PROVIDER_UNAVAILABLE: 'Groq no está disponible temporalmente. No se reenviará automáticamente.',
+        };
+        const code = typeof body?.code === 'string' ? body.code : '';
+        setStatus(!response.ok && Object.hasOwn(messages,code) ? messages[code] :
+          response.status === 503 ? 'Servicio de transcripción no disponible. Comprueba su configuración.' :
+          response.status === 429 ? 'Cuota o límite de solicitudes agotado. No se reenviará automáticamente.' :
+          response.status === 401 || response.status === 403 ? 'No se autorizó la solicitud. Comprueba tu sesión y el consentimiento.' :
           'No fue posible validar la transcripción. No se modificó el editor.');
         return;
       }
