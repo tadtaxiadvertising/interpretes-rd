@@ -1,5 +1,5 @@
 'use client';
-import type { RefObject } from 'react';
+import type { RefObject, ReactNode } from 'react';
 import { ArrowLeft, ArrowRight, Check } from 'lucide-react';
 import styles from './studio-guided.module.css';
 
@@ -14,13 +14,13 @@ export function stageForStudioAnchor(anchor:string):StudioGuidedStage|null {
   }
 }
 type Step={stage:StudioGuidedStage;title:string;detail:string;available:boolean;done:boolean};
-type Props={steps:Step[];active:StudioGuidedStage;recommended:StudioGuidedStage|null;disabled:boolean;onChange:(stage:StudioGuidedStage)=>void;headingRef?:RefObject<HTMLHeadingElement|null>;compact?:boolean};
-export function StudioGuidedNavigation({steps,active,recommended,disabled,onChange,headingRef,compact=false}:Props){
+type Props={steps:Step[];active:StudioGuidedStage;recommended:StudioGuidedStage|null;disabled:boolean;onChange:(stage:StudioGuidedStage)=>void;headingRef?:RefObject<HTMLHeadingElement|null>;compact?:boolean;transport?:ReactNode};
+export function StudioGuidedNavigation({steps,active,recommended,disabled,onChange,headingRef,compact=false,transport}:Props){
   const index=steps.findIndex(s=>s.stage===active);
   const current=steps[index];
   if(!current)return null;
   const previous=steps[index-1],next=steps[index+1];
-  return <nav aria-label={compact?'Navegación inferior del flujo guiado':'Etapas del flujo guiado'} className="space-y-3 rounded-xl border border-[var(--border)] bg-[var(--theme-panel)] p-3 sm:p-4">
+  return <nav aria-label={compact?'Navegación inferior del flujo guiado':'Etapas del flujo guiado'} className={(compact?styles.dock+" space-y-1.5 p-2":"space-y-3 p-3 sm:p-4")+" rounded-xl border border-[var(--border)] bg-[var(--theme-panel)]"}>
     {!compact&&<>
       <div className="flex items-center justify-between gap-2">
         <p className="text-xs font-semibold text-[var(--theme-link)]">PASO {index+1} DE {steps.length}</p>
@@ -43,6 +43,8 @@ export function StudioGuidedNavigation({steps,active,recommended,disabled,onChan
         <p className="text-xs text-[var(--text-secondary)]">{current.detail}</p>
       </div>
     </>}
+    {compact&&<p className="text-xs font-semibold text-[var(--text-secondary)]">Paso {index+1}/{steps.length} · {current.title.replace(/^\d+\.\s*/,'')}</p>}
+    {compact&&transport}
     <div className="flex flex-wrap items-center justify-between gap-2">
       <button type="button" disabled={disabled||!previous?.available} onClick={()=>previous&&onChange(previous.stage)} className="theme-action-secondary inline-flex min-h-11 items-center gap-2 rounded-lg px-3 py-2 text-sm font-semibold disabled:opacity-40"><ArrowLeft size={16} aria-hidden="true"/>Anterior</button>
       {next&&<button type="button" disabled={disabled||!next.available} onClick={()=>onChange(next.stage)} className="theme-action-primary inline-flex min-h-11 items-center gap-2 rounded-lg px-3 py-2 text-sm font-semibold disabled:opacity-40">Siguiente: {next.title.replace(/^\d+\.\s*/,'')}<ArrowRight size={16} aria-hidden="true"/></button>}

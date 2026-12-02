@@ -46,6 +46,21 @@ export function useStudioPlayback(duration: number, setDuration: (duration: numb
     player.current?.pause();
   }, []);
 
+  // Explicit transport action: reuse the existing source player, remove the
+  // prior bounded audition and invalidate late failures from retired requests.
+  const playOriginal = () => {
+    const element = player.current;
+    if (!element || !duration) return;
+    stopPairPreview();
+    const request = ++primaryPlaybackRevision.current;
+    previewEnd.current = null;
+    setPreviewingId(null);
+    void element.play().catch(() => {
+      if (request !== primaryPlaybackRevision.current || player.current !== element) return;
+      setError('No fue posible reproducir la grabación original.');
+    });
+  };
+
   const seekAudio = (seconds: number) => {
     const audioPlayer = player.current;
     if (!audioPlayer || !Number.isFinite(seconds) || !duration) return;
@@ -242,7 +257,7 @@ export function useStudioPlayback(duration: number, setDuration: (duration: numb
 
   return {
     player, pairPlayer, attachPlayer, pauseEditorialAudio, playhead, setPlayhead,
-    editorPlaybackRevision, previewingId, pairPreviewId, stopPreview, stopPairPreview, seekAudio,
+    editorPlaybackRevision, previewingId, pairPreviewId, stopPreview, stopPairPreview, seekAudio, playOriginal,
     previewSimpleSegment, previewSubtitleCue, previewVadRegion, startPairPreview, mediaHandlers, pairMediaHandlers,
   };
 }

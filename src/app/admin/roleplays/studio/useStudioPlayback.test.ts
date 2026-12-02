@@ -36,6 +36,20 @@ describe('studio playback coordinator',()=>{
     expect(primaryPause).toHaveBeenCalledOnce();
     expect(result.current.previewingId).toBeNull();
   });
+  it('plays the original without retaining a clip cutoff, and ignores retired playback errors',async()=>{
+    const {result,primary,primaryPlay,primaryPause,setError}=setup();
+    act(()=>result.current.previewSimpleSegment(turn));
+    let reject!: (reason: Error)=>void;
+    primaryPlay.mockReturnValueOnce(new Promise<void>((_,fail)=>{reject=fail;}));
+    act(()=>result.current.playOriginal());
+    expect(result.current.previewingId).toBeNull();
+    act(()=>{primary.currentTime=4;result.current.mediaHandlers.onTimeUpdate(event(primary));});
+    expect(primaryPause).not.toHaveBeenCalled();
+    act(()=>result.current.previewSimpleSegment({...turn,id:'b',start:8,end:12}));
+    await act(async()=>{reject(new Error('retired original'));await Promise.resolve();});
+    expect(setError).not.toHaveBeenCalled();
+    expect(result.current.previewingId).toBe('b');
+  });
   it('manual seeking clears a previous cutoff and clamps the cursor',()=>{
     const {result,primary,primaryPause}=setup();
     act(()=>result.current.previewSimpleSegment(turn));
