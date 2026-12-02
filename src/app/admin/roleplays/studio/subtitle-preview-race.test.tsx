@@ -24,6 +24,7 @@ describe('Audio Studio stale subtitle playback requests', () => {
 
   afterEach(() => {
     cleanup();
+    sessionStorage.removeItem('studio-guided-view');
     vi.restoreAllMocks();
     vi.unstubAllGlobals();
   });
@@ -72,7 +73,12 @@ describe('Audio Studio stale subtitle playback requests', () => {
     fireEvent.click(within(nav).getByRole('button',{name:/Siguiente: Transcripción/}));
     expect(screen.getByRole('checkbox',{name:'Seleccionar turno 1'})).toHaveProperty('checked',wasChecked);
     expect(player.isConnected).toBe(true);
+    const transport=screen.getByRole('group',{name:'Transporte de la grabación'});
+    fireEvent.click(within(transport).getByRole('button',{name:'Avanzar 5 segundos'}));
+    expect(player.currentTime).toBe(5);
+    expect(sessionStorage.getItem('studio-guided-view')).toBe('guided');
     fireEvent.click(screen.getByRole('button',{name:'Vista completa'}));
+    expect(sessionStorage.getItem('studio-guided-view')).toBeNull();
     expect(screen.getByRole('heading',{name:'Intervenciones (0/25)'})).toBeTruthy();
     expect(player.isConnected).toBe(true);
   });

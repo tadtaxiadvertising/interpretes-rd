@@ -8,6 +8,7 @@ import { readAudioStudioEditorPreferences } from '@/app/actions/audio-studio-set
 import { ArrowLeft, AudioLines, Plus } from 'lucide-react';
 import { StudioGuidedNavigation, stageForStudioAnchor, type StudioGuidedStage } from './StudioGuidedNavigation';
 import guidedStyles from './studio-guided.module.css';
+import { StudioGuidedTransport } from './StudioGuidedTransport';
 import { ROLEPLAY_MAX_SCENARIOS, ROLEPLAY_RESPONSE_MAX_DURATION_SEC } from '@/lib/roleplay-limits';
 import {
   parseTimedTranscriptForReviewWithDiagnostics, toPublishableStudioSegments,
@@ -188,7 +189,7 @@ export default function RoleplayStudioPage() {
   const [error, setError] = useState('');
   const {
     player, pairPlayer, attachPlayer, pauseEditorialAudio, playhead, setPlayhead,
-    editorPlaybackRevision, previewingId, pairPreviewId, stopPreview, stopPairPreview, seekAudio,
+    editorPlaybackRevision, previewingId, pairPreviewId, stopPreview, stopPairPreview, seekAudio, playOriginal,
     previewSimpleSegment, previewSubtitleCue, previewVadRegion, startPairPreview, mediaHandlers, pairMediaHandlers,
   } = useStudioPlayback(duration, setDuration, setError);
   const [notice, setNotice] = useState('');
@@ -294,6 +295,11 @@ export default function RoleplayStudioPage() {
   const [immersiveMode, setImmersiveMode] = useState(false);
   const [workspaceTab, setWorkspaceTab] = useState<'edit' | 'finish'>('edit');
   const [guidedStage, setGuidedStage] = useState<StudioGuidedStage | null>(null);
+  // Store only the display preference for this tab, never content or source metadata.
+  useEffect(() => {
+    try { if (sessionStorage.getItem('studio-guided-view') === 'guided') setGuidedStage('source'); }
+    catch { /* Storage may be disabled. The ordinary view remains available. */ }
+  }, []);
   const [showGuidedImportTools, setShowGuidedImportTools] = useState(false);
   const guidedHeading = useRef<HTMLHeadingElement>(null);
   const requestGuideFocus = useRef(false);
@@ -2764,6 +2770,7 @@ export default function RoleplayStudioPage() {
     if (stage === 'edit') setFocusMode(true);
     requestGuideFocus.current = true;
     setGuidedStage(stage);
+    try { sessionStorage.setItem('studio-guided-view','guided'); } catch { /* Optional preference. */ }
   };
   const importGeneratedSrt = async (file: File, source: File, revision: number) => {
     if (activeAudioFile.current !== source || subtitleImportRevision.current !== revision) {
@@ -2852,9 +2859,13 @@ export default function RoleplayStudioPage() {
       </header>
       <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[var(--border)] bg-[var(--theme-panel)] p-3">
         <div className="min-w-0 flex-1"><p className="text-sm font-semibold text-[var(--foreground)]">Flujo guiado de Audio Studio</p><p className="text-xs text-[var(--text-secondary)]">Una etapa a la vez, sin perder tu edición ni recorrer toda la página.</p></div>
-        {activeGuideStage === null ? <button type="button" disabled={busy || draftBusy || analyzingSilences} onClick={()=>goGuidedStage(stageForStudioAnchor(recommendedStepId ?? '') ?? 'source')} className="theme-action-primary min-h-11 rounded-lg px-4 py-2 text-sm font-semibold">Iniciar flujo guiado</button> : <button type="button" onClick={()=>{setGuidedStage(null);setWorkspaceTab('edit');}} className="theme-action-secondary min-h-11 rounded-lg px-4 py-2 text-sm font-semibold">Vista completa</button>}
+        {activeGuideStage === null ? <button type="button" disabled={busy || draftBusy || analyzingSilences} onClick={()=>goGuidedStage(stageForStudioAnchor(recommendedStepId ?? '') ?? 'source')} className="theme-action-primary min-h-11 rounded-lg px-4 py-2 text-sm font-semibold">Iniciar flujo guiado</button> : <button type="button" onClick={()=>{stopPreview();stopPairPreview();setGuidedStage(null);setWorkspaceTab('edit');try{sessionStorage.removeItem('studio-guided-view');}catch{/* Optional preference. */}}} className="theme-action-secondary min-h-11 rounded-lg px-4 py-2 text-sm font-semibold">Vista completa</button>}
       </div>
       {activeGuideStage !== null && <StudioGuidedNavigation steps={guidedSteps} active={activeGuideStage} recommended={stageForStudioAnchor(recommendedStepId ?? '')} headingRef={guidedHeading} disabled={busy || draftBusy || analyzingSilences} onChange={goGuidedStage}/>}
+      {activeGuideStage !== null && <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[var(--theme-control-border)] bg-[var(--theme-surface-muted)] p-2" aria-label="Recomendación del flujo guiado" role="region">
+        <p className="min-w-0 flex-1 text-xs text-[var(--text-secondary)]">{workflowRecommendation.detail}</p>
+        {workflowRecommendation.entry ? <button type="button" disabled={busy || draftBusy || analyzingSilences} onClick={()=>{const entry=workflowRecommendation.entry;if(entry)openReviewEntry(entry.turn.id,entry.findings[0]?.code);}} className="theme-action-primary min-h-11 rounded-lg px-3 py-2 text-xs font-semibold">{workflowRecommendation.label}</button> : stageForStudioAnchor(recommendedStepId ?? '') !== activeGuideStage && <button type="button" disabled={busy || draftBusy || analyzingSilences} onClick={()=>{const stage=stageForStudioAnchor(recommendedStepId??'');if(stage)goGuidedStage(stage);}} className="theme-action-primary min-h-11 rounded-lg px-3 py-2 text-xs font-semibold">{workflowRecommendation.label}</button>}
+      </div>}
       <nav hidden={activeGuideStage !== null} aria-label="Ruta de creación del roleplay" className="rounded-xl border border-[var(--border)] bg-[var(--theme-panel)] p-3">
         <p className="mb-2 text-sm font-semibold text-[var(--foreground)]">Crea tu roleplay en cuatro pasos</p>
         <ol className="grid grid-cols-2 gap-2 lg:grid-cols-4">
@@ -4183,7 +4194,6 @@ export default function RoleplayStudioPage() {
           </div>
         </section>
       )}
-      {activeGuideStage && !workspaceActive && <StudioGuidedNavigation steps={guidedSteps} active={activeGuideStage} recommended={stageForStudioAnchor(recommendedStepId ?? '')} disabled={busy || draftBusy || analyzingSilences} onChange={goGuidedStage} compact/>}
       {error && (!audio || !duration || (activeGuideStage !== null && activeGuideStage !== 'finish')) && <p role="alert" className="text-sm text-[var(--theme-danger)]">{error}</p>}
       {notice && (!audio || !duration || (activeGuideStage !== null && activeGuideStage !== 'finish')) && (
         <p role="status" className="rounded-lg border border-emerald-500/30 bg-emerald-500/10 p-3 text-sm text-[var(--theme-success)]">
@@ -4194,6 +4204,9 @@ export default function RoleplayStudioPage() {
         Solo administración · Los archivos originales locales no se guardan en la biblioteca.
         Verifica consentimiento y ausencia de datos médicos identificables antes de publicar.
       </p>
+      {activeGuideStage && !workspaceActive && <StudioGuidedNavigation steps={guidedSteps} active={activeGuideStage} recommended={stageForStudioAnchor(recommendedStepId ?? '')} disabled={busy || draftBusy || analyzingSilences} onChange={goGuidedStage} compact
+        transport={sourceReady ? <StudioGuidedTransport duration={duration} playhead={playhead} disabled={busy || draftBusy || analyzingSilences}
+          onPlay={playOriginal} onPause={()=>{stopPreview();stopPairPreview();}} onSeek={seekAudio}/> : undefined}/>}
     </main>
   );
 }
