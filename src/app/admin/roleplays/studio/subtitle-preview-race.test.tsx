@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import type { ReactNode } from 'react';
-import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import RoleplayStudioPage from './page';
 
@@ -56,6 +56,20 @@ describe('Audio Studio stale subtitle playback requests', () => {
     expect(screen.getByText(/30 turnos disponibles y 25 seleccionados/)).toBeTruthy();
     return player;
   };
+
+  it('assigns editorial roles before applying and excludes a marked interpreter from selection', async () => {
+    await importReview();
+    const first = screen.getByRole('group', { name: 'Asignar perfil al turno 1' });
+    const second = screen.getByRole('group', { name: 'Asignar perfil al turno 2' });
+    const original = screen.getByRole('checkbox', { name: 'Seleccionar turno 1' });
+    expect(original).toHaveProperty('checked', true);
+    fireEvent.click(within(first).getByRole('button', { name: 'Intérprete original' }));
+    expect(within(first).getByRole('button', { name: 'Intérprete original' }).getAttribute('aria-pressed')).toBe('true');
+    expect(screen.getByRole('checkbox', { name: 'Seleccionar turno 1' })).toHaveProperty('checked', false);
+    fireEvent.click(within(second).getByRole('button', { name: 'Hispanohablante · es' }));
+    expect(within(second).getByRole('button', { name: 'Hispanohablante · es' }).getAttribute('aria-pressed')).toBe('true');
+    expect(screen.getByText('Intervenciones (0/25)')).toBeTruthy();
+  });
 
   it('ignores a rejected old play request while the next cue is being previewed', async () => {
     let rejectOld: (reason?: unknown) => void = () => {};
