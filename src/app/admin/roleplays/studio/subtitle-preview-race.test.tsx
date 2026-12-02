@@ -57,6 +57,26 @@ describe('Audio Studio stale subtitle playback requests', () => {
     return player;
   };
 
+  it('preserves the source and review across guided stages and returns to the full view', async () => {
+    const player = await importReview();
+    fireEvent.click(screen.getByRole('button',{name:'Iniciar flujo guiado'}));
+    const nav = screen.getByRole('navigation',{name:'Etapas del flujo guiado'});
+    expect(within(nav).getByRole('progressbar').getAttribute('aria-valuenow')).toBe('2');
+    expect(screen.queryByRole('heading',{name:'Intervenciones (0/25)'})).toBeNull();
+    expect(screen.getByRole('heading',{name:'Seleccionar turnos de la transcripción'})).toBeTruthy();
+    const cue = screen.getByRole('checkbox',{name:'Seleccionar turno 1'}) as HTMLInputElement;
+    const wasChecked = cue.checked;
+    fireEvent.click(within(nav).getByRole('button',{name:/1. Grabación/}));
+    expect(screen.queryByRole('heading',{name:'Seleccionar turnos de la transcripción'})).toBeNull();
+    expect(player.isConnected).toBe(true);
+    fireEvent.click(within(nav).getByRole('button',{name:/Siguiente: Transcripción/}));
+    expect(screen.getByRole('checkbox',{name:'Seleccionar turno 1'})).toHaveProperty('checked',wasChecked);
+    expect(player.isConnected).toBe(true);
+    fireEvent.click(screen.getByRole('button',{name:'Vista completa'}));
+    expect(screen.getByRole('heading',{name:'Intervenciones (0/25)'})).toBeTruthy();
+    expect(player.isConnected).toBe(true);
+  });
+
   it('assigns editorial roles before applying and excludes a marked interpreter from selection', async () => {
     await importReview();
     const first = screen.getByRole('group', { name: 'Asignar perfil al turno 1' });

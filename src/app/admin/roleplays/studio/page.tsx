@@ -6,6 +6,8 @@ import { focusStudioIntervention, isStudioShortcutTarget } from './studio-editor
 import Link from 'next/link';
 import { readAudioStudioEditorPreferences } from '@/app/actions/audio-studio-settings';
 import { ArrowLeft, AudioLines, Plus } from 'lucide-react';
+import { StudioGuidedNavigation, stageForStudioAnchor, type StudioGuidedStage } from './StudioGuidedNavigation';
+import guidedStyles from './studio-guided.module.css';
 import { ROLEPLAY_MAX_SCENARIOS, ROLEPLAY_RESPONSE_MAX_DURATION_SEC } from '@/lib/roleplay-limits';
 import {
   parseTimedTranscriptForReviewWithDiagnostics, toPublishableStudioSegments,
@@ -291,6 +293,17 @@ export default function RoleplayStudioPage() {
   const [advancedTurnId, setAdvancedTurnId] = useState<string | null>(null);
   const [immersiveMode, setImmersiveMode] = useState(false);
   const [workspaceTab, setWorkspaceTab] = useState<'edit' | 'finish'>('edit');
+  const [guidedStage, setGuidedStage] = useState<StudioGuidedStage | null>(null);
+  const [showGuidedImportTools, setShowGuidedImportTools] = useState(false);
+  const guidedHeading = useRef<HTMLHeadingElement>(null);
+  const requestGuideFocus = useRef(false);
+  const revealGuidedStage = (stage: StudioGuidedStage, advanceFocus = false) => {
+    if (guidedStage !== null && advanceFocus && stage !== guidedStage) {
+      requestGuideFocus.current = true;
+      if (stage === 'edit') setFocusMode(true);
+    }
+    setGuidedStage(previous => previous === null ? null : stage);
+  };
   const [finalizationFocusRequested, setFinalizationFocusRequested] = useState(false);
   const workspaceContent = useRef<HTMLDivElement>(null);
   const workspaceExit = useRef<HTMLButtonElement>(null);
@@ -435,6 +448,7 @@ export default function RoleplayStudioPage() {
       setShowCueReviewAlertsOnly(review.alertsOnly);
       setSegmentSearch(review.segmentSearch);
       setShowPendingReview(review.pendingOnly);
+      if (review.cues.length) revealGuidedStage('transcript', true);
     }
     setNotice(direction === 'redo' ? `Rehecha: ${snapshot.kind}. Revisa los cortes antes de exportar.` : snapshot.kind === 'idiomas'
       ? 'Asignación masiva de idiomas deshecha. Revisa los idiomas pendientes.'
@@ -561,6 +575,8 @@ export default function RoleplayStudioPage() {
     setError('');
     setNotice('');
     resetRecoveryForSource();
+    revealGuidedStage('source');
+    setShowGuidedImportTools(false);
     setEditorialTopic({ topic: '', subtopic: '' });
     setSegments([]);
     setExcludedTurns([]);
@@ -671,6 +687,7 @@ export default function RoleplayStudioPage() {
       // replacement. A declined confirmation must preserve the selection.
       if (!loadSelectedCues(selected, excludedCount)) return;
       if (expandedEditor) setFocusMode(true);
+      revealGuidedStage('edit', true);
       setReviewCues([]);
       setChosenCueIndices([]);
       setCuePage(0);
@@ -908,6 +925,7 @@ export default function RoleplayStudioPage() {
     setSuggestedClips([]);
     setOmittedSuggestions(0);
     setError('');
+    revealGuidedStage('edit', true);
     setNotice('Cortes sugeridos aplicados. Puedes deshacer esta sustitución. Son aproximaciones basadas en pausas, no separación de voces; revisa cada inicio, fin, rol e idioma antes de exportar.');
   };
 
@@ -995,6 +1013,7 @@ export default function RoleplayStudioPage() {
       if (canApplyAll) {
         // Confirm before changing existing cuts, cue-review state or filters.
         if (!loadSelectedCues(selected, excludedCount, Boolean(approval))) return;
+        revealGuidedStage('edit', true);
         setCueSearch('');
         setShowOnlySelectedCues(false);
         setShowCueReviewAlertsOnly(false);
@@ -1007,6 +1026,8 @@ export default function RoleplayStudioPage() {
         setShowCueReviewAlertsOnly(false);
         setCuePage(0);
         setReviewCues(selected);
+        setShowGuidedImportTools(false);
+        revealGuidedStage('transcript', true);
         const compatible = suggestRepresentativeTimedCueSelection(selected, allIndices);
         setChosenCueIndices(compatible);
         const repairedNotice = timingWasRepaired
@@ -1727,6 +1748,7 @@ export default function RoleplayStudioPage() {
       setSegmentSearch('');
       setShowPendingReview(false);
       setExpandedSegmentId(segment.id);
+      revealGuidedStage('edit');
       setWorkspaceTab('edit');
       setAdvancedTurnId(segment.id);
       setInvalidExportTurn({ id: segment.id, attempt: ++exportFocusAttempt.current, issue });
@@ -2355,6 +2377,7 @@ export default function RoleplayStudioPage() {
   const openReviewEntry = (id: string, issue?: StudioReviewCode) => {
     const entry = reviewInspection.find(item => item.turn.id === id);
     if (!entry) return;
+    revealGuidedStage('edit');
     setSegmentSearch('');
     setShowPendingReview(false);
     setFocusMode(true);
@@ -2564,6 +2587,16 @@ export default function RoleplayStudioPage() {
 
   const sourceReady = Boolean(audio && duration > 0);
   const workspaceActive = immersiveMode && focusMode && sourceReady;
+  const activeGuideStage = guidedStage === null ? null : !sourceReady ? 'source' : guidedStage === 'finish' && !segments.length ? 'edit' : guidedStage;
+  const guidedEditing = activeGuideStage === null || activeGuideStage === 'edit';
+  const guidedFinishing = activeGuideStage === null || activeGuideStage === 'finish';
+  const guidedTranscriptTools = activeGuideStage === null || (activeGuideStage === 'transcript' && (!reviewCues.length || showGuidedImportTools));
+  useEffect(() => {
+    if (!requestGuideFocus.current || !activeGuideStage || workspaceActive) return;
+    requestGuideFocus.current = false;
+    guidedHeading.current?.focus({ preventScroll: true });
+    guidedHeading.current?.scrollIntoView?.({block:'nearest'});
+  }, [activeGuideStage, workspaceActive]);
   const workspaceTurnId = focusedTurn?.segment.id;
   const applyRecoveredProject = (saved: RestoredStudioRecovery) => {
     const restored = saved.segments.map(segment => ({ ...segment, id: crypto.randomUUID() }));
@@ -2659,6 +2692,7 @@ export default function RoleplayStudioPage() {
     wasWorkspaceActive.current = workspaceActive;
   }, [workspaceActive]);
   const openFinalization = () => {
+    revealGuidedStage('finish');
     stopPreview();
     stopPairPreview();
     setWorkspaceTab('finish');
@@ -2718,6 +2752,19 @@ export default function RoleplayStudioPage() {
             : { detail: readyAssignment ? 'El paquete seleccionado está preparado. Revisa la transferencia antes de asignarlo.' : 'La revisión editorial está completa. Comprueba las opciones de preparación.', label: 'Continuar a finalización', href: '#studio-export' };
   // One recommendation drives both the action and the highlighted workflow step.
   const recommendedStepId = workflowRecommendation.entry ? 'studio-turns' : workflowRecommendation.href?.slice(1);
+  const guidedSteps = studioSteps.map(step => ({ ...step, stage: stageForStudioAnchor(step.id)! }));
+  const goGuidedStage = (stage: StudioGuidedStage) => {
+    if (!guidedSteps.some(step => step.stage === stage && step.available) || busy || draftBusy || analyzingSilences) return;
+    if (activeGuideStage === stage) { guidedHeading.current?.focus({preventScroll:true}); return; }
+    if (stage === 'transcript') setShowGuidedImportTools(false);
+    stopPreview();
+    stopPairPreview();
+    pauseEditorialAudio();
+    setWorkspaceTab(stage === 'finish' ? 'finish' : 'edit');
+    if (stage === 'edit') setFocusMode(true);
+    requestGuideFocus.current = true;
+    setGuidedStage(stage);
+  };
   const importGeneratedSrt = async (file: File, source: File, revision: number) => {
     if (activeAudioFile.current !== source || subtitleImportRevision.current !== revision) {
       setNotice('No se aplicó el SRT generado: cambió el audio o la edición.');
@@ -2729,8 +2776,17 @@ export default function RoleplayStudioPage() {
 
   return (
     <main data-studio-workspace={workspaceActive ? "active" : undefined} className={workspaceActive ? undefined : "space-y-4"}
+      onClick={event => {
+        if (!activeGuideStage || workspaceActive || event.defaultPrevented || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
+        const anchor = event.target instanceof Element ? event.target.closest('a[href^="#studio-"]') : null;
+        const stage = stageForStudioAnchor(anchor?.getAttribute('href') ?? '');
+        if (stage && stage !== activeGuideStage) {
+          event.preventDefault();
+          goGuidedStage(stage);
+        }
+      }}
       onKeyDown={event => {
-        if (!focusMode || (workspaceActive && workspaceTab !== 'edit') || event.defaultPrevented || event.repeat || event.nativeEvent.isComposing ||
+        if (!focusMode || (workspaceActive ? workspaceTab !== 'edit' : !guidedEditing) || event.defaultPrevented || event.repeat || event.nativeEvent.isComposing ||
             !isStudioShortcutTarget(event.target)) return;
         // Single-key shortcuts are scoped to the explicitly focused article,
         // never to buttons, fields or the rest of the document.
@@ -2794,7 +2850,12 @@ export default function RoleplayStudioPage() {
           }} className="rounded-xl theme-action-primary px-4 py-3 font-semibold">Importar y asignar</Link>
         </div>
       </header>
-      <nav aria-label="Ruta de creación del roleplay" className="rounded-xl border border-[var(--border)] bg-[var(--theme-panel)] p-3">
+      <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[var(--border)] bg-[var(--theme-panel)] p-3">
+        <div className="min-w-0 flex-1"><p className="text-sm font-semibold text-[var(--foreground)]">Flujo guiado de Audio Studio</p><p className="text-xs text-[var(--text-secondary)]">Una etapa a la vez, sin perder tu edición ni recorrer toda la página.</p></div>
+        {activeGuideStage === null ? <button type="button" disabled={busy || draftBusy || analyzingSilences} onClick={()=>goGuidedStage(stageForStudioAnchor(recommendedStepId ?? '') ?? 'source')} className="theme-action-primary min-h-11 rounded-lg px-4 py-2 text-sm font-semibold">Iniciar flujo guiado</button> : <button type="button" onClick={()=>{setGuidedStage(null);setWorkspaceTab('edit');}} className="theme-action-secondary min-h-11 rounded-lg px-4 py-2 text-sm font-semibold">Vista completa</button>}
+      </div>
+      {activeGuideStage !== null && <StudioGuidedNavigation steps={guidedSteps} active={activeGuideStage} recommended={stageForStudioAnchor(recommendedStepId ?? '')} headingRef={guidedHeading} disabled={busy || draftBusy || analyzingSilences} onChange={goGuidedStage}/>}
+      <nav hidden={activeGuideStage !== null} aria-label="Ruta de creación del roleplay" className="rounded-xl border border-[var(--border)] bg-[var(--theme-panel)] p-3">
         <p className="mb-2 text-sm font-semibold text-[var(--foreground)]">Crea tu roleplay en cuatro pasos</p>
         <ol className="grid grid-cols-2 gap-2 lg:grid-cols-4">
           {studioSteps.map(step => (
@@ -2835,6 +2896,7 @@ export default function RoleplayStudioPage() {
         <p className="mt-2 text-xs text-[var(--text-secondary)]">Puedes volver a cualquier paso disponible sin perder los cambios. La transcripción es opcional.</p>
       </nav>
       <section id="studio-source" tabIndex={-1} className="scroll-mt-6 rounded-xl border border-[var(--border)] bg-[var(--theme-panel)] p-3 sm:p-4">
+        <div hidden={activeGuideStage !== null && activeGuideStage !== 'source'} className={activeGuideStage !== null ? guidedStyles.enter : undefined}>
         <div className="mb-2 flex flex-wrap items-center gap-2">
           <h2 className="mr-auto text-lg font-semibold text-[var(--foreground)]">Cargar grabación y transcripción</h2>
           <a href="#studio-happyscribe" className="theme-action-secondary inline-flex min-h-11 items-center rounded-lg px-3 py-2 text-xs font-semibold">Desde HappyScribe</a>
@@ -2915,6 +2977,7 @@ export default function RoleplayStudioPage() {
             setHappyScribeImporting(false);
           }}
         />
+        </div>
 
         {url && (
           <div className="mt-3 space-y-3">
@@ -2927,6 +2990,8 @@ export default function RoleplayStudioPage() {
           aria-label="Reproductor de preescucha sin pausa"
           {...pairMediaHandlers}
            className="hidden" />}
+            {activeGuideStage === 'transcript' && reviewCues.length > 0 && <button type="button" aria-expanded={showGuidedImportTools} aria-controls="studio-guided-import-tools" onClick={()=>setShowGuidedImportTools(previous=>!previous)} className="theme-action-secondary min-h-11 rounded-lg px-3 py-2 text-xs font-semibold">{showGuidedImportTools ? 'Ocultar herramientas de importación' : 'Opciones de transcripción y detección de pausas'}</button>}
+            <div id="studio-guided-import-tools" hidden={!guidedTranscriptTools} className={activeGuideStage !== null ? guidedStyles.enter : undefined}>
             <div id="studio-subtitles" tabIndex={-1} className="scroll-mt-6 rounded-xl border border-[var(--theme-control-border)] bg-[var(--theme-surface-muted)] p-3">
               <label htmlFor="studio-transcript" className="block text-sm font-semibold text-[var(--theme-link)]">
                 Opcional: importar tiempos de transcripción SRT / WebVTT
@@ -2975,6 +3040,8 @@ export default function RoleplayStudioPage() {
                 <p className="mt-1">El filtro solo reconoce etiquetas genéricas exactas (por ejemplo, Interpreter o Intérprete). Se importan los tiempos y las etiquetas genéricas de rol (Médico, Paciente, etc.). Los nombres personales se reemplazan por títulos neutrales.</p>
               </details>
             </div>
+            </div>
+            <div hidden={activeGuideStage === 'source' || activeGuideStage === 'finish' || (activeGuideStage === 'transcript' && !guidedTranscriptTools)} className="space-y-3">
             {audio && duration > 0 && (
               <StudioWaveform
                 file={audio}
@@ -3033,6 +3100,7 @@ export default function RoleplayStudioPage() {
                 )}
               </section>
             )}
+            <div hidden={!guidedTranscriptTools} className="space-y-3">
             {audio && !sourceRequiresLocal && (
               <LocalVadAssistant
                 key={url}
@@ -3059,6 +3127,7 @@ export default function RoleplayStudioPage() {
                     speakerRole: 'unknown' as const,
                     language: 'unknown' as const,
                   }))]);
+                  revealGuidedStage('edit', true);
                   setNotice('Cortes VAD añadidos sin solaparse con los anteriores. Puedes deshacer esta adición; revisa hablantes, idioma y límites antes de exportar.');
                 }}
               />
@@ -3134,12 +3203,13 @@ export default function RoleplayStudioPage() {
                 </div>
               )}
             </div>}
-
+            </div>
+            </div>
           </div>
         )}
       </section>
       {audio && duration > 0 && reviewCues.length > 0 && (
-        <section id="studio-transcript-review" tabIndex={-1} className="scroll-mt-6 space-y-4 rounded-2xl border border-amber-400/25 bg-amber-400/5 p-5">
+        <section id="studio-transcript-review" tabIndex={-1} hidden={activeGuideStage !== null && activeGuideStage !== 'transcript'} className={`scroll-mt-6 space-y-4 rounded-2xl border border-amber-400/25 bg-amber-400/5 p-5 ${activeGuideStage ? guidedStyles.enter : ''}`}>
           <h2 className="text-lg font-bold text-[var(--foreground)]">Seleccionar turnos de la transcripción</h2>
           <p className="text-sm text-[var(--text-secondary)]">
             Hay {reviewCues.length} turnos disponibles y {chosenCueIndices.length} seleccionados
@@ -3435,7 +3505,7 @@ export default function RoleplayStudioPage() {
         </section>
       )}
       {audio && duration > 0 && (
-        <section className="space-y-3 rounded-2xl border border-indigo-400/20 bg-indigo-400/5 p-5">
+        <section hidden={activeGuideStage !== null && activeGuideStage !== 'source'} className="space-y-3 rounded-2xl border border-indigo-400/20 bg-indigo-400/5 p-5">
           <h2 className="text-lg font-bold text-[var(--foreground)]">Proyecto de edición</h2>
           <p className="text-sm leading-6 text-[var(--text-secondary)]">
             {localOnly
@@ -3501,7 +3571,7 @@ export default function RoleplayStudioPage() {
       )}
       </div>
       {audio && duration > 0 && (
-        <section id="studio-turns" tabIndex={-1} className={`min-w-0 scroll-mt-6 rounded-2xl border border-[var(--border)] bg-[var(--theme-panel)] p-3 sm:p-4 ${workspaceActive ? 'space-y-2 lg:flex lg:h-[calc(100dvh-9rem)] lg:min-h-0 lg:flex-col lg:overflow-y-auto' : 'space-y-3'}`}>
+        <section id="studio-turns" tabIndex={-1} hidden={!workspaceActive && !guidedEditing && !guidedFinishing} className={`min-w-0 scroll-mt-6 rounded-2xl border border-[var(--border)] bg-[var(--theme-panel)] p-3 sm:p-4 ${workspaceActive ? 'space-y-2 lg:flex lg:h-[calc(100dvh-9rem)] lg:min-h-0 lg:flex-col lg:overflow-y-auto' : 'space-y-3'}`}>
           {workspaceActive && (
             <StudioWorkspaceHeader stage={workspaceTab} onStageChange={stage => {
               if (stage === 'finish') openFinalization();
@@ -3509,14 +3579,14 @@ export default function RoleplayStudioPage() {
             }}
               onExit={() => setImmersiveMode(false)} exitRef={workspaceExit}/>
           )}
-          {!workspaceActive && (
+          {!workspaceActive && activeGuideStage === null && (
             <nav aria-label="Accesos rápidos del editor" className="flex flex-wrap gap-2">
               <a href="#studio-source" className="theme-action-secondary inline-flex min-h-11 items-center rounded-lg px-3 py-2 text-xs font-semibold">Grabación</a>
               <a href={reviewCues.length ? '#studio-transcript-review' : '#studio-subtitles'} className="theme-action-secondary inline-flex min-h-11 items-center rounded-lg px-3 py-2 text-xs font-semibold">Transcripción</a>
               {segments.length > 0 && <a href="#studio-export" className="theme-action-secondary inline-flex min-h-11 items-center rounded-lg px-3 py-2 text-xs font-semibold">Ir a finalizar</a>}
             </nav>
           )}
-          {(!workspaceActive || workspaceTab === 'edit') && (
+          {(workspaceActive ? workspaceTab === 'edit' : guidedEditing) && (
           <div className="flex shrink-0 flex-wrap items-center justify-between gap-3">
             <h2 id="studio-turns-heading" tabIndex={-1} className="flex items-center gap-2 text-lg font-bold text-[var(--foreground)] focus-visible:outline-2 focus-visible:outline-[var(--theme-focus)]"><AudioLines size={20} /> Intervenciones ({segments.length}/{editorLimit})</h2>
             <div className="flex w-full min-w-0 flex-wrap items-center gap-2 sm:w-auto">
@@ -3611,7 +3681,7 @@ export default function RoleplayStudioPage() {
             </div>
           </div>
           )}
-          {segments.length > 0 && (!workspaceActive || workspaceTab === 'edit') && (
+          {segments.length > 0 && (workspaceActive ? workspaceTab === 'edit' : guidedEditing) && (
             <p role="status" aria-label="Resumen de revisión de intervenciones"
               className="text-xs text-[var(--text-secondary)]">
               Revisión de roles e idiomas: {reviewedCount}/{segments.length} sin pendientes ·
@@ -3620,7 +3690,7 @@ export default function RoleplayStudioPage() {
                 <> · {originalInterpreterCount} del intérprete original por excluir</>}
             </p>
           )}
-          {(!workspaceActive || workspaceTab === 'edit') && (segments.length > 0 || excludedTurns.length > 0) && (
+          {(workspaceActive ? workspaceTab === 'edit' : guidedEditing) && (segments.length > 0 || excludedTurns.length > 0) && (
             <div role="group" aria-label="Herramientas de revisión" className="flex min-w-0 shrink-0 flex-wrap items-center gap-1.5">
               {segments.length > 0 && <>
                 <button type="button" aria-expanded={reviewCenterOpen} aria-controls="studio-review-center"
@@ -3646,12 +3716,12 @@ export default function RoleplayStudioPage() {
             </div>
           )}
           {workspaceActive && recoveryStatus && <p role="status" className="shrink-0 text-xs text-[var(--text-secondary)]">{recoveryStatus}</p>}
-          {focusMode && segments.length > 0 && (!workspaceActive || workspaceTab === 'edit') && (
+          {focusMode && segments.length > 0 && (workspaceActive ? workspaceTab === 'edit' : guidedEditing) && (
             <p role="status" aria-label="Confirmaciones editoriales" className="shrink-0 text-xs text-[var(--text-secondary)]">
               {confirmedIds.size}/{segments.length} intervenciones confirmadas en esta sesión. Los cambios requieren nueva revisión.
             </p>
           )}
-          {focusMode && focusedTurn && (!workspaceActive || workspaceTab === 'edit') && (
+          {focusMode && focusedTurn && (workspaceActive ? workspaceTab === 'edit' : guidedEditing) && (
             <StudioFocusNavigation visibleSegments={visibleSegments} focusedTurn={focusedTurn}
               focusIndex={focusIndex} totalTurns={segments.length} workspaceActive={workspaceActive}
               canConfirmFocused={canConfirmFocused} editingDisabled={busy || draftBusy || analyzingSilences}
@@ -3677,7 +3747,7 @@ export default function RoleplayStudioPage() {
               onSeek={seekAudio}
             />
           )}
-          {globalReviewEntry && (!workspaceActive || workspaceTab === 'edit') && (
+          {globalReviewEntry && (workspaceActive ? workspaceTab === 'edit' : guidedEditing) && (
             <div className="flex shrink-0 flex-wrap items-center gap-2 rounded-lg border border-[var(--border)] bg-[var(--theme-surface-muted)] p-2">
               <span className="text-xs text-[var(--text-secondary)]">{segments.length - confirmedIds.size} pendientes fuera de los filtros.</span>
               <button type="button" disabled={busy || draftBusy || analyzingSilences}
@@ -3687,7 +3757,7 @@ export default function RoleplayStudioPage() {
               </button>
             </div>
           )}
-          {focusMode && (!workspaceActive || workspaceTab === 'edit') && segments.length > 0 &&
+          {focusMode && (workspaceActive ? workspaceTab === 'edit' : guidedEditing) && segments.length > 0 &&
             !issueTurns.length && !readyUnconfirmedCount && !reviewCues.length && (
             <button type="button" disabled={busy || draftBusy || analyzingSilences} onClick={openFinalization}
               className="theme-action-primary min-h-11 shrink-0 self-start rounded-lg px-4 py-2 text-sm font-semibold disabled:opacity-50">
@@ -3697,7 +3767,7 @@ export default function RoleplayStudioPage() {
           <div ref={workspaceContent} className={workspaceActive ? 'min-h-0 space-y-3 lg:min-h-48 lg:flex-1 lg:overflow-y-auto lg:overscroll-contain lg:pr-1' : 'space-y-3'}>
           {workspaceActive && error && <p role="alert" className="rounded-lg border border-red-500/30 bg-red-500/10 p-3 text-sm text-[var(--theme-danger)]">{error}</p>}
           {workspaceActive && notice && <p role="status" className="rounded-lg border border-emerald-500/30 bg-emerald-500/10 p-3 text-sm text-[var(--theme-success)]">{notice}</p>}
-          <div hidden={workspaceActive && workspaceTab !== 'edit'} className="space-y-3">
+          <div hidden={workspaceActive ? workspaceTab !== 'edit' : !guidedEditing} className={`space-y-3 ${activeGuideStage ? guidedStyles.enter : ''}`}>
           {/* Keep the active card next to listening and confirmation; supporting tools follow. */}
           {focusMode && firstConflict && (
             <div role="group" aria-label="Solapamientos de la intervención activa" className="flex flex-wrap items-center gap-2 rounded-lg border border-[var(--theme-control-border)] bg-[var(--theme-surface-muted)] p-2">
@@ -3966,7 +4036,7 @@ export default function RoleplayStudioPage() {
           )}
           {!focusMode && renderInterventionCards()}
           </div>
-          <div id="studio-export" tabIndex={-1} hidden={workspaceActive && workspaceTab !== 'finish'} className="scroll-mt-6 space-y-3">
+          <div id="studio-export" tabIndex={-1} hidden={workspaceActive ? workspaceTab !== 'finish' : !guidedFinishing} className={`scroll-mt-6 space-y-3 ${activeGuideStage ? guidedStyles.enter : ''}`}>
           {!workspaceActive && segments.length > 0 && <nav aria-label="Volver a edición" className="flex flex-wrap gap-2">
             <a href="#studio-turns" className="theme-action-secondary inline-flex min-h-11 items-center rounded-lg px-3 py-2 text-xs font-semibold">Volver a intervenciones</a>
           </nav>}
@@ -3976,7 +4046,7 @@ export default function RoleplayStudioPage() {
               sourceDuration={duration}
               segments={segments}
               interruptRevision={editorPlaybackRevision}
-              enabled={!workspaceActive || workspaceTab === 'finish'}
+              enabled={workspaceActive ? workspaceTab === 'finish' : guidedFinishing}
               onStart={pauseEditorialAudio}
             />
           )}
@@ -4022,6 +4092,7 @@ export default function RoleplayStudioPage() {
                   className="theme-action-secondary min-h-11 rounded-lg px-3 py-2 text-sm font-semibold">Revisar primera sin confirmar</button>}
                 {(issueTurns.length > 0 || readyUnconfirmedCount > 0) && <button type="button" disabled={busy || draftBusy || analyzingSilences}
                   onClick={() => {
+                    revealGuidedStage('edit');
                     setWorkspaceTab('edit');
                     setReviewCategory(issueTurns.length > 0 ? 'all' : 'unconfirmed');
                     setTrashOpen(false);
@@ -4112,8 +4183,9 @@ export default function RoleplayStudioPage() {
           </div>
         </section>
       )}
-      {error && (!audio || !duration) && <p role="alert" className="text-sm text-[var(--theme-danger)]">{error}</p>}
-      {notice && (!audio || !duration) && (
+      {activeGuideStage && !workspaceActive && <StudioGuidedNavigation steps={guidedSteps} active={activeGuideStage} recommended={stageForStudioAnchor(recommendedStepId ?? '')} disabled={busy || draftBusy || analyzingSilences} onChange={goGuidedStage} compact/>}
+      {error && (!audio || !duration || (activeGuideStage !== null && activeGuideStage !== 'finish')) && <p role="alert" className="text-sm text-[var(--theme-danger)]">{error}</p>}
+      {notice && (!audio || !duration || (activeGuideStage !== null && activeGuideStage !== 'finish')) && (
         <p role="status" className="rounded-lg border border-emerald-500/30 bg-emerald-500/10 p-3 text-sm text-[var(--theme-success)]">
           {notice}
         </p>
