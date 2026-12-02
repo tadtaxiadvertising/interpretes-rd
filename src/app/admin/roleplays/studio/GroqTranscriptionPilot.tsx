@@ -117,7 +117,7 @@ export default function GroqTranscriptionPilot({audio,duration,disabled,getRevis
       }
       if (revision !== getRevision()) { setStatus('La edición cambió. Se descartó la respuesta.'); return; }
       setResult({source:audio,revision,srt:body.srt});
-      setStatus('Transcripción preparada. Revisa los tiempos y hablantes antes de publicar.');
+      setStatus('Transcripción preparada. Revisa los cortes y asigna los tres perfiles antes de aplicar al editor.');
     } catch {
       if (!controller.signal.aborted) setStatus('No se confirmó el resultado. No se reenviará automáticamente.');
     } finally {
@@ -134,7 +134,7 @@ export default function GroqTranscriptionPilot({audio,duration,disabled,getRevis
     }
   }}>
     <summary className="cursor-pointer text-sm font-semibold text-[var(--foreground)]">Groq · Transcripción piloto</summary>
-    <p className="mt-2 text-xs text-[var(--text-secondary)]">Solo audios sintéticos sin datos personales. El archivo se enviará a Groq; cancelar la espera no revoca el envío. El piloto puede estar desactivado por el administrador. No identifica hablantes de forma fiable.</p>
+    <p className="mt-2 text-xs text-[var(--text-secondary)]">Solo audios sintéticos sin datos personales. El archivo se enviará a Groq; cancelar la espera no revoca el envío. El piloto puede estar desactivado por el administrador. Separa frases usando marcas temporales de palabras cuando están disponibles. No identifica las voces: asigna Cliente, Hispanohablante e Intérprete original en la revisión siguiente.</p>
     {config && <dl className="mt-2 grid grid-cols-2 gap-2 rounded-md border border-[var(--border)] bg-[var(--theme-surface-muted)] p-2 text-xs">
       <div><dt className="text-[var(--text-secondary)]">Proveedor / Modelo</dt><dd className="font-medium">{config.provider} · {config.model ?? 'No válido'}</dd></div>
       <div><dt className="text-[var(--text-secondary)]">Credencial</dt><dd className="font-medium">{config.credentialSource === 'vault' ? 'Bóveda cifrada' : config.credentialSource === 'environment' ? 'Entorno del servidor' : 'No válida'}</dd></div>
