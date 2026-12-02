@@ -1,9 +1,10 @@
 #!/usr/bin/env node
 'use strict';
-const { statSync, writeFileSync } = require('node:fs');
+const { statSync, readFileSync, writeFileSync } = require('node:fs');
 const { resolve, extname } = require('node:path');
 const { createRequire } = require('node:module');
 const { toRttm } = require('./rttm.cjs');
+const { inspectMonoPcm } = require('./wav.cjs');
 
 // Deliberately separate from Next.js and its production dependency graph.
 // Run in an isolated local environment with model files already approved.
@@ -21,11 +22,12 @@ function run(argv) {
   }
   const size=statSync(audio);
   if(!size.isFile()||size.size<44||size.size>10_000_000)throw new Error('audio_size');
+  const expectedSamples=inspectMonoPcm(readFileSync(audio));
   const localRequire=createRequire(resolve(engineDir,'package.json'));
   const sherpa=localRequire('sherpa-onnx-node');
   const wave=sherpa.readWave(audio);
   if(wave.sampleRate!==16000 || !(wave.samples instanceof Float32Array) ||
-      !wave.samples.length || wave.samples.length>16000*300)throw new Error('audio_format');
+      !wave.samples.length || wave.samples.length!==expectedSamples || wave.samples.length>16000*300)throw new Error('audio_format');
   for(const sample of wave.samples) if(!Number.isFinite(sample)||Math.abs(sample)>1.0001)throw new Error('audio_samples');
   const diarizer=new sherpa.OfflineSpeakerDiarization({
     segmentation:{pyannote:{model:models[0]},provider:'cpu',numThreads:1,debug:false},

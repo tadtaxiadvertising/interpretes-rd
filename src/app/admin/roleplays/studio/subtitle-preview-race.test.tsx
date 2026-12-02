@@ -62,6 +62,14 @@ describe('Audio Studio stale subtitle playback requests', () => {
     const first = screen.getByRole('group', { name: 'Asignar perfil al turno 1' });
     const second = screen.getByRole('group', { name: 'Asignar perfil al turno 2' });
     const original = screen.getByRole('checkbox', { name: 'Seleccionar turno 1' });
+    // Representative selection is not guaranteed to contain the first cue.
+    // Make the precondition explicit without modifying the algorithm.
+    if (!(original as HTMLInputElement).checked) {
+      const selected = screen.getAllByRole('checkbox', { name: /^Seleccionar turno \d+$/ }).find(input => (input as HTMLInputElement).checked);
+      expect(selected).toBeTruthy();
+      fireEvent.click(selected!);
+      fireEvent.click(original);
+    }
     expect(original).toHaveProperty('checked', true);
     fireEvent.click(within(first).getByRole('button', { name: 'Intérprete original' }));
     expect(within(first).getByRole('button', { name: 'Intérprete original' }).getAttribute('aria-pressed')).toBe('true');
