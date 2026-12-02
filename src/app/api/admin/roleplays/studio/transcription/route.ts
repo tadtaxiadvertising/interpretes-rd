@@ -41,7 +41,9 @@ export async function GET(req: NextRequest) {
       process.env.TRANSCRIPTION_ENABLED !== 'true') return fail('Transcripción piloto desactivada.',503,'TRANSCRIPTION_DISABLED');
   if (active) return fail('Hay una transcripción en curso.',503,'TRANSCRIPTION_BUSY');
   try {
-    if (!origin || new URL(origin).origin !== origin || !/^https?:\\/\\//.test(origin)) throw new Error('origin');
+    if (!origin) throw new Error('origin');
+    const parsedOrigin = new URL(origin);
+    if (parsedOrigin.origin !== origin || !['http:', 'https:'].includes(parsedOrigin.protocol)) throw new Error('origin');
     await getRuntimeTranscriptionManager();
     return privateRoleplayResponse({success:true,configurationReady:true,providerVerified:false});
   } catch {
