@@ -13,7 +13,14 @@ export const runtime = 'nodejs';
 export const maxDuration = 180;
 const MAX_BYTES = 15 * 1024 * 1024;
 let active = false;
-const fail = (error: string, status: number) => privateRoleplayResponse({error},{status});
+const fail = (error: string, status: number, code?: string) =>
+  privateRoleplayResponse(code ? {error,code} : {error},{status});
+const configurationErrors = new Set([
+  'disabled','free_tier_unconfirmed','external_processing_unapproved','unsupported_provider',
+  'unsupported_model','missing_credentials','quota_limits_unconfirmed','invalid_quota_configuration',
+  'invalid_provider_registry','invalid_provider_priority','vault_selection_blocked',
+  'vault_selection_required','vault_selection_unavailable','quota_ledger_unavailable',
+]);
 
 /** Explicit admin pilot for non-sensitive, synthetic MP3 only; no persistence or automatic retry. */
 export async function POST(req: NextRequest) {
@@ -24,13 +31,13 @@ export async function POST(req: NextRequest) {
     if (!bearer || bearer.role !== 'admin' || bearer.userId !== auth.user.userId) return fail('Forbidden',403);
   }
   if (process.env.TRANSCRIPTION_STUDIO_PILOT_ENABLED !== 'true' ||
-      process.env.TRANSCRIPTION_ENABLED !== 'true') return fail('Transcripción piloto desactivada.',503);
+      process.env.TRANSCRIPTION_ENABLED !== 'true') return fail('Transcripción piloto desactivada.',503,'TRANSCRIPTION_DISABLED');
   // Explicit same-origin request; no cross-site form submission.
   const origin = process.env.FRONTEND_ORIGIN;
   if (!origin || req.headers.get('origin') !== origin || req.headers.get('x-transcription-consent') !== 'synthetic-only') return fail('Consentimiento requerido.',403);
   const rate = applyRateLimit(req,{...RATE_LIMITS.audioUpload,maxRequests:2,keyPrefix:'studio-transcription-pilot'},auth.user.userId);
   if (!rate.success) return fail('Demasiadas solicitudes.',429);
-  if (active) return fail('Hay una transcripción en curso.',503);
+  if (active) return fail('Hay una transcripción en curso.',503,'TRANSCRIPTION_BUSY');
   active = true;
   try {
     const manager = await getRuntimeTranscriptionManager();
@@ -47,6 +54,11 @@ export async function POST(req: NextRequest) {
   } catch (error) {
     if (error instanceof MultipartBodyTooLargeError) return fail('El MP3 supera el límite permitido.',413);
     if (error instanceof TranscriptionError && ['all_local_quotas_exhausted','quota_exhausted'].includes(error.code)) return fail('Cuota agotada; no se reenviará automáticamente.',429);
+    if (error instanceof TranscriptionError) {
+      if (configurationErrors.has(error.code)) return fail('Configuración de transcripción o registro de cuota no disponible.',503,'TRANSCRIPTION_CONFIGURATION_UNAVAILABLE');
+      if (error.code === 'provider_error' && (error.status === 401 || error.status === 403)) return fail('Groq rechazó las credenciales o los permisos.',502,'TRANSCRIPTION_PROVIDER_AUTH');
+      if (error.code === 'provider_error' && error.status !== undefined && error.status >= 500) return fail('Groq no está disponible temporalmente.',502,'TRANSCRIPTION_PROVIDER_UNAVAILABLE');
+    }
     return fail('No se pudo completar la transcripción. Comprueba la configuración antes de repetir.',422);
   } finally { active = false; }
 }
