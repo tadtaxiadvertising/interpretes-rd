@@ -52,6 +52,7 @@ import StudioTopicPicker from './StudioTopicPicker';
 import { parseEditorialRoleplayTopic } from '@/lib/roleplay-library-topics';
 import { stageStudioHandoff, stageLocalWavHandoff, STUDIO_HANDOFF_MAX_BYTES, type StudioTopicSelection } from '@/lib/roleplay-studio/assignment-handoff';
 import FocusTimeline from './FocusTimeline';
+import StudioTranscriptLanes from './StudioTranscriptLanes';
 import type { LocalVadSnapshot } from '@/lib/roleplay-studio/local-vad';
 import LocalVadAssistant from './LocalVadAssistant';
 import StudioConsecutivePreview from './StudioConsecutivePreview';
@@ -3216,6 +3217,7 @@ export default function RoleplayStudioPage() {
               {[
                 { label: 'Cliente', query: 'perfil: cliente' },
                 { label: 'Hispanohablante', query: 'perfil: hispanohablante' },
+                { label: 'Intérprete original', query: 'perfil: interprete' },
                 { label: 'Sin perfil', query: 'perfil: sin perfil' },
                 { label: 'Inglés (EN)', query: 'idioma: en' },
                 { label: 'Español (ES)', query: 'idioma: es' },
@@ -3347,6 +3349,9 @@ export default function RoleplayStudioPage() {
               </div>
             </div>
           )}
+          <StudioTranscriptLanes cues={reviewCues} visible={visibleCues} chosen={chosenCueIndices}
+            activeIndex={activeSubtitleIndex} playhead={playhead} duration={duration}
+            onListen={(cue,index)=>previewSubtitleCue(cue,index)}/>
           <div className="max-h-80 space-y-2 overflow-y-auto rounded-xl border border-[var(--border)] bg-[var(--theme-surface-muted)] p-3">
             {visibleCues.map(({ cue, index }) => {
               const imported = classifyImportedSpeaker(cue.speaker);
