@@ -661,10 +661,12 @@ export default function RoleplayStudioPage() {
   const applyCueSelection = () => {
     setError('');
     try {
-      const selected = selectTimedCues(reviewCues, chosenCueIndices, selectionPurpose);
+      const chosen = selectTimedCues(reviewCues, chosenCueIndices, selectionPurpose);
+      const { selected, excludedCount } = filterInterpreterCues(chosen, excludeInterpreter);
+      if (!selected.length) throw new Error('Selecciona al menos una intervención que no esté excluida.');
       // Only dismiss the transcript review after the operator accepts the
       // replacement. A declined confirmation must preserve the selection.
-      if (!loadSelectedCues(selected, 0)) return;
+      if (!loadSelectedCues(selected, excludedCount)) return;
       if (expandedEditor) setFocusMode(true);
       setReviewCues([]);
       setChosenCueIndices([]);
@@ -675,6 +677,19 @@ export default function RoleplayStudioPage() {
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : 'No fue posible aplicar la selección.');
     }
+  };
+
+  // Editorial role selection, not automatic diarization. Keep numbered source
+  // groups intact so their original acoustic reference is not overwritten.
+  const assignReviewCueProfile = (index: number, label: string | null) => {
+    const cue = reviewCues[index];
+    if (!cue || sourceSpeakerGroup(cue.speaker)) return;
+    subtitleImportRevision.current += 1;
+    setReviewCues(previous => previous.map((item, i) => i === index ? { ...item, speaker: label } : item));
+    if (excludeInterpreter && classifyImportedSpeaker(label).speakerRole === 'interpreter') {
+      setChosenCueIndices(previous => previous.filter(i => i !== index));
+    }
+    setNotice('Perfil editorial actualizado. La grabación y los tiempos originales se conservaron.');
   };
 
   const completeFilteredCueSelection = (candidateIndices: readonly number[]) => {
@@ -927,7 +942,7 @@ export default function RoleplayStudioPage() {
 
   const importSubtitles = async (
     file: File,
-    approval?: { revision: number; edits: typeof audioReplacementEdits.current },
+    approval?: { revision: number; edits: typeof audioReplacementEdits.current; forceReview?: boolean },
   ) => {
     if (!audio || !duration) return;
     // Remote approval only covers the exact editor snapshot. Do not apply
@@ -969,7 +984,7 @@ export default function RoleplayStudioPage() {
       // roleplay. Show them as candidate turns for explicit approval instead.
       const timingWasRepaired = diagnostics.reordered > 0 ||
         diagnostics.overlapping > 0 || diagnostics.divided > 0 || diagnostics.skipped > 0;
-      let canApplyAll = !timingWasRepaired && selected.length <= ROLEPLAY_MAX_SCENARIOS;
+      let canApplyAll = !approval?.forceReview && !timingWasRepaired && selected.length <= ROLEPLAY_MAX_SCENARIOS;
       if (canApplyAll) {
         try { selectTimedCues(selected, allIndices); }
         catch { canApplyAll = false; }
@@ -2706,7 +2721,7 @@ export default function RoleplayStudioPage() {
       return;
     }
     if (!confirmPendingSrtReviewReplacement(null, true)) return;
-    await importSubtitles(file, { revision, edits: audioReplacementEdits.current });
+    await importSubtitles(file, { revision, edits: audioReplacementEdits.current, forceReview: true });
   };
 
   return (
@@ -3126,7 +3141,7 @@ export default function RoleplayStudioPage() {
           <p className="text-sm text-[var(--text-secondary)]">
             Hay {reviewCues.length} turnos disponibles y {chosenCueIndices.length} seleccionados
             (máximo {editorLimit}{expandedEditor ? ' en edición' : ''}). La propuesta abarca distintos momentos de la grabación.
-            Escucha y ajusta los turnos; después pulsa «Aplicar» para revisar hablantes e idiomas.
+            Escucha cada turno, asigna su perfil y después pulsa «Aplicar». Los tiempos y el idioma no identifican por sí solos a quien habla.
             Tus cortes actuales no se reemplazan sin confirmación.
           </p>
           {overlappingSourceCues.size > 0 && <p role="status" aria-label="Solapamientos de origen" className="text-xs leading-5 text-[var(--theme-warning)]">
@@ -3358,6 +3373,18 @@ export default function RoleplayStudioPage() {
                     )}
                   </p>
                   <StudioTranscriptCueText text={cue.text} turnNumber={index + 1}/>
+                  {!sourceSpeakerGroup(cue.speaker) && <div role="group" aria-label={`Asignar perfil al turno ${index + 1}`} className="mt-2 flex flex-wrap gap-1.5">
+                    {([
+                      ['Cliente · en','Cliente (en)'],
+                      ['Hispanohablante · es','Hispanohablante (es)'],
+                      ['Intérprete original','Intérprete'],
+                      ['Sin asignar',null],
+                    ] as const).map(([label,value]) => <button key={label} type="button"
+                      aria-pressed={cue.speaker === value}
+                      onClick={() => assignReviewCueProfile(index,value)}
+                      className={`min-h-11 rounded-md px-2 text-xs font-semibold ${cue.speaker === value ? 'theme-action-primary' : 'theme-action-secondary'}`}>{label}</button>)}
+                  </div>}
+                  {imported.speakerRole === 'interpreter' && excludeInterpreter && <p className="mt-1 text-xs text-[var(--theme-warning)]">Intérprete original: excluido al aplicar mientras esté activa esa preferencia.</p>}
                 </div>
                 <button type="button" onClick={() => previewSubtitleCue(cue, index)}
                   aria-label={previewingId === `subtitle-${index}`

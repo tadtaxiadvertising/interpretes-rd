@@ -91,7 +91,7 @@ export async function POST(req: NextRequest) {
     const duration = await inspectTranscriptionMp3(audio,req.signal);
     if (req.signal.aborted) return fail('Solicitud cancelada.',499);
     // Do not forward an original filename or any client-provided metadata.
-    const result = await manager.transcribe({audio,filename:'pilot.mp3',signal:req.signal},duration);
+    const result = await manager.transcribe({audio,filename:'pilot.mp3',signal:req.signal,preciseTurns:true},duration);
     // Clamp minor Whisper frame-tail overshoot onto the decoded duration without inventing timestamps.
     const normalizedSegments = result.segments
       .map(s => (s.start < duration && s.end > duration && s.end <= duration + 1.5

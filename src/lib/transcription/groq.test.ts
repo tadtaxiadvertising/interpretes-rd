@@ -11,6 +11,16 @@ describe('Groq provider', () => {
     expect(url).toBe('https://api.groq.com/openai/v1/audio/transcriptions');
     expect((init?.body as FormData).get('model')).toBe('whisper-large-v3-turbo');
   });
+  it('requests word and segment timestamps only for precise Studio turns', async () => {
+    const fetcher = vi.fn<typeof fetch>().mockResolvedValue(new Response(JSON.stringify({
+      text:'Hello. Hola.',segments:[{start:0,end:2,text:'Hello. Hola.'}],
+      words:[{word:'Hello.',start:0,end:0.4},{word:'Hola.',start:1.2,end:1.8}],
+    })));
+    const result = await createGroqProvider({apiKey:'test',fetcher}).transcribe({audio,filename:'test.wav',preciseTurns:true});
+    expect((fetcher.mock.calls[0][1]?.body as FormData).getAll('timestamp_granularities[]')).toEqual(['segment','word']);
+    expect(result.segments).toEqual([{start:0,end:0.4,text:'Hello.'},{start:1.2,end:2,text:'Hola.'}]);
+    expect(fetcher).toHaveBeenCalledOnce();
+  });
   it('stops on quota exhaustion', async () => {
     const fetcher = vi.fn<typeof fetch>().mockResolvedValue(new Response(null,{status:429}));
     await expect(createGroqProvider({apiKey:'test',fetcher}).transcribe({audio,filename:'test.wav'})).rejects.toMatchObject({code:'quota_exhausted',status:429});

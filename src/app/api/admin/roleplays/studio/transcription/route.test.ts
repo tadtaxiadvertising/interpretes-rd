@@ -118,7 +118,7 @@ describe('Groq Studio pilot',()=>{
     expect(response.status).toBe(200);
     expect(response.headers.get('cache-control')).toBe('private, no-store');
     expect(await response.json()).toMatchObject({success:true,provider:'groq',durationSeconds:12,srt:'1\n00:00:00,000 --> 00:00:01,000\nHola\n'});
-    expect(transcribe.mock.calls[0][0].filename).toBe('pilot.mp3');
+    expect(transcribe.mock.calls[0][0]).toMatchObject({filename:'pilot.mp3',preciseTurns:true});
     expect(transcribe.mock.calls[0][1]).toBe(12);
   });
   it('does not submit failed audio inspection',async()=>{

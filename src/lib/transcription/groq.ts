@@ -1,6 +1,7 @@
 // Server-side provider adapter. No automatic paid fallback.
+import { refineGroqTurns } from './turn-segmentation';
 export type Transcript = { text: string; segments: { start: number; end: number; text: string }[] };
-export type TranscriptionInput = { audio: Blob; filename: string; language?: string; signal?: AbortSignal };
+export type TranscriptionInput = { audio: Blob; filename: string; language?: string; signal?: AbortSignal; preciseTurns?: boolean };
 export interface TranscriptionProvider {
   id: string;
   transcribe(input: TranscriptionInput): Promise<Transcript>;
@@ -12,7 +13,7 @@ export function createGroqProvider(options: { apiKey: string; model?: 'whisper-l
   const fetcher = options.fetcher ?? fetch;
   return {
     id: 'groq',
-    async transcribe({ audio, filename, language, signal }) {
+    async transcribe({ audio, filename, language, signal, preciseTurns }) {
       if (typeof window !== 'undefined') throw new TranscriptionError('server_only');
       if (!options.apiKey.trim()) throw new TranscriptionError('missing_credentials');
       if (!audio.size || audio.size > 25_000_000) throw new TranscriptionError('invalid_file_size');
@@ -24,6 +25,10 @@ export function createGroqProvider(options: { apiKey: string; model?: 'whisper-l
       form.append('model', options.model ?? 'whisper-large-v3-turbo');
       form.append('response_format', 'verbose_json');
       form.append('temperature', '0');
+      if (preciseTurns) {
+        form.append('timestamp_granularities[]', 'segment');
+        form.append('timestamp_granularities[]', 'word');
+      }
       if (language) form.append('language', language);
       const timeout = AbortSignal.timeout(90_000);
       const requestSignal = signal ? AbortSignal.any([timeout, signal]) : timeout;
@@ -45,7 +50,7 @@ export function createGroqProvider(options: { apiKey: string; model?: 'whisper-l
           segments.push({ start: s.start, end: s.end, text: s.text });
         }
       }
-      return { text: data.text, segments };
+      return { text: data.text, segments: preciseTurns ? refineGroqTurns(segments, data.words) : segments };
     },
   };
 }
