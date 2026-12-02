@@ -2,3 +2,7 @@
 .enter:not([hidden]) { animation: studio-enter 180ms ease-out both; }
 .progress {transition:width 180ms ease-out}
 @media (prefers-reduced-motion:reduce) {.enter:not([hidden]){animation:none}.progress{transition:none}}
+
+/* Keep the compact dock in the current scroll container, not over a modal or the admin sidebar. */
+.dock {position:sticky;bottom:0;z-index:20;box-shadow:0 -3px 14px rgb(0 0 0 / .08)}
+@media(max-height:540px){.dock{position:static;box-shadow:none}}
