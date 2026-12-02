@@ -6,3 +6,12 @@
 /* Keep the compact dock in the current scroll container, not over a modal or the admin sidebar. */
 .dock {position:sticky;bottom:0;z-index:20;box-shadow:0 -3px 14px rgb(0 0 0 / .08)}
 @media(max-height:540px){.dock{position:static;box-shadow:none}}
+
+/* Responsive to the editor's available width, not the window/sidebar width. */
+.editorContainer {container:studio-editor / inline-size;min-width:0}
+.editorGrid {display:grid;grid-template-columns:minmax(0,1fr);gap:12px;align-items:start}
+.activePane {grid-area:active}
+.toolsPane {grid-area:tools}
+.statusPane {grid-area:status}
+.editorGrid {grid-template-areas:'active' 'status' 'tools'}
+@container studio-editor (min-width:800px){.editorGrid{grid-template-columns:minmax(0,1fr) minmax(260px, .52fr);grid-template-areas:'active tools' 'status tools';grid-template-rows:auto 1fr}}

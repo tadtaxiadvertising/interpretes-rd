@@ -301,6 +301,8 @@ export default function RoleplayStudioPage() {
     catch { /* Storage may be disabled. The ordinary view remains available. */ }
   }, []);
   const [showGuidedImportTools, setShowGuidedImportTools] = useState(false);
+  const [guidedWaveformOpen, setGuidedWaveformOpen] = useState(false);
+  const [guidedToolsOpen, setGuidedToolsOpen] = useState(true);
   const guidedHeading = useRef<HTMLHeadingElement>(null);
   const requestGuideFocus = useRef(false);
   const revealGuidedStage = (stage: StudioGuidedStage, advanceFocus = false) => {
@@ -583,6 +585,8 @@ export default function RoleplayStudioPage() {
     resetRecoveryForSource();
     revealGuidedStage('source');
     setShowGuidedImportTools(false);
+    setGuidedWaveformOpen(false);
+    setGuidedToolsOpen(true);
     setEditorialTopic({ topic: '', subtopic: '' });
     setSegments([]);
     setExcludedTurns([]);
@@ -2596,6 +2600,8 @@ export default function RoleplayStudioPage() {
   const activeGuideStage = guidedStage === null ? null : !sourceReady ? 'source' : guidedStage === 'finish' && !segments.length ? 'edit' : guidedStage;
   const guidedEditing = activeGuideStage === null || activeGuideStage === 'edit';
   const guidedFinishing = activeGuideStage === null || activeGuideStage === 'finish';
+  const guidedDesk = activeGuideStage === 'edit' && focusMode && !workspaceActive;
+  const toolsVisible = guidedToolsOpen || timelineOpen || reviewCenterOpen || trashOpen || focusBatchToolsOpen;
   const guidedTranscriptTools = activeGuideStage === null || (activeGuideStage === 'transcript' && (!reviewCues.length || showGuidedImportTools));
   useEffect(() => {
     if (!requestGuideFocus.current || !activeGuideStage || workspaceActive) return;
@@ -3052,7 +3058,8 @@ export default function RoleplayStudioPage() {
               </details>
             </div>
             </div>
-            <div hidden={activeGuideStage === 'source' || activeGuideStage === 'finish' || (activeGuideStage === 'transcript' && !guidedTranscriptTools)} className="space-y-3">
+            {activeGuideStage === 'edit' && <button type="button" aria-expanded={guidedWaveformOpen} aria-controls="studio-waveform-panel" onClick={()=>setGuidedWaveformOpen(previous=>!previous)} className="theme-action-secondary min-h-11 rounded-lg px-3 py-2 text-xs font-semibold">{guidedWaveformOpen ? 'Ocultar forma de onda' : 'Mostrar forma de onda y cobertura'}</button>}
+            <div id="studio-waveform-panel" hidden={activeGuideStage === 'source' || activeGuideStage === 'finish' || (activeGuideStage === 'edit' && !guidedWaveformOpen) || (activeGuideStage === 'transcript' && !guidedTranscriptTools)} className="space-y-3">
             {audio && duration > 0 && (
               <StudioWaveform
                 file={audio}
@@ -3779,6 +3786,9 @@ export default function RoleplayStudioPage() {
           {workspaceActive && error && <p role="alert" className="rounded-lg border border-red-500/30 bg-red-500/10 p-3 text-sm text-[var(--theme-danger)]">{error}</p>}
           {workspaceActive && notice && <p role="status" className="rounded-lg border border-emerald-500/30 bg-emerald-500/10 p-3 text-sm text-[var(--theme-success)]">{notice}</p>}
           <div hidden={workspaceActive ? workspaceTab !== 'edit' : !guidedEditing} className={`space-y-3 ${activeGuideStage ? guidedStyles.enter : ''}`}>
+          <div className={guidedDesk ? guidedStyles.editorContainer : undefined}>
+          <div className={guidedDesk ? guidedStyles.editorGrid : 'space-y-3'}>
+          <div className={guidedDesk ? guidedStyles.activePane+' min-w-0 space-y-3' : 'space-y-3'}>
           {/* Keep the active card next to listening and confirmation; supporting tools follow. */}
           {focusMode && firstConflict && (
             <div role="group" aria-label="Solapamientos de la intervención activa" className="flex flex-wrap items-center gap-2 rounded-lg border border-[var(--theme-control-border)] bg-[var(--theme-surface-muted)] p-2">
@@ -3794,6 +3804,16 @@ export default function RoleplayStudioPage() {
             </div>
           )}
           {focusMode && renderInterventionCards()}
+          </div>
+          <div className={guidedDesk ? guidedStyles.toolsPane+' min-w-0 space-y-3' : 'space-y-3'}>
+          {guidedDesk && <div className="flex items-center justify-between gap-2 rounded-lg border border-[var(--border)] bg-[var(--theme-surface-muted)] p-2">
+            <div className="min-w-0"><p className="text-sm font-semibold text-[var(--foreground)]">Herramientas de edición</p><p className="text-xs text-[var(--text-secondary)]">{issueTurns.length} incidencias · {sourceGroups.length} grupos de voz</p></div>
+            <button type="button" aria-expanded={toolsVisible} aria-controls="studio-guided-tools" className="theme-action-secondary min-h-11 rounded-lg px-3 py-2 text-xs font-semibold" onClick={()=>{
+              if(toolsVisible){setGuidedToolsOpen(false);setTimelineOpen(false);setReviewCenterOpen(false);setTrashOpen(false);setFocusBatchToolsOpen(false);}
+              else setGuidedToolsOpen(true);
+            }}>{toolsVisible?'Plegar herramientas':'Abrir herramientas'}</button>
+          </div>}
+          <div id="studio-guided-tools" hidden={guidedDesk && !toolsVisible} className="space-y-3">
           {focusMode && timelineOpen && (segments.length > 0 || excludedTurns.length > 0) && (
             <div id="studio-focused-timeline">
               <FocusTimeline duration={duration} playhead={playhead} active={segments}
@@ -3998,6 +4018,9 @@ export default function RoleplayStudioPage() {
 
           </section>
           </details>
+          </div>
+          </div>
+          <div className={guidedDesk ? guidedStyles.statusPane+' min-w-0 space-y-3' : 'space-y-3'}>
           {originalInterpreterCount > 0 && (
             <div role="status" className="flex flex-wrap items-center justify-between gap-3 rounded-md border border-amber-400/20 bg-amber-400/5 px-3 py-2 text-xs text-[var(--theme-warning)]">
               <p>
@@ -4046,6 +4069,9 @@ export default function RoleplayStudioPage() {
             </p>
           )}
           {!focusMode && renderInterventionCards()}
+          </div>
+          </div>
+          </div>
           </div>
           <div id="studio-export" tabIndex={-1} hidden={workspaceActive ? workspaceTab !== 'finish' : !guidedFinishing} className={`scroll-mt-6 space-y-3 ${activeGuideStage ? guidedStyles.enter : ''}`}>
           {!workspaceActive && segments.length > 0 && <nav aria-label="Volver a edición" className="flex flex-wrap gap-2">
