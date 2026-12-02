@@ -221,6 +221,9 @@ export default function RoleplayStudioPage() {
   // file with an identical name or duration does not establish this association.
   const happyScribeAudioSource = useRef<{ file: File; id: string } | null>(null);
   const subtitleImportRevision = useRef(0);
+  // Confirmation and topic changes are backed up but not part of the JSON cuts.
+  // They must independently invalidate pending recovery without cancelling exports.
+  const editorialMetadataRevision = useRef(0);
   const readingSubtitleRevision = useRef<number | null>(null);
   const draftOperationRevision = useRef(0);
   const activeDraftOperation = useRef<number | null>(null);
@@ -2408,6 +2411,7 @@ export default function RoleplayStudioPage() {
     const confirmed = new Set(confirmedIds);
     confirmed.add(current.id);
     // Drop stale snapshots and never confirm a different turn by index.
+    editorialMetadataRevision.current += 1;
     setConfirmedTurns(new Map(segments.filter(turn => confirmed.has(turn.id)).map(turn => [turn.id, turn])));
     stopPreview();
     stopPairPreview();
@@ -2581,7 +2585,7 @@ export default function RoleplayStudioPage() {
     recoveryVerification, recoveryVerifying,
   } = useStudioLocalRecovery({
     audio, duration, segments, excludedTurns, confirmedIds, workspaceTurnId, editorialTopic, activeProductionKeys,
-    activeAudioFile, editorRevision: subtitleImportRevision, player,
+    activeAudioFile, editorRevision: subtitleImportRevision, editorialMetadataRevision, player,
     disabled: busy || draftBusy || analyzingSilences, hasActiveEditorWork,
     onRestore: applyRecoveredProject,
   });
@@ -3979,7 +3983,10 @@ export default function RoleplayStudioPage() {
             </div>
             <p role="status" aria-label="Respaldo antes de asignar" className="text-xs text-[var(--text-secondary)]">{recoveryStatus || (recoveryEnabled ? 'Guardado local activo.' : 'Guardado local no activo. Conserva el JSON antes de salir.')}</p>
           </section>}
-          {segments.length > 0 && <StudioTopicPicker value={editorialTopic} onChange={setEditorialTopic} disabled={busy || draftBusy || analyzingSilences}/>}
+          {segments.length > 0 && <StudioTopicPicker value={editorialTopic} onChange={selection => {
+            editorialMetadataRevision.current += 1;
+            setEditorialTopic(selection);
+          }} disabled={busy || draftBusy || analyzingSilences}/>}
           <StudioFinalizationPanel
             segmentCount={segments.length} expandedEditor={expandedEditor}
             publicationPlan={publicationPlan} currentWavPlan={currentWavPlan} selectedPublicationPart={selectedPublicationPart}

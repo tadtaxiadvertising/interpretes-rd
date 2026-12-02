@@ -19,7 +19,7 @@ function setup() {
   const options = {
     audio, duration:90, segments:[turn], excludedTurns:[], confirmedIds:new Set(['a']),
     workspaceTurnId:'a', activeProductionKeys:null, activeAudioFile:{current:audio as File | null},
-    editorRevision:{current:0}, player:{current:null}, disabled:false, hasActiveEditorWork:false,
+    editorRevision:{current:0}, editorialMetadataRevision:{current:0}, player:{current:null}, disabled:false, hasActiveEditorWork:false,
     onRestore:vi.fn(),
   };
   return {options,...renderHook(()=>useStudioLocalRecovery(options))};

@@ -19,7 +19,7 @@ function setup() {
   const options = {
     audio, duration: 10, excludedTurns: [], confirmedIds: new Set<string>(),
     workspaceTurnId: turn.id, activeProductionKeys: null,
-    activeAudioFile: { current: audio }, editorRevision: { current: 0 },
+    activeAudioFile: { current: audio }, editorRevision: { current: 0 }, editorialMetadataRevision: { current: 0 },
     player: { current: null }, disabled: false, hasActiveEditorWork: true,
     onRestore: vi.fn(),
   };
