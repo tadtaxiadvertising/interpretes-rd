@@ -25,7 +25,11 @@ export async function readEmailDatabaseReadiness(db: Pick<Prisma.TransactionClie
             OR has_table_privilege(r.oid, b, 'SELECT,INSERT,UPDATE,DELETE'))) AS "privateAccess",
         COALESCE((SELECT relrowsecurity FROM pg_class WHERE oid = d), false)
           AND COALESCE((SELECT relrowsecurity FROM pg_class WHERE oid = b), false) AS rls
-        , NOT EXISTS (
+        -- A superuser or BYPASSRLS connection never evaluates policies, so
+        -- row_security_active() is false and the policy check below would pass
+        -- vacuously. Do not report policy coverage as available in that case.
+        , COALESCE((SELECT NOT (rolsuper OR rolbypassrls) FROM pg_roles WHERE rolname = current_user), false)
+          AND NOT EXISTS (
           SELECT 1 FROM (VALUES (d, 'r'), (d, 'a'), (d, 'w'), (b, 'r'), (b, 'a'), (b, 'w')) AS required(table_oid, command)
           WHERE row_security_active(required.table_oid)
             AND NOT EXISTS (

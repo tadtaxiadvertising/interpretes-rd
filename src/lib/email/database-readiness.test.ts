@@ -29,6 +29,9 @@ describe('email database metadata readiness', () => {
     expect(sql).toContain('relrowsecurity');
     expect(sql).toContain('row_security_active');
     expect(sql).toContain('p.polpermissive');
+    // A superuser/BYPASSRLS connection cannot verify policy coverage.
+    expect(sql).toContain('rolbypassrls');
+    expect(sql).toContain('rolsuper');
     expect(sql).not.toMatch(/\b(INSERT INTO|UPDATE private_email|DELETE FROM)\b/i);
   });
   it('sanitizes database errors and missing metadata', async () => {
