@@ -14,12 +14,13 @@ export default function StudioAcousticReview({cues,duration,getRevision,onApply,
   const read=useRef(0);
   useEffect(()=>()=>{read.current++;},[]);
   const groups=useMemo(()=>{
-    const result=new Map<string,{indices:number[];pending:number}>();
+    const result=new Map<string,{indices:number[];pending:number;roles:Set<string>}>();
     cues.forEach((cue,index)=>{
       const group=cueAcousticGroup(cue);if(!group)return;
-      const entry=result.get(group)??{indices:[],pending:0};
+      const entry=result.get(group)??{indices:[],pending:0,roles:new Set<string>()};
       entry.indices.push(index);
-      if(classifyImportedSpeaker(cue.speaker).speakerRole==='unknown')entry.pending++;
+      const role=classifyImportedSpeaker(cue.speaker).speakerRole;
+      if(role==='unknown')entry.pending++;else entry.roles.add(role);
       result.set(group,entry);
     });
     return [...result];
@@ -28,6 +29,7 @@ export default function StudioAcousticReview({cues,duration,getRevision,onApply,
   async function load(file:File){
     const token=++read.current,revision=getRevision();
     setProposal(null);setNotice('');
+    if(cues.some(cue=>cueAcousticGroup(cue))){setNotice('Esta transcripción ya contiene grupos de origen. No se mezclarán grupos de distintas diarizaciones.');return;}
     if(!/\.rttm$/i.test(file.name)||file.size<1||file.size>RTTM_MAX_BYTES){setNotice('Selecciona un RTTM de hasta 1 MB.');return;}
     try{
       const raw=await file.text();
@@ -55,7 +57,7 @@ export default function StudioAcousticReview({cues,duration,getRevision,onApply,
         {entry.indices.slice(0,3).map(index=><button type="button" key={index} onClick={()=>onListen(cues[index],index)} className="theme-action-secondary min-h-11 rounded-md px-2 text-xs">Escuchar turno {index+1}</button>)}
       </div>
       <div className="flex flex-wrap gap-1">
-        {(['Cliente','Hispanohablante','Intérprete'] as const).map(label=><button key={label} type="button" disabled={!entry.pending} className="theme-action-secondary min-h-11 rounded-md px-2 text-xs"
+        {(['Cliente','Hispanohablante','Intérprete'] as const).map(label=><button key={label} type="button" disabled={!entry.pending||[...entry.roles].some(role=>role!==classifyImportedSpeaker(label).speakerRole)} className="theme-action-secondary min-h-11 rounded-md px-2 text-xs"
           onClick={()=>{if(window.confirm('¿Asignar '+label+' a los '+entry.pending+' turnos sin perfil de '+group+'? No se inferirá el idioma.'))onAssign(group,label);}}>Asignar {label} al grupo</button>)}
       </div>
     </div>)}

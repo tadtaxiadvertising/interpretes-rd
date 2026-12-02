@@ -24,7 +24,7 @@ export function parseLocalRttm(raw: string, duration: number): AcousticInterval[
     channel ??= fields[2];
     if (recording !== fields[1] || channel !== fields[2]) throw new Error('Selecciona un RTTM de una sola grabación y canal.');
     const start=Number(fields[3]), end=start+Number(fields[4]);
-    if (!Number.isFinite(end) || start<0 || end<=start || end>duration+0.05) throw new Error('Los tiempos RTTM no coinciden con la grabación.');
+    if (!Number.isFinite(end) || start<0 || end<=start || start>=duration || end>duration+0.05) throw new Error('Los tiempos RTTM no coinciden con la grabación.');
     if (!ids.has(fields[7])) {
       if (ids.size >= 20) throw new Error('Demasiados grupos acústicos en el RTTM.');
       ids.set(fields[7],'speaker '+(ids.size+1));
@@ -38,14 +38,20 @@ export function parseLocalRttm(raw: string, duration: number): AcousticInterval[
  * voice intersects for more than 50 ms. No text splitting or timing changes. */
 export function alignAcousticGroups(cues: readonly TimedTranscriptCue[], intervals: readonly AcousticInterval[]) {
   const ordered=[...intervals].sort((a,b)=>a.start-b.start||a.end-b.end);
-  let assigned=0, unresolved=0, preserved=0;
+  const prefixEnd:number[]=[];
+  for(const interval of ordered)prefixEnd.push(Math.max(prefixEnd.at(-1)??0,interval.end));
+  let assigned=0, unresolved=0, preserved=0, visits=0;
   const result=cues.map(cue=>{
     if (cue.speaker !== null || cueAcousticGroup(cue)) {preserved++;return cue;}
     const span=cue.end-cue.start;
     if (!Number.isFinite(span)||span<=0) {unresolved++;return cue;}
     const coverage=new Map<string,{seconds:number;lastEnd:number}>();
-    for (const interval of ordered) {
+    let lo=0, hi=ordered.length;
+    while(lo<hi){const mid=Math.floor((lo+hi)/2);if(prefixEnd[mid]<=cue.start)lo=mid+1;else hi=mid;}
+    for (let i=lo;i<ordered.length;i++) {
+      const interval=ordered[i];
       if (interval.start>=cue.end) break;
+      if (++visits>1_000_000) throw new Error('RTTM demasiado complejo para revisión local.');
       if (interval.end<=cue.start) continue;
       const from=Math.max(cue.start,interval.start),to=Math.min(cue.end,interval.end);
       const current=coverage.get(interval.group)??{seconds:0,lastEnd:from};
@@ -65,6 +71,10 @@ export function alignAcousticGroups(cues: readonly TimedTranscriptCue[], interva
  * spoken language, overwriting existing roles or changing its source identity. */
 export function assignAcousticGroupRole(cues:readonly TimedTranscriptCue[],group:string,label:'Cliente'|'Hispanohablante'|'Intérprete') {
   const changed:number[]=[];
+  const targetRole=classifyImportedSpeaker(label).speakerRole;
+  if(cues.some(cue=>cueAcousticGroup(cue)===group &&
+      classifyImportedSpeaker(cue.speaker).speakerRole!=='unknown' &&
+      classifyImportedSpeaker(cue.speaker).speakerRole!==targetRole))return {cues:[...cues],changed};
   const result=cues.map((cue,index)=>{
     if(cueAcousticGroup(cue)!==group || classifyImportedSpeaker(cue.speaker).speakerRole!=='unknown')return cue;
     const language=classifyImportedSpeaker(cue.speaker).language;

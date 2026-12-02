@@ -27,6 +27,11 @@ describe('local diarization metadata',()=>{
     expect(result.assigned).toBe(0);
     expect(result.preserved).toBe(1);
   });
+  it('does not propagate a group into a contradictory reviewed role',()=>{
+    const existing=[{...cue(0,2,'Hello','Cliente (en)'),acousticGroup:'speaker 1'},
+      {...cue(2,4,'Hola'),acousticGroup:'speaker 1'}];
+    expect(assignAcousticGroupRole(existing,'speaker 1','Intérprete').changed).toEqual([]);
+  });
   it('rejects other recordings, malformed or out-of-range times',()=>{
     expect(()=>parseLocalRttm(row(0,2,'a')+'\n'+row(2,1,'b','other'),4)).toThrow();
     expect(()=>parseLocalRttm(row(0,5,'a'),4)).toThrow();
