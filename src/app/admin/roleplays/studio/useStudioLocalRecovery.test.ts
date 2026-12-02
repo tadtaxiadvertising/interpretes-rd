@@ -22,7 +22,7 @@ function setup() {
     editorRevision:{current:0}, editorialMetadataRevision:{current:0}, player:{current:null}, disabled:false, hasActiveEditorWork:false,
     onRestore:vi.fn(),
   };
-  return {options,...renderHook(()=>useStudioLocalRecovery(options))};
+  return {options,...renderHook(({ disabled })=>useStudioLocalRecovery({...options, disabled}), {initialProps:{disabled:false}})};
 }
 
 describe('local recovery coordinator',()=>{
@@ -59,6 +59,30 @@ describe('local recovery coordinator',()=>{
     expect(localStorage.getItem(STUDIO_RECOVERY_KEY)).toBe('newer snapshot');
     expect(result.current.recoveryEnabled).toBe(false);
     expect(result.current.recoveryStatus).toMatch(/otra pestaña/);
+  });
+
+  it('invalidates a pending restore when another editor operation starts, even if it ends first',async()=>{
+    let resolve!: (value:string)=>void;
+    vi.mocked(fingerprintLocalMedia).mockReturnValueOnce(new Promise(r=>{resolve=r;}));
+    const {result,options,rerender}=setup();
+    const raw=createStudioRecovery(options.audio.size,hash,90,[turn],new Set(),'a',0);
+    localStorage.setItem(STUDIO_RECOVERY_KEY,raw);
+    let pending!: Promise<void>;
+    act(()=>{pending=result.current.startRecovery(true);});
+    expect(result.current.recoveryVerifying).toBe(true);
+    rerender({disabled:true});
+    expect(result.current.recoveryVerifying).toBe(false);
+    expect(result.current.recoveryStatus).toContain('comenzó otra operación');
+    await act(async()=>{await result.current.startRecovery(true);});
+    expect(fingerprintLocalMedia).toHaveBeenCalledOnce();
+    rerender({disabled:false});
+    await act(async()=>{resolve(hash);await pending;});
+    expect(options.onRestore).not.toHaveBeenCalled();
+    expect(result.current.recoveryEnabled).toBe(false);
+    expect(localStorage.getItem(STUDIO_RECOVERY_KEY)).toBe(raw);
+    await act(async()=>{await result.current.startRecovery(true);});
+    expect(options.onRestore).toHaveBeenCalledOnce();
+    expect(result.current.recoveryEnabled).toBe(true);
   });
 
   it.each(['source','unmount'] as const)('ignores a delayed recovery after %s invalidation',async(mode)=>{

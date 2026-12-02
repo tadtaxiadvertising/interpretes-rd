@@ -2579,6 +2579,7 @@ export default function RoleplayStudioPage() {
     seekAudio(saved.playhead);
     setNotice('Progreso recuperado. La transcripción privada y las sugerencias sin aplicar no forman parte del respaldo.');
   };
+  const recoveryBlocked = busy || draftBusy || analyzingSilences || happyScribeImporting || happyScribeMediaImporting || waitingCombinedMetadata;
   const {
     recoveryEnabled, recoveryAvailable, recoveryStatus, resetRecoveryForSource,
     startRecovery, pauseRecovery, clearRecovery, flushRecovery, canResumeRecovery, resumeRecovery,
@@ -2586,7 +2587,7 @@ export default function RoleplayStudioPage() {
   } = useStudioLocalRecovery({
     audio, duration, segments, excludedTurns, confirmedIds, workspaceTurnId, editorialTopic, activeProductionKeys,
     activeAudioFile, editorRevision: subtitleImportRevision, editorialMetadataRevision, player,
-    disabled: busy || draftBusy || analyzingSilences, hasActiveEditorWork,
+    disabled: recoveryBlocked, hasActiveEditorWork,
     onRestore: applyRecoveredProject,
   });
 
@@ -2842,11 +2843,11 @@ export default function RoleplayStudioPage() {
             <p className="mt-1">Guarda cortes, títulos, instrucciones, confirmaciones, tema editorial y huellas de intentos de producción sin audio, destinatarios, enlaces privados ni transcripción privada. Para recuperar, selecciona la misma grabación.</p>
           </details>
           <div className="flex flex-wrap gap-2">
-            {!recoveryEnabled && !recoveryAvailable && <button type="button" disabled={!sourceReady || busy || draftBusy || analyzingSilences || recoveryVerifying}
+            {!recoveryEnabled && !recoveryAvailable && <button type="button" disabled={!sourceReady || recoveryBlocked || recoveryVerifying}
               onClick={() => void startRecovery(false)} className="theme-action-secondary rounded-lg px-3 py-2 text-xs font-semibold">Activar guardado local</button>}
-            {canResumeRecovery && <button type="button" disabled={!sourceReady || busy || draftBusy || analyzingSilences || recoveryVerifying}
+            {canResumeRecovery && <button type="button" disabled={!sourceReady || recoveryBlocked || recoveryVerifying}
               onClick={resumeRecovery} className="theme-action-primary min-h-11 rounded-lg px-3 py-2 text-xs font-semibold">Reanudar guardado local sin recuperar</button>}
-            {!recoveryEnabled && recoveryAvailable && <button type="button" disabled={!sourceReady || busy || draftBusy || analyzingSilences || recoveryVerifying}
+            {!recoveryEnabled && recoveryAvailable && <button type="button" disabled={!sourceReady || recoveryBlocked || recoveryVerifying}
               onClick={() => void startRecovery(true)} className="theme-action-primary rounded-lg px-3 py-2 text-xs font-semibold">Recuperar respaldo local</button>}
             {recoveryEnabled && <button type="button" onClick={pauseRecovery}
               className="theme-action-secondary rounded-lg px-3 py-2 text-xs font-semibold">Pausar guardado local</button>}
@@ -3978,7 +3979,7 @@ export default function RoleplayStudioPage() {
                 className="theme-action-secondary min-h-11 rounded-lg px-3 py-2 text-sm font-semibold">Guardar proyecto maestro (JSON)</button>
               {recoveryEnabled && <button type="button" disabled={busy || draftBusy || analyzingSilences} onClick={() => { flushRecovery.current?.(); }}
                 className="theme-action-secondary min-h-11 rounded-lg px-3 py-2 text-sm font-semibold">Actualizar respaldo local ahora</button>}
-              {canResumeRecovery && <button type="button" disabled={busy || draftBusy || analyzingSilences || recoveryVerifying} onClick={resumeRecovery}
+              {canResumeRecovery && <button type="button" disabled={recoveryBlocked || recoveryVerifying} onClick={resumeRecovery}
                 className="theme-action-secondary min-h-11 rounded-lg px-3 py-2 text-sm font-semibold">Reanudar respaldo del proyecto actual</button>}
             </div>
             <p role="status" aria-label="Respaldo antes de asignar" className="text-xs text-[var(--text-secondary)]">{recoveryStatus || (recoveryEnabled ? 'Guardado local activo.' : 'Guardado local no activo. Conserva el JSON antes de salir.')}</p>
