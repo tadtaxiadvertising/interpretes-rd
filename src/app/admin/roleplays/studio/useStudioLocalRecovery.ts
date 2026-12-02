@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { STUDIO_RECOVERY_KEY, createStudioRecovery, openStudioRecovery, mergeProductionReceipts, type RecoveryProductionReceipt } from '@/lib/roleplay-studio/recovery';
 import { fingerprintLocalMedia } from '@/lib/roleplay-studio/long-media';
 import { productionReceipts, restoreProductionReceipts } from '@/lib/roleplay-studio/production-tracking';
@@ -56,6 +56,16 @@ export function useStudioLocalRecovery({
       window.removeEventListener('storage', refresh);
     };
   }, []);
+
+  // A competing editor operation invalidates the consent snapshot even if
+  // it finishes before the pending fingerprint. Never apply that old restore.
+  useLayoutEffect(() => {
+    if (!disabled || recoveryVerification.current === null) return;
+    recoveryOperation.current += 1;
+    recoveryVerification.current = null;
+    setRecoveryVerifying(false);
+    setRecoveryStatus('La verificación se detuvo porque comenzó otra operación del proyecto. Inténtalo de nuevo cuando termine.');
+  }, [disabled]);
 
   const resetRecoveryForSource = () => {
     recoveryOperation.current += 1;
