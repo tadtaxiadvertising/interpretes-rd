@@ -112,8 +112,16 @@ describe('production package guidance', () => {
     expect(props.onSelectPart).not.toHaveBeenCalled();
   });
 
-  it('does not offer local part selection in server mode', () => {
-    setup({ localOnly: false });
-    expect(screen.queryByRole('button')).toBeNull();
+  it('offers the same explicit pending-part navigation in server mode', () => {
+    const { props } = setup({ localOnly: false });
+    expect(screen.getByText(/Preparación en servidor/)).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Seleccionar parte 5' })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Elegir siguiente parte pendiente (6)' }));
+    expect(props.onSelectPart).toHaveBeenCalledExactlyOnceWith('6');
+  });
+  it('does not recommend a second server part while a package is prepared', () => {
+    setup({ localOnly: false, preparedPartKey: '6' });
+    expect(screen.queryByRole('button', { name: /Elegir siguiente parte pendiente/ })).toBeNull();
+    expect(screen.getByText(/Hay un paquete listo para asignar/)).toBeTruthy();
   });
 });
