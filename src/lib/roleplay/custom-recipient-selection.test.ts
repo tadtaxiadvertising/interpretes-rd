@@ -5,8 +5,7 @@ describe('explicit custom roleplay recipient selection',()=>{
   it('sorts explicit unique IDs without widening selection',()=>{
     expect(parseCustomRoleplayRecipientIds(['17','2','10'])).toEqual([2,10,17]);
   });
-  it.each([[],['0'],['-1'],['1.5'],['1e2'],['01'],[' 1'],['1,2'],['1','1'],['9007199254740992'],[1],[null]])('rejects malformed or missing selection %j',(...items)=>{
-    // Vitest spreads array rows; the parser must reject every invalid row.
+  it.each([[],['0'],['-1'],['1.5'],['1e2'],['01'],[' 1'],['1,2'],['1','1'],['9007199254740992'],[1],[null]].map(items=>({items})))('rejects malformed or missing selection $items',({items})=>{
     expect(parseCustomRoleplayRecipientIds(items)).toBeNull();
   });
   it('enforces the group size ceiling',()=>{
