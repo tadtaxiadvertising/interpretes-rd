@@ -51,6 +51,25 @@ describe('Admin roleplay import concurrency', () => {
     });
   };
 
+  it('finds recipients by exact internal ID and retains the chosen recipient across search reset', () => {
+    const request=vi.fn();
+    vi.stubGlobal('fetch',request);
+    render(<NewRoleplayForm interpreters={[{id:17,name:'María de prueba'},{id:170,name:'Otro destinatario'}]} candidates={[]}/>);
+    const search=screen.getByLabelText('Buscar intérprete');
+    fireEvent.change(search,{target:{value:'17'}});
+    expect(screen.getByText('1 de 2 destinatarios coinciden con la búsqueda.')).toBeTruthy();
+    expect(screen.queryByRole('option',{name:'Otro destinatario'})).toBeNull();
+    fireEvent.click(screen.getByRole('button',{name:'Seleccionar a María de prueba'}));
+    fireEvent.change(search,{target:{value:'otro'}});
+    expect(screen.getByLabelText(/Destinatario ·/)).toHaveProperty('value','17');
+    expect(screen.getByText(/La selección anterior se conserva/)).toBeTruthy();
+    fireEvent.click(screen.getByRole('button',{name:'Limpiar búsqueda'}));
+    expect(search).toHaveProperty('value','');
+    expect(screen.getByLabelText(/Destinatario ·/)).toHaveProperty('value','17');
+    expect(screen.getByText('2 de 2 destinatarios disponibles en la lista.')).toBeTruthy();
+    expect(request).not.toHaveBeenCalled();
+  });
+
   it('validates a same-tab Studio transfer automatically without creating a session', async () => {
     const file = new File(['x'.repeat(22)], 'roleplay-studio.zip', { type: 'application/zip' });
     const audio = new File(['ID3'], 'segment-01.mp3', { type: 'audio/mpeg' });
