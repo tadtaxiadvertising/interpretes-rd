@@ -232,8 +232,12 @@ export async function POST(req: NextRequest) {
     const isCustomGroup = isCustomRoleplayRecipientType(participantType);
     const isCandidateBulk = participantType === 'all-candidates' || participantType === 'selected-candidates';
     const isBulk = participantType === 'all-active-interpreters' || participantType === 'selected-interpreters' || isCandidateBulk;
-    const customIds = isCustomGroup ? parseCustomRoleplayRecipientIds(formData.getAll('participantId')) : null;
-    if (formData.getAll('participantType').length !== 1 || (isCustomGroup && !customIds)) {
+    // A separate multipart field cannot be accidentally interpreted as the
+    // legacy single-ID or all-recipient contract.
+    const rawCustomIds = formData.getAll('selectedParticipantId');
+    const customIds = isCustomGroup ? parseCustomRoleplayRecipientIds(rawCustomIds) : null;
+    if (formData.getAll('participantType').length !== 1 ||
+        (isCustomGroup ? !customIds || participantId !== null : rawCustomIds.length > 0)) {
       return privateRoleplayJson({success:false,error:'Selección de destinatarios inválida.'},{status:400});
     }
     if (isCustomGroup && process.env.ROLEPLAY_CUSTOM_GROUP_PUBLICATION_ENABLED !== 'true') {
@@ -523,7 +527,7 @@ export async function POST(req: NextRequest) {
             where: { status: 'Activo', ...(customIds ? {id:{in:customIds}} : {}) }, select: { id: true }, orderBy: { id: 'asc' },
           });
       // Never expand an explicitly selected group, even if a data source returns extra rows.
-      const activeInterpreters = customIds ? candidatesForBatch.filter(item=>customIds.includes(item.id)) : candidatesForBatch;
+      const activeInterpreters = customIds ? customIds.filter(id=>candidatesForBatch.some(item=>item.id===id)).map(id=>({id})) : candidatesForBatch;
       const unavailableCount = customIds ? customIds.length-activeInterpreters.length : 0;
       if (activeInterpreters.length === 0) {
         return privateRoleplayJson({ success: false, error: isCandidateBulk ? 'No hay candidatos con postulaciones abiertas.' : 'No active interpreters found', ...(customIds ? {requestedCount:customIds.length, unavailableCount} : {}) }, { status: 400 });
