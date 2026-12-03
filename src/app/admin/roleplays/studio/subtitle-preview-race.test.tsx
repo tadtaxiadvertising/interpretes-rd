@@ -60,6 +60,70 @@ describe('Audio Studio stale subtitle playback requests', () => {
     return player;
   };
 
+  it('reviews 68 compatible guided turns above 15 minutes and retains keyboard control after mouse actions', async () => {
+    sessionStorage.removeItem('studio-guided-view');
+    vi.spyOn(HTMLMediaElement.prototype, 'play').mockResolvedValue(undefined);
+    const { container } = render(<RoleplayStudioPage />);
+    fireEvent.change(screen.getByLabelText(/Grabación original MP3/i), {
+      target: { files: [new File(['ID3'], 'guided-keyboard.mp3', { type: 'audio/mpeg' })] },
+    });
+    const player = container.querySelector('audio')!;
+    Object.defineProperty(player, 'duration', { configurable: true, value: 1500 });
+    fireEvent.loadedMetadata(player);
+    const stamp = (seconds: number) => '00:' + String(Math.floor(seconds / 60)).padStart(2, '0') +
+      ':' + String(seconds % 60).padStart(2, '0') + ',000';
+    const content = Array.from({ length: 68 }, (_, i) =>
+      (i + 1) + '\n' + stamp(i * 22) + ' --> ' + stamp(i * 22 + (i === 0 ? 1 : 20)) +
+      '\nCliente (en): Example ' + i).join('\n\n');
+    const file = new File(['srt'], 'guided-keyboard.srt', { type: 'text/plain' });
+    Object.defineProperty(file, 'text', { value: async () => content });
+    await act(async () => {
+      fireEvent.change(screen.getByLabelText(/Opcional: importar tiempos de transcripción/i), {
+        target: { files: [file] },
+      });
+    });
+    expect(screen.getByText(/68 turnos disponibles y 68 seleccionados/)).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Aplicar selección al editor (68)' })).toHaveProperty('disabled', false);
+    const section = container.querySelector<HTMLElement>('#studio-transcript-review')!;
+    const key = (value: string, target: Element = document.activeElement!) => fireEvent.keyDown(target, { key: value });
+    const listen = screen.getByRole('button', { name: 'Escuchar solo turno 1' });
+    listen.focus();
+    fireEvent.click(listen);
+    expect(document.activeElement).toBe(section);
+    expect(player.currentTime).toBe(0);
+    key('ArrowRight');
+    expect(player.currentTime).toBe(2); // Do not clamp to the one-second subtitle.
+    key('e');
+    expect(player.currentTime).toBe(0);
+    player.currentTime = 0.5;
+    key('E'); // Restart even if already auditioning this cue.
+    expect(player.currentTime).toBe(0);
+    key(' ');
+    expect(screen.queryByText(/Escuchando turno 1 ·/)).toBeNull();
+    const next = screen.getByRole('button', { name: 'Siguiente turno de transcripción' });
+    next.focus();
+    fireEvent.click(next);
+    expect(document.activeElement).toBe(section);
+    key('A');
+    expect(screen.getByRole('button', { name: 'Hispanohablante · es' }).getAttribute('aria-pressed')).toBe('true');
+    key('Enter');
+    expect(screen.getByText('Turno de teclado: 3')).toBeTruthy();
+    key('r');
+    key('w');
+    expect(screen.getByText('Turno de teclado: 4')).toBeTruthy();
+    expect(player.currentTime).toBe(66);
+    key('r');
+    const picker = screen.getByRole('combobox', { name: 'Ir a turno de transcripción' });
+    picker.focus();
+    fireEvent.change(picker, { target: { value: '59' } });
+    expect(screen.getByText('Turno de teclado: 60')).toBeTruthy();
+    key('Enter');
+    expect(screen.getByText('Turno de teclado: 61')).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Aplicar selección al editor (68)' })).toHaveProperty('disabled', false);
+    fireEvent.click(screen.getByRole('button', { name: 'Aplicar selección al editor (68)' }));
+    expect(screen.getByText(/Intervenciones \(68\/100\)/)).toBeTruthy();
+  });
+
   it('preserves the source and review across guided stages and returns to the full view', async () => {
     const player = await importReview();
     fireEvent.click(screen.getByRole('button',{name:'Iniciar flujo guiado'}));

@@ -1382,35 +1382,41 @@ describe('Roleplay Studio waveforms and bilingual speaker editing', () => {
         target: { files: [source] },
       });
     });
-    fireEvent.click(screen.getByRole('button', { name: 'Limpiar selección SRT' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Siguiente página SRT' }));
-    expect(screen.getByText('Mostrando 61–80 de 80 turnos')).toBeTruthy();
-    fireEvent.click(screen.getByRole('button', { name: 'Completar con turnos compatibles de esta página' }));
-    expect(screen.getByText(/80 turnos disponibles y 20 seleccionados/)).toBeTruthy();
-    fireEvent.click(screen.getByRole('button', { name: 'Anterior página SRT' }));
-    expect((screen.getByRole('checkbox', { name: 'Seleccionar turno 1' }) as HTMLInputElement).checked)
+    // Scope expensive accessibility queries to the filter controls or the
+    // specific cue row, rather than traversing 60 rows of unrelated buttons.
+    const controls = within(document.getElementById('studio-guided-cue-filters')!);
+    const review = within(document.getElementById('studio-transcript-review')!);
+    const checkbox = (number: number) => within(document.getElementById('studio-srt-cue-' + (number - 1))!)
+      .getByRole('checkbox', { name: 'Seleccionar turno ' + number }) as HTMLInputElement;
+    fireEvent.click(controls.getByRole('button', { name: 'Limpiar selección SRT' }));
+    fireEvent.click(controls.getByRole('button', { name: 'Siguiente página SRT' }));
+    expect(review.getByText('Mostrando 61–80 de 80 turnos')).toBeTruthy();
+    fireEvent.click(controls.getByRole('button', { name: 'Completar con turnos compatibles de esta página' }));
+    expect(review.getByText(/80 turnos disponibles y 20 seleccionados/)).toBeTruthy();
+    fireEvent.click(controls.getByRole('button', { name: 'Anterior página SRT' }));
+    expect((checkbox(1) as HTMLInputElement).checked)
       .toBe(false);
-    expect(screen.getByRole('button', { name: 'Deseleccionar esta página (0)' })).toHaveProperty('disabled', true);
-    fireEvent.click(screen.getByRole('checkbox', { name: 'Seleccionar turno 1' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Siguiente página SRT' }));
-    expect(screen.getByText('20/20 seleccionados en esta página')).toBeTruthy();
-    fireEvent.click(screen.getByRole('button', { name: 'Deseleccionar esta página (20)' }));
-    expect(screen.getByText(/80 turnos disponibles y 1 seleccionados/)).toBeTruthy();
-    expect(screen.getByText('0/20 seleccionados en esta página')).toBeTruthy();
-    fireEvent.click(screen.getByRole('button', { name: 'Anterior página SRT' }));
-    expect(screen.getByRole('checkbox', { name: 'Seleccionar turno 1' })).toHaveProperty('checked', true);
-    fireEvent.click(screen.getByRole('checkbox', { name: 'Seleccionar turno 2' }));
-    fireEvent.change(screen.getByRole('searchbox', { name: 'Buscar turnos en transcripción' }), {
+    expect(controls.getByRole('button', { name: 'Deseleccionar esta página (0)' })).toHaveProperty('disabled', true);
+    fireEvent.click(checkbox(1));
+    fireEvent.click(controls.getByRole('button', { name: 'Siguiente página SRT' }));
+    expect(review.getByText('20/20 seleccionados en esta página')).toBeTruthy();
+    fireEvent.click(controls.getByRole('button', { name: 'Deseleccionar esta página (20)' }));
+    expect(review.getByText(/80 turnos disponibles y 1 seleccionados/)).toBeTruthy();
+    expect(review.getByText('0/20 seleccionados en esta página')).toBeTruthy();
+    fireEvent.click(controls.getByRole('button', { name: 'Anterior página SRT' }));
+    expect(checkbox(1)).toHaveProperty('checked', true);
+    fireEvent.click(checkbox(2));
+    fireEvent.change(controls.getByRole('searchbox', { name: 'Buscar turnos en transcripción' }), {
       target: { value: 'Case 0' },
     });
-    expect(screen.getByRole('button', { name: 'Completar con turnos compatibles de esta página' })).toHaveProperty('disabled', true);
-    fireEvent.click(screen.getByRole('button', { name: 'Deseleccionar esta página (1)' }));
-    expect(screen.getByText(/80 turnos disponibles y 1 seleccionados/)).toBeTruthy();
-    fireEvent.change(screen.getByRole('searchbox', { name: 'Buscar turnos en transcripción' }), {
+    expect(controls.getByRole('button', { name: 'Completar con turnos compatibles de esta página' })).toHaveProperty('disabled', true);
+    fireEvent.click(controls.getByRole('button', { name: 'Deseleccionar esta página (1)' }));
+    expect(review.getByText(/80 turnos disponibles y 1 seleccionados/)).toBeTruthy();
+    fireEvent.change(controls.getByRole('searchbox', { name: 'Buscar turnos en transcripción' }), {
       target: { value: '' },
     });
-    expect(screen.getByRole('checkbox', { name: 'Seleccionar turno 1' })).toHaveProperty('checked', false);
-    expect(screen.getByRole('checkbox', { name: 'Seleccionar turno 2' })).toHaveProperty('checked', true);
+    expect(checkbox(1)).toHaveProperty('checked', false);
+    expect(checkbox(2)).toHaveProperty('checked', true);
     expect(screen.getByText(/Intervenciones \(0\/25\)/)).toBeTruthy();
   });
 
