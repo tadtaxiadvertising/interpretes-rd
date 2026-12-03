@@ -826,6 +826,7 @@ export default function RoleplayStudioPage() {
     subtitleImportRevision.current += 1;
     if (chosenCueIndices.includes(index)) {
       setChosenCueIndices(prev => prev.filter(value => value !== index));
+      setError('');
       return;
     }
     if (chosenCueIndices.length >= cueSelectionLimit) {
@@ -2667,7 +2668,7 @@ export default function RoleplayStudioPage() {
     stopPairPreview();
     setCuePage(Math.floor(position / CUES_PER_PAGE));
     setGuidedCueIndex(filteredCueEntries[position].index);
-    setCueAlertFocus(null);
+    setCueAlertFocus(showCueReviewAlertsOnly ? { index: filteredCueEntries[position].index } : null);
     const section = document.getElementById('studio-transcript-review');
     if (section && !section.closest('[hidden], [inert]')) section.focus({ preventScroll: true });
   };
@@ -3509,8 +3510,8 @@ export default function RoleplayStudioPage() {
             </div>
             <div className="grid grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-2">
               <button type="button" aria-label="Anterior turno de transcripción" disabled={focusedCuePosition<=0} onClick={()=>focusTranscriptCue(focusedCuePosition-1)} className="theme-action-secondary min-h-11 rounded-lg px-2 py-2 text-xs font-semibold disabled:opacity-40">Anterior</button>
-              <label className="min-w-0"><span className="sr-only">Ir a turno de transcripción</span><select value={focusedCue.index} onChange={event=>{const index=visibleCues.findIndex(entry=>entry.index===Number(event.currentTarget.value));if(index>=0)focusTranscriptCue(currentCuePage*CUES_PER_PAGE+index);}} className="min-h-11 w-full min-w-0 rounded-lg border border-[var(--theme-control-border)] bg-[var(--theme-control-bg)] px-2 text-xs text-[var(--theme-control-text)]">
-                {visibleCues.map(({index,cue})=><option key={index} value={index}>#{index+1} · {formatTime(cue.start)}–{formatTime(cue.end)}</option>)}
+              <label className="min-w-0"><span className="sr-only">Ir a turno de transcripción</span><select value={focusedCue.index} onChange={event=>{const index=filteredCueEntries.findIndex(entry=>entry.index===Number(event.currentTarget.value));if(index>=0)focusTranscriptCue(index);}} className="min-h-11 w-full min-w-0 rounded-lg border border-[var(--theme-control-border)] bg-[var(--theme-control-bg)] px-2 text-xs text-[var(--theme-control-text)]">
+                {(filteredCueEntries.length <= cueSelectionLimit ? filteredCueEntries : visibleCues).map(({index,cue})=><option key={index} value={index}>#{index+1} · {formatTime(cue.start)}–{formatTime(cue.end)}</option>)}
               </select></label>
               <button type="button" aria-label="Siguiente turno de transcripción" disabled={focusedCuePosition>=filteredCueEntries.length-1} onClick={()=>focusTranscriptCue(focusedCuePosition+1)} className="theme-action-primary min-h-11 rounded-lg px-2 py-2 text-xs font-semibold disabled:opacity-40">Siguiente</button>
             </div>
@@ -3689,6 +3690,7 @@ export default function RoleplayStudioPage() {
                   <input type="checkbox" checked={chosenCueIndices.includes(index)}
                     aria-label={`Seleccionar turno ${index + 1}`}
                     onChange={() => toggleCueSelection(index)}
+                    onClick={event => { if (event.detail > 0) { setGuidedCueIndex(index); focusCueShortcutSurface(); } }}
                     className="size-5 shrink-0 accent-[var(--theme-link)]"/>
                 </label>
                 <div className="min-w-0 flex-1">
@@ -4462,7 +4464,9 @@ export default function RoleplayStudioPage() {
       </p>
       {activeGuideStage && !workspaceActive && <StudioGuidedNavigation steps={guidedSteps} active={activeGuideStage} recommended={stageForStudioAnchor(recommendedStepId ?? '')} disabled={busy || draftBusy || analyzingSilences} onChange={goGuidedStage} compact
         transport={sourceReady ? <StudioGuidedTransport duration={duration} playhead={playhead} disabled={busy || draftBusy || analyzingSilences}
-          onPlay={playOriginal} onPause={()=>{stopPreview();stopPairPreview();}} onSeek={seekAudio}/> : undefined}/>}
+          onPlay={()=>{playOriginal();if(activeGuideStage==='transcript')focusCueShortcutSurface();}}
+          onPause={()=>{stopPreview();stopPairPreview();if(activeGuideStage==='transcript')focusCueShortcutSurface();}}
+          onSeek={seconds=>{seekAudio(seconds);if(activeGuideStage==='transcript' && document.activeElement?.closest('button'))focusCueShortcutSurface();}}/> : undefined}/>}
     </main>
   );
 }
