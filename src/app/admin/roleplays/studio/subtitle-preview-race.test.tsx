@@ -31,7 +31,7 @@ describe('Audio Studio stale subtitle playback requests', () => {
     vi.unstubAllGlobals();
   });
 
-  const importReview = async (count = 30) => {
+  const importReview = async (count = 30, line = 'Doctor: Reference') => {
     const { container } = render(<RoleplayStudioPage />);
     fireEvent.change(screen.getByLabelText(/Grabación original MP3/i), {
       target: { files: [new File(['ID3'], 'recording.mp3', { type: 'audio/mpeg' })] },
@@ -46,7 +46,7 @@ describe('Audio Studio stale subtitle playback requests', () => {
     const transcript = Array.from({ length: count }, (_, index) => [
       String(index + 1),
       stamp(index * 3) + ' --> ' + stamp(index * 3 + 2),
-      'Doctor: Reference',
+      line,
     ].join('\n')).join('\n\n');
     const file = new File(['fixture'], 'transcript.srt', { type: 'text/plain' });
     Object.defineProperty(file, 'text', { value: async () => transcript });
@@ -109,6 +109,34 @@ describe('Audio Studio stale subtitle playback requests', () => {
     expect(sessionStorage.getItem('studio-guided-view')).toBe('full');
     expect(screen.getByRole('heading',{name:'Intervenciones (0/25)'})).toBeTruthy();
     expect(player.isConnected).toBe(true);
+  });
+
+  it('keeps acoustically unresolved selections until individual review',async()=>{
+    await importReview(30,'Reference without a speaker label');
+    fireEvent.click(screen.getByRole('button',{name:'Limpiar selección SRT'}));
+    fireEvent.click(screen.getByRole('checkbox',{name:'Seleccionar turno 1'}));
+    const rttm=new File(['fixture'],'voices.rttm',{type:'text/plain'});
+    Object.defineProperty(rttm,'text',{value:async()=>[
+      'SPEAKER studio 1 0 2 <NA> <NA> a <NA> <NA>',
+      'SPEAKER studio 1 0.5 1 <NA> <NA> b <NA> <NA>',
+      'SPEAKER studio 1 3 2 <NA> <NA> a <NA> <NA>',
+    ].join('\n')});
+    fireEvent.click(screen.getByText('Grupos de voz · diarización local (RTTM)'));
+    await act(async()=>{fireEvent.change(screen.getByLabelText('Importar grupos acústicos (.rttm)'),{target:{files:[rttm]}});await Promise.resolve();});
+    vi.spyOn(window,'confirm').mockReturnValue(true);
+    fireEvent.click(screen.getByRole('button',{name:'Aplicar grupos revisables'}));
+    expect(screen.getByRole('checkbox',{name:'Seleccionar turno 1'})).toHaveProperty('checked',true);
+    expect(screen.getByRole('button',{name:'Aplicar selección al editor (1)'})).toHaveProperty('disabled',true);
+    fireEvent.click(screen.getByRole('button',{name:'Iniciar flujo guiado'}));
+    fireEvent.click(screen.getByRole('button',{name:'Revisar siguiente turno acústico seleccionado'}));
+    const turn=screen.getByRole('group',{name:'Turno 1 de transcripción'});
+    expect(within(turn).getByText(/Más de un grupo acústico intersecta/)).toBeTruthy();
+    expect(within(turn).getByRole('button',{name:'He escuchado y revisado este turno'})).toHaveProperty('disabled',true);
+    fireEvent.click(within(turn).getByRole('button',{name:'Cliente · en'}));
+    expect(screen.getByRole('button',{name:'Aplicar selección al editor (1)'})).toHaveProperty('disabled',true);
+    fireEvent.click(within(turn).getByRole('button',{name:'He escuchado y revisado este turno'}));
+    expect(screen.getByRole('button',{name:'Aplicar selección al editor (1)'})).toHaveProperty('disabled',false);
+    expect(screen.getByRole('checkbox',{name:'Seleccionar turno 1'})).toHaveProperty('checked',true);
   });
 
   it('separates final quality and package preparation without initiating assignment', async () => {

@@ -44,7 +44,7 @@ export function alignAcousticGroups(cues: readonly TimedTranscriptCue[], interva
   const result=cues.map(cue=>{
     if (cue.speaker !== null || cueAcousticGroup(cue)) {preserved++;return cue;}
     const span=cue.end-cue.start;
-    if (!Number.isFinite(span)||span<=0) {unresolved++;return cue;}
+    if (!Number.isFinite(span)||span<=0) {unresolved++;return {...cue,acousticReview:'insufficient-coverage' as const};}
     const coverage=new Map<string,{seconds:number;lastEnd:number}>();
     let lo=0, hi=ordered.length;
     while(lo<hi){const mid=Math.floor((lo+hi)/2);if(prefixEnd[mid]<=cue.start)lo=mid+1;else hi=mid;}
@@ -60,9 +60,12 @@ export function alignAcousticGroups(cues: readonly TimedTranscriptCue[], interva
       coverage.set(interval.group,current);
     }
     const ranked=[...coverage].sort((a,b)=>b[1].seconds-a[1].seconds);
-    if (!ranked.length || ranked[0][1].seconds/span<0.8 || (ranked[1]?.[1].seconds??0)>0.05) {unresolved++;return cue;}
+    if ((ranked[1]?.[1].seconds??0)>0.05) {unresolved++;return {...cue,acousticReview:'multiple-groups' as const};}
+    if (!ranked.length || ranked[0][1].seconds/span<0.8) {unresolved++;return {...cue,acousticReview:'insufficient-coverage' as const};}
     assigned++;
-    return {...cue,acousticGroup:ranked[0][0]};
+    const next={...cue,acousticGroup:ranked[0][0]};
+    delete next.acousticReview;
+    return next;
   });
   return {cues:result,assigned,unresolved,preserved};
 }
@@ -76,10 +79,15 @@ export function assignAcousticGroupRole(cues:readonly TimedTranscriptCue[],group
       classifyImportedSpeaker(cue.speaker).speakerRole!=='unknown' &&
       classifyImportedSpeaker(cue.speaker).speakerRole!==targetRole))return {cues:[...cues],changed};
   const result=cues.map((cue,index)=>{
-    if(cueAcousticGroup(cue)!==group || classifyImportedSpeaker(cue.speaker).speakerRole!=='unknown')return cue;
+    if(cue.acousticReview || cueAcousticGroup(cue)!==group || classifyImportedSpeaker(cue.speaker).speakerRole!=='unknown')return cue;
     const language=classifyImportedSpeaker(cue.speaker).language;
     changed.push(index);
     return {...cue,acousticGroup:group,speaker:language==='unknown'?label:label+' ('+language+')'};
   });
   return {cues:result,changed};
+}
+
+/** Only selected, non-excluded cues can block application. No selection is changed. */
+export function pendingAcousticSelection(cues:readonly TimedTranscriptCue[],indices:readonly number[],excludeInterpreter:boolean):number[] {
+  return [...new Set(indices)].filter(index=>Number.isSafeInteger(index)&&index>=0&&index<cues.length&&Boolean(cues[index].acousticReview)&&(!excludeInterpreter||classifyImportedSpeaker(cues[index].speaker).speakerRole!=='interpreter')).sort((a,b)=>a-b);
 }

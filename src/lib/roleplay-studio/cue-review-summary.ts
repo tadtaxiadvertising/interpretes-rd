@@ -56,7 +56,7 @@ export function overlappingSelectedTimedCueIndices(
 /** Identify candidate turns requiring an operator's attention, without inferring voices. */
 export function cueRequiresEditorialReview(cue: TimedTranscriptCue): boolean {
   const { speakerRole, language } = classifyImportedSpeaker(cue.speaker);
-  return speakerRole === 'unknown' || speakerRole === 'interpreter' || language === 'unknown' ||
+  return Boolean(cue.acousticReview) || speakerRole === 'unknown' || speakerRole === 'interpreter' || language === 'unknown' ||
     hasStudioProfileLanguageMismatch(speakerRole, language) ||
     (Number.isFinite(cue.start) && Number.isFinite(cue.end) &&
       cue.end - cue.start > 60);
