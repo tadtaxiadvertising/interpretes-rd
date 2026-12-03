@@ -59,6 +59,21 @@ describe('Studio finalization presentation',()=>{
     expect(fireEvent.click(handoff)).toBe(false);
     expect(props.onContinue).toHaveBeenCalledOnce();
   });
+  it('keeps preparation and assignment separate in the guided view',()=>{
+    const {props,rerender}=setup({guidedStep:'prepare',readyAssignment:{token:'opaque-token',partKey:'c'}});
+    expect(screen.queryByRole('link',{name:'Continuar a asignación'})).toBeNull();
+    expect(screen.getByText(/Paquete listo. Avanza al paso de asignación/)).toBeVisible();
+    expect(props.onContinue).not.toHaveBeenCalled();
+    rerender(<StudioFinalizationPanel {...props} guidedStep="assign"/>);
+    expect(screen.getByRole('link',{name:'Continuar a asignación'})).toBeVisible();
+    expect(screen.queryByRole('combobox',{name:'Parte del roleplay'})).toBeNull();
+    expect(screen.getByText(/El paquete es temporal/)).toBeVisible();
+    expect(screen.getByRole('region',{name:'Seguimiento de producción'})).toBeVisible();
+    expect(props.onContinue).not.toHaveBeenCalled();
+    rerender(<StudioFinalizationPanel {...props} guidedStep="assign" readyAssignment={null}/>);
+    expect(screen.queryByRole('link',{name:'Continuar a asignación'})).toBeNull();
+    expect(screen.getByRole('combobox',{name:'Parte del roleplay'})).toBeVisible();
+  });
   it('preserves a prepared part when switching is declined in either selector',()=>{
     const {props}=setup({selectedPublicationPart:parts[2],readyAssignment:{token:'opaque-token',partKey:'c'}});
     const confirm=vi.spyOn(window,'confirm').mockReturnValue(false);

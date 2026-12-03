@@ -109,6 +109,26 @@ describe('Audio Studio stale subtitle playback requests', () => {
     expect(player.isConnected).toBe(true);
   });
 
+  it('separates final quality and package preparation without initiating assignment', async () => {
+    await importReview();
+    fireEvent.click(screen.getByRole('button',{name:'Iniciar flujo guiado'}));
+    fireEvent.click(screen.getByRole('button',{name:/Aplicar selección al editor/}));
+    const nav=screen.getByRole('navigation',{name:'Etapas del flujo guiado'});
+    fireEvent.click(within(nav).getByRole('button',{name:/4. Exportación/}));
+    const finalNav=screen.getByRole('navigation',{name:'Etapas de finalización'});
+    expect(within(finalNav).getByRole('button',{name:/1. Calidad/}).getAttribute('aria-current')).toBe('step');
+    expect(screen.getByRole('region',{name:'Calidad antes de publicar'})).toBeTruthy();
+    expect(screen.queryByRole('heading',{name:'Preparar paquete del roleplay'})).toBeNull();
+    expect(within(finalNav).getByRole('button',{name:/3. Asignación/})).toHaveProperty('disabled',true);
+    fireEvent.click(within(finalNav).getByRole('button',{name:'Siguiente: Preparación'}));
+    expect(screen.queryByRole('region',{name:'Calidad antes de publicar'})).toBeNull();
+    expect(screen.getByRole('heading',{name:'Preparar paquete del roleplay'})).toBeTruthy();
+    expect(within(finalNav).getByRole('button',{name:'Siguiente: Asignación'})).toHaveProperty('disabled',true);
+    expect(screen.queryByRole('link',{name:'Continuar a asignación'})).toBeNull();
+    fireEvent.click(within(finalNav).getByRole('button',{name:'Anterior paso de finalización'}));
+    expect(screen.getByRole('region',{name:'Calidad antes de publicar'})).toBeTruthy();
+  });
+
   it('navigates across pages in guided review without changing the global selection', async () => {
     await importReview(65);
     fireEvent.click(screen.getByRole('button',{name:'Iniciar flujo guiado'}));

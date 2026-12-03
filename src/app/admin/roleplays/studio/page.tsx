@@ -9,6 +9,7 @@ import { ArrowLeft, AudioLines, Plus } from 'lucide-react';
 import { StudioGuidedNavigation, stageForStudioAnchor, type StudioGuidedStage } from './StudioGuidedNavigation';
 import guidedStyles from './studio-guided.module.css';
 import { StudioGuidedTransport } from './StudioGuidedTransport';
+import { StudioFinalizationSteps, type StudioFinalStep } from './StudioFinalizationSteps';
 import { ROLEPLAY_MAX_SCENARIOS, ROLEPLAY_RESPONSE_MAX_DURATION_SEC } from '@/lib/roleplay-limits';
 import {
   parseTimedTranscriptForReviewWithDiagnostics, toPublishableStudioSegments,
@@ -307,6 +308,9 @@ export default function RoleplayStudioPage() {
   const [showGuidedImportTools, setShowGuidedImportTools] = useState(false);
   const [guidedWaveformOpen, setGuidedWaveformOpen] = useState(false);
   const [guidedToolsOpen, setGuidedToolsOpen] = useState(true);
+  const [guidedFinalStep, setGuidedFinalStep] = useState<StudioFinalStep>('quality');
+  const finalStepHeading = useRef<HTMLHeadingElement>(null);
+  const focusFinalStep = useRef(false);
   const guidedHeading = useRef<HTMLHeadingElement>(null);
   const requestGuideFocus = useRef(false);
   const revealGuidedStage = (stage: StudioGuidedStage, advanceFocus = false) => {
@@ -591,6 +595,7 @@ export default function RoleplayStudioPage() {
     setShowGuidedImportTools(false);
     setGuidedWaveformOpen(false);
     setGuidedToolsOpen(true);
+    setGuidedFinalStep('quality');
     setGuidedCueList(false);
     setGuidedCueIndex(null);
     setGuidedCueFiltersOpen(false);
@@ -2614,6 +2619,24 @@ export default function RoleplayStudioPage() {
   const activeGuideStage = guidedStage === null ? null : !sourceReady ? 'source' : guidedStage === 'finish' && !segments.length ? 'edit' : guidedStage;
   const guidedEditing = activeGuideStage === null || activeGuideStage === 'edit';
   const guidedFinishing = activeGuideStage === null || activeGuideStage === 'finish';
+  const guidedFinalizing = activeGuideStage === 'finish' && !workspaceActive;
+  const finalStep = guidedFinalStep === 'assign' && !readyAssignment ? 'prepare' : guidedFinalStep;
+  useEffect(() => {
+    if (guidedFinalStep === 'assign' && !readyAssignment) setGuidedFinalStep('prepare');
+  }, [guidedFinalStep, readyAssignment]);
+  useEffect(() => {
+    if (!guidedFinalizing || !focusFinalStep.current) return;
+    focusFinalStep.current = false;
+    finalStepHeading.current?.focus({preventScroll:true});
+    finalStepHeading.current?.scrollIntoView?.({block:'nearest'});
+  }, [guidedFinalizing, finalStep]);
+  const goFinalStep = (step: StudioFinalStep) => {
+    if (busy || draftBusy || analyzingSilences || (step === 'assign' && !readyAssignment) || step === finalStep) return;
+    stopPreview();
+    stopPairPreview();
+    focusFinalStep.current = true;
+    setGuidedFinalStep(step);
+  };
   const guidedDesk = activeGuideStage === 'edit' && focusMode && !workspaceActive;
   const toolsVisible = guidedToolsOpen || timelineOpen || reviewCenterOpen || trashOpen || focusBatchToolsOpen;
   const guidedCueReview = activeGuideStage === 'transcript' && !guidedCueList;
@@ -4128,13 +4151,19 @@ export default function RoleplayStudioPage() {
           {!workspaceActive && segments.length > 0 && <nav aria-label="Volver a edición" className="flex flex-wrap gap-2">
             <a href="#studio-turns" className="theme-action-secondary inline-flex min-h-11 items-center rounded-lg px-3 py-2 text-xs font-semibold">Volver a intervenciones</a>
           </nav>}
+          {guidedFinalizing && <StudioFinalizationSteps active={finalStep} hasPackage={Boolean(readyAssignment)} disabled={busy || draftBusy || analyzingSilences}
+            issues={issueTurns.length} pending={readyUnconfirmedCount} hasPendingTranscript={reviewCues.length>0} onChange={goFinalStep}/>}
+          {guidedFinalizing && <h3 key={finalStep} ref={finalStepHeading} tabIndex={-1} className={guidedStyles.enter+' text-lg font-semibold text-[var(--foreground)]'}>{finalStep==='quality'?'Revisar calidad del proyecto':finalStep==='prepare'?'Preparar los cortes del roleplay':'Paquete listo para asignar'}</h3>}
+          {!workspaceActive && error && <p role="alert" className="rounded-lg border border-red-500/30 bg-red-500/10 p-3 text-sm text-[var(--theme-danger)]">{error}</p>}
+          {!workspaceActive && notice && <p role="status" className="rounded-lg border border-emerald-500/30 bg-emerald-500/10 p-3 text-sm text-[var(--theme-success)]">{notice}</p>}
+          <div hidden={guidedFinalizing && finalStep!=='quality'} className={`space-y-3 ${guidedFinalizing?guidedStyles.enter:''}`}>
           {segments.length > 0 && !sourceRequiresLocal && !hasCompound && (
             <StudioConsecutivePreview
               sourceUrl={url}
               sourceDuration={duration}
               segments={segments}
               interruptRevision={editorPlaybackRevision}
-              enabled={workspaceActive ? workspaceTab === 'finish' : guidedFinishing}
+              enabled={workspaceActive ? workspaceTab === 'finish' : guidedFinishing && (!guidedFinalizing || finalStep==='quality')}
               onStart={pauseEditorialAudio}
             />
           )}
@@ -4144,8 +4173,6 @@ export default function RoleplayStudioPage() {
               Utiliza «Escuchar unido» para revisar cada unión física antes de generar el ZIP local.
             </p>
           )}
-          {!workspaceActive && error && <p role="alert" className="rounded-lg border border-red-500/30 bg-red-500/10 p-3 text-sm text-[var(--theme-danger)]">{error}</p>}
-          {!workspaceActive && notice && <p role="status" className="rounded-lg border border-emerald-500/30 bg-emerald-500/10 p-3 text-sm text-[var(--theme-success)]">{notice}</p>}
           {segments.length > 0 && (
             <section aria-label="Calidad antes de publicar" className="space-y-3 rounded-xl border border-[var(--theme-control-border)] bg-[var(--theme-panel)] p-3">
               <h3 className="text-base font-semibold text-[var(--foreground)]">Calidad antes de publicar</h3>
@@ -4192,6 +4219,9 @@ export default function RoleplayStudioPage() {
               <p className="text-xs text-[var(--text-secondary)]">Esta revisión es editorial; la preparación del paquete mantiene sus validaciones independientes.</p>
             </section>
           )}
+          {guidedFinalizing && reviewCues.length>0 && <button type="button" disabled={busy || draftBusy || analyzingSilences} onClick={()=>goGuidedStage('transcript')} className="theme-action-secondary min-h-11 rounded-lg px-3 py-2 text-sm font-semibold">Revisar selección de transcripción pendiente</button>}
+          </div>
+          <div hidden={guidedFinalizing && finalStep!=='prepare'} className={`space-y-3 ${guidedFinalizing?guidedStyles.enter:''}`}>
           {segments.length > 0 && <section aria-label="Conservar proyecto antes de asignar" className="space-y-2 rounded-xl border border-[var(--theme-control-border)] bg-[var(--theme-panel)] p-3">
             <h3 className="text-sm font-semibold text-[var(--foreground)]">Conservar proyecto antes de asignar</h3>
             <p className="text-xs text-[var(--text-secondary)]">Guarda el proyecto maestro y conserva la grabación original para continuar con otras partes. El JSON no incluye el audio, la transcripción privada ni el historial de deshacer.</p>
@@ -4205,11 +4235,14 @@ export default function RoleplayStudioPage() {
             </div>
             <p role="status" aria-label="Respaldo antes de asignar" className="text-xs text-[var(--text-secondary)]">{recoveryStatus || (recoveryEnabled ? 'Guardado local activo.' : 'Guardado local no activo. Conserva el JSON antes de salir.')}</p>
           </section>}
+          </div>
+          <div hidden={guidedFinalizing && finalStep==='quality'} className="space-y-3">
           {segments.length > 0 && <StudioTopicPicker value={editorialTopic} onChange={selection => {
             editorialMetadataRevision.current += 1;
             setEditorialTopic(selection);
           }} disabled={busy || draftBusy || analyzingSilences}/>}
           <StudioFinalizationPanel
+            guidedStep={guidedFinalizing && finalStep!=='quality' ? finalStep : undefined}
             segmentCount={segments.length} expandedEditor={expandedEditor}
             publicationPlan={publicationPlan} currentWavPlan={currentWavPlan} selectedPublicationPart={selectedPublicationPart}
             hasAudio={Boolean(audio)} duration={duration} sourceRequiresLocal={sourceRequiresLocal} hasCompound={hasCompound}
@@ -4267,6 +4300,7 @@ export default function RoleplayStudioPage() {
                     catch (cause) { event.preventDefault(); setError(cause instanceof Error ? cause.message : 'No se pudo transferir el paquete.'); }
                   }}
           />
+          </div>
           </div>
           </div>
         </section>
