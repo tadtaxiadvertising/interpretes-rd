@@ -90,7 +90,7 @@ test.describe('complete isolated editor',()=>{
       await page.getByRole('button',{name:'Confirmar y avanzar'}).tap();
       await profile.getByRole('button',{name:'Hispanohablante · ES',exact:true}).tap();
       await page.getByRole('button',{name:'Confirmar y avanzar'}).tap();
-      await profile.getByRole('button',{name:'Intérprete original — excluir · EN',exact:true}).tap();
+      await profile.getByRole('button',{name:'Intérprete original — excluir',exact:true}).tap();
       await expect(page.getByRole('button',{name:'Confirmar y avanzar'})).toBeDisabled();
       await page.getByRole('button',{name:'Excluir y avanzar'}).tap();
       await expect(page.getByRole('status',{name:'Confirmaciones editoriales'})).toContainText('2/2');
@@ -294,7 +294,8 @@ test.describe('guided default editor',()=>{
       await page.getByRole('button',{name:'Confirmar y avanzar'}).click();
       await profile.getByRole('button',{name:'Hispanohablante · ES',exact:true}).click();
       await page.getByRole('button',{name:'Confirmar y avanzar'}).click();
-      await profile.getByRole('button',{name:'Intérprete original — excluir · EN',exact:true}).click();
+      await profile.getByRole('button',{name:'Intérprete original — excluir',exact:true}).click();
+      await profile.getByRole('button',{name:'Español',exact:true}).click();
       await page.getByRole('button',{name:'Excluir y avanzar'}).click();
       await expect(page.getByRole('status',{name:'Confirmaciones editoriales'})).toContainText('2/2');
       await page.getByRole('button',{name:'Revisión completa · Ir a finalizar'}).click();

@@ -34,7 +34,7 @@ describe('Roleplay Studio waveforms and bilingual speaker editing', () => {
 
   const profileGroups = () => screen.getAllByRole('group', { name: /Perfil de intervención / });
   const profileGroup = () => screen.getByRole('group', { name: /Perfil de intervención / });
-  const profileLabels = { doctor: 'Cliente · EN', patient: 'Hispanohablante · ES', interpreter: 'Intérprete original — excluir · EN' } as const;
+  const profileLabels = { doctor: 'Cliente · EN', patient: 'Hispanohablante · ES', interpreter: 'Intérprete original — excluir' } as const;
   function chooseProfile(role: keyof typeof profileLabels, index?: number) {
     fireEvent.click(within(index === undefined ? profileGroup() : profileGroups()[index])
       .getByRole('button', { name: profileLabels[role] }));
@@ -1222,7 +1222,7 @@ describe('Roleplay Studio waveforms and bilingual speaker editing', () => {
     fireEvent.keyDown(article(), { key: '2' });
     expect(metadata(profileGroup())).toEqual({ role: 'patient', language: 'es' });
     fireEvent.keyDown(article(), { key: '3' });
-    expect(metadata(profileGroup())).toEqual({ role: 'interpreter', language: 'en' });
+    expect(metadata(profileGroup())).toEqual({ role: 'interpreter', language: 'es' });
     expect(screen.getByRole('button', { name: 'Confirmar y avanzar' })).toHaveProperty('disabled', true);
     expect(screen.getByText(/Intervenciones \(2\/25\)/)).toBeTruthy();
     const search = screen.getByRole('searchbox', { name: 'Buscar intervenciones' });

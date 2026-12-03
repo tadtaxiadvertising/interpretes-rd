@@ -33,9 +33,10 @@ describe('Audio Studio compact editing', () => {
   });
 
   function chooseProfile(index: number, profile: 'client' | 'spanish' | 'interpreter') {
-    const labels = { client: 'Cliente · EN', spanish: 'Hispanohablante · ES', interpreter: 'Intérprete original — excluir · EN' };
+    const labels = { client: 'Cliente · EN', spanish: 'Hispanohablante · ES', interpreter: 'Intérprete original — excluir' };
     fireEvent.click(within(screen.getByRole('group', { name: 'Perfil de intervención ' + index }))
       .getByRole('button', { name: labels[profile] }));
+    if(profile==='interpreter')fireEvent.click(within(screen.getByRole('group',{name:'Idioma del intérprete en intervención '+index})).getByRole('button',{name:'Inglés',exact:true}));
   }
 
   function displayedLanguages() {

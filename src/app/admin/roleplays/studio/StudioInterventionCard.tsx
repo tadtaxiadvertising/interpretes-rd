@@ -5,7 +5,7 @@ import { Trash2 } from 'lucide-react';
 import { ROLEPLAY_RESPONSE_MAX_DURATION_SEC } from '@/lib/roleplay-limits';
 import { formatStudioTime as formatTime } from '@/lib/roleplay-studio/format-time';
 import { studioSelectedSeconds, validStudioRanges, studioEdgePreview, studioBoundaryNudge, type StudioCutRange } from '@/lib/roleplay-studio/compound-cuts';
-import { makeNeutralSegmentTitle, studioEditorialProfile, studioProfileSelection, type StudioLanguage, type StudioSpeakerRole } from '@/lib/roleplay-studio/speaker-profiles';
+import { makeNeutralSegmentTitle, studioEditorialProfile, studioProfileSelection, hasStudioProfileLanguageMismatch, type StudioLanguage, type StudioSpeakerRole } from '@/lib/roleplay-studio/speaker-profiles';
 import type { BoundaryProposal } from '@/lib/roleplay-studio/boundary-proposals';
 
 export type StudioIntervention = {
@@ -99,16 +99,22 @@ function StudioInterventionCard({
       {([
         ['doctor', 'en', 'Cliente'],
         ['patient', 'es', 'Hispanohablante'],
-        ['interpreter', 'en', 'Intérprete original — excluir'],
+        ['interpreter', null, 'Intérprete original — excluir'],
       ] as const).map(([speakerRole, language, label]) => (
         <button key={speakerRole} type="button"
-          aria-pressed={activeProfile === speakerRole && segment.language === language}
-          onClick={() => update(segment.id, studioProfileSelection(segment.speakerRole, speakerRole))}
-          className={`min-h-11 min-w-0 whitespace-normal break-words rounded-lg border px-2 py-2 text-sm font-semibold focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--theme-focus)] ${speakerRole === 'interpreter' ? 'col-span-2 sm:col-span-1' : ''} ${activeProfile === speakerRole && segment.language === language ? 'theme-action-primary' : 'theme-action-secondary'}`}>
-          {label} · {language.toUpperCase()}
+          aria-pressed={activeProfile === speakerRole && (language === null || segment.language === language)}
+          onClick={() => update(segment.id, studioProfileSelection(segment.speakerRole, speakerRole, segment.language))}
+          className={`min-h-11 min-w-0 whitespace-normal break-words rounded-lg border px-2 py-2 text-sm font-semibold focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--theme-focus)] ${speakerRole === 'interpreter' ? 'col-span-2 sm:col-span-1' : ''} ${activeProfile === speakerRole && (language === null || segment.language === language) ? 'theme-action-primary' : 'theme-action-secondary'}`}>
+          {label}{language ? ' · '+language.toUpperCase() : ''}
         </button>
       ))}
-      {(!activeProfile || segment.language !== profile?.language) && (
+      {activeProfile==='interpreter' && <div role="group" aria-label={'Idioma del intérprete en intervención '+(index+1)} className="col-span-full flex flex-wrap items-center gap-1.5">
+        <span className="text-xs text-[var(--text-secondary)]">Idioma hablado:</span>
+        {([['en','Inglés'],['es','Español'],['unknown','Por revisar']] as const).map(([language,label])=><button key={language} type="button"
+          aria-pressed={segment.language===language} onClick={()=>update(segment.id,{language})}
+          className={'min-h-11 rounded-lg px-2 text-xs font-semibold '+(segment.language===language?'theme-action-primary':'theme-action-secondary')}>{label}</button>)}
+      </div>}
+      {(!activeProfile || segment.language==='unknown' || hasStudioProfileLanguageMismatch(segment.speakerRole,segment.language)) && (
         <span className="col-span-full text-xs text-[var(--theme-warning)]">Perfil o idioma pendiente de revisar</span>
       )}
     </div>

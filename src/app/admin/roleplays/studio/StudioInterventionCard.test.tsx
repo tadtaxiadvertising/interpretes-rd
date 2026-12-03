@@ -190,11 +190,21 @@ describe('controlled intervention editor',()=>{
     expect(profile.querySelectorAll('button')).toHaveLength(3);
     expect(screen.getAllByRole('group',{name:'Perfil de intervención 3'})).toHaveLength(1);
   });
-  it('offers exactly three profiles in compact view and assigns English to interpreter',()=>{
+  it('offers exactly three profiles in compact view without guessing interpreter language',()=>{
     const {props}=setup({compactRows:true,expandedSegmentId:null,segment:{...segment,speakerRole:'unknown',language:'unknown'}});
     expect(screen.getByRole('group',{name:'Perfil de intervención 3'}).querySelectorAll('button')).toHaveLength(3);
-    fireEvent.click(screen.getByRole('button',{name:'Intérprete original — excluir · EN'}));
-    expect(props.update).toHaveBeenCalledExactlyOnceWith('turn-a',{speakerRole:'interpreter',language:'en'});
+    fireEvent.click(screen.getByRole('button',{name:'Intérprete original — excluir'}));
+    expect(props.update).toHaveBeenCalledExactlyOnceWith('turn-a',{speakerRole:'interpreter',language:'unknown'});
+  });
+  it('keeps a Spanish interpreter profile active and changes language independently',()=>{
+    const {props}=setup({segment:{...segment,speakerRole:'interpreter',language:'es'}});
+    expect(screen.getByRole('button',{name:'Intérprete original — excluir'}).getAttribute('aria-pressed')).toBe('true');
+    expect(screen.getByRole('button',{name:'Español',exact:true}).getAttribute('aria-pressed')).toBe('true');
+    expect(screen.queryByText('Perfil o idioma pendiente de revisar')).toBeNull();
+    fireEvent.click(screen.getByRole('button',{name:'Intérprete original — excluir'}));
+    expect(props.update).toHaveBeenCalledWith('turn-a',{speakerRole:'interpreter',language:'es'});
+    fireEvent.click(screen.getByRole('button',{name:'Inglés',exact:true}));
+    expect(props.update).toHaveBeenCalledWith('turn-a',{language:'en'});
   });
   it('keeps compact profile choices and grouped cutting tools directly available',()=>{
     const {props}=setup({compactRows:true,focusMode:false,expandedSegmentId:null,
@@ -202,7 +212,7 @@ describe('controlled intervention editor',()=>{
     const profiles=screen.getByRole('group',{name:'Perfil de intervención 3'});
     expect(profiles.querySelectorAll('button')).toHaveLength(3);
     expect(profiles.className).toContain('grid-cols-2');
-    expect(screen.getByRole('button',{name:'Intérprete original — excluir · EN'}).className).toContain('col-span-2');
+    expect(screen.getByRole('button',{name:'Intérprete original — excluir'}).className).toContain('col-span-2');
     const tools=screen.getByRole('group',{name:'Herramientas de intervención 3'});
     for (const button of tools.querySelectorAll('button')) expect(button.className).toContain('min-h-11');
     expect(screen.getByRole('heading',{level:3}).className).not.toContain('truncate');

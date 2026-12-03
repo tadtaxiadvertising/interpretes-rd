@@ -2873,7 +2873,7 @@ export default function RoleplayStudioPage() {
           if (key === '1' || key === '2' || key === '3') {
             event.preventDefault();
             update(focusedTurn.segment.id, studioProfileSelection(focusedTurn.segment.speakerRole,
-              key === '1' ? 'doctor' : key === '2' ? 'patient' : 'interpreter'));
+              key === '1' ? 'doctor' : key === '2' ? 'patient' : 'interpreter', focusedTurn.segment.language));
             return;
           }
           if (key === 'ArrowLeft' || key === 'ArrowRight') {
