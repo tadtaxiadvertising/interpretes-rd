@@ -51,6 +51,26 @@ describe('Admin roleplay import concurrency', () => {
     });
   };
 
+  it('never publishes a custom preview group and restores individual assignment when switching modes',async()=>{
+    const fetcher=vi.fn().mockResolvedValue({ok:true,json:async()=>({success:true,data:{recipients:[{id:17,status:'eligible'}]}})});
+    vi.stubGlobal('fetch',fetcher);
+    render(<NewRoleplayForm interpreters={[{id:12,name:'Intérprete de prueba'}]} candidates={[{id:17,name:'Candidata de prueba'}]}/>);
+    fireEvent.click(screen.getByRole('button',{name:'Grupo de candidatos (vista previa)'}));
+    fireEvent.click(screen.getByRole('checkbox',{name:/Candidata de prueba/}));
+    await act(async()=>{fireEvent.click(screen.getByRole('button',{name:'Comprobar elegibilidad del grupo'}));});
+    const publish=screen.getByRole('button',{name:'Publicación personalizada aún no habilitada'});
+    expect(publish).toBeDisabled();
+    fireEvent.click(publish);
+    expect(fetcher).toHaveBeenCalledOnce();
+    expect(fetcher.mock.calls[0][0]).toContain('participantType=selected-candidates&participantId=17');
+    expect(fetcher.mock.calls[0][1].method).toBeUndefined();
+    fireEvent.click(screen.getByRole('button',{name:'Intérprete',exact:true}));
+    expect(screen.queryByRole('region',{name:'Selección de grupo personalizado'})).toBeNull();
+    expect(screen.getByRole('button',{name:'Crear roleplay'})).toBeEnabled();
+    expect(screen.getByLabelText(/Destinatario ·/)).toHaveProperty('value','');
+    expect(fetcher).toHaveBeenCalledOnce();
+  });
+
   it('finds recipients by exact internal ID and retains the chosen recipient across search reset', () => {
     const request=vi.fn();
     vi.stubGlobal('fetch',request);
