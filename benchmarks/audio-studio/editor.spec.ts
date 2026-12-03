@@ -58,6 +58,8 @@ test.describe('complete isolated editor',()=>{
         requests.push(url.pathname);return route.abort();
       });
       await page.setViewportSize({width,height:844});
+      // Preserve the independent full-layout regression journeys.
+      await page.addInitScript(()=>sessionStorage.setItem('studio-guided-view','full'));
       await page.goto('/editor.html');
       await page.locator('#studio-audio').setInputFiles({name:'synthetic.wav',mimeType:'audio/wav',buffer:wav()});
       await expect(page.locator('#studio-transcript')).toBeVisible();
@@ -266,4 +268,59 @@ test.describe('complete isolated editor',()=>{
       await testInfo.attach('editor-transfer.json',{body:JSON.stringify({width,...result,cancelledTransferPreserved:true,assignmentImportVerified:true,recipientSelected:true,blockedRequests:requests.length},null,2),contentType:'application/json'});
     });
   }
+});
+
+test.describe('guided default editor',()=>{
+  for(const width of [390,1280]){
+    test('opens guided by default and prepares a reviewed package at '+width+'px',async({page,context})=>{
+      await context.route('**/*',route=>{
+        const url=new URL(route.request().url());
+        return url.origin==='http://127.0.0.1:4178'&&!url.pathname.startsWith('/api/')?route.continue():route.abort();
+      });
+      await page.setViewportSize({width,height:844});
+      await page.goto('/editor.html');
+      const nav=page.getByRole('navigation',{name:'Etapas del flujo guiado'});
+      await expect(nav).toBeVisible();
+      await expect(nav.getByRole('progressbar')).toHaveAttribute('aria-valuenow','1');
+      await page.locator('#studio-audio').setInputFiles({name:'synthetic.wav',mimeType:'audio/wav',buffer:wav()});
+      await expect(page.getByRole('button',{name:'Continuar a transcripción',exact:true})).toBeEnabled();
+      await page.getByRole('button',{name:'Continuar a transcripción',exact:true}).click();
+      await expect(nav.getByRole('progressbar')).toHaveAttribute('aria-valuenow','2');
+      await page.locator('#studio-transcript').setInputFiles({name:'synthetic.srt',mimeType:'application/x-subrip',buffer:srt});
+      await expect(nav.getByRole('progressbar')).toHaveAttribute('aria-valuenow','3');
+      const profile=page.getByRole('group',{name:/Perfil de intervención /});
+      await expect(profile).toHaveCount(1);
+      await profile.getByRole('button',{name:'Cliente · EN',exact:true}).click();
+      await page.getByRole('button',{name:'Confirmar y avanzar'}).click();
+      await profile.getByRole('button',{name:'Hispanohablante · ES',exact:true}).click();
+      await page.getByRole('button',{name:'Confirmar y avanzar'}).click();
+      await profile.getByRole('button',{name:'Intérprete original — excluir · EN',exact:true}).click();
+      await page.getByRole('button',{name:'Excluir y avanzar'}).click();
+      await expect(page.getByRole('status',{name:'Confirmaciones editoriales'})).toContainText('2/2');
+      await page.getByRole('button',{name:'Revisión completa · Ir a finalizar'}).click();
+      const finalNav=page.getByRole('navigation',{name:'Etapas de finalización'});
+      await expect(finalNav.getByRole('button',{name:/3. Asignación/})).toBeDisabled();
+      await finalNav.getByRole('button',{name:'Siguiente: Preparación'}).click();
+      await page.getByRole('button',{name:'Preparar WAV local para asignación'}).click();
+      await expect(finalNav.getByRole('button',{name:'Siguiente: Asignación'})).toBeEnabled();
+      await expect(page.getByRole('link',{name:'Continuar a asignación'})).toHaveCount(0);
+      await finalNav.getByRole('button',{name:'Siguiente: Asignación'}).click();
+      const handoff=page.getByRole('link',{name:'Continuar a asignación'});
+      await expect(handoff).toBeVisible();
+      const token=new URL((await handoff.getAttribute('href'))!,'http://127.0.0.1:4178').searchParams.get('studioTransfer')!;
+      expect(await page.evaluate(t=>window.inspectEditorTransfer(t),token)).toBeNull();
+      // No upload or publication, and the page never overflows horizontally.
+      expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBeLessThanOrEqual(width+1);
+    });
+  }
+  test('remembers the full-view preference across reload',async({page,context})=>{
+    await context.route('**/*',route=>new URL(route.request().url()).origin==='http://127.0.0.1:4178'&&!new URL(route.request().url()).pathname.startsWith('/api/')?route.continue():route.abort());
+    await page.goto('/editor.html');
+    await page.getByRole('button',{name:'Vista completa',exact:true}).click();
+    await page.reload();
+    await expect(page.getByRole('button',{name:'Iniciar flujo guiado'})).toBeVisible();
+    await page.getByRole('button',{name:'Iniciar flujo guiado'}).click();
+    await page.reload();
+    await expect(page.getByRole('navigation',{name:'Etapas del flujo guiado'})).toBeVisible();
+  });
 });

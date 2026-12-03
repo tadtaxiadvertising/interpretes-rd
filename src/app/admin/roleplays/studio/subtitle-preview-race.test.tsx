@@ -11,6 +11,8 @@ vi.mock('next/link', () => ({
 
 describe('Audio Studio stale subtitle playback requests', () => {
   beforeEach(() => {
+    // Legacy-view coverage explicitly opts into the alternative layout.
+    sessionStorage.setItem('studio-guided-view','full');
     let id = 0;
     vi.stubGlobal('crypto', { randomUUID: () => 'cue-preview-' + ++id });
     Object.defineProperty(URL, 'createObjectURL', {
@@ -104,7 +106,7 @@ describe('Audio Studio stale subtitle playback requests', () => {
     expect(player.currentTime).toBe(5);
     expect(sessionStorage.getItem('studio-guided-view')).toBe('guided');
     fireEvent.click(screen.getByRole('button',{name:'Vista completa'}));
-    expect(sessionStorage.getItem('studio-guided-view')).toBeNull();
+    expect(sessionStorage.getItem('studio-guided-view')).toBe('full');
     expect(screen.getByRole('heading',{name:'Intervenciones (0/25)'})).toBeTruthy();
     expect(player.isConnected).toBe(true);
   });

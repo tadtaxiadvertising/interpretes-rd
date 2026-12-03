@@ -15,6 +15,8 @@ vi.mock('@/lib/roleplay-studio/long-media', async importOriginal => ({
 }));
 
 beforeEach(() => {
+    // Legacy-view coverage explicitly opts into the alternative layout.
+    sessionStorage.setItem('studio-guided-view','full');
   localStorage.removeItem(STUDIO_RECOVERY_KEY);
   vi.useFakeTimers();
   vi.stubGlobal('crypto', { randomUUID: () => 'recovery-turn' });
@@ -24,6 +26,7 @@ beforeEach(() => {
   vi.spyOn(window, 'confirm').mockReturnValue(true);
 });
 afterEach(() => {
+    sessionStorage.removeItem('studio-guided-view');
   cleanup();
   vi.restoreAllMocks();
   vi.unstubAllGlobals();

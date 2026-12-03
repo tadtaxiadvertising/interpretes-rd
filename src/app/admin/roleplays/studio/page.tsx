@@ -299,11 +299,11 @@ export default function RoleplayStudioPage() {
   const [advancedTurnId, setAdvancedTurnId] = useState<string | null>(null);
   const [immersiveMode, setImmersiveMode] = useState(false);
   const [workspaceTab, setWorkspaceTab] = useState<'edit' | 'finish'>('edit');
-  const [guidedStage, setGuidedStage] = useState<StudioGuidedStage | null>(null);
+  const [guidedStage, setGuidedStage] = useState<StudioGuidedStage | null>('source');
   // Store only the display preference for this tab, never content or source metadata.
   useEffect(() => {
-    try { if (sessionStorage.getItem('studio-guided-view') === 'guided') setGuidedStage('source'); }
-    catch { /* Storage may be disabled. The ordinary view remains available. */ }
+    try { if (sessionStorage.getItem('studio-guided-view') === 'full') setGuidedStage(null); }
+    catch { /* Storage may be disabled. Guided mode and the view switch remain available. */ }
   }, []);
   const [showGuidedImportTools, setShowGuidedImportTools] = useState(false);
   const [guidedWaveformOpen, setGuidedWaveformOpen] = useState(false);
@@ -1611,6 +1611,7 @@ export default function RoleplayStudioPage() {
         setFocusMode(true);
       }
       setSegments(restored.map(segment => ({ ...segment, id: crypto.randomUUID() })));
+      revealGuidedStage('edit', true);
       setCaptionTexts({});
       setReviewCues([]);
       setChosenCueIndices([]);
@@ -2683,6 +2684,7 @@ export default function RoleplayStudioPage() {
     setSegmentSearch('');
     setShowPendingReview(false);
     setExpandedEditor(restored.length > ROLEPLAY_MAX_SCENARIOS);
+    revealGuidedStage('edit', true);
     setFocusMode(true);
     setWorkspaceTab('edit');
     setAdvancedTurnId(null);
@@ -2818,6 +2820,7 @@ export default function RoleplayStudioPage() {
   const goGuidedStage = (stage: StudioGuidedStage) => {
     if (!guidedSteps.some(step => step.stage === stage && step.available) || busy || draftBusy || analyzingSilences) return;
     if (activeGuideStage === stage) { guidedHeading.current?.focus({preventScroll:true}); return; }
+    if (recoveryVerifying || waitingCombinedMetadata || happyScribeImporting || happyScribeMediaImporting) return;
     if (stage === 'transcript') setShowGuidedImportTools(false);
     stopPreview();
     stopPairPreview();
@@ -2915,7 +2918,7 @@ export default function RoleplayStudioPage() {
       </header>
       <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[var(--border)] bg-[var(--theme-panel)] p-3">
         <div className="min-w-0 flex-1"><p className="text-sm font-semibold text-[var(--foreground)]">Flujo guiado de Audio Studio</p><p className="text-xs text-[var(--text-secondary)]">Una etapa a la vez, sin perder tu edición ni recorrer toda la página.</p></div>
-        {activeGuideStage === null ? <button type="button" disabled={busy || draftBusy || analyzingSilences} onClick={()=>goGuidedStage(stageForStudioAnchor(recommendedStepId ?? '') ?? 'source')} className="theme-action-primary min-h-11 rounded-lg px-4 py-2 text-sm font-semibold">Iniciar flujo guiado</button> : <button type="button" onClick={()=>{stopPreview();stopPairPreview();setGuidedStage(null);setWorkspaceTab('edit');try{sessionStorage.removeItem('studio-guided-view');}catch{/* Optional preference. */}}} className="theme-action-secondary min-h-11 rounded-lg px-4 py-2 text-sm font-semibold">Vista completa</button>}
+        {activeGuideStage === null ? <button type="button" disabled={busy || draftBusy || analyzingSilences} onClick={()=>goGuidedStage(stageForStudioAnchor(recommendedStepId ?? '') ?? 'source')} className="theme-action-primary min-h-11 rounded-lg px-4 py-2 text-sm font-semibold">Iniciar flujo guiado</button> : <button type="button" onClick={()=>{stopPreview();stopPairPreview();setGuidedStage(null);setWorkspaceTab('edit');try{sessionStorage.setItem('studio-guided-view','full');}catch{/* Optional preference. */}}} className="theme-action-secondary min-h-11 rounded-lg px-4 py-2 text-sm font-semibold">Vista completa</button>}
       </div>
       {activeGuideStage !== null && <StudioGuidedNavigation steps={guidedSteps} active={activeGuideStage} recommended={stageForStudioAnchor(recommendedStepId ?? '')} headingRef={guidedHeading} disabled={busy || draftBusy || analyzingSilences} onChange={goGuidedStage}/>}
       {activeGuideStage !== null && <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[var(--theme-control-border)] bg-[var(--theme-surface-muted)] p-2" aria-label="Recomendación del flujo guiado" role="region">
@@ -2982,6 +2985,10 @@ export default function RoleplayStudioPage() {
             // picker is cancelled. Preserve the existing source and edits.
             if (file) chooseAudio(file);
           }} />
+        {activeGuideStage==='source' && sourceReady && <div className="mt-3 flex flex-wrap items-center gap-2 rounded-lg border border-[var(--theme-control-border)] p-2">
+          <p className="min-w-0 flex-1 text-xs text-[var(--text-secondary)]">Grabación lista · {formatTime(duration)}. Continúa a transcripción o revisa las opciones de recuperación en esta etapa.</p>
+          <button type="button" disabled={recoveryBlocked || recoveryVerifying} onClick={()=>goGuidedStage('transcript')} className="theme-action-primary min-h-11 rounded-lg px-3 py-2 text-sm font-semibold disabled:opacity-50">Continuar a transcripción</button>
+        </div>}
         <div className="mt-2 space-y-2 rounded-lg border border-[var(--border)] p-2 sm:p-3">
           <h3 className="text-sm font-semibold text-[var(--foreground)]">Recuperación local del proyecto</h3>
           <p className="text-xs text-[var(--text-secondary)]">Opcional. Solo en equipos de confianza: otros usuarios de este navegador podrían acceder al respaldo. Elimínalo al terminar.</p>

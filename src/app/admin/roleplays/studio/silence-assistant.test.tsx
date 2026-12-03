@@ -11,6 +11,8 @@ vi.mock('next/link', () => ({
 
 describe('Audio Studio pause assistant is advisory, never auto-publishing', () => {
   beforeEach(() => {
+    // Legacy-view coverage explicitly opts into the alternative layout.
+    sessionStorage.setItem('studio-guided-view','full');
     let id = 0;
     vi.stubGlobal('crypto', { randomUUID: () => 'silence-' + ++id });
     Object.defineProperty(URL, 'createObjectURL', {
@@ -26,6 +28,7 @@ describe('Audio Studio pause assistant is advisory, never auto-publishing', () =
   });
 
   afterEach(() => {
+    sessionStorage.removeItem('studio-guided-view');
     cleanup();
     vi.restoreAllMocks();
     vi.unstubAllGlobals();
