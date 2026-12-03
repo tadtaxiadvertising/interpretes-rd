@@ -124,6 +124,36 @@ describe('Audio Studio stale subtitle playback requests', () => {
     expect(screen.getByText(/Intervenciones \(68\/500\)/)).toBeTruthy();
   });
 
+  it('applies more than 100 guided turns and jumps to the final transcript cue', async () => {
+    sessionStorage.removeItem('studio-guided-view');
+    vi.spyOn(HTMLMediaElement.prototype, 'play').mockResolvedValue(undefined);
+    const { container } = render(<RoleplayStudioPage />);
+    fireEvent.change(screen.getByLabelText(/Grabación original MP3/i), {
+      target: { files: [new File(['ID3'], 'expanded.mp3', { type: 'audio/mpeg' })] },
+    });
+    const player = container.querySelector('audio')!;
+    Object.defineProperty(player, 'duration', { configurable: true, value: 300 });
+    fireEvent.loadedMetadata(player);
+    const stamp = (seconds: number) => '00:' + String(Math.floor(seconds / 60)).padStart(2, '0') +
+      ':' + String(seconds % 60).padStart(2, '0') + ',000';
+    const content = Array.from({ length: 120 }, (_, i) =>
+      (i + 1) + '\n' + stamp(i * 2) + ' --> ' + stamp(i * 2 + 1) + '\nCliente (en): Synthetic').join('\n\n');
+    const file = new File(['srt'], 'expanded.srt', { type: 'text/plain' });
+    Object.defineProperty(file, 'text', { value: async () => content });
+    await act(async () => {
+      fireEvent.change(screen.getByLabelText(/Opcional: importar tiempos de transcripción/i), {
+        target: { files: [file] },
+      });
+    });
+    expect(screen.getByText(/120 turnos disponibles y 120 seleccionados/)).toBeTruthy();
+    fireEvent.change(screen.getByRole('combobox', { name: 'Ir a turno de transcripción' }), { target: { value: '119' } });
+    expect(screen.getByText('Turno de teclado: 120')).toBeTruthy();
+    fireEvent.keyDown(document.activeElement!, { key: 'Enter' });
+    expect(screen.getByText('Turno de teclado: 120')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Aplicar selección al editor (120)' }));
+    expect(screen.getByText(/Intervenciones \(120\/500\)/)).toBeTruthy();
+  });
+
   it('preserves the source and review across guided stages and returns to the full view', async () => {
     const player = await importReview();
     fireEvent.click(screen.getByRole('button',{name:'Iniciar flujo guiado'}));
