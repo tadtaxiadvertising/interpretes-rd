@@ -41,9 +41,10 @@ vi.mock('@/lib/api-auth', () => ({ actorFromBearer: vi.fn() }));
 
 import { POST } from './route';
 
-function bulkRequest(count = 1, participantType = 'all-active-interpreters'): NextRequest {
+function bulkRequest(count = 1, participantType = 'all-active-interpreters', selectedIds: string[] = []): NextRequest {
   const form = new FormData();
   form.set('participantType', participantType);
+  selectedIds.forEach(id=>form.append('selectedParticipantId',id));
   form.set('scenarios', JSON.stringify(Array.from({ length: count }, (_, index) => ({
     title: `Consulta de prueba ${index + 1}`,
     durationLimitSec: 120,
@@ -91,6 +92,73 @@ describe('bulk roleplay creation: avoid unnecessary storage uploads', () => {
 
   afterEach(() => {
     vi.unstubAllEnvs();
+  });
+
+  it('does not publish custom groups unless explicitly enabled',async()=>{
+    vi.stubEnv('ROLEPLAY_CUSTOM_GROUP_PUBLICATION_ENABLED','false');
+    const response=await POST(bulkRequest(1,'selected-candidates',['31']));
+    expect(response.status).toBe(503);
+    expect(mocks.openCandidates).not.toHaveBeenCalled();
+    expect(mocks.upload).not.toHaveBeenCalled();
+    expect(mocks.transaction).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    {type:'selected-candidates',ids:[]},
+    {type:'selected-interpreters',ids:['11','11']},
+    {type:'selected-candidates',ids:['0']},
+    {type:'all-candidates',ids:['31']},
+    {type:'all-active-interpreters',ids:['11']},
+    {type:'selected-interpreters',ids:Array.from({length:51},(_,i)=>String(i+1))},
+  ])('rejects invalid or ambiguous custom group $type',async({type,ids})=>{
+    vi.stubEnv('ROLEPLAY_CUSTOM_GROUP_PUBLICATION_ENABLED','true');
+    const response=await POST(bulkRequest(1,type,ids));
+    expect(response.status).toBe(400);
+    expect(mocks.openCandidates).not.toHaveBeenCalled();
+    expect(mocks.activeInterpreters).not.toHaveBeenCalled();
+    expect(mocks.upload).not.toHaveBeenCalled();
+    expect(mocks.transaction).not.toHaveBeenCalled();
+  });
+
+  it('does not expand a selected interpreter group or upload when the selected person is blocked',async()=>{
+    vi.stubEnv('ROLEPLAY_CUSTOM_GROUP_PUBLICATION_ENABLED','true');
+    mocks.activeInterpreters.mockResolvedValue([{id:11},{id:22}]);
+    mocks.existingSessions.mockResolvedValue([{interpreterId:11}]);
+    const response=await POST(bulkRequest(1,'selected-interpreters',['11']));
+    expect(response.status).toBe(409);
+    expect((await response.json())).toMatchObject({requestedCount:1,skippedCount:1,unavailableCount:0});
+    expect(mocks.activeInterpreters).toHaveBeenCalledWith({where:{status:'Activo',id:{in:[11]}},select:{id:true},orderBy:{id:'asc'}});
+    expect(mocks.existingSessions).toHaveBeenCalledWith({where:{interpreterId:{in:[11]},recruitmentCandidateId:null,status:{in:blockingAssignmentStatuses(true)}},select:{interpreterId:true}});
+    expect(mocks.upload).not.toHaveBeenCalled();
+    expect(mocks.transaction).not.toHaveBeenCalled();
+  });
+
+  it('publishes only selected eligible candidates, shares audio, and counts unavailable recipients',async()=>{
+    vi.stubEnv('ROLEPLAY_CUSTOM_GROUP_PUBLICATION_ENABLED','true');
+    vi.stubEnv('NEXT_PUBLIC_SUPABASE_URL','https://storage.example');
+    vi.stubEnv('SUPABASE_SERVICE_ROLE_KEY','test-only');
+    mocks.openCandidates.mockResolvedValue([{id:32},{id:31},{id:99}]);
+    mocks.existingSessions.mockResolvedValue([]);
+    mocks.upload.mockResolvedValue({error:null});
+    const create=vi.fn().mockResolvedValueOnce({id:'selected-31'}).mockResolvedValueOnce({id:'selected-32'});
+    const accessCreate=vi.fn().mockResolvedValue({});
+    const lookup=vi.fn().mockResolvedValueOnce({id:31}).mockResolvedValueOnce({id:32});
+    const tx={
+      $queryRaw:vi.fn().mockResolvedValue([{locked:1}]),
+      recruitmentCandidate:{findFirst:lookup},
+      roleplaySession:{findFirst:vi.fn().mockResolvedValue(null),create},
+      roleplayAccess:{create:accessCreate},
+    };
+    mocks.transaction.mockImplementationOnce(async callback=>callback(tx));
+    const response=await POST(bulkRequest(1,'selected-candidates',['33','32','31']));
+    expect(response.status,await response.clone().text()).toBe(200);
+    expect((await response.json()).data).toMatchObject({bulk:true,requestedCount:3,createdCount:2,skippedCount:0,unavailableCount:1,sessionIds:['selected-31','selected-32']});
+    expect(mocks.openCandidates).toHaveBeenCalledWith({where:{applications:{some:{status:{notIn:['HIRED','REJECTED','WITHDRAWN','EXPIRED']}}},id:{in:[31,32,33]}},select:{id:true},orderBy:{id:'asc'}});
+    expect(mocks.upload).toHaveBeenCalledOnce();
+    expect(create.mock.calls.map(call=>call[0].data.recruitmentCandidateId)).toEqual([31,32]);
+    expect(create.mock.calls[0][0].data.baseAudioUrl).toBe(create.mock.calls[1][0].data.baseAudioUrl);
+    expect(accessCreate).toHaveBeenCalledTimes(2);
+    expect(lookup.mock.calls.map(call=>call[0].where.id)).toEqual([31,32]);
   });
 
   it('rejects oversized declared batches before parsing or touching the database', async () => {
