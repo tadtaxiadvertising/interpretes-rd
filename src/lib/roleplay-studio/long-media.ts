@@ -1,13 +1,13 @@
 import { ROLEPLAY_MAX_SCENARIOS, ROLEPLAY_RESPONSE_MAX_DURATION_SEC } from '@/lib/roleplay-limits';
 import type { StudioLanguage, StudioSpeakerRole } from './speaker-profiles';
-import { STUDIO_MAX_EDITOR_SEGMENTS, type StudioDraftSegment } from './draft';
+import { MAX_STUDIO_DRAFT_CHARS, STUDIO_MAX_EDITOR_SEGMENTS, type StudioDraftSegment } from './draft';
 import { validStudioRanges } from './compound-cuts';
 
 export const MAX_LOCAL_MEDIA_BYTES = 8 * 1024 * 1024 * 1024;
 export const MAX_LOCAL_MEDIA_SECONDS = 12 * 3600;
 export const DIRECT_ZIP_MAX_BYTES = 15 * 1024 * 1024;
 export const DIRECT_ZIP_MAX_SECONDS = 7200;
-export const LOCAL_DRAFT_MAX_CHARS = 180_000;
+export const LOCAL_DRAFT_MAX_CHARS = MAX_STUDIO_DRAFT_CHARS;
 export const FINGERPRINT_SAMPLE_BYTES = 128 * 1024;
 export const LOCAL_DRAFT_FORMAT = 'interpretes-rd-studio-long-local-project';
 
@@ -145,7 +145,7 @@ export function openLongMediaDraft(
 ): StudioDraftSegment[] {
   checkedSource(sourceSizeBytes, sourceDurationSeconds, sourceSampleSha256);
   if (!raw || raw.length > LOCAL_DRAFT_MAX_CHARS) {
-    throw new Error('El proyecto JSON está vacío o supera 180 KB.');
+    throw new Error('El proyecto JSON está vacío o supera 1 MB.');
   }
   let parsed: unknown;
   try { parsed = JSON.parse(raw); } catch { throw new Error('El proyecto no contiene JSON válido.'); }
