@@ -1785,7 +1785,7 @@ export default function RoleplayStudioPage() {
     setTurnActionFeedback(null);
     if (purpose === 'assignment') setAssignmentPackage(null);
     const masterOrder = [...segments].sort((a, b) => a.start - b.start);
-    if (part && !publicationPlan.parts.includes(part)) {
+    if (part && !publicationPlan.parts.some(candidate => candidate === part)) {
       setError('La parte seleccionada cambió. Vuelve a elegirla antes de preparar el paquete.');
       return;
     }
