@@ -14,10 +14,13 @@ export type SequentialAssignmentHistory = {
   projectVersionId:string|null;
   partNumber:number|null;
   partDigest:string|null;
+  /** Canonical per-session QA verdict from trusted persisted evidence. Never
+   * infer success solely from EVALUATED, a mutable candidate summary or UI. */
+  qaVerdict?:'passed'|'failed'|'unknown';
 };
 export type SequentialPartDecision =
   | {allowed:true}
-  | {allowed:false;reason:'invalid-project'|'unknown-part'|'inconsistent-history'|'duplicate-part'|'blocking-other-session'|'previous-part-missing'|'previous-part-not-reviewed'|'previous-part-failed'|'future-part-exists'};
+  | {allowed:false;reason:'invalid-project'|'unknown-part'|'inconsistent-history'|'duplicate-part'|'blocking-other-session'|'previous-part-missing'|'previous-part-not-reviewed'|'previous-part-failed'|'previous-part-verdict-unverified'|'future-part-exists'};
 
 const MAX_PARTS=500;
 const DIGEST=/^[a-f0-9]{64}$/;
@@ -54,8 +57,11 @@ export function evaluateSequentialPart(
   for(let number=1;number<requestedPart;number++){
     const previous=sameVersion.get(number);
     if(!previous) return deny('previous-part-missing');
-    if(previous.status==='FAILED') return deny('previous-part-failed');
+    if(previous.status==='FAILED' || previous.qaVerdict==='failed') return deny('previous-part-failed');
     if(previous.status!=='EVALUATED'&&previous.status!=='PASSED') return deny('previous-part-not-reviewed');
+    // Both passing and failing QA writes use EVALUATED in current code.
+    // Even legacy PASSED is not proof of a canonical verified part verdict.
+    if(previous.qaVerdict!=='passed') return deny('previous-part-verdict-unverified');
   }
   return {allowed:true};
 }
