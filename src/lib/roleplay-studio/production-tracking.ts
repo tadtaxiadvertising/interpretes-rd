@@ -1,9 +1,9 @@
 import { fingerprintLocalMedia } from './long-media';
-import type { StudioDraftSegment } from './draft';
+import { STUDIO_MAX_EDITOR_SEGMENTS, type StudioDraftSegment } from './draft';
 import { STUDIO_RECOVERY_KEY, updateRecoveryProduction, type RecoveryProductionReceipt } from './recovery';
 
 export type ProductionStatus = 'transferred' | 'verified' | 'unconfirmed' | 'created';
-const MAX_RECORDS = 100;
+const MAX_RECORDS = STUDIO_MAX_EDITOR_SEGMENTS;
 const fingerprints = new WeakMap<File, Promise<string>>();
 const records = new Map<string, ProductionStatus>();
 let transfer: { token: string; key: string; expectedBackup?: string; backupUnavailable?: boolean } | null = null;
