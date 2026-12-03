@@ -68,3 +68,42 @@ Las pruebas sintéticas cubren el umbral, fallo evaluado, error crítico, nota a
 `sequential-project-result.ts` compone la política de progresión y el verificador QA. Recibe el historial completo de un único destinatario bajo un futuro bloqueo de servidor; valida identidad de partes, digest, unicidad de sesión y de QA dentro de la versión, y no permite huecos ni partes posteriores a una pendiente/fallida. Conserva el bloqueo de sesiones ajenas. El resultado distingue incompleto, revisión requerida, completo e inválido, y propone la siguiente parte únicamente si la política aislada lo permite. No genera una nota global cuando hay evidencia pendiente, inválida o no aprobada.
 
 Como propuesta provisional de presentación, solo cuando todas las partes tienen aprobación verificada se calcula la media aritmética de sus notas, con el mismo peso por parte y redondeo a dos decimales mediante centésimas enteras. No se permite compensar una parte fallida con otra alta. Una media por intervención, duración o dificultad puede producir un resultado distinto; antes de persistir o usar esta nota debe aprobarse el criterio de agregación y la semántica de aprobación completa con QA/reclutamiento. Este cálculo no modifica resultRoleplay, no emite un recibo de aprobación y no autoriza avanzar a entrevista. No se han conectado rutas ni ejecutado migraciones.
+
+## Registro persistente — diseño SQL aislado
+
+Propuesta: [roleplay-sequential-registry.sql](staged-sql/roleplay-sequential-registry.sql). **No es una migración activa.** Está fuera de prisma/migrations, no modifica tablas existentes, no otorga permisos, no realiza backfill y termina deliberadamente con ROLLBACK. La revisión local no dispone de PostgreSQL; queda pendiente ejecutar pruebas de integración en un servidor desechable sin conexiones a producción.
+
+| Entidad | Identidad | Restricción principal |
+|---|---|---|
+| roleplay_projects | UUID emitido por servidor | Identidad estable, sin audio ni datos clínicos |
+| roleplay_project_versions | UUID + proyecto/número de versión | Manifiesto SHA-256, total declarado y sellado irreversible |
+| roleplay_project_parts | versión + número | Digest de paquete canónico y orden contiguo antes de sellar |
+| roleplay_project_assignments | sesión existente | Un destinatario exacto, versión sellada, parte y digest; unicidad por destinatario/versión/parte |
+
+El borrador de versión y todas sus partes deben crearse y sellarse en una sola transacción del futuro servicio; ante un fallo se revierte todo. El sellado comprueba cantidad y rango de partes (la PK garantiza unicidad); las inserciones de partes bloquean la fila padre. El servidor calculará los digests completos, no confiará en declaraciones de cliente. El SQL solo comprueba formato, identidad y referencias, no la correspondencia de un hash con el contenido. No se alteran los índices activos de roleplay_sessions ni el vínculo único con QA. Los UUID deberán emitirse con un generador del servidor. Una versión nueva exige revisión del ejercicio, no reemplaza las asignaciones existentes.
+
+### Bloqueos antes de convertir el diseño en una migración
+
+- La comprobación de propietario del vínculo bloquea la fila de sesión al insertar y aplica precedencia del candidato. No cubre todavía cambios posteriores de propietario por escritores legacy. Auditar esos escritores y diseñar una restricción de propiedad permanente (o guard en sesiones) antes de habilitar; probar carreras con UPDATE, DELETE y publicaciones paralelas.
+- Las referencias RESTRICT bloquean borrar sesiones, candidatos e intérpretes que tengan asignaciones. Es una propuesta de preservación de evidencia, **no una decisión de retención aprobada**. El proceso actual de eliminación de candidato cancela sesiones y elimina el candidato en una transacción; con vínculos nuevos podría fallar. Diseñar eliminación/anónimización y conciliación explícitas, sin perder QA ni dejar datos huérfanos. No activar hasta resolver este conflicto. Tampoco autorizar TRUNCATE ni escritura directa por administradores de aplicación.
+- RLS habilitada sin políticas públicas y REVOKE FROM PUBLIC no eliminan permisos explícitos heredados/default ACL ni bypass de propietario. Inspeccionar roles efectivos, default ACL, membresías, grants y bypass RLS de Supabase/PostgreSQL; otorgar mínimos permisos al rol servidor solo tras revisión. Nunca exponer estas tablas a cliente o RPC público.
+- El SQL no garantiza la progresión ni la aprobación QA. La futura publicación debe tomar los mismos advisory locks existentes, leer historial completo y aplicar las políticas experimentales bajo una transacción, emitir el recibo idempotente en esa misma transacción, verificar el contenido y mantener el índice parcial activo. Se necesita una estrategia adicional para impedir escritores antiguos de crear sesiones o mutar su propiedad durante un proyecto.
+- El recibo de grupo y el resultado QA agregado se mantienen fuera del esquema propuesto hasta definir su semántica, versión de fórmula y política de retención. No almacenar notas duplicadas ni un estado de aprobación que pueda desviarse de la sesión.
+- La reversión del borrador SQL es transaccional. Un futuro rollback de despliegue tras tener datos debe conservar los registros: desactivar rutas, restaurar código compatible, exportar/verificar evidencia y decidir explícitamente una recuperación; no ejecutar DROP CASCADE ni borrados automáticos.
+
+### Matriz de aceptación para PostgreSQL aislado
+
+| Caso | Resultado requerido |
+|---|---|
+| Sellar versión sin partes, con huecos o fuera de rango | Rechazo sin escrituras parciales |
+| Mutar versión sellada, insertar/modificar/borrar parte sellada | Rechazo |
+| Dos transacciones compitiendo por añadir parte y sellar | Versión consistente; probar READ COMMITTED y aislamiento superior |
+| Vincular parte inexistente, digest distinto o versión no sellada | Rechazo |
+| Vincular sesión a otro candidato o intérprete, candidato histórico con intérprete provisional | Rechazo salvo propiedad auténtica del candidato |
+| Reutilizar sesión o asignar misma versión/parte al mismo destinatario | Rechazo de unicidad, incluida carrera concurrente |
+| Dos destinatarios distintos con el mismo número/versión | Permitido si propietarios y sesiones son distintos |
+| Borrar sesión/propietario vinculado o cambiar propietario por ruta antigua | Evaluar contrato de retención y guard futuro; no habilitar mientras exista vía de inconsistencia |
+| Lectura/escritura con rol cliente o grants por defecto | Rechazo comprobado con roles reales de prueba |
+| Migración de prueba y rollback | Sesiones antiguas e índices permanecen intactos |
+
+La propuesta no acredita que estos casos hayan pasado. Es necesario un entorno PostgreSQL desechable, una revisión independiente y un PR separado de migración cuando se resuelvan las dependencias de producto/infraestructura.
