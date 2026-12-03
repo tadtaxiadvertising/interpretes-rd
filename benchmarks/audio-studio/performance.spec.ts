@@ -2,6 +2,7 @@ import { expect, test } from '@playwright/test';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { dirname } from 'node:path';
 import type { BenchmarkSample } from './fixture';
+import { STUDIO_MAX_EDITOR_SEGMENTS } from '../../src/lib/roleplay-studio/draft';
 
 function summarize(samples: number[]) {
   const sorted = [...samples].sort((a, b) => a - b);
@@ -18,8 +19,8 @@ test('profiles real Chromium timeline commits with a synthetic maximum-size proj
   });
   await page.goto('/');
   await page.getByRole('combobox', { name: 'Escala de intervenciones' }).selectOption('0');
-  await expect(page.getByTestId('studio-window-segment')).toHaveCount(100);
-  await expect(page.getByRole('button', { name: /^Intervención: Intervención / })).toHaveCount(100);
+  await expect(page.getByTestId('studio-window-segment')).toHaveCount(STUDIO_MAX_EDITOR_SEGMENTS);
+  await expect(page.getByRole('button', { name: /^Intervención: Intervención / })).toHaveCount(STUDIO_MAX_EDITOR_SEGMENTS);
   await expect(page.getByText('Vista de tiempo simplificada')).toBeVisible();
 
   const cdp = await context.newCDPSession(page);
@@ -39,7 +40,7 @@ test('profiles real Chromium timeline commits with a synthetic maximum-size proj
       schemaVersion: 1,
       browser: browser.version(),
       viewport: page.viewportSize(),
-      project: { intervals: 100, simulatedDurationSeconds: 43200 },
+      project: { intervals: STUDIO_MAX_EDITOR_SEGMENTS, simulatedDurationSeconds: 43200 },
       ticks: result.ticks,
       commitMs: summarize(result.commitMs),
       frameIntervalMs: summarize(result.frameIntervalMs),
@@ -70,7 +71,7 @@ test('profiles real Chromium timeline commits with a synthetic maximum-size proj
 test('speaker cut labels and keyboard focus remain legible in both workspace themes', async ({ page }) => {
   await page.goto('/?contrast');
   await page.getByRole('combobox', { name: 'Escala de intervenciones' }).selectOption('0');
-  await expect(page.getByRole('button', { name: /^Intervención: Intervención / })).toHaveCount(100);
+  await expect(page.getByRole('button', { name: /^Intervención: Intervención / })).toHaveCount(STUDIO_MAX_EDITOR_SEGMENTS);
   const excluded = page.getByRole('button', { name: 'Excluida: Corte excluido de prueba' });
   await expect(excluded).toBeVisible();
   for (const theme of ['light', 'dark']) {
@@ -93,7 +94,7 @@ test('speaker cut labels and keyboard focus remain legible in both workspace the
         return { ratio: (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05), opacity: css.opacity, fill: css.backgroundColor };
       });
     });
-    expect(colors).toHaveLength(101);
+    expect(colors).toHaveLength(STUDIO_MAX_EDITOR_SEGMENTS + 1);
     expect(new Set(colors.map(color => color.fill)).size).toBe(6);
     for (const color of colors) {
       expect(color.ratio, theme).toBeGreaterThanOrEqual(4.5);
@@ -227,7 +228,7 @@ test.describe('mobile focus navigation', () => {
         await expect(selector).toHaveValue('turn-1');
         await nav.getByRole('button', { name: 'Confirmar y avanzar' }).tap();
         await expect(selector).toHaveValue('turn-2');
-        await expect(nav.getByRole('status')).toContainText('Intervención 3 de 100');
+        await expect(nav.getByRole('status')).toContainText(`Intervención 3 de ${STUDIO_MAX_EDITOR_SEGMENTS}`);
         await nav.getByRole('button', { name: 'Escuchar intervención activa' }).tap();
         await expect(nav.getByRole('button', { name: 'Detener fragmento activo' })).toHaveAttribute('aria-pressed', 'true');
         await nav.getByRole('button', { name: 'Pausar audio' }).tap();
