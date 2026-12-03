@@ -1664,12 +1664,12 @@ describe('Roleplay Studio waveforms and bilingual speaker editing', () => {
     expect(document.activeElement?.id).toBe('studio-srt-cue-0');
     fireEvent.click(screen.getByRole('checkbox', { name: 'Seleccionar turno 1' }));
     expect(navigation.getByRole('status').textContent).toContain('2 turnos con alertas en la vista actual');
-    fireEvent.click(screen.getByRole('button', { name: 'Ampliar selección compatible (hasta 100)' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Completar selección editorial (hasta 500)' }));
     expect(screen.getByRole('checkbox', { name: 'Seleccionar turno 1' })).toHaveProperty('checked', true);
     expect(navigation.getByRole('button', { name: 'Ir a primera alerta' })).toBeTruthy();
     expect(navigation.getByRole('button', { name: 'Retirar de la selección y continuar' })).toHaveProperty('disabled', true);
     expect(player.play).not.toHaveBeenCalled();
-    expect(screen.getByText(/Intervenciones \(0\/100\)/)).toBeTruthy();
+    expect(screen.getByText(/Intervenciones \(0\/500\)/)).toBeTruthy();
     fireEvent.click(navigation.getByRole('button', { name: 'Ir a primera alerta' }));
     expect(document.activeElement?.id).toBe('studio-srt-cue-0');
     fireEvent.click(screen.getByRole('button', { name: 'Restablecer filtros SRT' }));
@@ -1690,7 +1690,7 @@ describe('Roleplay Studio waveforms and bilingual speaker editing', () => {
         target: { files: [file] },
       });
     });
-    fireEvent.click(screen.getByRole('button', { name: 'Ampliar selección compatible (hasta 100)' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Completar selección editorial (hasta 500)' }));
     expect(screen.getByText(/62 turnos disponibles y 62 seleccionados/)).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: 'Revisar 62 turnos con alertas' }));
     fireEvent.click(screen.getByRole('button', { name: 'Siguiente página SRT' }));
@@ -1705,18 +1705,18 @@ describe('Roleplay Studio waveforms and bilingual speaker editing', () => {
     expect(document.activeElement?.id).toBe('studio-srt-cue-60');
     expect(screen.getByRole('spinbutton', { name: 'Página de intervenciones SRT' })).toHaveProperty('value', '2');
     expect(screen.getByRole('button', { name: 'Aplicar selección al editor (62)' })).toHaveProperty('disabled', false);
-    expect(screen.getByText(/Intervenciones \(0\/100\)/)).toBeTruthy();
+    expect(screen.getByText(/Intervenciones \(0\/500\)/)).toBeTruthy();
     expect(player.play).not.toHaveBeenCalled();
 
     // Shrinking the visible alerts to one page must also clamp the stored page.
     fireEvent.click(screen.getByRole('button', { name: 'Deseleccionar esta página (2)' }));
     expect(screen.getByRole('spinbutton', { name: 'Página de intervenciones SRT' })).toHaveProperty('value', '1');
     expect(screen.getByText(/62 turnos disponibles y 60 seleccionados/)).toBeTruthy();
-    fireEvent.click(screen.getByRole('button', { name: 'Ampliar selección compatible (hasta 100)' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Completar selección editorial (hasta 500)' }));
     expect(screen.getByText(/62 turnos disponibles y 62 seleccionados/)).toBeTruthy();
     expect(screen.getByRole('spinbutton', { name: 'Página de intervenciones SRT' })).toHaveProperty('value', '1');
     expect(screen.getByRole('checkbox', { name: 'Seleccionar turno 1' })).toHaveProperty('checked', true);
-    expect(screen.getByText(/Intervenciones \(0\/100\)/)).toBeTruthy();
+    expect(screen.getByText(/Intervenciones \(0\/500\)/)).toBeTruthy();
     expect(player.play).not.toHaveBeenCalled();
   });
 
@@ -1866,10 +1866,10 @@ describe('Roleplay Studio waveforms and bilingual speaker editing', () => {
         target: { files: [file] },
       });
     });
-    fireEvent.click(screen.getByRole('button', { name: 'Ampliar selección compatible (hasta 100)' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Completar selección editorial (hasta 500)' }));
     expect(screen.getByText(/30 turnos disponibles y 30 seleccionados/)).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: 'Aplicar selección al editor (30)' }));
-    expect(screen.getByText(/Intervenciones \(30\/100\)/)).toBeTruthy();
+    expect(screen.getByText(/Intervenciones \(30\/500\)/)).toBeTruthy();
     expect(profileGroups()).toHaveLength(1);
     expect(screen.getByRole('button', { name: 'Descargar plan local de cortes (JSON)' })).toHaveProperty('disabled', true);
     expect(screen.getByRole('button', { name: 'Guardar borrador ampliado' })).toBeTruthy();
@@ -1892,7 +1892,7 @@ describe('Roleplay Studio waveforms and bilingual speaker editing', () => {
     expect(createDraft.mock.calls[0][2].map(turn => turn.start)).toEqual([50, 52, 54, 56, 58]);
     expect(createDraft.mock.results[0].value.version).toBe(1);
     expect(downloaded).toEqual(['roleplay-studio-parte-2.json']);
-    expect(screen.getByText(/Intervenciones \(30\/100\)/)).toBeTruthy();
+    expect(screen.getByText(/Intervenciones \(30\/500\)/)).toBeTruthy();
     expect(screen.getByText(/Parte 2 descargada/)).toBeTruthy();
   });
 
