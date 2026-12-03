@@ -281,7 +281,7 @@ describe('Admin roleplay import concurrency', () => {
     render(<NewRoleplayForm interpreters={[]} candidates={[]} />);
 
     chooseManifest();
-    expect(screen.getByRole('status').textContent).toContain('Verificando archivos');
+    expect(screen.getAllByRole('status').some(status=>status.textContent?.includes('Verificando archivos'))).toBe(true);
 
     fireEvent.click(screen.getByRole('button', { name: /Añadir escenario/i }));
     expect(screen.getAllByTestId('draft-scenario')).toHaveLength(2);
