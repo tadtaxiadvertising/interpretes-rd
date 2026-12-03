@@ -1,4 +1,5 @@
 import { ROLEPLAY_MAX_SCENARIOS } from '@/lib/roleplay-limits';
+import { STUDIO_MAX_EDITOR_SEGMENTS } from './draft';
 
 export type PreviewSourceTurn = {
   id: string;
@@ -30,11 +31,12 @@ const MAX_TOTAL_AUDIO_SECONDS = 900;
 export function buildConsecutivePreviewPlan(
   segments: readonly PreviewSourceTurn[],
   sourceDuration: number,
+  purpose: 'package' | 'editor' = 'package',
 ): ConsecutivePreviewPlan {
   if (!Number.isFinite(sourceDuration) || sourceDuration <= 0 ||
       sourceDuration > MAX_SOURCE_SECONDS ||
-      segments.length < 1 || segments.length > ROLEPLAY_MAX_SCENARIOS) {
-    throw new Error('Selecciona un MP3 válido y entre 1 y 25 intervenciones.');
+      segments.length < 1 || segments.length > (purpose === 'editor' ? STUDIO_MAX_EDITOR_SEGMENTS : ROLEPLAY_MAX_SCENARIOS)) {
+    throw new Error(purpose === 'editor' ? 'Selecciona una grabación válida con intervenciones compatibles.' : 'Selecciona un MP3 válido y entre 1 y 25 intervenciones.');
   }
 
   const excludedInterpreterCount = segments.filter(s => s.speakerRole === 'interpreter').length;
@@ -74,7 +76,7 @@ export function buildConsecutivePreviewPlan(
       duration,
     });
   }
-  if (totalAudioSeconds > MAX_TOTAL_AUDIO_SECONDS) {
+  if (purpose === 'package' && totalAudioSeconds > MAX_TOTAL_AUDIO_SECONDS) {
     throw new Error('La selección supera los 15 minutos máximos de audio del paquete.');
   }
 
