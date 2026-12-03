@@ -1510,7 +1510,7 @@ export default function NewRoleplayForm({ interpreters, candidates, initialCandi
         </section>
       )}
       {submissionUncertain && keyedStatus === null && (
-        <p role="status" className="rounded-xl border border-amber-400/25 bg-amber-400/5 px-4 py-3 text-sm text-[var(--theme-warning)]">
+        <p role="status" aria-label="Resultado de creación sin confirmar" className="rounded-xl border border-amber-400/25 bg-amber-400/5 px-4 py-3 text-sm text-[var(--theme-warning)]">
           El servidor no pudo confirmar la operación o se interrumpió la conexión. El roleplay podría haberse creado.
           Conserva este formulario abierto y busca al destinatario del intento original.
           {' '}<Link href="/admin/roleplays" target="_blank" rel="noopener noreferrer" prefetch={false}
