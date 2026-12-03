@@ -8,6 +8,8 @@ export interface TimedTranscriptCue {
   speaker: string | null;
   /** Private local acoustic group, never published as a person or title. */
   acousticGroup?: string;
+  /** Local review hint, never a verified speaker identity or a published field. */
+  acousticReview?: 'multiple-groups' | 'insufficient-coverage';
 }
 
 const MAX_TRANSCRIPT_CHARS = 1_000_000;

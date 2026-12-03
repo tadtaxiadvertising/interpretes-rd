@@ -1,6 +1,6 @@
 // @vitest-environment node
 import { describe, expect, it } from 'vitest';
-import { alignAcousticGroups, assignAcousticGroupRole, parseLocalRttm } from './acoustic-groups';
+import { alignAcousticGroups, assignAcousticGroupRole, parseLocalRttm, pendingAcousticSelection } from './acoustic-groups';
 const row=(start:number,duration:number,id:string,recording='fixture')=>'SPEAKER '+recording+' 1 '+start+' '+duration+' <NA> <NA> '+id+' <NA> <NA>';
 const cue=(start:number,end:number,text:string,speaker:string|null=null)=>({start,end,text,speaker});
 describe('local diarization metadata',()=>{
@@ -20,6 +20,9 @@ describe('local diarization metadata',()=>{
     const result=alignAcousticGroups([cue(0,4,'mixed'),cue(5,8,'gap')],intervals);
     expect(result.assigned).toBe(0);
     expect(result.unresolved).toBe(2);
+    expect(result.cues.map(c=>c.acousticReview)).toEqual(['multiple-groups','insufficient-coverage']);
+    expect(result.cues.map(c=>c.text)).toEqual(['mixed','gap']);
+    expect(result.cues.every(c=>c.speaker===null)).toBe(true);
   });
   it('does not double count overlapping intervals of one group or overwrite labels',()=>{
     const intervals=parseLocalRttm([row(0,1,'a'),row(0.5,1,'a')].join('\n'),4);
@@ -31,6 +34,13 @@ describe('local diarization metadata',()=>{
     const existing=[{...cue(0,2,'Hello','Cliente (en)'),acousticGroup:'speaker 1'},
       {...cue(2,4,'Hola'),acousticGroup:'speaker 1'}];
     expect(assignAcousticGroupRole(existing,'speaker 1','Intérprete').changed).toEqual([]);
+  });
+  it('blocks only selected unresolved cues that will actually be applied',()=>{
+    const pending=[{...cue(0,2,'a','Cliente (en)'),acousticReview:'multiple-groups' as const},
+      {...cue(2,4,'b','Intérprete (es)'),acousticReview:'insufficient-coverage' as const},cue(4,6,'c')];
+    expect(pendingAcousticSelection(pending,[0,1,2,0,-1,99],true)).toEqual([0]);
+    expect(pendingAcousticSelection(pending,[0,1,2],false)).toEqual([0,1]);
+    expect(pendingAcousticSelection(pending,[2],false)).toEqual([]);
   });
   it('rejects other recordings, malformed or out-of-range times',()=>{
     expect(()=>parseLocalRttm(row(0,2,'a')+'\n'+row(2,1,'b','other'),4)).toThrow();

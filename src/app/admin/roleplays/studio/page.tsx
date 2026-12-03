@@ -58,7 +58,7 @@ import { stageStudioHandoff, stageLocalWavHandoff, STUDIO_HANDOFF_MAX_BYTES, typ
 import FocusTimeline from './FocusTimeline';
 import StudioTranscriptLanes from './StudioTranscriptLanes';
 import StudioAcousticReview from './StudioAcousticReview';
-import { assignAcousticGroupRole, cueAcousticGroup } from '@/lib/roleplay-studio/acoustic-groups';
+import { assignAcousticGroupRole, cueAcousticGroup, pendingAcousticSelection } from '@/lib/roleplay-studio/acoustic-groups';
 import type { LocalVadSnapshot } from '@/lib/roleplay-studio/local-vad';
 import LocalVadAssistant from './LocalVadAssistant';
 import StudioConsecutivePreview from './StudioConsecutivePreview';
@@ -703,6 +703,7 @@ export default function RoleplayStudioPage() {
   const applyCueSelection = () => {
     setError('');
     try {
+      if (pendingAcousticSelection(reviewCues, chosenCueIndices, excludeInterpreter).length) throw new Error('Revisa los turnos con incertidumbre acústica antes de aplicar la selección.');
       const chosen = selectTimedCues(reviewCues, chosenCueIndices, selectionPurpose);
       const { selected, excludedCount } = filterInterpreterCues(chosen, excludeInterpreter);
       if (!selected.length) throw new Error('Selecciona al menos una intervención que no esté excluida.');
@@ -2219,6 +2220,8 @@ export default function RoleplayStudioPage() {
         ? cause.message : 'Revisa los tiempos y solapamientos de los turnos seleccionados.' };
     }
   }, [reviewCues, chosenCueIndices, selectionPurpose]);
+  const acousticPendingIndices = useMemo(()=>pendingAcousticSelection(reviewCues,chosenCueIndices,excludeInterpreter),[reviewCues,chosenCueIndices,excludeInterpreter]);
+  const acousticPendingCount = reviewCues.filter(cue=>Boolean(cue.acousticReview)).length;
   const cueReviewSummary = useMemo(
     () => summarizeTimedCueReview(reviewCues, chosenCueIndices, duration),
     [reviewCues, chosenCueIndices, duration],
@@ -3295,6 +3298,10 @@ export default function RoleplayStudioPage() {
           {overlappingSourceCues.size > 0 && <p role="status" aria-label="Solapamientos de origen" className="text-xs leading-5 text-[var(--theme-warning)]">
             {overlappingSourceCues.size} turnos se solapan en la transcripción original. Escucha las zonas marcadas aunque no estén seleccionadas; una selección compatible no garantiza que el audio esté libre de voces simultáneas.
           </p>}
+          {acousticPendingCount>0 && <div role="region" aria-label="Revisión acústica pendiente" className="space-y-2 rounded-lg border border-amber-400/30 p-3">
+            <p className="text-xs text-[var(--theme-warning)]">{acousticPendingCount} turnos con incertidumbre acústica · {acousticPendingIndices.length} seleccionados por revisar antes de aplicar. El RTTM no demuestra identidad ni separa audio simultáneo.</p>
+            <button type="button" disabled={!acousticPendingIndices.length} onClick={()=>{const index=acousticPendingIndices[0];if(index===undefined)return;stopPreview();stopPairPreview();setCueSearch('');setShowOnlySelectedCues(false);setShowCueReviewAlertsOnly(false);setCueAlertFocus(null);setCuePage(Math.floor(index/CUES_PER_PAGE));setGuidedCueIndex(index);}} className="theme-action-secondary min-h-11 rounded-lg px-3 py-2 text-xs font-semibold disabled:opacity-50">Revisar siguiente turno acústico seleccionado</button>
+          </div>}
           <div role="group" aria-label="Estado y aplicación de la selección SRT" className="space-y-2 rounded-lg border border-[var(--border)] bg-[var(--theme-panel)] p-2.5">
             <div className="flex flex-wrap items-center justify-between gap-2">
           <p role="status" aria-label="Estado de selección SRT"
@@ -3304,7 +3311,7 @@ export default function RoleplayStudioPage() {
               : `Audio seleccionado: ${formatTime(cueSelectionStatus.seconds)}${expandedEditor ? ' (proyecto editorial; exportación limitada a 15:00)' : ' de 15:00 como máximo'}. Verifica los roles antes de aplicar.`}
           </p>
           <button type="button" onClick={applyCueSelection}
-            disabled={cueSelectionStatus.issue !== null}
+            disabled={cueSelectionStatus.issue !== null || acousticPendingIndices.length>0}
             className="theme-action-primary min-h-11 rounded-lg px-4 py-2 text-sm font-semibold disabled:cursor-not-allowed disabled:opacity-40">
             Aplicar selección al editor ({chosenCueIndices.length})
           </button>
@@ -3525,7 +3532,7 @@ export default function RoleplayStudioPage() {
               if (revision!==subtitleImportRevision.current) return;
               subtitleImportRevision.current+=1;
               setReviewCues(next);
-              setNotice('Grupos acústicos añadidos a la revisión. Los cortes aplicados no se modificaron.');
+              setNotice('Grupos acústicos añadidos a la revisión. Los turnos dudosos conservan su selección y requieren revisión individual. Los cortes aplicados no se modificaron.');
             }}
             onAssign={(group,label)=>{
               const result=assignAcousticGroupRole(reviewCues,group,label);
@@ -3570,6 +3577,10 @@ export default function RoleplayStudioPage() {
                   </p>
                   <StudioTranscriptCueText text={cue.text} turnNumber={index + 1}/>
                   {cueAcousticGroup(cue) && <p className="mt-1 text-xs text-[var(--text-secondary)]">Grupo de origen: {cueAcousticGroup(cue)}</p>}
+                  {cue.acousticReview && <div className="mt-2 space-y-2 rounded-md border border-amber-400/30 p-2">
+                    <p className="text-xs text-[var(--theme-warning)]">{cue.acousticReview==='multiple-groups'?'Más de un grupo acústico intersecta este turno.':'Cobertura acústica insuficiente para atribuir este turno.'} Escucha el fragmento y confirma el perfil e idioma; si no es utilizable, puedes dejarlo fuera de la selección.</p>
+                    <button type="button" disabled={imported.speakerRole==='unknown'||imported.language==='unknown'} onClick={()=>{subtitleImportRevision.current+=1;setReviewCues(previous=>previous.map((item,i)=>{if(i!==index)return item;const next={...item};delete next.acousticReview;return next;}));setNotice('Incertidumbre acústica revisada manualmente. No se modificaron los tiempos ni la selección.');}} className="theme-action-secondary min-h-11 rounded-md px-2 text-xs font-semibold disabled:opacity-50">He escuchado y revisado este turno</button>
+                  </div>}
                   {<div role="group" aria-label={`Asignar perfil al turno ${index + 1}`} className="mt-2 flex flex-wrap gap-1.5">
                     {([
                       ['Cliente · en','Cliente (en)'],

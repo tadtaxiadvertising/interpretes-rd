@@ -29,7 +29,7 @@ export default function StudioAcousticReview({cues,duration,getRevision,onApply,
   async function load(file:File){
     const token=++read.current,revision=getRevision();
     setProposal(null);setNotice('');
-    if(cues.some(cue=>cueAcousticGroup(cue))){setNotice('Esta transcripción ya contiene grupos de origen. No se mezclarán grupos de distintas diarizaciones.');return;}
+    if(cues.some(cue=>cueAcousticGroup(cue)||cue.acousticReview)){setNotice('Esta transcripción ya contiene grupos de origen. No se mezclarán grupos de distintas diarizaciones.');return;}
     if(!/\.rttm$/i.test(file.name)||file.size<1||file.size>RTTM_MAX_BYTES){setNotice('Selecciona un RTTM de hasta 1 MB.');return;}
     try{
       const raw=await file.text();
@@ -48,8 +48,8 @@ export default function StudioAcousticReview({cues,duration,getRevision,onApply,
     {notice&&<p role="status" className="text-xs text-[var(--theme-warning)]">{notice}</p>}
     {current&&<div className="mt-2 space-y-2 rounded-lg border border-[var(--border)] p-2">
       <p className="text-xs">{current.assigned} turnos con grupo propuesto · {current.unresolved} sin grupo fiable · {current.preserved} etiquetas conservadas.</p>
-      <button type="button" disabled={!current.assigned} className="theme-action-primary min-h-11 rounded-lg px-3 text-xs font-semibold"
-        onClick={()=>{if(window.confirm('Confirmo que el RTTM procede de esta misma grabación. ¿Aplicar los grupos propuestos sin modificar audio, texto ni tiempos?')){onApply(current.cues,current.revision);setProposal(null);}}}>Aplicar grupos revisables</button>
+      <button type="button" disabled={!current.assigned&&!current.unresolved} className="theme-action-primary min-h-11 rounded-lg px-3 text-xs font-semibold"
+        onClick={()=>{if(window.confirm('Confirmo que el RTTM procede de esta misma grabación. ¿Aplicar los grupos propuestos y marcar los turnos dudosos para revisión, sin modificar audio, texto ni tiempos?')){onApply(current.cues,current.revision);setProposal(null);}}}>Aplicar grupos revisables</button>
     </div>}
     {groups.map(([group,entry])=><div key={group} className="mt-2 space-y-2 rounded-lg border border-[var(--border)] p-2">
       <p className="text-xs font-semibold">{group} · {entry.indices.length} turnos · {entry.pending} sin perfil</p>
