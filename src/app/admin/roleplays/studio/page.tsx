@@ -4372,7 +4372,7 @@ export default function RoleplayStudioPage() {
               Utiliza «Escuchar unido» para revisar cada unión física antes de generar el ZIP local.
             </p>
           )}
-          {guidedFinalizing && reviewCues.length>0 && <button type="button" disabled={busy || draftBusy || analyzingSilences} onClick={()=>goGuidedStage('transcript')} className="theme-action-secondary min-h-11 rounded-lg px-3 py-2 text-sm font-semibold">Revisar selección de transcripción pendiente</button>}
+          {guidedFinalizing && reviewCues.length>0 && <button type="button" disabled={busy || draftBusy || analyzingSilences} onClick={()=>{if(workspaceActive)setImmersiveMode(false);goGuidedStage('transcript');}} className="theme-action-secondary min-h-11 rounded-lg px-3 py-2 text-sm font-semibold">Revisar selección de transcripción pendiente</button>}
           </div>
           <div hidden={guidedFinalizing && finalStep!=='prepare'} className={`space-y-3 ${guidedFinalizing?guidedStyles.enter:''}`}>
           {segments.length > 0 && <section aria-label="Conservar proyecto antes de asignar" className="space-y-2 rounded-xl border border-[var(--theme-control-border)] bg-[var(--theme-panel)] p-3">
