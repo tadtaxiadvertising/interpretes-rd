@@ -11,6 +11,21 @@ import StudioProductionPanel from './StudioProductionPanel';
 
 type Part = Pick<StudioPublicationPart<unknown>, 'key' | 'number' | 'first' | 'last' | 'seconds'>;
 type WavPart = Pick<LocalWavPart<unknown>, 'key' | 'bytes'>;
+export type StudioPreparationProgress = {
+  stage: 'convert' | 'plan' | 'cuts' | 'server' | 'receive';
+  total: number;
+  done?: number;
+  part?: number;
+};
+
+const preparationLabels: Record<StudioPreparationProgress['stage'], string> = {
+  convert: 'Convirtiendo audio en este equipo',
+  plan: 'Comprobando compatibilidad del paquete',
+  cuts: 'Preparando cortes de audio locales',
+  server: 'Enviando audio y preparando el paquete en servidor',
+  receive: 'Recibiendo paquete del servidor',
+};
+
 type Props = {
   guidedStep?: 'prepare' | 'assign';
   segmentCount: number;
@@ -28,6 +43,8 @@ type Props = {
   localMp3Eligible: boolean;
   convertedMp3Bytes: number | null;
   busy: boolean;
+  preparationProgress?: StudioPreparationProgress | null;
+  onCancelPreparation?: () => void;
   draftBusy: boolean;
   analyzingSilences: boolean;
   activeProductionKeys: ReadonlyMap<string, string> | null;
@@ -50,7 +67,7 @@ type Props = {
 export default function StudioFinalizationPanel({
   guidedStep, segmentCount, expandedEditor, publicationPlan, currentWavPlan, selectedPublicationPart,
   hasAudio, duration, sourceRequiresLocal, hasCompound, allowServerZipExport, localOnly, wavSource,
-  localMp3Eligible, convertedMp3Bytes, busy, draftBusy, analyzingSilences, activeProductionKeys, readyAssignment,
+  localMp3Eligible, convertedMp3Bytes, busy, preparationProgress, onCancelPreparation, draftBusy, analyzingSilences, activeProductionKeys, readyAssignment,
   onSelectPart, onSaveDraft, onDownloadPart, onChangeMode, onReleaseMp3, onEnableMp3, onPrepareReviewedMp3,
   onPrepareLocal, onPrepareServer, onDownload, onConfirmNavigation, onContinue,
 }: Props) {
@@ -113,6 +130,20 @@ export default function StudioFinalizationPanel({
       <p className="font-semibold">Siguiente paso</p>
       <p className="mt-1 text-xs leading-5 text-[var(--text-secondary)]">{nextStep}</p>
     </div>
+    {busy && preparationProgress && (
+      <section aria-label="Progreso de preparación" className="space-y-3 rounded-xl border border-[var(--theme-control-border)] bg-[var(--theme-panel)] p-3">
+        <div role="status" aria-live="polite">
+          <p className="text-sm font-semibold text-[var(--foreground)]">{preparationLabels[preparationProgress.stage]}</p>
+          <p className="mt-1 text-xs text-[var(--text-secondary)]">{preparationProgress.part ? `Parte ${preparationProgress.part} · ` : ''}{preparationProgress.total} intervenciones</p>
+          {preparationProgress.stage === 'cuts' && <p className="text-xs tabular-nums text-[var(--foreground)]">{preparationProgress.done ?? 0} de {preparationProgress.total} cortes preparados</p>}
+        </div>
+        {preparationProgress.stage === 'cuts'
+          ? <progress aria-label="Cortes preparados" max={Math.max(1,preparationProgress.total)} value={Math.min(preparationProgress.total,Math.max(0,preparationProgress.done ?? 0))} className="h-2 w-full accent-[var(--theme-link)]"/>
+          : <progress aria-label="Procesamiento en curso" className="h-2 w-full accent-[var(--theme-link)]"/>}
+        {onCancelPreparation && <button type="button" onClick={onCancelPreparation} className="theme-action-secondary min-h-11 rounded-lg px-3 py-2 text-sm font-semibold">Cancelar preparación</button>}
+        <p className="text-xs text-[var(--text-secondary)]">{preparationProgress.stage === 'server' || preparationProgress.stage === 'receive' ? 'No hay un porcentaje remoto disponible. Cancelar detiene la espera en este navegador; el servidor podría seguir procesando.' : 'Cancelar conserva el proyecto maestro y sus intervenciones.'}</p>
+      </section>
+    )}
     <div hidden={assignmentOnly} className="space-y-3">
     {needsParts && <div role="status" className="rounded-lg border border-[var(--border)] p-3 text-sm text-[var(--theme-warning)]">
       {segmentCount > ROLEPLAY_MAX_SCENARIOS ? `Este proyecto supera el máximo publicable de ${ROLEPLAY_MAX_SCENARIOS} intervenciones.` : 'Este proyecto necesita varias partes por duración o tamaño del audio.'} El proyecto maestro se conserva intacto. Selecciona la parte que quieres publicar.
@@ -189,7 +220,7 @@ export default function StudioFinalizationPanel({
         {activeProductionKeys && activeProductionKeys.size > 0 && (
           <StudioProductionPanel parts={publicationPlan.parts} activeProductionKeys={activeProductionKeys}
             preparedPartKey={readyAssignment ? readyAssignment.partKey ?? (publicationPlan.parts.length === 1 ? publicationPlan.parts[0].key : null) : null}
-            localOnly={localOnly} disabled={busy || draftBusy || analyzingSilences}
+            localOnly={localOnly} selectedPartKey={selectedPublicationPart?.key ?? null} disabled={preparationBlocked}
             onSelectPart={selectPart} onConfirmNavigation={onConfirmNavigation}/>
         )}
         {readyAssignment && (!activeProductionKeys || !activeProductionKeys.has(readyAssignment.partKey ?? publicationPlan.parts[0]?.key ?? '')) && <p className="text-xs text-[var(--theme-warning)]">Seguimiento no disponible para este paquete. Puedes continuar, pero verifica las sesiones existentes para evitar duplicados.</p>}
