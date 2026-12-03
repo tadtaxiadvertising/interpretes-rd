@@ -29,19 +29,19 @@ describe('Audio Studio stale subtitle playback requests', () => {
     vi.unstubAllGlobals();
   });
 
-  const importReview = async () => {
+  const importReview = async (count = 30) => {
     const { container } = render(<RoleplayStudioPage />);
     fireEvent.change(screen.getByLabelText(/Grabación original MP3/i), {
       target: { files: [new File(['ID3'], 'recording.mp3', { type: 'audio/mpeg' })] },
     });
     const player = container.querySelector('audio')!;
-    Object.defineProperty(player, 'duration', { configurable: true, value: 120 });
+    Object.defineProperty(player, 'duration', { configurable: true, value: Math.max(120, count * 3) });
     fireEvent.loadedMetadata(player);
 
     const stamp = (seconds: number) => '00:' +
       String(Math.floor(seconds / 60)).padStart(2, '0') + ':' +
       String(seconds % 60).padStart(2, '0') + ',000';
-    const transcript = Array.from({ length: 30 }, (_, index) => [
+    const transcript = Array.from({ length: count }, (_, index) => [
       String(index + 1),
       stamp(index * 3) + ' --> ' + stamp(index * 3 + 2),
       'Doctor: Reference',
@@ -54,7 +54,7 @@ describe('Audio Studio stale subtitle playback requests', () => {
       });
       await Promise.resolve();
     });
-    expect(screen.getByText(/30 turnos disponibles y 25 seleccionados/)).toBeTruthy();
+    expect(screen.getByText(new RegExp(count + ' turnos disponibles y 25 seleccionados'))).toBeTruthy();
     return player;
   };
 
@@ -67,6 +67,17 @@ describe('Audio Studio stale subtitle playback requests', () => {
     expect(screen.getByRole('heading',{name:'Seleccionar turnos de la transcripción'})).toBeTruthy();
     const cue = screen.getByRole('checkbox',{name:'Seleccionar turno 1'}) as HTMLInputElement;
     const wasChecked = cue.checked;
+    const reviewNav=screen.getByRole('navigation',{name:'Revisión individual de transcripción'});
+    expect(screen.queryByRole('checkbox',{name:'Seleccionar turno 2'})).toBeNull();
+    fireEvent.click(within(reviewNav).getByRole('button',{name:'Siguiente turno de transcripción'}));
+    expect(screen.getByRole('checkbox',{name:'Seleccionar turno 2'})).toBeTruthy();
+    expect(screen.queryByRole('checkbox',{name:'Seleccionar turno 1'})).toBeNull();
+    fireEvent.click(screen.getByRole('button',{name:'Ver lista de turnos'}));
+    expect(screen.getByRole('checkbox',{name:'Seleccionar turno 1'})).toHaveProperty('checked',wasChecked);
+    fireEvent.click(screen.getByRole('button',{name:'Revisar un turno'}));
+    fireEvent.click(within(screen.getByRole('navigation',{name:'Revisión individual de transcripción'})).getByRole('button',{name:'Anterior turno de transcripción'}));
+    expect(screen.getByRole('checkbox',{name:'Seleccionar turno 1'})).toHaveProperty('checked',wasChecked);
+    expect(screen.getByText(/30 turnos disponibles y 25 seleccionados/)).toBeTruthy();
     fireEvent.click(within(nav).getByRole('button',{name:/1. Grabación/}));
     expect(screen.queryByRole('heading',{name:'Seleccionar turnos de la transcripción'})).toBeNull();
     expect(player.isConnected).toBe(true);
@@ -96,6 +107,26 @@ describe('Audio Studio stale subtitle playback requests', () => {
     expect(sessionStorage.getItem('studio-guided-view')).toBeNull();
     expect(screen.getByRole('heading',{name:'Intervenciones (0/25)'})).toBeTruthy();
     expect(player.isConnected).toBe(true);
+  });
+
+  it('navigates across pages in guided review without changing the global selection', async () => {
+    await importReview(65);
+    fireEvent.click(screen.getByRole('button',{name:'Iniciar flujo guiado'}));
+    const nav=screen.getByRole('navigation',{name:'Revisión individual de transcripción'});
+    fireEvent.change(within(nav).getByRole('combobox',{name:'Ir a turno de transcripción'}),{target:{value:'59'}});
+    expect(screen.getByRole('checkbox',{name:'Seleccionar turno 60'})).toBeTruthy();
+    fireEvent.click(within(nav).getByRole('button',{name:'Siguiente turno de transcripción'}));
+    expect(screen.getByRole('checkbox',{name:'Seleccionar turno 61'})).toBeTruthy();
+    fireEvent.click(within(nav).getByRole('button',{name:'Anterior turno de transcripción'}));
+    expect(screen.getByRole('checkbox',{name:'Seleccionar turno 60'})).toBeTruthy();
+    expect(screen.getByText(/65 turnos disponibles y 25 seleccionados/)).toBeTruthy();
+    fireEvent.click(screen.getByRole('button',{name:'Filtros y selección'}));
+    fireEvent.change(screen.getByRole('searchbox',{name:'Buscar turnos en transcripción'}),{target:{value:'sin-coincidencias-zxyz'}});
+    expect(screen.queryByRole('navigation',{name:'Revisión individual de transcripción'})).toBeNull();
+    expect(screen.getByRole('button',{name:'Ajusta los filtros para continuar'})).toHaveProperty('disabled',true);
+    fireEvent.click(screen.getByRole('button',{name:'Restablecer filtros SRT'}));
+    expect(screen.getByRole('navigation',{name:'Revisión individual de transcripción'})).toBeTruthy();
+    expect(screen.getByText(/65 turnos disponibles y 25 seleccionados/)).toBeTruthy();
   });
 
   it('assigns editorial roles before applying and excludes a marked interpreter from selection', async () => {
