@@ -12,6 +12,7 @@ import StudioProductionPanel from './StudioProductionPanel';
 type Part = Pick<StudioPublicationPart<unknown>, 'key' | 'number' | 'first' | 'last' | 'seconds'>;
 type WavPart = Pick<LocalWavPart<unknown>, 'key' | 'bytes'>;
 type Props = {
+  guidedStep?: 'prepare' | 'assign';
   segmentCount: number;
   expandedEditor: boolean;
   publicationPlan: { parts: Part[]; issue: string | null };
@@ -47,13 +48,15 @@ type Props = {
 
 /** Presentation only: no audio files, provider calls, or editorial mutation. */
 export default function StudioFinalizationPanel({
-  segmentCount, expandedEditor, publicationPlan, currentWavPlan, selectedPublicationPart,
+  guidedStep, segmentCount, expandedEditor, publicationPlan, currentWavPlan, selectedPublicationPart,
   hasAudio, duration, sourceRequiresLocal, hasCompound, allowServerZipExport, localOnly, wavSource,
   localMp3Eligible, convertedMp3Bytes, busy, draftBusy, analyzingSilences, activeProductionKeys, readyAssignment,
   onSelectPart, onSaveDraft, onDownloadPart, onChangeMode, onReleaseMp3, onEnableMp3, onPrepareReviewedMp3,
   onPrepareLocal, onPrepareServer, onDownload, onConfirmNavigation, onContinue,
 }: Props) {
   const sourceReady = hasAudio && duration > 0;
+  // Assignment is a presentation state only, and requires a live package.
+  const assignmentOnly = guidedStep === 'assign' && Boolean(readyAssignment);
   // All part selectors share this guard, including the production panel.
   // A prepared package is ephemeral; changing its part requires consent.
   const selectPart = (key: string) => {
@@ -108,6 +111,7 @@ export default function StudioFinalizationPanel({
       <p className="font-semibold">Siguiente paso</p>
       <p className="mt-1 text-xs leading-5 text-[var(--text-secondary)]">{nextStep}</p>
     </div>
+    <div hidden={assignmentOnly} className="space-y-3">
     {needsParts && <div role="status" className="rounded-lg border border-[var(--border)] p-3 text-sm text-[var(--theme-warning)]">
       {segmentCount > ROLEPLAY_MAX_SCENARIOS ? `Este proyecto supera el máximo publicable de ${ROLEPLAY_MAX_SCENARIOS} intervenciones.` : 'Este proyecto necesita varias partes por duración o tamaño del audio.'} Puedes preparar partes independientes sin borrar intervenciones.
       <button type="button" disabled={preparationBlocked} onClick={onSaveDraft} className="ml-2 rounded-lg theme-action-secondary px-3 py-2">Guardar borrador ampliado</button>
@@ -156,12 +160,14 @@ export default function StudioFinalizationPanel({
           </div>
         </fieldset>
       )}
+    </div>
     {directPreparationAvailable && (
       <div className="space-y-2 rounded-lg border border-[var(--border)] p-2.5">
         <h3 className="font-semibold text-[var(--foreground)]">Continuar a la asignación sin descargar ZIP</h3>
         {hasAudio && duration > 0 && segmentCount > 0 && !localPlanRecommended && !(needsParts && !localOnly) && <p className="text-xs font-semibold text-[var(--theme-info)]">{readyAssignment ? 'Paquete preparado' : 'Ruta recomendada para esta grabación'}</p>}
         <p className="text-xs text-[var(--text-secondary)]">{localOnly ? 'El original no se sube; los cortes se subirán al crear el roleplay.' : 'Se procesará el MP3 en el servidor según la opción autorizada.'} No se creará ninguna sesión hasta confirmar el destinatario.</p>
         <p className="text-xs text-[var(--text-secondary)]">El paquete es temporal. Continúa en esta pestaña y guarda el proyecto original antes de salir.</p>
+        <div hidden={assignmentOnly} className="space-y-2">
         {localOnly && <details className="text-xs text-[var(--text-secondary)]">
           <summary className="cursor-pointer font-medium text-[var(--theme-link)]">Formatos y límites de preparación local</summary>
           <p className="mt-1">WAV PCM de 16 bits compatible o MP3 corto convertido localmente. Hasta 16 MiB por transferencia.</p>
@@ -176,6 +182,7 @@ export default function StudioFinalizationPanel({
         {wavSource && segmentCount > 0 && !currentWavPlan && <p role="status" className="text-xs text-[var(--text-secondary)]">Calculando tamaño de los cortes WAV…</p>}
         {currentWavPlan && !currentWavPlan.issue && <p className="text-xs text-[var(--text-secondary)]">{currentWavPlan.parts.length} {currentWavPlan.parts.length === 1 ? 'paquete compatible' : 'paquetes compatibles'} · {((currentWavPlan.parts.reduce((sum,part) => sum + part.bytes,0))/(1024*1024)).toFixed(2)} MiB en total. Se prepara solo el paquete elegido.</p>}
         {currentWavPlan?.issue && <p role="alert" className="text-xs text-[var(--theme-warning)]">{currentWavPlan.issue} Puedes conservar el plan JSON y usar el exportador local.</p>}
+        </div>
         {activeProductionKeys && activeProductionKeys.size > 0 && (
           <StudioProductionPanel parts={publicationPlan.parts} activeProductionKeys={activeProductionKeys}
             preparedPartKey={readyAssignment ? readyAssignment.partKey ?? (publicationPlan.parts.length === 1 ? publicationPlan.parts[0].key : null) : null}
@@ -183,12 +190,12 @@ export default function StudioFinalizationPanel({
             onSelectPart={selectPart} onConfirmNavigation={onConfirmNavigation}/>
         )}
         {readyAssignment && (!activeProductionKeys || !activeProductionKeys.has(readyAssignment.partKey ?? publicationPlan.parts[0]?.key ?? '')) && <p className="text-xs text-[var(--theme-warning)]">Seguimiento no disponible para este paquete. Puedes continuar, pero verifica las sesiones existentes para evitar duplicados.</p>}
-        {readyAssignment ? (
+        {readyAssignment ? (guidedStep==='prepare' ? <p role="status" className="text-sm font-semibold text-[var(--theme-success)]">Paquete listo. Avanza al paso de asignación cuando hayas comprobado los datos.</p> : (
           <Link href={'/admin/roleplays/new?studioTransfer=' + encodeURIComponent(readyAssignment.token)}
             prefetch={false}
             onClick={onContinue}
             className="inline-flex min-h-11 w-full items-center justify-center rounded-xl theme-action-primary px-4 py-2 font-semibold sm:w-auto">Continuar a asignación</Link>
-        ) : localOnly ? (
+        )) : localOnly ? (
           <div className="flex flex-wrap gap-2">
             {localMp3Eligible && !wavSource && onPrepareReviewedMp3 && <button type="button" disabled={preparationBlocked || !segmentCount} onClick={onPrepareReviewedMp3}
               className="min-h-11 w-full rounded-xl theme-action-primary px-4 py-2 sm:w-auto font-semibold disabled:opacity-50">Convertir y preparar MP3 local</button>}
@@ -203,6 +210,7 @@ export default function StudioFinalizationPanel({
             className={`min-h-11 w-full rounded-xl px-4 py-2 sm:min-h-0 sm:w-auto font-semibold disabled:opacity-50 ${needsParts ? 'theme-action-secondary' : 'theme-action-primary'}`}>Preparar para asignación</button>}
       </div>
     )}
+    <div hidden={assignmentOnly} className="space-y-3">
     <section aria-label="Descarga del plan o paquete" className="space-y-2 rounded-lg border border-[var(--border)] p-2.5">
       <h3 className="text-sm font-semibold text-[var(--foreground)]">{downloadRecommended ? 'Preparar con el exportador de escritorio' : 'Alternativa: descargar plan o paquete'}</h3>
       <p className="text-xs text-[var(--text-secondary)]">{localOnly ? 'El plan JSON no contiene la grabación. Conserva ambos archivos para preparar los cortes en tu equipo.' : 'El ZIP incluye los cortes y el manifiesto. La exportación envía la grabación original al servidor.'}</p>
@@ -252,6 +260,7 @@ export default function StudioFinalizationPanel({
           </details>
         </div>
       )}
+    </div>
     </>
   );
 }
