@@ -41,7 +41,7 @@ describe('custom recipient eligibility preview',()=>{
     expect(fetcher.mock.calls[0][1].signal.aborted).toBe(true);
     await act(async()=>{finish(response([{id:1,status:'eligible'}]));});
     expect(screen.queryByRole('status',{name:'Resultado de elegibilidad del grupo'})).toBeNull();
-    expect(screen.getByRole('button',{name:'Comprobar elegibilidad del grupo'})).toBeEnabled();
+    expect(screen.getByRole('button',{name:'Comprobar elegibilidad del grupo'})).toHaveProperty('disabled',false);
   });
   it('rejects a response containing a recipient outside the selection',async()=>{
     vi.stubGlobal('fetch',vi.fn().mockResolvedValue(response([{id:99,status:'eligible'}])));
@@ -55,12 +55,12 @@ describe('custom recipient eligibility preview',()=>{
     const fetcher=vi.fn();
     vi.stubGlobal('fetch',fetcher);
     render(<CustomRecipientPicker type="selected-candidates" participants={people}/>);
-    expect(screen.getByRole('button',{name:'Comprobar elegibilidad del grupo'})).toBeDisabled();
+    expect(screen.getByRole('button',{name:'Comprobar elegibilidad del grupo'})).toHaveProperty('disabled',true);
     for(const checkbox of screen.getAllByRole('checkbox')) fireEvent.click(checkbox);
     fireEvent.click(screen.getByRole('button',{name:'Siguiente'}));
     for(const checkbox of screen.getAllByRole('checkbox')) fireEvent.click(checkbox);
     fireEvent.click(screen.getByRole('button',{name:'Siguiente'}));
-    expect(screen.getByRole('checkbox',{name:'Persona 51 ID 51'})).toBeDisabled();
+    expect(screen.getByRole('checkbox',{name:'Persona 51 ID 51'})).toHaveProperty('disabled',true);
     expect(screen.getByText('Selección actual (50)')).toBeTruthy();
     expect(fetcher).not.toHaveBeenCalled();
   });
