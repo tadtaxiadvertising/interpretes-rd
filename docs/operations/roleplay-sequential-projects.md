@@ -13,7 +13,7 @@ Una versión inmutable de proyecto contendría un identificador emitido por el s
 
 Registrar una relación persistente entre destinatario (tipo e ID), versión, número de parte y sesión. No reutilizar una sesión de otra parte ni su QA. Diseñar unicidad de destinatario + versión + parte, propiedad inequívoca, integridad referencial y política de eliminación explícita. Reconciliar CANCELLED/EXPIRED con una futura operación controlada; no permitir sustituciones silenciosas. No inferir identidad de sesiones históricas ni rellenar metadatos retroactivamente sin evidencia.
 
-La primera fase propone una sola sesión activa por destinatario y progresión en orden. Permitir parte N únicamente cuando las anteriores estén registradas y evaluadas (EVALUATED o PASSED), sin sesiones bloqueantes ajenas. FAILED requiere revisión administrativa separada; esta es una decisión provisional de producto, no una nueva regla de reclutamiento. El estado EVALUATED necesita validación funcional con QA y reclutamiento antes de activar la política. No crear automáticamente la siguiente parte, modificar etapas ni enviar invitaciones nuevas por esta política.
+La primera fase propone una sola sesión activa por destinatario y progresión en orden. Permitir parte N únicamente cuando las anteriores estén registradas, tengan estado EVALUATED o PASSED **y un veredicto QA aprobado verificado por sesión**, sin sesiones bloqueantes ajenas. FAILED o un veredicto fallido requieren revisión administrativa separada; la falta de evidencia se bloquea. EVALUATED por sí solo no acredita aprobación. Esta es una decisión provisional conservadora de producto, no una nueva regla de reclutamiento. No crear automáticamente la siguiente parte, modificar etapas ni enviar invitaciones nuevas por esta política.
 
 ## Fases y condiciones de salida
 1. Política pura y casos de prueba, incluidos historial incompleto, ajeno, duplicado, cancelado y parte fallida. Sin cambios en POST/GET.
@@ -33,3 +33,22 @@ La primera fase propone una sola sesión activa por destinatario y progresión e
 - Migración/rollback probado con datos sintéticos, compatibilidad de la versión anterior y preservación de sesiones, audios y recibos.
 
 La política pura no demuestra que estas condiciones de infraestructura y negocio estén satisfechas. No es una autorización para crear partes reales.
+
+## Auditoría inicial de lectores y transiciones (2026-12-03)
+
+Revisión estática del código en main, SHA bd3342a053fed1d7e1c4eea09c97cdb02bd4ce3d. No es una prueba de ejecución ni una auditoría exhaustiva.
+
+| Componente | Comportamiento observado | Condición previa a habilitar secuencias |
+|---|---|---|
+| `src/app/candidate/page.tsx` | Selecciona la sesión más reciente por createdAt y habilita inicio solo en ROLEPLAY_PENDING/ROLEPLAY_IN_PROGRESS. Detecta fallos EVALUATED mediante QA. | Mostrar parte vigente por identidad explícita, no solo fecha; conservar historial y separar ejercicios ajenos. |
+| `src/app/actions/roleplay.ts` (inicio) | Lee la última sesión no excluida; el reintento de QA copia escenarios y crea una nueva sesión bajo una transición de reclutamiento. | Vincular reintentos a una política explícita; no duplicar una parte ni saltar la unicidad. |
+| `src/app/actions/roleplay.ts` (envío y evaluación) | Envía a ROLEPLAY_REVIEW; guarda EVALUATED para aprobados y fallidos, actualiza resultRoleplay del candidato, y solo score.passed avanza a INTERVIEW_PENDING. | Persistir veredicto canónico por sesión; decidir cuándo el proyecto completo finaliza la fase. No promover a entrevista tras una parte intermedia ni sobrescribir la nota global sin una regla aprobada. |
+| `src/app/actions/recruitment.ts` | deriveCanonicalFunnelStep usa el estado de la sesión más reciente. El borrado del candidato cancela todas las sesiones no canceladas/expiradas. | Auditar selección de sesión, agregación de resultados, conservación y borrado de vínculos secuenciales. |
+| `src/app/api/dashboard/roleplays/route.ts` | Lista sesiones propiedad del intérprete (recruitmentCandidateId null) ordenadas por fecha. | Mantener propiedad y distinguir proyecto, versión y parte; no exponer ejercicios de otros candidatos. |
+| `src/app/api/roleplay/start/route.ts` y `validate-invite-by-code/route.ts` | Vinculan invitación a sesión y revalidan transiciones mediante CAS. | Verificar invitaciones de partes futuras, caducidad y acceso a la parte vigente sin relajar autorización. |
+| `src/app/admin/roleplays/[id]/page.tsx` | Lee sesión y escenarios por ID. | Mostrar parte y versión en QA sin cambiar la asociación individual del resultado. |
+| `prisma/schema.prisma` | QA única por sesión e índice parcial único por candidato activo. | Preservar ambas restricciones y probar concurrencia en base aislada. |
+
+**Bloqueo confirmado:** el estado EVALUATED no equivale a aprobado, y el flujo actual de reclutamiento avanza a entrevista después de una evaluación aprobada. Por tanto, la política experimental exige ahora evidencia QA aprobada por sesión; no debe conectarse a creación hasta definir el resultado agregado y la transición al finalizar todas las partes. El valor resultRoleplay del candidato es mutable y no es evidencia de aprobación de una parte concreta. La forma de obtener y validar el veredicto canónico, incluida la rúbrica de apertura si procede, requiere diseño y pruebas separados.
+
+Pendiente auditar en profundidad la autorización de sesión, QA, notificaciones, reconciliación del embudo, biblioteca y demás lectores (incluidas integraciones externas) antes de proponer migración o habilitar una ruta. Ninguna regla activa se modifica en este PR.
