@@ -5,12 +5,13 @@ import { MAX_CUSTOM_ROLEPLAY_RECIPIENTS, parseCustomRoleplayRecipientIds, type C
 
 type Recipient = {id:number;name:string;email?:string|null;emailCorporativo?:string|null;externalId?:string|null};
 type Status = 'eligible'|'blocked'|'unavailable';
-type Props = {type:CustomRoleplayRecipientType;participants:Recipient[]};
+export type VerifiedCustomGroup = { type:CustomRoleplayRecipientType; ids:number[]; eligibleCount:number };
+type Props = {type:CustomRoleplayRecipientType;participants:Recipient[];publicationEnabled?:boolean;onVerified?:(group:VerifiedCustomGroup|null)=>void};
 const PAGE_SIZE = 25;
 const normalize = (value:string) => value.normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLocaleLowerCase('es').trim();
 const labels:Record<Status,string> = {eligible:'Elegible',blocked:'Sesión anterior bloqueante',unavailable:'No disponible'};
 
-export default function CustomRecipientPicker({type,participants}:Props) {
+export default function CustomRecipientPicker({type,participants,publicationEnabled=false,onVerified}:Props) {
   const [search,setSearch]=useState('');
   const [page,setPage]=useState(0);
   const [selected,setSelected]=useState<number[]>([]);
@@ -35,6 +36,7 @@ export default function CustomRecipientPicker({type,participants}:Props) {
     setResult(null);
     setError('');
     setSelected(next);
+    onVerified?.(null);
   };
   const toggle=(id:number)=> {
     if(chosen.has(id)) update(selected.filter(item=>item!==id));
@@ -47,7 +49,7 @@ export default function CustomRecipientPicker({type,participants}:Props) {
     const epoch=++revision.current;
     const controller=new AbortController();
     request.current=controller;
-    setChecking(true);setError('');setResult(null);
+    setChecking(true);setError('');setResult(null);onVerified?.(null);
     const params=new URLSearchParams({participantType:type});
     ids.forEach(id=>params.append('participantId',String(id)));
     try{
@@ -62,6 +64,7 @@ export default function CustomRecipientPicker({type,participants}:Props) {
         statuses.set(row.id,row.status);
       }
       setResult(statuses);
+      onVerified?.({type,ids,eligibleCount:[...statuses.values()].filter(status=>status==='eligible').length});
     }catch{
       if(epoch===revision.current&&!controller.signal.aborted) setError('No se pudo verificar el grupo. Inténtalo nuevamente.');
     }finally{
@@ -70,7 +73,7 @@ export default function CustomRecipientPicker({type,participants}:Props) {
   };
   return <section aria-label="Selección de grupo personalizado" className="space-y-3 rounded-xl border border-[var(--border)] bg-[var(--theme-panel)] p-3 sm:p-4">
     <h4 className="font-semibold text-[var(--foreground)]">Grupo personalizado · vista previa</h4>
-    <p className="text-xs text-[var(--text-secondary)]">Selecciona hasta {MAX_CUSTOM_ROLEPLAY_RECIPIENTS} destinatarios. Esta consulta no crea sesiones. La publicación personalizada aún no está habilitada.</p>
+    <p className="text-xs text-[var(--text-secondary)]">Selecciona hasta {MAX_CUSTOM_ROLEPLAY_RECIPIENTS} destinatarios. Esta consulta no crea sesiones. {publicationEnabled ? 'La creación requiere confirmación posterior y el servidor volverá a verificar a todos los seleccionados.' : 'La publicación personalizada aún no está habilitada.'}</p>
     <label className="block text-sm font-medium text-[var(--foreground)]">Buscar en el grupo
       <input type="search" value={search} onChange={event=>{setSearch(event.currentTarget.value);setPage(0);}} placeholder="Nombre, correo o ID" className="mt-1 min-h-11 w-full rounded-lg border border-[var(--theme-control-border)] bg-[var(--theme-control-bg)] px-3 text-[var(--theme-control-text)]"/>
     </label>
