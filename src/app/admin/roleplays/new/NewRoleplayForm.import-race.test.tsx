@@ -59,14 +59,14 @@ describe('Admin roleplay import concurrency', () => {
     fireEvent.click(screen.getByRole('checkbox',{name:/Candidata de prueba/}));
     await act(async()=>{fireEvent.click(screen.getByRole('button',{name:'Comprobar elegibilidad del grupo'}));});
     const publish=screen.getByRole('button',{name:'Publicación personalizada aún no habilitada'});
-    expect(publish).toBeDisabled();
+    expect(publish).toHaveProperty('disabled',true);
     fireEvent.click(publish);
     expect(fetcher).toHaveBeenCalledOnce();
     expect(fetcher.mock.calls[0][0]).toContain('participantType=selected-candidates&participantId=17');
     expect(fetcher.mock.calls[0][1].method).toBeUndefined();
     fireEvent.click(screen.getByRole('button',{name:'Intérprete',exact:true}));
     expect(screen.queryByRole('region',{name:'Selección de grupo personalizado'})).toBeNull();
-    expect(screen.getByRole('button',{name:'Crear roleplay'})).toBeEnabled();
+    expect(screen.getByRole('button',{name:'Crear roleplay'})).toHaveProperty('disabled',false);
     expect(screen.getByLabelText(/Destinatario ·/)).toHaveProperty('value','');
     expect(fetcher).toHaveBeenCalledOnce();
   });
