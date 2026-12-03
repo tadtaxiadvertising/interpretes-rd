@@ -257,7 +257,7 @@ export default function NewRoleplayForm({ interpreters, candidates, initialCandi
   const selectedParticipant = participants.find((participant) => String(participant.id) === selectedParticipantId);
   const search = normalizeParticipantSearch(participantSearch);
   const matchingParticipants = search
-    ? participants.filter((participant) => [
+    ? participants.filter((participant) => String(participant.id) === search || [
         participant.name, participant.email, participant.externalId, participant.emailCorporativo,
       ].some((value) => normalizeParticipantSearch(value ?? '').includes(search)))
     : participants;
@@ -286,6 +286,7 @@ export default function NewRoleplayForm({ interpreters, candidates, initialCandi
     setSelectedParticipantId('');
     setParticipantSearch('');
     setEligibility(null);
+    setEligibilityLoading(false);
     setEligibilityError(null);
     setError(null);
   };
@@ -1055,9 +1056,13 @@ export default function NewRoleplayForm({ interpreters, candidates, initialCandi
             autoComplete="off"
             value={participantSearch}
             onChange={(event) => setParticipantSearch(event.currentTarget.value)}
-            placeholder="Nombre, correo o identificador…"
+            placeholder="Nombre, correo o identificador…" aria-describedby="roleplay-participant-search-status"
             className="w-full rounded-xl border border-[var(--theme-control-border)] bg-[var(--theme-control-bg)] px-4 py-2.5 text-[var(--theme-control-text)] placeholder:text-[var(--text-tertiary)] focus:border-[var(--theme-focus)]"
           />
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <p id="roleplay-participant-search-status" role="status" className="text-xs text-[var(--text-secondary)]">{matchingParticipants.length} de {participants.length} destinatarios{search ? ' coinciden con la búsqueda' : ' disponibles en la lista'}.{selectedParticipant && search && !matchingParticipants.some(item=>item.id===selectedParticipant.id) ? ' La selección anterior se conserva.' : ''}</p>
+            {participantSearch && <button type="button" onClick={()=>setParticipantSearch('')} className="theme-action-secondary min-h-11 rounded-lg px-3 py-2 text-xs font-semibold">Limpiar búsqueda</button>}
+          </div>
           <label htmlFor="roleplay-participant-select" className="block text-sm text-[var(--text-secondary)]">
             Destinatario · {matchingParticipants.length} coincidencia(s)
           </label>
