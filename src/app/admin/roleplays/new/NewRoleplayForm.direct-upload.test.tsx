@@ -58,9 +58,13 @@ describe('gated private roleplay form',()=>{
     expect(m.create).toHaveBeenCalledOnce();
     expect(m.upload).toHaveBeenCalledTimes(2);
     expect(fetcher).not.toHaveBeenCalled();
-    const completed=new Event('beforeunload',{cancelable:true});
-    window.dispatchEvent(completed);
-    expect(completed.defaultPrevented).toBe(false);
+    // The success DOM may be committed before React flushes passive effect cleanup.
+    // Verify eventual removal of the guard, without changing the active warning.
+    await waitFor(()=>{
+      const completed=new Event('beforeunload',{cancelable:true});
+      window.dispatchEvent(completed);
+      expect(completed.defaultPrevented).toBe(false);
+    });
   });
 
   it.each([
