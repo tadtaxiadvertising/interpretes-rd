@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useStudioPlayback } from './useStudioPlayback';
 import { focusStudioIntervention, isStudioShortcutTarget } from './studio-editor-focus';
 import Link from 'next/link';
@@ -174,7 +174,9 @@ export default function RoleplayStudioPage() {
   }, [currentWavPlan, publicationPartKey]);
   const selectedPublicationPart = publicationPlan.parts.find(part => part.key === publicationPartKey);
   const editorLimit = expandedEditor ? STUDIO_MAX_EDITOR_SEGMENTS : ROLEPLAY_MAX_SCENARIOS;
-  const selectionPurpose = expandedEditor ? 'editor' : 'package';
+  // SRT review is editorial, never a publication package.
+  const selectionPurpose = 'editor' as const;
+  const cueSelectionLimit = STUDIO_MAX_EDITOR_SEGMENTS;
   const [busy, setBusy] = useState(false);
   const [draftBusy, setDraftBusy] = useState(false);
   const [analyzingSilences, setAnalyzingSilences] = useState(false);
@@ -712,7 +714,11 @@ export default function RoleplayStudioPage() {
       // Only dismiss the transcript review after the operator accepts the
       // replacement. A declined confirmation must preserve the selection.
       if (!loadSelectedCues(selected, excludedCount)) return;
-      if (expandedEditor) setFocusMode(true);
+      if (expandedEditor || selected.length > ROLEPLAY_MAX_SCENARIOS ||
+          selected.reduce((seconds, cue) => seconds + cue.end - cue.start, 0) > STUDIO_PACKAGE_AUDIO_SECONDS) {
+        setExpandedEditor(true);
+        setFocusMode(true);
+      }
       revealGuidedStage('edit', true);
       setReviewCues([]);
       setChosenCueIndices([]);
@@ -735,6 +741,7 @@ export default function RoleplayStudioPage() {
     if (excludeInterpreter && classifyImportedSpeaker(label).speakerRole === 'interpreter') {
       setChosenCueIndices(previous => previous.filter(i => i !== index));
     }
+    setError('');
     setNotice('Perfil editorial actualizado. La grabación y los tiempos originales se conservaron.');
   };
 
@@ -745,7 +752,7 @@ export default function RoleplayStudioPage() {
       );
       const added = next.length - chosenCueIndices.length;
       if (!added) {
-        setNotice(expandedEditor ? `No se añadieron turnos: revisa filtros, solapamientos y el máximo editorial de ${editorLimit}.` : 'No se añadieron turnos: revisa filtros, solapamientos y el límite de 25 cortes o 15 minutos.');
+        setNotice('No se añadieron turnos compatibles. Revisa filtros, solapamientos y capacidad del borrador editorial.');
         return;
       }
       subtitleImportRevision.current += 1;
@@ -764,7 +771,7 @@ export default function RoleplayStudioPage() {
       setExpandedEditor(true);
       setChosenCueIndices(next);
       setError('');
-      setNotice(`Proyecto ampliado: ${next.length} turnos compatibles seleccionados. Puedes editar hasta ${STUDIO_MAX_EDITOR_SEGMENTS}; cada roleplay publicable sigue limitado a ${ROLEPLAY_MAX_SCENARIOS}.`);
+      setNotice(`Selección editorial: ${next.length} turnos compatibles. Las partes de publicación se preparan por separado.`);
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : 'Corrige la selección antes de ampliarla.');
     }
@@ -821,8 +828,8 @@ export default function RoleplayStudioPage() {
       setChosenCueIndices(prev => prev.filter(value => value !== index));
       return;
     }
-    if (chosenCueIndices.length >= editorLimit) {
-      setError(`Puedes seleccionar como máximo ${editorLimit} intervenciones en este proyecto.`);
+    if (chosenCueIndices.length >= cueSelectionLimit) {
+      setError(`El borrador admite ${cueSelectionLimit} intervenciones. Revisa el resto en otra selección editorial.`);
       return;
     }
     setError('');
@@ -1058,7 +1065,12 @@ export default function RoleplayStudioPage() {
         setGuidedCueLanesOpen(false);
         setShowGuidedImportTools(false);
         revealGuidedStage('transcript', true);
-        const compatible = suggestRepresentativeTimedCueSelection(selected, allIndices);
+        // The guided review starts with the complete compatible editorial
+        // selection. The alternative full view keeps its balanced suggestion,
+        // not a package restriction: all compatible turns remain selectable.
+        const compatible = guidedStage !== null
+          ? fillCompatibleTimedCueSelection(selected, [], allIndices, 'editor')
+          : suggestRepresentativeTimedCueSelection(selected, allIndices);
         setChosenCueIndices(compatible);
         const repairedNotice = timingWasRepaired
           ? `Correcciones de tiempos para revisión: ${diagnostics.reordered} fuera de orden, ${diagnostics.overlapping} solapamientos y ${diagnostics.divided} intervenciones largas divididas en ventanas aproximadas (sin alineación de palabras), y ${diagnostics.skipped} intervalos invertidos o inferiores a 0,1 s omitidos. `
@@ -2655,7 +2667,9 @@ export default function RoleplayStudioPage() {
     stopPairPreview();
     setCuePage(Math.floor(position / CUES_PER_PAGE));
     setGuidedCueIndex(filteredCueEntries[position].index);
-    setCueAlertFocus(showCueReviewAlertsOnly ? { index: filteredCueEntries[position].index } : null);
+    setCueAlertFocus(null);
+    const section = document.getElementById('studio-transcript-review');
+    if (section && !section.closest('[hidden], [inert]')) section.focus({ preventScroll: true });
   };
   const focusCueShortcutSurface = () => {
     const section = document.getElementById('studio-transcript-review');
@@ -2668,6 +2682,7 @@ export default function RoleplayStudioPage() {
     setGuidedCueIndex(index);
     assignReviewCueProfile(index, label);
     if (cueAutoAdvance) pendingCueAdvance.current = { index, source: audio, revision: subtitleImportRevision.current };
+    focusCueShortcutSurface();
   };
   useEffect(() => {
     const pending = pendingCueAdvance.current;
@@ -2691,21 +2706,30 @@ export default function RoleplayStudioPage() {
     previewSubtitleCue(next.cue, next.index);
     focusCueShortcutSurface();
   });
-  const onCueShortcut = (event: ReactKeyboardEvent<HTMLElement>) => {
-    // Explicit focus protects native fields, controls and other studio stages.
-    if (event.defaultPrevented || event.nativeEvent.isComposing || event.ctrlKey ||
-        event.metaKey || event.altKey || !isStudioShortcutTarget(event.target) ||
-        busy || draftBusy || analyzingSilences || !(event.target instanceof HTMLElement) ||
-        event.target !== document.activeElement || event.currentTarget.closest('[hidden], [inert]')) return;
-    const row = event.target.id.match(/^studio-srt-cue-(\d+)$/);
-    if (event.target !== event.currentTarget && !row) return;
-    const entry = row ? visibleCues.find(item => item.index === Number(row[1])) : focusedCue;
+  const onCueShortcut = (event: KeyboardEvent) => {
+    const section = document.getElementById('studio-transcript-review');
+    if (!section || section.closest('[hidden], [inert]') || workspaceActive ||
+        event.defaultPrevented || event.isComposing || event.ctrlKey || event.metaKey || event.altKey ||
+        busy || draftBusy || analyzingSilences || !(event.target instanceof Element) ||
+        !isStudioShortcutTarget(event.target) ||
+        event.target.closest('dialog, [role="dialog"], [aria-modal="true"], [role="menu"], [role="listbox"], [role="tablist"], audio, video')) return;
+    // In guided review the transport and heading also belong to the same
+    // stage. In the full view only intercept keys within the review section.
+    const target = event.target;
+    if (!section.contains(target) &&
+        !(activeGuideStage === 'transcript' &&
+          (target === document.body || section.closest('main')?.contains(target)))) return;
     const key = event.key.toLowerCase();
     if (!['w','a','s','d','e','r','enter',' ','arrowup','arrowdown','arrowleft','arrowright'].includes(key)) return;
+    // Keep native keyboard activation on a tab-focused button/link. Mouse
+    // review actions restore the review surface so Enter/Space work there.
+    if ((key === 'enter' || key === ' ') && target.closest('button, a[href], [role="button"]')) return;
+    const row = target.closest('[id^="studio-srt-cue-"]')?.id.match(/^studio-srt-cue-(\d+)$/);
+    const entry = row ? visibleCues.find(item => item.index === Number(row[1])) : focusedCue;
     event.preventDefault();
     if (event.repeat && !key.startsWith('arrow')) return;
-    if (key === 'r') { setCueAutoAdvance(previous => !previous); return; }
-    if (key === ' ') { stopPreview(); stopPairPreview(); return; }
+    if (key === 'r') { setCueAutoAdvance(previous => !previous); focusCueShortcutSurface(); return; }
+    if (key === ' ') { stopPreview(); stopPairPreview(); focusCueShortcutSurface(); return; }
     const media = player.current;
     if (key === 'arrowup' || key === 'arrowdown') {
       if (media) {
@@ -2717,11 +2741,9 @@ export default function RoleplayStudioPage() {
     if (key === 'arrowleft' || key === 'arrowright') {
       if (media && Number.isFinite(media.currentTime)) {
         const seconds = media.currentTime + (key === 'arrowleft' ? -2 : 2);
-        if (activeSubtitleCue) {
-          const time = Math.max(activeSubtitleCue.start, Math.min(activeSubtitleCue.end, seconds));
-          media.currentTime = time;
-          setPlayhead(time);
-        } else seekAudio(seconds);
+        // Move through the source even when a subtitle lasts less than 2 s.
+        // The shared transport retires any previous bounded audition.
+        seekAudio(seconds);
       }
       return;
     }
@@ -2736,7 +2758,8 @@ export default function RoleplayStudioPage() {
     }
     if (key === 'e') {
       setGuidedCueIndex(entry.index);
-      if (previewingId !== 'subtitle-' + entry.index) previewSubtitleCue(entry.cue, entry.index);
+      previewSubtitleCue(entry.cue, entry.index, true);
+      focusCueShortcutSurface();
       return;
     }
     const label = key === 'w' ? 'Cliente (en)' : key === 'a' ? 'Hispanohablante (es)' :
@@ -2744,6 +2767,10 @@ export default function RoleplayStudioPage() {
     assignShortcutCueProfile(entry.index, label);
     focusCueShortcutSurface();
   };
+  useEffect(() => {
+    window.addEventListener('keydown', onCueShortcut);
+    return () => window.removeEventListener('keydown', onCueShortcut);
+  });
   const cueFiltersVisible = !guidedCueReview || guidedCueFiltersOpen || filteredCueEntries.length === 0;
   const guidedTranscriptTools = activeGuideStage === null || (activeGuideStage === 'transcript' && (!reviewCues.length || showGuidedImportTools));
   useEffect(() => {
@@ -3376,11 +3403,10 @@ export default function RoleplayStudioPage() {
         )}
       </section>
       {audio && duration > 0 && reviewCues.length > 0 && (
-        <section id="studio-transcript-review" tabIndex={-1} onKeyDown={onCueShortcut} aria-describedby="studio-cue-keyboard-help" hidden={activeGuideStage !== null && activeGuideStage !== 'transcript'} className={`scroll-mt-6 space-y-4 rounded-2xl border border-amber-400/25 bg-amber-400/5 p-5 ${activeGuideStage ? guidedStyles.enter : ''}`}>
+        <section id="studio-transcript-review" tabIndex={-1} aria-describedby="studio-cue-keyboard-help" hidden={activeGuideStage !== null && activeGuideStage !== 'transcript'} className={`scroll-mt-6 space-y-4 rounded-2xl border border-amber-400/25 bg-amber-400/5 p-5 ${activeGuideStage ? guidedStyles.enter : ''}`}>
           <h2 className="text-lg font-bold text-[var(--foreground)]">Seleccionar turnos de la transcripción</h2>
           <p className="text-sm text-[var(--text-secondary)]">
-            Hay {reviewCues.length} turnos disponibles y {chosenCueIndices.length} seleccionados
-            (máximo {editorLimit}{expandedEditor ? ' en edición' : ''}). La propuesta abarca distintos momentos de la grabación.
+            Hay {reviewCues.length} turnos disponibles y {chosenCueIndices.length} seleccionados. Puedes seleccionar los turnos compatibles para edición sin el límite de un paquete publicable.
             Escucha cada turno, asigna su perfil y después pulsa «Aplicar». Los tiempos y el idioma no identifican por sí solos a quien habla.
             Tus cortes actuales no se reemplazan sin confirmación.
           </p>
@@ -3392,7 +3418,7 @@ export default function RoleplayStudioPage() {
               Avance automático: {cueAutoAdvance ? 'Activado' : 'Desactivado'} · R
             </button>
             <p id="studio-cue-keyboard-help" className="basis-full text-xs leading-5 text-[var(--text-secondary)]">
-              W Cliente · A Hispanohablante · D Intérprete · S Sin asignar · E Escuchar · Enter Siguiente · Espacio Parar · R Avance automático · ↑/↓ Volumen (5 %) · ←/→ Audio (2 s). Activa los atajos para enfocar el turno actual; Tab vuelve a los controles.
+              W Cliente · A Hispanohablante · D Intérprete · S Sin asignar · E Escuchar · Enter Siguiente · Espacio Parar · R Avance automático · ↑/↓ Volumen (5 %) · ←/→ Audio (2 s). Los atajos funcionan durante la revisión; los campos de edición y los controles nativos conservan sus teclas.
             </p>
             {focusedCue && <span className="text-xs font-semibold text-[var(--foreground)]">Turno de teclado: {focusedCue.index + 1}</span>}
           </div>
@@ -3409,8 +3435,13 @@ export default function RoleplayStudioPage() {
             className="min-w-0 flex-1 text-xs leading-5 text-[var(--foreground)]">
             {cueSelectionStatus.issue
               ? `Selección no válida: ${cueSelectionStatus.issue}`
-              : `Audio seleccionado: ${formatTime(cueSelectionStatus.seconds)}${expandedEditor ? ' (proyecto editorial; exportación limitada a 15:00)' : ' de 15:00 como máximo'}. Verifica los roles antes de aplicar.`}
+              : `Audio seleccionado: ${formatTime(cueSelectionStatus.seconds)}. Verifica los roles antes de aplicar.`}
           </p>
+          <button type="button" onClick={expandCueProject}
+            disabled={chosenCueIndices.length >= cueSelectionLimit || busy || draftBusy}
+            className="theme-action-secondary min-h-11 rounded-lg px-3 py-2 text-xs font-semibold disabled:opacity-40">
+            Ampliar selección compatible (hasta {STUDIO_MAX_EDITOR_SEGMENTS})
+          </button>
           <button type="button" onClick={applyCueSelection}
             disabled={cueSelectionStatus.issue !== null || acousticPendingIndices.length>0}
             className="theme-action-primary min-h-11 rounded-lg px-4 py-2 text-sm font-semibold disabled:cursor-not-allowed disabled:opacity-40">
@@ -3535,7 +3566,7 @@ export default function RoleplayStudioPage() {
             </label>
             <button type="button"
               onClick={() => completeFilteredCueSelection(visibleCues.map(entry => entry.index))}
-              disabled={visibleCues.length === selectedOnCuePage || chosenCueIndices.length >= editorLimit}
+              disabled={visibleCues.length === selectedOnCuePage || chosenCueIndices.length >= cueSelectionLimit}
               className="rounded border border-amber-300/30 px-2 py-1 text-xs font-semibold text-[var(--theme-warning)] disabled:opacity-40">
               Completar con turnos compatibles de esta página
             </button>
@@ -3543,11 +3574,6 @@ export default function RoleplayStudioPage() {
               disabled={selectedOnCuePage === 0}
               className="min-h-11 rounded-md border border-[var(--theme-control-border)] px-2 py-1 text-xs font-semibold text-[var(--foreground)] disabled:opacity-40">
               Deseleccionar esta página ({selectedOnCuePage})
-            </button>
-            <button type="button" onClick={expandCueProject}
-              disabled={chosenCueIndices.length >= STUDIO_MAX_EDITOR_SEGMENTS}
-              className="rounded border border-[var(--border)] px-2 py-1 text-xs font-semibold text-[var(--theme-link)] disabled:opacity-40">
-              Ampliar selección compatible (hasta {STUDIO_MAX_EDITOR_SEGMENTS})
             </button>
             <button type="button" onClick={restoreBalancedCueSuggestion}
               disabled={reviewCues.length === 0}
@@ -3649,7 +3675,7 @@ export default function RoleplayStudioPage() {
             onListen={(cue,index)=>previewSubtitleCue(cue,index)}/>
           <StudioTranscriptLanes cues={reviewCues} visible={visibleCues} chosen={chosenCueIndices}
             activeIndex={activeSubtitleIndex} playhead={playhead} duration={duration}
-            onListen={(cue,index)=>{if(guidedCueReview)setGuidedCueIndex(index);previewSubtitleCue(cue,index);}}/>
+            onListen={(cue,index)=>{setGuidedCueIndex(index);previewSubtitleCue(cue,index);focusCueShortcutSurface();}}/>
           </div>
           <div className={`${guidedCueReview?'':'max-h-80 overflow-y-auto'} space-y-2 rounded-xl border border-[var(--border)] bg-[var(--theme-surface-muted)] p-3`}>
             {(guidedCueReview?(focusedCue?[focusedCue]:[]):visibleCues).map(({ cue, index }) => {
@@ -3702,7 +3728,7 @@ export default function RoleplayStudioPage() {
                   </div>}
                   {imported.speakerRole === 'interpreter' && excludeInterpreter && <p className="mt-1 text-xs text-[var(--theme-warning)]">Intérprete original: excluido al aplicar mientras esté activa esa preferencia.</p>}
                 </div>
-                <button type="button" onClick={() => { setGuidedCueIndex(index); previewSubtitleCue(cue, index); }}
+                <button type="button" onClick={() => { setGuidedCueIndex(index); previewSubtitleCue(cue, index); focusCueShortcutSurface(); }}
                   aria-label={previewingId === `subtitle-${index}`
                     ? `Detener escucha de turno ${index + 1}`
                     : `Escuchar solo turno ${index + 1}`}
