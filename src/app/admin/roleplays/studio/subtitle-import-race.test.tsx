@@ -11,6 +11,8 @@ vi.mock('next/link', () => ({
 
 describe('Audio Studio subtitle import lifecycle', () => {
   beforeEach(() => {
+    // Legacy-view coverage explicitly opts into the alternative layout.
+    sessionStorage.setItem('studio-guided-view','full');
     let id = 0;
     vi.stubGlobal('crypto', { randomUUID: () => 'test-cue-' + ++id });
     Object.defineProperty(URL, 'createObjectURL', { configurable: true, value: vi.fn(() => 'blob:test-mp3') });
@@ -19,6 +21,7 @@ describe('Audio Studio subtitle import lifecycle', () => {
   });
 
   afterEach(() => {
+    sessionStorage.removeItem('studio-guided-view');
     cleanup();
     vi.restoreAllMocks();
     vi.unstubAllGlobals();

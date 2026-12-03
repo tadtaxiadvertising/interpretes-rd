@@ -18,6 +18,8 @@ describe('Audio Studio clip review player', () => {
   }));
 
   beforeEach(() => {
+    // Legacy-view coverage explicitly opts into the alternative layout.
+    sessionStorage.setItem('studio-guided-view','full');
     vi.stubGlobal('crypto', { randomUUID: (() => { let n = 0; return () => `clip-${++n}`; })() });
     Object.defineProperty(URL, 'createObjectURL', { value: vi.fn(() => 'blob:studio-test'), configurable: true });
     Object.defineProperty(URL, 'revokeObjectURL', { value: vi.fn(), configurable: true });
@@ -32,6 +34,7 @@ describe('Audio Studio clip review player', () => {
   });
 
   afterEach(() => {
+    sessionStorage.removeItem('studio-guided-view');
     cleanup();
     vi.restoreAllMocks();
     vi.unstubAllGlobals();

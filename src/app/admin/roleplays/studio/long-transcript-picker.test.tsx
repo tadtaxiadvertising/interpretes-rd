@@ -11,6 +11,8 @@ vi.mock('next/link', () => ({
 
 describe('Audio Studio manual selection from long SRT transcripts', () => {
   beforeEach(() => {
+    // Legacy-view coverage explicitly opts into the alternative layout.
+    sessionStorage.setItem('studio-guided-view','full');
     let next = 0;
     vi.stubGlobal('crypto', { randomUUID: () => 'selected-' + ++next });
     Object.defineProperty(URL, 'createObjectURL', { configurable: true, value: vi.fn(() => 'blob:medical-audio') });
@@ -19,6 +21,7 @@ describe('Audio Studio manual selection from long SRT transcripts', () => {
     vi.spyOn(HTMLMediaElement.prototype, 'play').mockResolvedValue(undefined);
   });
   afterEach(() => {
+    sessionStorage.removeItem('studio-guided-view');
     cleanup();
     vi.restoreAllMocks();
     vi.unstubAllGlobals();

@@ -11,6 +11,8 @@ vi.mock('next/link', () => ({
 
 describe('long-source skipped-time overview', () => {
   beforeEach(() => {
+    // Legacy-view coverage explicitly opts into the alternative layout.
+    sessionStorage.setItem('studio-guided-view','full');
     let nextId = 0;
     vi.stubGlobal('crypto', { randomUUID: () => `gap-${++nextId}` });
     Object.defineProperty(URL, 'createObjectURL', {
@@ -24,6 +26,7 @@ describe('long-source skipped-time overview', () => {
   });
 
   afterEach(() => {
+    sessionStorage.removeItem('studio-guided-view');
     cleanup();
     vi.restoreAllMocks();
     vi.unstubAllGlobals();
