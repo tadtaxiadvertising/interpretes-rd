@@ -40,6 +40,22 @@ describe('Audio Studio clip review player', () => {
     vi.unstubAllGlobals();
   });
 
+  it('guides an assignment return without recovering or uploading a recording automatically', () => {
+    const previous=window.location.href;
+    window.history.replaceState(null,'','/admin/roleplays/studio?return=assignment#studio-source');
+    try {
+      render(<RoleplayStudioPage/>);
+      const guide=screen.getByRole('region',{name:'Retorno desde asignación'});
+      expect(within(guide).getByText(/Selecciona la grabación original/)).toBeTruthy();
+      expect(within(guide).getByText(/no confirma ninguna sesión/)).toBeTruthy();
+      expect(screen.getByLabelText(/Grabación original MP3/i)).toBeTruthy();
+      expect(screen.queryByRole('button',{name:'Preparar para asignación'})).toBeNull();
+      expect(screen.getByRole('button',{name:'Vista completa'})).toBeTruthy();
+      fireEvent.click(within(guide).getByRole('button',{name:'Cerrar guía de recuperación'}));
+      expect(screen.queryByRole('region',{name:'Retorno desde asignación'})).toBeNull();
+    } finally {window.history.replaceState(null,'',previous);}
+  });
+
   it('guides the editor from source selection to subtitles, turns and export in document order', () => {
     const { container } = render(<RoleplayStudioPage />);
     expect(screen.queryByRole('link', { name: /4\. Exportación/ })).toBeNull();
