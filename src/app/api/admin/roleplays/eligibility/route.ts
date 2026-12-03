@@ -4,6 +4,7 @@ import prisma from '@/lib/prisma';
 import { validateAction } from '@/lib/auth/actions';
 import { actorFromBearer } from '@/lib/api-auth';
 import { blockingAssignmentStatuses, bulkCandidateEligibilityScope, candidateAssignmentBatchScope, interpreterAssignmentBatchScope } from '@/lib/roleplay-assignment-ownership';
+import { isCustomRoleplayRecipientType, parseCustomRoleplayRecipientIds, summarizeCustomRoleplayRecipients } from '@/lib/roleplay/custom-recipient-selection';
 
 /**
  * Advisory, read-only preview for a mass assignment. POST remains the
@@ -28,7 +29,27 @@ export async function GET(req: Request) {
       }
     }
 
-    const type = new URL(req.url).searchParams.get('participantType');
+    const params = new URL(req.url).searchParams;
+    const types = params.getAll('participantType');
+    const type = params.get('participantType');
+    const rawIds = params.getAll('participantId');
+    if (types.length > 1 || (!isCustomRoleplayRecipientType(type) && rawIds.length > 0)) {
+      return privateRoleplayResponse({success:false,error:'Selección de destinatarios inválida.'},{status:400});
+    }
+    if (isCustomRoleplayRecipientType(type)) {
+      const requested = parseCustomRoleplayRecipientIds(rawIds);
+      if (!requested) return privateRoleplayResponse({success:false,error:'Selecciona entre 1 y 50 destinatarios distintos y válidos.'},{status:400});
+      const candidate = type === 'selected-candidates';
+      const active = candidate
+        ? await prisma.recruitmentCandidate.findMany({where:{...bulkCandidateEligibilityScope(),id:{in:requested}},select:{id:true},orderBy:{id:'asc'}})
+        : await prisma.interpreter.findMany({where:{status:'Activo',id:{in:requested}},select:{id:true},orderBy:{id:'asc'}});
+      // Defense in depth: do not query sessions outside the explicit selection.
+      const activeIds = active.map(item=>item.id).filter(id=>requested.includes(id));
+      const blocked = !activeIds.length ? [] : candidate
+        ? (await prisma.roleplaySession.findMany({where:{...candidateAssignmentBatchScope(activeIds),status:{in:blockingAssignmentStatuses(true)}},select:{recruitmentCandidateId:true}})).map(row=>row.recruitmentCandidateId)
+        : (await prisma.roleplaySession.findMany({where:{...interpreterAssignmentBatchScope(activeIds),status:{in:blockingAssignmentStatuses(true)}},select:{interpreterId:true}})).map(row=>row.interpreterId);
+      return privateRoleplayResponse({success:true,data:summarizeCustomRoleplayRecipients(requested,activeIds,blocked)},{headers:{'Cache-Control':'private, no-store'}});
+    }
     if (type !== null && type !== 'all-active-interpreters' && type !== 'all-candidates') {
       return privateRoleplayResponse({ success: false, error: 'Tipo de asignación inválido.' }, { status: 400 });
     }

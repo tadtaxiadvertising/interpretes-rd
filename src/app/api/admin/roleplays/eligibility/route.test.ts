@@ -24,6 +24,42 @@ describe('GET /api/admin/roleplays/eligibility', () => {
     vi.mocked(prisma.roleplaySession.findMany).mockResolvedValue([{ interpreterId: 10 }, { interpreterId: 10 }, { interpreterId: 12 }] as never);
   });
 
+  it.each([
+    'participantType=selected-candidates',
+    'participantType=selected-interpreters&participantId=1&participantId=1',
+    'participantType=selected-candidates&participantId=abc',
+    'participantType=all-candidates&participantId=1',
+    'participantType=selected-interpreters&participantType=all-active-interpreters&participantId=1',
+    'participantId=1',
+  ])('rejects ambiguous or invalid selection without reading the directory: %s', async query=>{
+    const response=await GET(new Request('http://localhost/api/admin/roleplays/eligibility?'+query));
+    expect(response.status).toBe(400);
+    expect(prisma.interpreter.findMany).not.toHaveBeenCalled();
+    expect(prisma.recruitmentCandidate.findMany).not.toHaveBeenCalled();
+    expect(prisma.roleplaySession.findMany).not.toHaveBeenCalled();
+  });
+
+  it('scopes interpreter group preview and counts blocked and unavailable IDs separately',async()=>{
+    vi.mocked(prisma.interpreter.findMany).mockResolvedValue([{id:10},{id:11}] as never);
+    const response=await GET(new Request('http://localhost/api/admin/roleplays/eligibility?participantType=selected-interpreters&participantId=19&participantId=11&participantId=10'));
+    expect(response.status).toBe(200);
+    expect(response.headers.get('cache-control')).toBe('private, no-store');
+    expect(prisma.interpreter.findMany).toHaveBeenCalledWith({where:{status:'Activo',id:{in:[10,11,19]}},select:{id:true},orderBy:{id:'asc'}});
+    expect(prisma.roleplaySession.findMany).toHaveBeenCalledWith({where:{interpreterId:{in:[10,11]},recruitmentCandidateId:null,status:{in:expect.arrayContaining(['DRAFT','PASSED'])}},select:{interpreterId:true}});
+    expect((await response.json()).data).toEqual({requestedCount:3,activeCount:2,eligibleCount:1,skippedCount:1,unavailableCount:1,recipients:[{id:10,status:'blocked'},{id:11,status:'eligible'},{id:19,status:'unavailable'}]});
+  });
+
+  it('restricts candidate group preview to open applications and candidate-owned sessions',async()=>{
+    vi.mocked(prisma.recruitmentCandidate.findMany).mockResolvedValue([{id:2},{id:5}] as never);
+    vi.mocked(prisma.roleplaySession.findMany).mockResolvedValue([{recruitmentCandidateId:5}] as never);
+    const response=await GET(new Request('http://localhost/api/admin/roleplays/eligibility?participantType=selected-candidates&participantId=5&participantId=2&participantId=8'));
+    expect(response.status).toBe(200);
+    expect(prisma.recruitmentCandidate.findMany).toHaveBeenCalledWith({where:{id:{in:[2,5,8]},applications:{some:{status:{notIn:['HIRED','REJECTED','WITHDRAWN','EXPIRED']}}}},select:{id:true},orderBy:{id:'asc'}});
+    expect(prisma.interpreter.findMany).not.toHaveBeenCalled();
+    expect(prisma.roleplaySession.findMany).toHaveBeenCalledWith({where:{recruitmentCandidateId:{in:[2,5]},status:{in:expect.arrayContaining(['DRAFT'])}},select:{recruitmentCandidateId:true}});
+    expect((await response.json()).data).toEqual({requestedCount:3,activeCount:2,eligibleCount:1,skippedCount:1,unavailableCount:1,recipients:[{id:2,status:'eligible'},{id:5,status:'blocked'},{id:8,status:'unavailable'}]});
+  });
+
   it('requires admin access before reading any roleplay data', async () => {
     vi.mocked(validateAction).mockResolvedValue({ error: 'Forbidden' } as never);
     const response = await GET(new Request('http://localhost/api/admin/roleplays/eligibility'));
