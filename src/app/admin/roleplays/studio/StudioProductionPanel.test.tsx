@@ -73,6 +73,14 @@ describe('production package guidance', () => {
     expect(screen.queryByRole('button', { name: /Elegir siguiente parte pendiente/ })).toBeNull();
   });
 
+  it('distinguishes confirmed creation progress from selected and prepared parts', () => {
+    setup({selectedPartKey:'2',preparedPartKey:'6'});
+    const bar=screen.getByRole('progressbar',{name:'Partes con creación confirmada'});
+    expect(bar.getAttribute('value')).toBe('1');
+    expect(bar.getAttribute('max')).toBe('6');
+    expect(screen.getByRole('button',{name:'Seleccionar parte 2'}).getAttribute('aria-pressed')).toBe('true');
+    expect(screen.getByRole('button',{name:'Seleccionar parte 6'}).getAttribute('aria-pressed')).toBe('false');
+  });
   it('allows deliberate manual selection while preserving guarded navigation', () => {
     const { props } = setup({ preparedPartKey: '6' });
     fireEvent.click(screen.getByRole('button', { name: 'Seleccionar parte 2' }));

@@ -8,6 +8,7 @@ type Props = {
   parts: Pick<StudioPublicationPart<unknown>, 'key' | 'number' | 'first' | 'last'>[];
   activeProductionKeys: ReadonlyMap<string, string>;
   preparedPartKey: string | null;
+  selectedPartKey?: string | null;
   localOnly: boolean;
   disabled: boolean;
   onSelectPart: (key: string) => void;
@@ -16,7 +17,7 @@ type Props = {
 
 /** Advisory progress only. The parent owns package identity and handoff. */
 export default function StudioProductionPanel({
-  parts, activeProductionKeys, preparedPartKey, localOnly, disabled, onSelectPart, onConfirmNavigation,
+  parts, activeProductionKeys, preparedPartKey, selectedPartKey, localOnly, disabled, onSelectPart, onConfirmNavigation,
 }: Props) {
   // A missing receipt is only pending for a known package identity. A prepared
   // package is still active even before its first transfer is recorded.
@@ -39,6 +40,10 @@ export default function StudioProductionPanel({
       <p role="status" aria-label="Resumen de producción" className="text-xs text-[var(--text-secondary)]">
         {tracked.length} de {parts.length} partes · {pending.length} pendientes de procesar · {prepared.length} listos para asignar · {transferred.length} transferidos a destinatarios · {verified.length} verificados · {created.length} confirmados · {uncertain.length} con estado pendiente por confirmar.
       </p>
+      {parts.length > 1 && <div className="space-y-1">
+        <p className="text-xs font-semibold text-[var(--foreground)]">{created.length} de {parts.length} partes con creación confirmada</p>
+        <progress aria-label="Partes con creación confirmada" max={parts.length} value={created.length} className="h-2 w-full accent-[var(--theme-success)]"/>
+      </div>}
       {untrackedCount > 0 && <p className="text-xs text-[var(--theme-warning)]">{untrackedCount} {untrackedCount === 1 ? 'parte sin seguimiento' : 'partes sin seguimiento'}. No se puede determinar su estado.</p>}
       {uncertain.length > 0 && <div className="space-y-2 rounded-lg border border-[var(--theme-control-border)] p-3">
         <p className="text-xs font-semibold text-[var(--theme-warning)]">Consulta las sesiones existentes antes de repetir una parte con intento sin confirmar.</p>
@@ -52,11 +57,11 @@ export default function StudioProductionPanel({
         {tracked.map(({ part, status, prepared }) => {
           const label = status === 'created' ? 'Creación confirmada' : status === 'unconfirmed' ? 'Intento sin confirmar' :
             prepared ? 'Preparado' : status === 'verified' ? 'Importado y verificado' : status === 'transferred' ? 'Transferido' : 'Pendiente';
-          return <li key={part.key} className="flex flex-wrap items-center justify-between gap-2 rounded border border-[var(--border)] p-2">
-            <span>Parte {part.number} · {part.first}–{part.last}</span>
+          return <li key={part.key} className={`flex flex-wrap items-center justify-between gap-2 rounded border p-2 ${selectedPartKey === part.key ? 'border-[var(--theme-link)] bg-[var(--theme-surface-muted)]' : 'border-[var(--border)]'}`}>
+            <span>Parte {part.number} · {part.first}–{part.last}{selectedPartKey === part.key && <span className="ml-2 font-semibold text-[var(--theme-link)]">Seleccionada</span>}</span>
             <span className={status === 'created' ? 'text-[var(--theme-success)]' : status === 'unconfirmed' ? 'text-[var(--theme-warning)]' : 'text-[var(--text-secondary)]'}>{label}</span>
             {prepared && (status === 'created' || status === 'unconfirmed') && <span className="text-[var(--text-secondary)]">Nuevo paquete preparado</span>}
-            {parts.length > 1 && <button type="button" disabled={disabled}
+            {parts.length > 1 && <button type="button" aria-pressed={selectedPartKey === part.key} disabled={disabled}
               className="theme-action-secondary min-h-11 rounded px-2 py-1 disabled:opacity-50 sm:min-h-0" onClick={() => onSelectPart(part.key)}>Seleccionar parte {part.number}</button>}
           </li>;
         })}

@@ -734,6 +734,33 @@ describe('Audio Studio clip review player', () => {
     } finally {confirm.mockRestore();}
   });
 
+  it('cancels a pending server preparation without accepting a late response or changing the master', async () => {
+    const {container}=render(<RoleplayStudioPage/>);
+    fireEvent.change(screen.getByLabelText(/Grabación original MP3/i),{
+      target:{files:[new File(['ID3'],'cancel.mp3',{type:'audio/mpeg'})]},
+    });
+    const player=container.querySelector('audio')!;
+    Object.defineProperty(player,'duration',{configurable:true,value:90});
+    fireEvent.loadedMetadata(player);
+    fireEvent.click(screen.getByRole('button',{name:/Añadir fragmento/i}));
+    selectServerZip();
+    let resolveResponse!: (response:Response)=>void;
+    const pending=new Promise<Response>(resolve=>{resolveResponse=resolve;});
+    const fetcher=vi.fn((_url:RequestInfo|URL,_init?:RequestInit)=>pending);
+    vi.stubGlobal('fetch',fetcher);
+    fireEvent.click(screen.getByRole('button',{name:'Preparar para asignación'}));
+    expect(screen.getByRole('progressbar',{name:'Procesamiento en curso'}).hasAttribute('value')).toBe(false);
+    const signal=fetcher.mock.calls[0][1]?.signal as AbortSignal;
+    fireEvent.click(screen.getByRole('button',{name:'Cancelar preparación'}));
+    expect(signal.aborted).toBe(true);
+    expect(screen.queryByRole('region',{name:'Progreso de preparación'})).toBeNull();
+    expect(screen.getByText(/Preparación cancelada. Se conserva el proyecto maestro/)).toBeTruthy();
+    await act(async()=>{resolveResponse({ok:true,blob:async()=>new Blob(['synthetic-package-'.repeat(3)])} as Response);await pending;});
+    expect(screen.queryByRole('link',{name:'Continuar a asignación'})).toBeNull();
+    expect(screen.getByRole('button',{name:'Preparar para asignación'})).toHaveProperty('disabled',false);
+    expect(screen.getByText(/Intervenciones \(1\/25\)/)).toBeTruthy();
+  });
+
   it('still downloads a ZIP when the audio and edits remain unchanged', async () => {
     const { container } = render(<RoleplayStudioPage />);
     fireEvent.change(screen.getByLabelText(/Grabación original MP3/i), {

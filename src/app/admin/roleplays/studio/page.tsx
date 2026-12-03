@@ -41,7 +41,7 @@ import StudioWaveform from './StudioWaveform';
 import HappyScribeLibraryPanel from './HappyScribeLibraryPanel';
 import GroqTranscriptionPilot from './GroqTranscriptionPilot';
 import PrivateTranscriptionPanel from './PrivateTranscriptionPanel';
-import StudioFinalizationPanel from './StudioFinalizationPanel';
+import StudioFinalizationPanel, { type StudioPreparationProgress } from './StudioFinalizationPanel';
 import StudioFocusNavigation from './StudioFocusNavigation';
 import StudioTranscriptCueText from './StudioTranscriptCueText';
 import StudioWorkspaceHeader from './StudioWorkspaceHeader';
@@ -178,6 +178,7 @@ export default function RoleplayStudioPage() {
   const selectionPurpose = 'editor' as const;
   const cueSelectionLimit = STUDIO_MAX_EDITOR_SEGMENTS;
   const [busy, setBusy] = useState(false);
+  const [preparationProgress, setPreparationProgress] = useState<StudioPreparationProgress | null>(null);
   const [draftBusy, setDraftBusy] = useState(false);
   const [analyzingSilences, setAnalyzingSilences] = useState(false);
   const [serverConsent, setServerConsent] = useState(false);
@@ -525,6 +526,7 @@ export default function RoleplayStudioPage() {
     exportAbort.current.abort();
     exportAbort.current = null;
     setBusy(false);
+    setPreparationProgress(null);
     setError('La exportación se canceló porque cambiaron las intervenciones. Exporta nuevamente.');
   }, [segments]);
 
@@ -579,6 +581,7 @@ export default function RoleplayStudioPage() {
     exportAbort.current?.abort();
     exportAbort.current = null;
     setBusy(false);
+    setPreparationProgress(null);
     silenceAbort.current?.abort();
     silenceAbort.current = null;
     setAnalyzingSilences(false);
@@ -1687,6 +1690,7 @@ export default function RoleplayStudioPage() {
       editorRevision === subtitleImportRevision.current && !controller.signal.aborted;
     setBusy(true);
     setError('');
+    setPreparationProgress({stage:'convert', total:cuts.length});
     setNotice('Preparando conversión local MP3 a WAV de 24 kHz. Si se están calculando las ondas, espera a que termine esa decodificación.');
     setAssignmentPackage(null);
     try {
@@ -1699,6 +1703,7 @@ export default function RoleplayStudioPage() {
       }
       // Plan once against the exact reviewed snapshot; publish conversion and
       // plan together so the background WAV planner does not repeat the work.
+      setPreparationProgress({stage:'plan', total:cuts.length});
       setNotice('Comprobando el presupuesto de transferencia local.');
       let parts: LocalWavPart<Segment>[];
       try {
@@ -1719,8 +1724,9 @@ export default function RoleplayStudioPage() {
         setNotice('Audio local listo. Selecciona y prepara una parte compatible; no se ha generado ningún paquete.');
         return;
       }
+      setPreparationProgress({stage:'cuts', total:parts[0].turns.length, done:0});
       const files = await prepareLocalWavAssignment(wav, parts[0].turns, controller.signal,
-        (done,total) => { if (current()) setNotice(`Preparando audio local: ${done}/${total}.`); });
+        (done,total) => { if (current()) { setPreparationProgress(previous => previous ? {...previous,done,total} : null); setNotice(`Preparando audio local: ${done}/${total}.`); } });
       if (!current()) return;
       setAssignmentPackage({ token: crypto.randomUUID(), files, revision: editorRevision, source, cuts });
       setNotice('Cortes WAV listos. El original no se ha enviado al servidor. Guarda el proyecto antes de continuar a asignación.');
@@ -1733,8 +1739,21 @@ export default function RoleplayStudioPage() {
       if (operation === exportRevision.current) {
         exportAbort.current = null;
         setBusy(false);
+        setPreparationProgress(null);
       }
     }
+  };
+
+  const cancelPreparation = () => {
+    const controller = exportAbort.current;
+    if (!controller) return;
+    exportRevision.current += 1;
+    exportAbort.current = null;
+    controller.abort();
+    setBusy(false);
+    setPreparationProgress(null);
+    setError('');
+    setNotice('Preparación cancelada. Se conserva el proyecto maestro. Si se envió audio al servidor, el procesamiento remoto podría continuar; no se ha creado ninguna sesión.');
   };
 
   const releaseLocalMp3 = () => {
@@ -1762,8 +1781,9 @@ export default function RoleplayStudioPage() {
       editorRevision === subtitleImportRevision.current && !controller.signal.aborted;
     setBusy(true);
     try {
+      setPreparationProgress({stage:'cuts', total:selected.length, done:0, part:part?.number});
       const files = await prepareLocalWavAssignment(localWavSource, selected, controller.signal,
-        (done,total) => { if (current()) setNotice(`Preparando audio local: ${done}/${total}.`); });
+        (done,total) => { if (current()) { setPreparationProgress(previous => previous ? {...previous,done,total} : null); setNotice(`Preparando audio local: ${done}/${total}.`); } });
       if (!current()) return;
       setAssignmentPackage({ token: crypto.randomUUID(), files, revision: editorRevision, source: audio,
         cuts: segments, partKey: part?.key });
@@ -1774,6 +1794,7 @@ export default function RoleplayStudioPage() {
       if (operation === exportRevision.current) {
         exportAbort.current = null;
         setBusy(false);
+        setPreparationProgress(null);
       }
     }
   };
@@ -1867,6 +1888,7 @@ export default function RoleplayStudioPage() {
     const isCurrent = () => operation === exportRevision.current &&
       editorRevision === subtitleImportRevision.current && !controller.signal.aborted;
     setBusy(true);
+    setPreparationProgress({stage:'server', total:ordered.length, part:part?.number});
     try {
       const form = new FormData();
       form.append('audio', audio);
@@ -1884,6 +1906,7 @@ export default function RoleplayStudioPage() {
         if (!isCurrent()) return;
         throw new Error(body?.error || 'No se pudo exportar.');
       }
+      setPreparationProgress({stage:'receive', total:ordered.length, part:part?.number});
       const blob = await response.blob();
       if (!isCurrent()) return;
       if (purpose === 'assignment') {
@@ -1893,7 +1916,7 @@ export default function RoleplayStudioPage() {
         setNotice('Paquete listo para asignar. Continúa al formulario de creación; no se ha publicado ninguna sesión.');
         return;
       }
-      downloadStudioBlob(blob, 'roleplay-studio.zip');
+      downloadStudioBlob(blob, part ? `roleplay-studio-parte-${part.number}.zip` : 'roleplay-studio.zip');
       setNotice('Paquete generado. Ve a Crear roleplay, importa directamente este ZIP y elige el candidato o intérprete destinatario.');
     } catch (cause) {
       if (isCurrent()) {
@@ -1903,6 +1926,7 @@ export default function RoleplayStudioPage() {
       if (operation === exportRevision.current) {
         exportAbort.current = null;
         setBusy(false);
+        setPreparationProgress(null);
       }
     }
   };
@@ -4402,6 +4426,7 @@ export default function RoleplayStudioPage() {
             allowServerZipExport={allowServerZipExport} localOnly={localOnly} wavSource={wavSource}
             localMp3Eligible={localMp3Eligible} convertedMp3Bytes={convertedMp3 && convertedMp3.original === audio ? convertedMp3.wav.size : null}
             busy={busy} draftBusy={draftBusy} analyzingSilences={analyzingSilences}
+            preparationProgress={preparationProgress} onCancelPreparation={cancelPreparation}
             activeProductionKeys={activeProductionKeys} readyAssignment={readyAssignment ? { token: readyAssignment.token, partKey: readyAssignment.partKey } : null}
             onSelectPart={setPublicationPartKey} onSaveDraft={() => void saveDraft()}
             onDownloadPart={() => { if (selectedPublicationPart) void exportPackage(selectedPublicationPart, 'plan'); }}
@@ -4412,6 +4437,7 @@ export default function RoleplayStudioPage() {
               exportAbort.current?.abort();
               exportAbort.current = null;
               setBusy(false);
+              setPreparationProgress(null);
               setDraftBusy(false);
               setAssignmentPackage(null);
               setPublicationPartKey('');

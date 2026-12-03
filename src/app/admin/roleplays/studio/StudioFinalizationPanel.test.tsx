@@ -139,6 +139,21 @@ describe('Studio finalization presentation',()=>{
     expect(props.onPrepareLocal).not.toHaveBeenCalled();
     expect(props.onPrepareServer).not.toHaveBeenCalled();
   });
+  it('shows measured local progress and delegates cancellation without preparing another package', () => {
+    const cancel=vi.fn();
+    const {props,rerender}=setup({busy:true,selectedPublicationPart:parts[1],
+      preparationProgress:{stage:'cuts',total:25,done:7,part:2},onCancelPreparation:cancel});
+    const bar=screen.getByRole('progressbar',{name:'Cortes preparados'});
+    expect(bar).toHaveAttribute('value','7');
+    expect(bar).toHaveAttribute('max','25');
+    expect(screen.getByText('7 de 25 cortes preparados')).toBeVisible();
+    fireEvent.click(screen.getByRole('button',{name:'Cancelar preparación'}));
+    expect(cancel).toHaveBeenCalledOnce();
+    expect(props.onPrepareLocal).not.toHaveBeenCalled();
+    rerender(<StudioFinalizationPanel {...props} preparationProgress={{stage:'server',total:25,part:2}}/>);
+    expect(screen.getByRole('progressbar',{name:'Procesamiento en curso'})).not.toHaveAttribute('value');
+    expect(screen.getByText(/el servidor podría seguir procesando/)).toBeVisible();
+  });
   it('requests a mode change without starting a server export',()=>{
     const {props}=setup({segmentCount:1,expandedEditor:false,sourceRequiresLocal:false,localMp3Eligible:true,wavSource:false,currentWavPlan:null});
     fireEvent.click(screen.getByRole('radio',{name:/Servidor \(opcional\)/}));
