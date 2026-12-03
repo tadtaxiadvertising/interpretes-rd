@@ -202,6 +202,10 @@ export default function RoleplayStudioPage() {
   const [showOnlySelectedCues, setShowOnlySelectedCues] = useState(false);
   const [showCueReviewAlertsOnly, setShowCueReviewAlertsOnly] = useState(false);
   const [cueAlertFocus, setCueAlertFocus] = useState<{ index: number } | null>(null);
+  const [guidedCueList, setGuidedCueList] = useState(false);
+  const [guidedCueIndex, setGuidedCueIndex] = useState<number | null>(null);
+  const [guidedCueFiltersOpen, setGuidedCueFiltersOpen] = useState(false);
+  const [guidedCueLanesOpen, setGuidedCueLanesOpen] = useState(false);
   const resetCueFiltersButton = useRef<HTMLButtonElement>(null);
   const [happyScribeItems, setHappyScribeItems] = useState<HappyScribeLibraryItem[]>([]);
   const [happyScribeFilterEpoch, setHappyScribeFilterEpoch] = useState(0);
@@ -587,6 +591,10 @@ export default function RoleplayStudioPage() {
     setShowGuidedImportTools(false);
     setGuidedWaveformOpen(false);
     setGuidedToolsOpen(true);
+    setGuidedCueList(false);
+    setGuidedCueIndex(null);
+    setGuidedCueFiltersOpen(false);
+    setGuidedCueLanesOpen(false);
     setEditorialTopic({ topic: '', subtopic: '' });
     setSegments([]);
     setExcludedTurns([]);
@@ -1036,6 +1044,10 @@ export default function RoleplayStudioPage() {
         setShowCueReviewAlertsOnly(false);
         setCuePage(0);
         setReviewCues(selected);
+        setGuidedCueIndex(null);
+        setGuidedCueList(false);
+        setGuidedCueFiltersOpen(false);
+        setGuidedCueLanesOpen(false);
         setShowGuidedImportTools(false);
         revealGuidedStage('transcript', true);
         const compatible = suggestRepresentativeTimedCueSelection(selected, allIndices);
@@ -2233,6 +2245,7 @@ export default function RoleplayStudioPage() {
   const navigateCueAlert = (position: number) => {
     if (!showCueReviewAlertsOnly || position < 0 || position >= filteredCueEntries.length) return;
     setCuePage(Math.floor(position / CUES_PER_PAGE));
+    setGuidedCueIndex(filteredCueEntries[position].index);
     setCueAlertFocus({ index: filteredCueEntries[position].index });
   };
   const removeFocusedCueAlert = () => {
@@ -2251,6 +2264,7 @@ export default function RoleplayStudioPage() {
     setError('');
     setNotice(`Turno ${removedIndex + 1} retirado de la selección SRT. Los cortes aplicados no se han modificado.`);
     setCuePage(targetPosition >= 0 ? Math.floor(targetPosition / CUES_PER_PAGE) : 0);
+    setGuidedCueIndex(targetPosition >= 0 ? remaining[targetPosition].index : null);
     setCueAlertFocus(targetPosition >= 0 ? { index: remaining[targetPosition].index } : null);
     // The navigation controls disappear when no visible alerts remain. Move
     // focus to a control that stays available without changing the filters.
@@ -2602,6 +2616,19 @@ export default function RoleplayStudioPage() {
   const guidedFinishing = activeGuideStage === null || activeGuideStage === 'finish';
   const guidedDesk = activeGuideStage === 'edit' && focusMode && !workspaceActive;
   const toolsVisible = guidedToolsOpen || timelineOpen || reviewCenterOpen || trashOpen || focusBatchToolsOpen;
+  const guidedCueReview = activeGuideStage === 'transcript' && !guidedCueList;
+  const focusedCue = visibleCues.find(entry => entry.index === guidedCueIndex) ??
+    visibleCues.find(entry => guidedCueIndex !== null && entry.index > guidedCueIndex) ?? visibleCues[0];
+  const focusedCuePosition = focusedCue ? currentCuePage * CUES_PER_PAGE + visibleCues.findIndex(entry => entry.index === focusedCue.index) : -1;
+  const focusTranscriptCue = (position: number) => {
+    if (position < 0 || position >= filteredCueEntries.length) return;
+    stopPreview();
+    stopPairPreview();
+    setCuePage(Math.floor(position / CUES_PER_PAGE));
+    setGuidedCueIndex(filteredCueEntries[position].index);
+    setCueAlertFocus(showCueReviewAlertsOnly ? { index: filteredCueEntries[position].index } : null);
+  };
+  const cueFiltersVisible = !guidedCueReview || guidedCueFiltersOpen || filteredCueEntries.length === 0;
   const guidedTranscriptTools = activeGuideStage === null || (activeGuideStage === 'transcript' && (!reviewCues.length || showGuidedImportTools));
   useEffect(() => {
     if (!requestGuideFocus.current || !activeGuideStage || workspaceActive) return;
@@ -3299,6 +3326,27 @@ export default function RoleplayStudioPage() {
             </div>
           )}
           </div>
+          {activeGuideStage === 'transcript' && <div className="flex flex-wrap items-center gap-2">
+            <button type="button" aria-pressed={!guidedCueList} onClick={()=>setGuidedCueList(false)} className={`min-h-11 rounded-lg px-3 py-2 text-xs font-semibold ${guidedCueList?'theme-action-secondary':'theme-action-primary'}`}>Revisar un turno</button>
+            <button type="button" aria-pressed={guidedCueList} onClick={()=>setGuidedCueList(true)} className={`min-h-11 rounded-lg px-3 py-2 text-xs font-semibold ${guidedCueList?'theme-action-primary':'theme-action-secondary'}`}>Ver lista de turnos</button>
+            {guidedCueReview && <button type="button" aria-expanded={cueFiltersVisible} aria-controls="studio-guided-cue-filters" onClick={()=>setGuidedCueFiltersOpen(previous=>!previous)} className="theme-action-secondary min-h-11 rounded-lg px-3 py-2 text-xs font-semibold">{cueFiltersVisible?'Ocultar filtros y selección':'Filtros y selección'}</button>}
+            {guidedCueReview && <button type="button" aria-expanded={guidedCueLanesOpen} aria-controls="studio-guided-cue-lanes" onClick={()=>setGuidedCueLanesOpen(previous=>!previous)} className="theme-action-secondary min-h-11 rounded-lg px-3 py-2 text-xs font-semibold">{guidedCueLanesOpen?'Ocultar pistas y grupos':'Pistas y grupos de voz'}</button>}
+            {guidedCueReview && (cueSearch || showOnlySelectedCues || showCueReviewAlertsOnly) && <span className="text-xs text-[var(--text-secondary)]">Filtros activos · {filteredCueEntries.length} de {reviewCues.length} turnos</span>}
+          </div>}
+          {guidedCueReview && focusedCue && <nav aria-label="Revisión individual de transcripción" className="space-y-2 rounded-lg border border-[var(--border)] bg-[var(--theme-panel)] p-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <p role="status" className="text-sm font-semibold text-[var(--foreground)]">Turno {focusedCue.index+1} · {focusedCuePosition+1} de {filteredCueEntries.length} visibles</p>
+              <span className="text-xs text-[var(--text-secondary)]">{chosenCueIndices.includes(focusedCue.index)?'Incluido en selección':'Fuera de selección'}</span>
+            </div>
+            <div className="grid grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-2">
+              <button type="button" aria-label="Anterior turno de transcripción" disabled={focusedCuePosition<=0} onClick={()=>focusTranscriptCue(focusedCuePosition-1)} className="theme-action-secondary min-h-11 rounded-lg px-2 py-2 text-xs font-semibold disabled:opacity-40">Anterior</button>
+              <label className="min-w-0"><span className="sr-only">Ir a turno de transcripción</span><select value={focusedCue.index} onChange={event=>focusTranscriptCue(currentCuePage*CUES_PER_PAGE+visibleCues.findIndex(entry=>entry.index===Number(event.currentTarget.value)))} className="min-h-11 w-full min-w-0 rounded-lg border border-[var(--theme-control-border)] bg-[var(--theme-control-bg)] px-2 text-xs text-[var(--theme-control-text)]">
+                {visibleCues.map(({index,cue})=><option key={index} value={index}>#{index+1} · {formatTime(cue.start)}–{formatTime(cue.end)}</option>)}
+              </select></label>
+              <button type="button" aria-label="Siguiente turno de transcripción" disabled={focusedCuePosition>=filteredCueEntries.length-1} onClick={()=>focusTranscriptCue(focusedCuePosition+1)} className="theme-action-primary min-h-11 rounded-lg px-2 py-2 text-xs font-semibold disabled:opacity-40">Siguiente</button>
+            </div>
+          </nav>}
+          <div id="studio-guided-cue-filters" hidden={!cueFiltersVisible} className="space-y-3">
           <div className="space-y-2 rounded-lg border border-[var(--border)] bg-[var(--theme-panel)] p-2.5">
             <p id="studio-cue-search-help" className="text-xs leading-5 text-[var(--text-secondary)]">
               Elige un filtro rápido o busca texto, hablante o número. Los idiomas provienen de las etiquetas importadas; filtrar no modifica la selección.
@@ -3412,6 +3460,7 @@ export default function RoleplayStudioPage() {
               </button>
             </div>
           </div>
+          </div>
           {showCueReviewAlertsOnly && filteredCueEntries.length > 0 && (
             <div role="group" aria-label="Navegación de alertas de transcripción"
               className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[var(--border)] p-2">
@@ -3439,6 +3488,7 @@ export default function RoleplayStudioPage() {
               </div>
             </div>
           )}
+          <div id="studio-guided-cue-lanes" hidden={guidedCueReview && !guidedCueLanesOpen} className="space-y-3">
           <StudioAcousticReview key={url} cues={reviewCues} duration={duration}
             getRevision={()=>subtitleImportRevision.current}
             onApply={(next,revision)=>{
@@ -3461,15 +3511,16 @@ export default function RoleplayStudioPage() {
             onListen={(cue,index)=>previewSubtitleCue(cue,index)}/>
           <StudioTranscriptLanes cues={reviewCues} visible={visibleCues} chosen={chosenCueIndices}
             activeIndex={activeSubtitleIndex} playhead={playhead} duration={duration}
-            onListen={(cue,index)=>previewSubtitleCue(cue,index)}/>
-          <div className="max-h-80 space-y-2 overflow-y-auto rounded-xl border border-[var(--border)] bg-[var(--theme-surface-muted)] p-3">
-            {visibleCues.map(({ cue, index }) => {
+            onListen={(cue,index)=>{if(guidedCueReview)setGuidedCueIndex(index);previewSubtitleCue(cue,index);}}/>
+          </div>
+          <div className={`${guidedCueReview?'':'max-h-80 overflow-y-auto'} space-y-2 rounded-xl border border-[var(--border)] bg-[var(--theme-surface-muted)] p-3`}>
+            {(guidedCueReview?(focusedCue?[focusedCue]:[]):visibleCues).map(({ cue, index }) => {
               const imported = classifyImportedSpeaker(cue.speaker);
               const profile = studioEditorialProfile(imported.speakerRole);
               return (
               <div key={index} id={`studio-srt-cue-${index}`} role="group" tabIndex={-1}
                 aria-label={`Turno ${index + 1} de transcripción`}
-                className={`grid min-w-0 grid-cols-[auto_minmax(0,1fr)] items-start gap-2 rounded-lg border p-2 sm:grid-cols-[auto_minmax(0,1fr)_auto] ${showCueReviewAlertsOnly && alertPosition >= 0 && cueAlertFocus?.index === index ? 'border-[var(--theme-link)] ring-1 ring-[var(--theme-link)]' : 'border-[var(--border)]'}`}>
+                className={`grid min-w-0 grid-cols-[auto_minmax(0,1fr)] items-start gap-2 rounded-lg border p-2 sm:grid-cols-[auto_minmax(0,1fr)_auto] ${guidedCueReview?guidedStyles.enter:''} ${showCueReviewAlertsOnly && alertPosition >= 0 && cueAlertFocus?.index === index ? 'border-[var(--theme-link)] ring-1 ring-[var(--theme-link)]' : 'border-[var(--border)]'}`}>
                 <label className="flex min-h-11 min-w-11 cursor-pointer items-center justify-center rounded-md hover:bg-[var(--theme-hover)]">
                   <input type="checkbox" checked={chosenCueIndices.includes(index)}
                     aria-label={`Seleccionar turno ${index + 1}`}

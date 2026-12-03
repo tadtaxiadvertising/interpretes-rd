@@ -67,6 +67,17 @@ describe('Audio Studio stale subtitle playback requests', () => {
     expect(screen.getByRole('heading',{name:'Seleccionar turnos de la transcripción'})).toBeTruthy();
     const cue = screen.getByRole('checkbox',{name:'Seleccionar turno 1'}) as HTMLInputElement;
     const wasChecked = cue.checked;
+    const reviewNav=screen.getByRole('navigation',{name:'Revisión individual de transcripción'});
+    expect(screen.queryByRole('checkbox',{name:'Seleccionar turno 2'})).toBeNull();
+    fireEvent.click(within(reviewNav).getByRole('button',{name:'Siguiente turno de transcripción'}));
+    expect(screen.getByRole('checkbox',{name:'Seleccionar turno 2'})).toBeTruthy();
+    expect(screen.queryByRole('checkbox',{name:'Seleccionar turno 1'})).toBeNull();
+    fireEvent.click(screen.getByRole('button',{name:'Ver lista de turnos'}));
+    expect(screen.getByRole('checkbox',{name:'Seleccionar turno 1'})).toHaveProperty('checked',wasChecked);
+    fireEvent.click(screen.getByRole('button',{name:'Revisar un turno'}));
+    fireEvent.click(within(screen.getByRole('navigation',{name:'Revisión individual de transcripción'})).getByRole('button',{name:'Anterior turno de transcripción'}));
+    expect(screen.getByRole('checkbox',{name:'Seleccionar turno 1'})).toHaveProperty('checked',wasChecked);
+    expect(screen.getByText(/30 turnos disponibles y 25 seleccionados/)).toBeTruthy();
     fireEvent.click(within(nav).getByRole('button',{name:/1. Grabación/}));
     expect(screen.queryByRole('heading',{name:'Seleccionar turnos de la transcripción'})).toBeNull();
     expect(player.isConnected).toBe(true);
