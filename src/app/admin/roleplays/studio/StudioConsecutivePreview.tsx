@@ -11,6 +11,7 @@ interface StudioConsecutivePreviewProps {
   segments: readonly PreviewSourceTurn[];
   interruptRevision?: number;
   enabled?: boolean;
+  editorial?: boolean;
   onStart?: () => void;
 }
 
@@ -31,18 +32,19 @@ export default function StudioConsecutivePreview({
   segments,
   interruptRevision = 0,
   enabled = true,
+  editorial = false,
   onStart,
 }: StudioConsecutivePreviewProps) {
   const result = useMemo(() => {
     try {
-      return { plan: buildConsecutivePreviewPlan(segments, sourceDuration), error: '' };
+      return { plan: buildConsecutivePreviewPlan(segments, sourceDuration, editorial ? 'editor' : 'package'), error: '' };
     } catch (error) {
       return {
         plan: null,
         error: error instanceof Error ? error.message : 'No se pudieron revisar los cortes.',
       };
     }
-  }, [segments, sourceDuration]);
+  }, [segments, sourceDuration, editorial]);
   const turns = useMemo(() => result.plan?.turns ?? [], [result.plan]);
 
   const [index, setIndex] = useState(0);
@@ -193,6 +195,7 @@ export default function StudioConsecutivePreview({
         <p className="mt-1 text-sm leading-5 text-[var(--text-secondary)]">
           Reproduce cada intervención, deja una pausa para interpretar y permite pedir repetición.
           Solo funciona en este navegador del administrador: no graba, no crea sesiones ni modifica QA.
+          {editorial && ' Puedes escuchar el proyecto maestro completo; los límites de cada paquete se aplican al publicar.'}
         </p>
       </div>
       {result.error ? (
@@ -270,6 +273,11 @@ export default function StudioConsecutivePreview({
           />
           <div className="rounded-xl border border-[var(--border)] bg-[var(--theme-surface-muted)] p-4">
             <p className="font-semibold text-[var(--foreground)]">Turno {index + 1} de {turns.length} · {turn?.title}</p>
+            {turns.length > 1 && <label className="mt-2 block text-xs text-[var(--text-secondary)]">Ir a turno de simulación
+              <select value={index} onChange={event => { stopAudio(); setIndex(Number(event.currentTarget.value)); setRemaining(0); setDeadline(0); setPhase('idle'); setMessage(''); }} className="mt-1 block min-h-11 w-full min-w-0 rounded-lg border border-[var(--theme-control-border)] bg-[var(--theme-control-bg)] p-2 text-[var(--theme-control-text)]">
+                {turns.map((item, position) => <option key={item.id} value={position}>{position + 1} · {item.title}</option>)}
+              </select>
+            </label>}
             <p className="mt-1 text-sm text-[var(--text-secondary)]">
               {timeLabel(turn?.start ?? 0)} – {timeLabel(turn?.end ?? 0)}
               {' · '}Repeticiones solicitadas: {repeatCount}
