@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { createStudioRecovery, openStudioRecovery, updateRecoveryProduction, mergeProductionReceipts } from './recovery';
 
+import { STUDIO_MAX_EDITOR_SEGMENTS } from './draft';
+
 const hash = 'ab'.repeat(32);
 const turns = Array.from({ length: 30 }, (_, i) => ({
   id: 'turn-' + i, title: 'Intervención ' + (i + 1), start: i * 3, end: i * 3 + 2,
@@ -18,6 +20,18 @@ describe('local Studio recovery', () => {
     for (const privateValue of ['Private reference','sourceSpeakerGroup','blob:secret','turn-29']) {
       expect(raw).not.toContain(privateValue);
     }
+  });
+  it('restores 500 interventions without leaking private references or losing the last confirmed turn', () => {
+    const expanded = Array.from({ length: STUDIO_MAX_EDITOR_SEGMENTS }, (_, i) => ({
+      ...turns[0], id: 'expanded-' + i, start: i * 3, end: i * 3 + 2,
+    }));
+    const last = expanded[expanded.length - 1];
+    const raw = createStudioRecovery(300, hash, 1600, expanded, new Set([last.id]), last.id, last.start);
+    const restored = openStudioRecovery(raw, 300, hash, 1600);
+    expect(restored.segments).toHaveLength(STUDIO_MAX_EDITOR_SEGMENTS);
+    expect(restored.active).toBe(STUDIO_MAX_EDITOR_SEGMENTS - 1);
+    expect([...restored.confirmed]).toEqual([STUDIO_MAX_EDITOR_SEGMENTS - 1]);
+    expect(raw).not.toContain('Private reference');
   });
   it('refuses wrong recordings and malformed progress without silently resetting work', () => {
     const raw = createStudioRecovery(300, hash, 120, turns, new Set(), undefined, 0);
@@ -46,12 +60,12 @@ describe('local Studio recovery', () => {
     for (const production of [
       [{key:'invalid',status:'created'}], [{key,status:'verified'}],
       [{key,status:'created'},{key,status:'unconfirmed'}],
-      Array.from({length:101},(_,i)=>({key:i.toString(16).padStart(64,'0'),status:'created'})),
+      Array.from({length:STUDIO_MAX_EDITOR_SEGMENTS+1},(_,i)=>({key:i.toString(16).padStart(64,'0'),status:'created'})),
     ]) {
       expect(()=>openStudioRecovery(JSON.stringify({...JSON.parse(raw),production}),300,hash,120)).toThrow(/producción/);
     }
-    const bounded=mergeProductionReceipts([],Array.from({length:101},(_,i)=>({key:i.toString(16).padStart(64,'0'),status:'created' as const})));
-    expect(bounded).toHaveLength(100);
+    const bounded=mergeProductionReceipts([],Array.from({length:STUDIO_MAX_EDITOR_SEGMENTS+1},(_,i)=>({key:i.toString(16).padStart(64,'0'),status:'created' as const})));
+    expect(bounded).toHaveLength(STUDIO_MAX_EDITOR_SEGMENTS);
     expect(bounded[0].key).toBe('1'.padStart(64,'0'));
   });
   it('preserves allowlisted complete and partial editorial topics and legacy backups', () => {
