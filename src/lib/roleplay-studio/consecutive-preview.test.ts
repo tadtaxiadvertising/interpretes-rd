@@ -35,6 +35,13 @@ describe('studio consecutive editor preview plan', () => {
     expect(() => buildConsecutivePreviewPlan([{ ...turns[0], end: 306 }], 400)).toThrow(/tiempos/);
   });
 
+  it('previews a complete editorial project without package duration or turn limits', () => {
+    const expanded=Array.from({length:27},(_,i)=>({id:String(i),title:'Turno '+i,start:i*40,end:i*40+38,speakerRole:'doctor'}));
+    expect(buildConsecutivePreviewPlan(expanded,1200,'editor').turns).toHaveLength(27);
+    expect(buildConsecutivePreviewPlan(expanded,1200,'editor').totalAudioSeconds).toBe(1026);
+    expect(()=>buildConsecutivePreviewPlan(expanded,1200)).toThrow(/25/);
+    expect(()=>buildConsecutivePreviewPlan([...expanded,{...expanded[0],id:'overlap'}],1200,'editor')).toThrow(/solapados/);
+  });
   it('rejects previews with no publishable speakers, too many clips or too much audio', () => {
     expect(() => buildConsecutivePreviewPlan(turns.slice(2), 20)).toThrow(/intérprete original/);
     expect(() => buildConsecutivePreviewPlan([], 20)).toThrow(/entre 1 y 25/);
