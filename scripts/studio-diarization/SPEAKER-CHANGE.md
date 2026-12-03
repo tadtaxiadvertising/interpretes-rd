@@ -1,0 +1,3 @@
+# Speaker-change candidate experiment
+
+Lab only. Compare a fixed baseline VAD (300 ms) with sliding CAM++ left/right 1.2 s contexts every 400 ms and cosine-distance peaks at 0.55 / 0.65. Retain a minimum 1.2 s between split points; do not remove any eligible window time or force a speaker count. Use the same 0.45 clustering threshold. A proposed cut is not evidence of simultaneous voices or their separation. Bound inference to 600 embedding calls, 100 windows, 20 groups and 45 seconds per case. Fail on excess, not silent truncation. All four original/alternative synthetic fixtures are scored independently. No production changes; no human-audio generalization asserted.
