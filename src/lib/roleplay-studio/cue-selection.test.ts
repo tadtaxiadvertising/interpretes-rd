@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { parseTimedTranscript, parseTimedTranscriptForReview } from './transcript';
 import { selectTimedCues, fillCompatibleTimedCueSelection, suggestRepresentativeTimedCueSelection } from './cue-selection';
 import { validStudioRanges } from './compound-cuts';
+import { STUDIO_MAX_EDITOR_SEGMENTS } from './draft';
 
 function makeSubtitle(count: number) {
   return Array.from({ length: count }, (_, index) => {
@@ -30,15 +31,15 @@ describe('Long transcript selection for verified roleplay packages', () => {
   });
 
   it('separates expanded editorial selection from the unchanged package limits', () => {
-    const cues = Array.from({ length: 101 }, (_, i) => ({
+    const cues = Array.from({ length: STUDIO_MAX_EDITOR_SEGMENTS + 1 }, (_, i) => ({
       start: i * 20, end: i * 20 + 19, text: 'Cue', speaker: 'Doctor',
     }));
     const indices = cues.map((_, i) => i);
     const expanded = fillCompatibleTimedCueSelection(cues, [0], indices, 'editor');
-    expect(expanded).toHaveLength(100);
-    expect(selectTimedCues(cues, expanded, 'editor')).toHaveLength(100);
+    expect(expanded).toHaveLength(STUDIO_MAX_EDITOR_SEGMENTS);
+    expect(selectTimedCues(cues, expanded, 'editor')).toHaveLength(STUDIO_MAX_EDITOR_SEGMENTS);
     expect(() => selectTimedCues(cues, expanded)).toThrow(/25/);
-    expect(() => selectTimedCues(cues, indices, 'editor')).toThrow(/100/);
+    expect(() => selectTimedCues(cues, indices, 'editor')).toThrow(String(STUDIO_MAX_EDITOR_SEGMENTS));
     const overlapping = [cues[0], { ...cues[1], start: 10 }];
     expect(() => selectTimedCues(overlapping, [0, 1], 'editor')).toThrow(/solapadas/);
   });
