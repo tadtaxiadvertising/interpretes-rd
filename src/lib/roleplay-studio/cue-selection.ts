@@ -77,6 +77,36 @@ export function fillCompatibleTimedCueSelection(
     .filter(index => Number.isSafeInteger(index) && index >= 0 && index < available.length)
     .sort((left, right) => available[left].end - available[right].end ||
       available[left].start - available[right].start || left - right);
+  // The editorial path has no package-duration budget. Check only adjacent
+  // selections in transcript order: insertion cannot invalidate any other
+  // interval in a previously validated selection. Avoid sorting and validating
+  // the entire project for every candidate in a long recording.
+  if (purpose === 'editor') {
+    const ordered = [...selection].sort((a, b) => a - b);
+    for (const index of candidates) {
+      if (ordered.length >= max) break;
+      if (selection.has(index) || classifySpeakerRole(available[index].speaker) === 'interpreter') continue;
+      const cue = available[index];
+      const span = cue.end - cue.start;
+      if (!Number.isFinite(cue.start) || !Number.isFinite(cue.end) || cue.start < 0 ||
+          span < 0.1 - 1e-6 || span > 300 + 1e-6) continue;
+      let low = 0;
+      let high = ordered.length;
+      while (low < high) {
+        const middle = Math.floor((low + high) / 2);
+        if (ordered[middle] < index) low = middle + 1;
+        else high = middle;
+      }
+      const previous = low > 0 ? available[ordered[low - 1]] : undefined;
+      const next = low < ordered.length ? available[ordered[low]] : undefined;
+      if ((previous && cue.start < previous.end) || (next && cue.end > next.start)) continue;
+      ordered.splice(low, 0, index);
+      selection.add(index);
+    }
+    // Retain the canonical validator as the final invariant check.
+    if (ordered.length) selectTimedCues(available, ordered, 'editor');
+    return ordered;
+  }
   for (const index of candidates) {
     if (selection.size >= max) break;
     if (!Number.isSafeInteger(index) || index < 0 || index >= available.length) continue;

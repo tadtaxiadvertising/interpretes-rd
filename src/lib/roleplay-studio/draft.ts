@@ -22,8 +22,8 @@ interface StudioDraft {
 }
 
 // Editorial capacity is independent of assigned sessions and ZIP limits.
-export const STUDIO_MAX_EDITOR_SEGMENTS = 100;
-export const MAX_STUDIO_DRAFT_CHARS = 180_000;
+export const STUDIO_MAX_EDITOR_SEGMENTS = 500;
+export const MAX_STUDIO_DRAFT_CHARS = 1_000_000;
 const MAX_ORIGINAL_AUDIO_BYTES = 15 * 1024 * 1024;
 const MAX_ORIGINAL_AUDIO_SECONDS = 7200;
 export const STUDIO_DRAFT_FORMAT = 'interpretes-rd-audio-studio-draft';

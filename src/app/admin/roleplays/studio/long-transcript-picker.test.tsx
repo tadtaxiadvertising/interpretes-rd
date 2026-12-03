@@ -68,7 +68,7 @@ describe('Audio Studio manual selection from long SRT transcripts', () => {
     expect(first.checked).toBe(true);
     expect(last.checked).toBe(true);
     fireEvent.click(screen.getByRole('button', { name: 'Aplicar selección al editor (30)' }));
-    expect(screen.getByText(/Intervenciones \(30\/100\)/)).toBeTruthy();
+    expect(screen.getByText(/Intervenciones \(30\/500\)/)).toBeTruthy();
     // The expanded project stays editorial; navigate directly to the last
     // intervention and ensure its private transcript is still available.
     expect(screen.getByRole('button', { name: 'Descargar plan local de cortes (JSON)' })).toHaveProperty('disabled', true);

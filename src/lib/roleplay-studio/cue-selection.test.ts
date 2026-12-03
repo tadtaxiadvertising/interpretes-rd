@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { parseTimedTranscript, parseTimedTranscriptForReview } from './transcript';
 import { selectTimedCues, fillCompatibleTimedCueSelection, suggestRepresentativeTimedCueSelection } from './cue-selection';
 import { validStudioRanges } from './compound-cuts';
+import { STUDIO_MAX_EDITOR_SEGMENTS } from './draft';
 
 function makeSubtitle(count: number) {
   return Array.from({ length: count }, (_, index) => {
@@ -30,17 +31,40 @@ describe('Long transcript selection for verified roleplay packages', () => {
   });
 
   it('separates expanded editorial selection from the unchanged package limits', () => {
-    const cues = Array.from({ length: 101 }, (_, i) => ({
+    const cues = Array.from({ length: STUDIO_MAX_EDITOR_SEGMENTS + 1 }, (_, i) => ({
       start: i * 20, end: i * 20 + 19, text: 'Cue', speaker: 'Doctor',
     }));
     const indices = cues.map((_, i) => i);
     const expanded = fillCompatibleTimedCueSelection(cues, [0], indices, 'editor');
-    expect(expanded).toHaveLength(100);
-    expect(selectTimedCues(cues, expanded, 'editor')).toHaveLength(100);
+    expect(expanded).toHaveLength(STUDIO_MAX_EDITOR_SEGMENTS);
+    expect(selectTimedCues(cues, expanded, 'editor')).toHaveLength(STUDIO_MAX_EDITOR_SEGMENTS);
     expect(() => selectTimedCues(cues, expanded)).toThrow(/25/);
-    expect(() => selectTimedCues(cues, indices, 'editor')).toThrow(/100/);
+    expect(() => selectTimedCues(cues, indices, 'editor')).toThrow(String(STUDIO_MAX_EDITOR_SEGMENTS));
     const overlapping = [cues[0], { ...cues[1], start: 10 }];
     expect(() => selectTimedCues(overlapping, [0, 1], 'editor')).toThrow(/solapadas/);
+  });
+
+  it('keeps the optimized editorial selection equivalent to canonical interval validation', () => {
+    const cues = Array.from({ length: 800 }, (_, i) => ({
+      start: i * 2 - (i % 11 === 0 ? 3 : 0),
+      end: i * 2 + (i % 7 === 0 ? 4 : 1),
+      text: 'Synthetic cue', speaker: i % 13 === 0 ? 'Interpreter' : 'Doctor',
+    }));
+    const indices = cues.map((_, i) => i).reverse();
+    const chosen = [1, 7];
+    const reference = [...chosen];
+    for (const index of [...indices].sort((a, b) =>
+      cues[a].end - cues[b].end || cues[a].start - cues[b].start || a - b)) {
+      if (reference.length >= STUDIO_MAX_EDITOR_SEGMENTS) break;
+      if (reference.includes(index) || cues[index].speaker === 'Interpreter') continue;
+      try {
+        selectTimedCues(cues, [...reference, index], 'editor');
+        reference.push(index);
+      } catch { /* invalid or overlapping candidate */ }
+    }
+    const actual = fillCompatibleTimedCueSelection(cues, chosen, indices, 'editor');
+    expect(actual).toEqual(reference.sort((a, b) => a - b));
+    expect(chosen).toEqual([1, 7]);
   });
 
   it('accepts overlapping source captions for review but never exports overlapping selected clips', () => {

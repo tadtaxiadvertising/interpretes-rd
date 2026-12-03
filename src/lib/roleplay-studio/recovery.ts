@@ -1,13 +1,13 @@
 import { ROLEPLAY_TOPICS, parseEditorialRoleplayTopic } from '@/lib/roleplay-library-topics';
 import { createLongMediaDraft, openLongMediaDraft } from './long-media';
-import { MAX_STUDIO_DRAFT_CHARS, type StudioDraftSegment } from './draft';
+import { MAX_STUDIO_DRAFT_CHARS, STUDIO_MAX_EDITOR_SEGMENTS, type StudioDraftSegment } from './draft';
 
 export const STUDIO_RECOVERY_KEY = 'interpretes-rd:audio-studio:recovery:v1';
-// Up to 100 opaque receipt hashes plus states, without reducing the existing
-// editorial draft budget. Legacy envelopes remain accepted.
-const MAX_RECOVERY_CHARS = MAX_STUDIO_DRAFT_CHARS + 4096 + 100 * 100;
+// Bound the combined snapshot and receipts independently of publication limits.
+// Legacy envelopes remain accepted; the browser may still reject quota writes.
+const MAX_RECOVERY_CHARS = MAX_STUDIO_DRAFT_CHARS + 16_384 + STUDIO_MAX_EDITOR_SEGMENTS * 100;
 export type RecoveryProductionReceipt = { key: string; status: 'unconfirmed' | 'created' };
-const MAX_RECEIPTS = 100;
+const MAX_RECEIPTS = STUDIO_MAX_EDITOR_SEGMENTS;
 export function validateProductionReceipts(value: unknown): RecoveryProductionReceipt[] {
   if (value === undefined) return [];
   if (!Array.isArray(value) || value.length > MAX_RECEIPTS) throw new Error('Progreso de producción incompatible.');

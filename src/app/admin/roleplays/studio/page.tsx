@@ -1511,7 +1511,7 @@ export default function RoleplayStudioPage() {
         : createStudioDraft(audio.size, digest, snapshot, duration);
       const blob = new Blob([JSON.stringify(draft, null, 2)], { type: 'application/json' });
       if (blob.size > MAX_STUDIO_DRAFT_CHARS) {
-        throw new Error('El proyecto supera 180 KB. Reduce las instrucciones antes de guardarlo.');
+        throw new Error('El proyecto supera 1 MB. Reduce las instrucciones antes de guardarlo.');
       }
       downloadStudioBlob(blob, part ? `roleplay-studio-parte-${part.number}.json` : localOnly
         ? 'roleplay-studio-proyecto-largo.json' : 'roleplay-studio-proyecto.json');
@@ -1563,7 +1563,7 @@ export default function RoleplayStudioPage() {
         throw new Error('El .md de HappyScribe no es un proyecto JSON de Audio Studio. Importa primero la transcripción como SRT desde HappyScribe, revisa los cortes y usa «Guardar proyecto JSON». Tus intervenciones actuales se conservaron.');
       }
       if (!/\.json$/i.test(file.name) || file.size < 1 || file.size > MAX_STUDIO_DRAFT_CHARS) {
-        throw new Error('Selecciona un proyecto JSON de Audio Studio de hasta 180 KB.');
+        throw new Error('Selecciona un proyecto JSON de Audio Studio de hasta 1 MB.');
       }
       const json = await file.text();
       if (revision !== subtitleImportRevision.current) return;
@@ -3441,7 +3441,7 @@ export default function RoleplayStudioPage() {
           <button type="button" onClick={expandCueProject}
             disabled={chosenCueIndices.length >= cueSelectionLimit || busy || draftBusy}
             className="theme-action-secondary min-h-11 rounded-lg px-3 py-2 text-xs font-semibold disabled:opacity-40">
-            Ampliar selección compatible (hasta {STUDIO_MAX_EDITOR_SEGMENTS})
+            Completar selección editorial (hasta {STUDIO_MAX_EDITOR_SEGMENTS})
           </button>
           <button type="button" onClick={applyCueSelection}
             disabled={cueSelectionStatus.issue !== null || acousticPendingIndices.length>0}
