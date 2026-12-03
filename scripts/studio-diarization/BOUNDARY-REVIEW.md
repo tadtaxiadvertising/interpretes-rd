@@ -1,0 +1,5 @@
+# Boundary and acoustic consistency diagnostic
+
+Lab-only comparison of baseline 300 ms RMS windows with 0.012 and 0.020 RMS candidates, 100 ms edge padding and 350 ms minimum speech-like duration. All use CAM++ complete linkage at 0.45. The guarded variant abstains on windows >=2.4 s whose two halves have cosine distance >0.55. It is a heuristic for acoustic inconsistency, not detection or separation of overlap. Short and long rejected windows remain review items; DER includes missing speech even when no prediction survives. No change to production VAD or UI.
+
+The original synthetic conversation and an independent synthetic variant (different speakers, language content, gain, pauses, noise and overlap) are evaluated separately; no reference data enters prediction. These are not real human recordings. Report all 24 scores, speaker counts, misses, false alarms, confusion, review time and RSS. Do not choose a threshold solely from the original fixture. No integration until further independent human validation.
