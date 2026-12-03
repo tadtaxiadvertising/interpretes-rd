@@ -12,6 +12,8 @@ vi.mock('next/link', () => ({
 
 describe('Roleplay Studio waveforms and bilingual speaker editing', () => {
   beforeEach(() => {
+    // Legacy-view coverage explicitly opts into the alternative layout.
+    sessionStorage.setItem('studio-guided-view','full');
     let id = 0;
     vi.stubGlobal('crypto', { randomUUID: () => 'studio-' + ++id });
     Object.defineProperty(URL, 'createObjectURL', {
@@ -24,6 +26,7 @@ describe('Roleplay Studio waveforms and bilingual speaker editing', () => {
     vi.spyOn(HTMLMediaElement.prototype, 'play').mockResolvedValue(undefined);
   });
   afterEach(() => {
+    sessionStorage.removeItem('studio-guided-view');
     cleanup();
     vi.restoreAllMocks();
     vi.unstubAllGlobals();

@@ -11,6 +11,8 @@ vi.mock('next/link', () => ({
 
 describe('Audio Studio transcript review search', () => {
   beforeEach(() => {
+    // Legacy-view coverage explicitly opts into the alternative layout.
+    sessionStorage.setItem('studio-guided-view','full');
     let i = 0;
     vi.stubGlobal('crypto', { randomUUID: () => 'cue-' + ++i });
     Object.defineProperty(URL, 'createObjectURL', {
@@ -24,6 +26,7 @@ describe('Audio Studio transcript review search', () => {
   });
 
   afterEach(() => {
+    sessionStorage.removeItem('studio-guided-view');
     cleanup();
     vi.restoreAllMocks();
     vi.unstubAllGlobals();
