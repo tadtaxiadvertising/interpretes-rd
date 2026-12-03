@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { evaluateSequentialPart, type SequentialAssignmentHistory, type SequentialProjectVersion } from './sequential-project-policy';
 
 const version:SequentialProjectVersion={id:'version-1',parts:[{number:1,digest:'a'.repeat(64)},{number:2,digest:'b'.repeat(64)},{number:3,digest:'c'.repeat(64)}]};
-const row=(part:number,status:SequentialAssignmentHistory['status']):SequentialAssignmentHistory=>({status,projectVersionId:version.id,partNumber:part,partDigest:version.parts[part-1].digest});
+const row=(part:number,status:SequentialAssignmentHistory['status']):SequentialAssignmentHistory=>({status,projectVersionId:version.id,partNumber:part,partDigest:version.parts[part-1].digest,qaVerdict:status==='EVALUATED'||status==='PASSED'?'passed':status==='FAILED'?'failed':'unknown'});
 
 describe('sequential project assignment policy (not wired to publication)',()=>{
   it('allows the first part only for an otherwise eligible recipient',()=>{
@@ -15,6 +15,14 @@ describe('sequential project assignment policy (not wired to publication)',()=>{
   });
   it.each(['DRAFT','INVITED','STARTED','IN_PROGRESS','SUBMITTED','UNDER_REVIEW','CANCELLED','EXPIRED'] as const)('requires resolution of a %s predecessor',status=>{
     expect(evaluateSequentialPart(version,2,[row(1,status)])).toEqual({allowed:false,reason:'previous-part-not-reviewed'});
+  });
+  it.each(['EVALUATED','PASSED'] as const)('requires canonical per-session QA evidence for %s',status=>{
+    expect(evaluateSequentialPart(version,2,[{...row(1,status),qaVerdict:'failed'}])).toEqual({allowed:false,reason:'previous-part-failed'});
+    expect(evaluateSequentialPart(version,2,[{...row(1,status),qaVerdict:'unknown'}])).toEqual({allowed:false,reason:'previous-part-verdict-unverified'});
+    expect(evaluateSequentialPart(version,2,[{...row(1,status),qaVerdict:undefined}])).toEqual({allowed:false,reason:'previous-part-verdict-unverified'});
+  });
+  it('never allows FAILED status to progress even with a contradictory passed verdict',()=>{
+    expect(evaluateSequentialPart(version,2,[{...row(1,'FAILED'),qaVerdict:'passed'}])).toEqual({allowed:false,reason:'previous-part-failed'});
   });
   it('requires separate review after a failed part',()=>{
     expect(evaluateSequentialPart(version,2,[row(1,'FAILED')])).toEqual({allowed:false,reason:'previous-part-failed'});
