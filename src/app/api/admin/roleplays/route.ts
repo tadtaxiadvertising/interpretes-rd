@@ -25,6 +25,7 @@ import {
   interpreterAssignmentScope,
 } from '@/lib/roleplay-assignment-ownership';
 
+import { isCustomRoleplayRecipientType, parseCustomRoleplayRecipientIds } from '@/lib/roleplay/custom-recipient-selection';
 import { openingAssignmentEnabled, readOpeningRequirement, insertOpeningRequiredSession } from '@/lib/roleplay/bilingual-opening-assignment';
 import { requireBilingualOpeningBucket } from '@/lib/roleplay/bilingual-opening-bucket';
 import { ROLEPLAY_PRIVATE_AUDIO_BUCKET, requirePrivateRoleplayAudioBucket } from '@/lib/roleplay/private-audio-bucket-readiness';
@@ -228,8 +229,16 @@ export async function POST(req: NextRequest) {
       return privateRoleplayJson({ success: false, error: 'Missing required fields' }, { status: 400 });
     }
 
-    const isCandidateBulk = participantType === 'all-candidates';
-    const isBulk = participantType === 'all-active-interpreters' || isCandidateBulk;
+    const isCustomGroup = isCustomRoleplayRecipientType(participantType);
+    const isCandidateBulk = participantType === 'all-candidates' || participantType === 'selected-candidates';
+    const isBulk = participantType === 'all-active-interpreters' || participantType === 'selected-interpreters' || isCandidateBulk;
+    const customIds = isCustomGroup ? parseCustomRoleplayRecipientIds(formData.getAll('participantId')) : null;
+    if (formData.getAll('participantType').length !== 1 || (isCustomGroup && !customIds)) {
+      return privateRoleplayJson({success:false,error:'Selección de destinatarios inválida.'},{status:400});
+    }
+    if (isCustomGroup && process.env.ROLEPLAY_CUSTOM_GROUP_PUBLICATION_ENABLED !== 'true') {
+      return privateRoleplayJson({success:false,error:'La publicación de grupos personalizados todavía no está habilitada.'},{status:503});
+    }
     if (participantType !== 'interpreter' && participantType !== 'candidate' && !isBulk) {
       return privateRoleplayJson({ success: false, error: 'Invalid participant type' }, { status: 400 });
     }
@@ -508,13 +517,16 @@ export async function POST(req: NextRequest) {
       // Bulk creation uploads each scenario audio once, then reuses the same
       // immutable public asset URLs for every active interpreter session.
       stage = 'bulk-eligibility';
-      const activeInterpreters = isCandidateBulk
-        ? await db.recruitmentCandidate.findMany({ where: bulkCandidateEligibilityScope(), select: { id: true }, orderBy: { id: 'asc' } })
+      const candidatesForBatch = isCandidateBulk
+        ? await db.recruitmentCandidate.findMany({ where: {...bulkCandidateEligibilityScope(), ...(customIds ? {id:{in:customIds}} : {})}, select: { id: true }, orderBy: { id: 'asc' } })
         : await db.interpreter.findMany({
-            where: { status: 'Activo' }, select: { id: true }, orderBy: { id: 'asc' },
+            where: { status: 'Activo', ...(customIds ? {id:{in:customIds}} : {}) }, select: { id: true }, orderBy: { id: 'asc' },
           });
+      // Never expand an explicitly selected group, even if a data source returns extra rows.
+      const activeInterpreters = customIds ? candidatesForBatch.filter(item=>customIds.includes(item.id)) : candidatesForBatch;
+      const unavailableCount = customIds ? customIds.length-activeInterpreters.length : 0;
       if (activeInterpreters.length === 0) {
-        return privateRoleplayJson({ success: false, error: isCandidateBulk ? 'No hay candidatos con postulaciones abiertas.' : 'No active interpreters found' }, { status: 400 });
+        return privateRoleplayJson({ success: false, error: isCandidateBulk ? 'No hay candidatos con postulaciones abiertas.' : 'No active interpreters found', ...(customIds ? {requestedCount:customIds.length, unavailableCount} : {}) }, { status: 400 });
       }
 
       // Avoid uploading up to 25 audio objects when there is nobody to
@@ -535,6 +547,7 @@ export async function POST(req: NextRequest) {
           success: false,
           error: isCandidateBulk ? 'Todos los candidatos elegibles ya tienen una sesión o borrador.' : 'All active interpreters already have a draft or existing roleplay session',
           skippedCount: activeInterpreters.length,
+          ...(customIds ? {requestedCount:customIds.length, unavailableCount} : {}),
         }, { status: 409 });
       }
 
@@ -685,6 +698,7 @@ export async function POST(req: NextRequest) {
           success: false,
           error: isCandidateBulk ? 'Todos los candidatos elegibles ya tienen una sesión o borrador.' : 'All active interpreters already have a draft or existing roleplay session',
           skippedCount: bulkResult.skippedCount,
+          ...(customIds ? {requestedCount:customIds.length, unavailableCount} : {}),
         }, { status: 409 });
       }
 
@@ -694,6 +708,7 @@ export async function POST(req: NextRequest) {
         success: true,
         data: {
           bulk: true,
+          ...(customIds ? {requestedCount:customIds.length, unavailableCount} : {}),
           createdCount: bulkResult.created.length,
           skippedCount: bulkResult.skippedCount,
           sessionIds: bulkResult.created.map((session) => session.id),
