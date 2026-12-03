@@ -37,14 +37,14 @@ describe('Roleplay admin: uncertain creation outcome', () => {
     vi.stubGlobal('fetch', fetchSpy);
     submit();
 
-    await waitFor(() => expect(screen.getByRole('status').textContent)
+    await waitFor(() => expect(screen.getByRole('status', {name:'Resultado de creación sin confirmar'}).textContent)
       .toContain('podría haberse creado'));
     const link = screen.getByRole('link', { name: 'Comprobar los roleplays existentes (nueva pestaña)' });
     expect(link.getAttribute('href')).toBe('/admin/roleplays');
     expect(link.getAttribute('target')).toBe('_blank');
     expect(link.getAttribute('data-prefetch')).toBe('false');
     expect(link.getAttribute('rel')).toBe('noopener noreferrer');
-    expect(screen.getByRole('status').textContent).toContain('eso no demuestra que el intento haya fallado');
+    expect(screen.getByRole('status', {name:'Resultado de creación sin confirmar'}).textContent).toContain('eso no demuestra que el intento haya fallado');
     const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false);
     link.addEventListener('click', event => event.preventDefault(), {once:true});
     fireEvent.click(link);

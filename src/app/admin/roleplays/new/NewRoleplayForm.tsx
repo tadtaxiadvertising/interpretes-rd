@@ -153,6 +153,7 @@ export default function NewRoleplayForm({ interpreters, candidates, initialCandi
   const [error, setError] = useState<string | null>(null);
   const [success, setSuccess] = useState<{ link: string; participantName: string; summary?: string; sessionId?: string; topic?: StudioTopicSelection } | null>(null);
   const hasPendingDirectAttempt = directLocked && !success;
+  const studioReturnHref = '/admin/roleplays/studio?return=assignment#studio-source';
   useEffect(() => {
     if (!hasPendingDirectAttempt) return;
     const warnBeforeUnload = (event: BeforeUnloadEvent) => {
@@ -256,7 +257,7 @@ export default function NewRoleplayForm({ interpreters, candidates, initialCandi
   const selectedParticipant = participants.find((participant) => String(participant.id) === selectedParticipantId);
   const search = normalizeParticipantSearch(participantSearch);
   const matchingParticipants = search
-    ? participants.filter((participant) => [
+    ? participants.filter((participant) => String(participant.id) === search || [
         participant.name, participant.email, participant.externalId, participant.emailCorporativo,
       ].some((value) => normalizeParticipantSearch(value ?? '').includes(search)))
     : participants;
@@ -285,6 +286,7 @@ export default function NewRoleplayForm({ interpreters, candidates, initialCandi
     setSelectedParticipantId('');
     setParticipantSearch('');
     setEligibility(null);
+    setEligibilityLoading(false);
     setEligibilityError(null);
     setError(null);
   };
@@ -917,8 +919,8 @@ export default function NewRoleplayForm({ interpreters, candidates, initialCandi
         {productionBackupWarning && <p role="status" className="mb-4 text-sm text-[var(--theme-warning)]">La creación está confirmada, pero el respaldo local cambió o no se pudo actualizar. Consulta las sesiones existentes antes de repetirla.</p>}
         {importedTransfer && <section aria-label="Continuar proyecto de Audio Studio" className="mb-4 space-y-2 rounded-xl border border-[var(--border)] bg-[var(--theme-surface-muted)] p-4 text-left text-sm">
           <h3 className="font-semibold text-[var(--foreground)]">¿El proyecto tiene más partes?</h3>
-          <p className="text-[var(--text-secondary)]">Si activaste el respaldo local antes de asignar, vuelve a Audio Studio, selecciona la misma grabación y recupera el proyecto. Consulta su seguimiento de producción antes de preparar otra parte.</p>
-          <p className="text-xs text-[var(--text-secondary)]">El paquete temporal no conserva el proyecto maestro ni los archivos de audio al salir del editor. Si guardaste un JSON de proyecto, úsalo junto con la grabación original. Una creación confirmada no implica que todos los destinatarios hayan recibido el ejercicio.</p>
+          <p className="text-[var(--text-secondary)]">Vuelve al paso de recuperación, selecciona la misma grabación y recupera el respaldo local autorizado o abre el JSON maestro. Después revisa el seguimiento de producción y elige la siguiente parte pendiente.</p>
+          <p className="text-xs text-[var(--text-secondary)]">La grabación no se conserva al salir del editor. Una creación confirmada no implica que todos los destinatarios hayan recibido el ejercicio. Verifica el resultado antes de repetir una parte.</p>
         </section>}
         <div className="mb-6 p-4 bg-[var(--theme-surface-muted)] rounded-xl">
           <input 
@@ -928,14 +930,14 @@ export default function NewRoleplayForm({ interpreters, candidates, initialCandi
             className="w-full bg-[var(--theme-control-bg)] border border-[var(--theme-control-border)] rounded-xl py-3 px-4 text-[var(--theme-control-text)] text-sm text-center"
           />
         </div>
-        <div className="flex gap-4 justify-center">
+        <div className="flex flex-wrap gap-3 justify-center">
           <button 
             onClick={() => navigator.clipboard.writeText(success.link)}
             className="px-6 py-3 theme-action-primary rounded-xl font-bold transition-colors flex items-center gap-2"
           >
             Copiar enlace
           </button>
-          {importedTransfer && <Link href="/admin/roleplays/studio" prefetch={false} className="px-6 py-3 theme-action-secondary rounded-xl font-bold">Volver a Audio Studio</Link>}
+          {importedTransfer && <Link href={studioReturnHref} prefetch={false} className="px-6 py-3 theme-action-secondary rounded-xl font-bold">Volver a Audio Studio</Link>}
           <Link 
             href="/admin/roleplays"
             className="px-6 py-3 bg-[var(--theme-surface-muted)] hover:bg-[var(--theme-hover)] text-[var(--foreground)] rounded-xl font-bold transition-colors"
@@ -1054,9 +1056,13 @@ export default function NewRoleplayForm({ interpreters, candidates, initialCandi
             autoComplete="off"
             value={participantSearch}
             onChange={(event) => setParticipantSearch(event.currentTarget.value)}
-            placeholder="Nombre, correo o identificador…"
+            placeholder="Nombre, correo o identificador…" aria-describedby="roleplay-participant-search-status"
             className="w-full rounded-xl border border-[var(--theme-control-border)] bg-[var(--theme-control-bg)] px-4 py-2.5 text-[var(--theme-control-text)] placeholder:text-[var(--text-tertiary)] focus:border-[var(--theme-focus)]"
           />
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <p id="roleplay-participant-search-status" role="status" className="text-xs text-[var(--text-secondary)]">{matchingParticipants.length} de {participants.length} destinatarios{search ? ' coinciden con la búsqueda' : ' disponibles en la lista'}.{selectedParticipant && search && !matchingParticipants.some(item=>item.id===selectedParticipant.id) ? ' La selección anterior se conserva.' : ''}</p>
+            {participantSearch && <button type="button" onClick={()=>setParticipantSearch('')} className="theme-action-secondary min-h-11 rounded-lg px-3 py-2 text-xs font-semibold">Limpiar búsqueda</button>}
+          </div>
           <label htmlFor="roleplay-participant-select" className="block text-sm text-[var(--text-secondary)]">
             Destinatario · {matchingParticipants.length} coincidencia(s)
           </label>
@@ -1236,6 +1242,12 @@ export default function NewRoleplayForm({ interpreters, candidates, initialCandi
               className="theme-action-secondary min-h-11 rounded-lg px-3 py-2 text-sm font-semibold">Interrumpir verificación</button>
           </div>}
           {importNotice && <p role="status" className="mt-2 text-sm text-[var(--theme-success)]">{importNotice}</p>}
+          {importedTransfer && !isCreating && !isImporting && !submissionUncertain && !directLocked && keyedStatus === null && (
+            <Link href={studioReturnHref} prefetch={false} onClick={event => {
+              if (createPending.current || importPending.current || directAttempt.current ||
+                  !window.confirm('Volver descartará los cambios de este formulario y el paquete importado. Conserva el proyecto maestro para preparar otro paquete. ¿Continuar?')) event.preventDefault();
+            }} className="mt-2 inline-flex min-h-11 items-center text-sm font-semibold text-[var(--theme-link)] underline">Volver al proyecto maestro sin asignar</Link>
+          )}
           {studioTransfer && importedTransfer === studioTransfer &&
             trackedImportRevision.current === importRevision.current && !isImporting && (
             <div className="mt-3 flex flex-wrap items-center gap-2 rounded-lg border border-[var(--theme-control-border)] bg-[var(--theme-surface-muted)] p-3">
@@ -1498,7 +1510,7 @@ export default function NewRoleplayForm({ interpreters, candidates, initialCandi
         </section>
       )}
       {submissionUncertain && keyedStatus === null && (
-        <p role="status" className="rounded-xl border border-amber-400/25 bg-amber-400/5 px-4 py-3 text-sm text-[var(--theme-warning)]">
+        <p role="status" aria-label="Resultado de creación sin confirmar" className="rounded-xl border border-amber-400/25 bg-amber-400/5 px-4 py-3 text-sm text-[var(--theme-warning)]">
           El servidor no pudo confirmar la operación o se interrumpió la conexión. El roleplay podría haberse creado.
           Conserva este formulario abierto y busca al destinatario del intento original.
           {' '}<Link href="/admin/roleplays" target="_blank" rel="noopener noreferrer" prefetch={false}

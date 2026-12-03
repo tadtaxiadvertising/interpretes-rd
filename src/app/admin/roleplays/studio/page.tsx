@@ -305,9 +305,16 @@ export default function RoleplayStudioPage() {
   const [immersiveMode, setImmersiveMode] = useState(false);
   const [workspaceTab, setWorkspaceTab] = useState<'edit' | 'finish'>('edit');
   const [guidedStage, setGuidedStage] = useState<StudioGuidedStage | null>('source');
+  const [assignmentReturn, setAssignmentReturn] = useState(false);
+  useEffect(() => {
+    if (new URLSearchParams(window.location.search).get('return') === 'assignment') {
+      setAssignmentReturn(true);
+      setGuidedStage('source');
+    }
+  }, []);
   // Store only the display preference for this tab, never content or source metadata.
   useEffect(() => {
-    try { if (sessionStorage.getItem('studio-guided-view') === 'full') setGuidedStage(null); }
+    try { if (new URLSearchParams(window.location.search).get('return') !== 'assignment' && sessionStorage.getItem('studio-guided-view') === 'full') setGuidedStage(null); }
     catch { /* Storage may be disabled. Guided mode and the view switch remain available. */ }
   }, []);
   const [showGuidedImportTools, setShowGuidedImportTools] = useState(false);
@@ -3121,6 +3128,13 @@ export default function RoleplayStudioPage() {
           <a href="#studio-happyscribe" className="theme-action-secondary inline-flex min-h-11 items-center rounded-lg px-3 py-2 text-xs font-semibold">Desde HappyScribe</a>
           {url && <a href="#studio-subtitles" className="theme-action-secondary inline-flex min-h-11 items-center rounded-lg px-3 py-2 text-xs font-semibold">Subtítulos locales</a>}
         </div>
+        {assignmentReturn && <section aria-label="Retorno desde asignación" className="mb-3 space-y-2 rounded-xl border border-[var(--theme-control-border)] bg-[var(--theme-surface-muted)] p-3">
+          <h3 className="text-sm font-semibold text-[var(--foreground)]">Continuar proyecto maestro</h3>
+          <p className="text-xs text-[var(--text-secondary)]">Selecciona la grabación original. Después recupera el respaldo local si existe, o abre el JSON maestro guardado. Comprueba que sea el proyecto correcto antes de preparar otra parte.</p>
+          <p className="text-xs text-[var(--text-secondary)]">{recoveryAvailable ? 'Hay un respaldo local disponible; aún no se ha verificado contra la grabación.' : 'No hay un respaldo local disponible. Necesitas el JSON maestro y la grabación original para restaurar los cortes.'}</p>
+          <p className="text-xs text-[var(--text-secondary)]">Volver desde asignación no confirma ninguna sesión ni recupera audio automáticamente.</p>
+          <button type="button" onClick={()=>setAssignmentReturn(false)} className="theme-action-secondary min-h-11 rounded-lg px-3 py-2 text-xs font-semibold">Cerrar guía de recuperación</button>
+        </section>}
         <label htmlFor="studio-audio" className="block text-sm font-semibold text-[var(--foreground)]">
           Grabación original MP3 o video/audio largo (local, hasta 8 GiB)
         </label>

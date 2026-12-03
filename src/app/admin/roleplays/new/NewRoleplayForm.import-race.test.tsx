@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import type { ReactNode } from 'react';
+import type { MouseEventHandler, ReactNode } from 'react';
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { prepareRoleplayManifestImport } from '@/lib/roleplay-manifest-import';
@@ -10,8 +10,8 @@ import { advanceProductionTransfer, productionStatus, trackProductionTransfer } 
 import { stageStudioHandoff, peekStudioHandoff, stageLocalWavHandoff, peekLocalWavHandoff, clearStudioHandoff } from '@/lib/roleplay-studio/assignment-handoff';
 
 vi.mock('next/link', () => ({
-  default: ({ href, children }: { href: string; children: ReactNode }) =>
-    <a href={href}>{children}</a>,
+  default: ({ href, children, onClick }: { href: string; children: ReactNode; onClick?: MouseEventHandler<HTMLAnchorElement> }) =>
+    <a href={href} onClick={onClick}>{children}</a>,
 }));
 vi.mock('./ScenarioCard', () => ({
   ScenarioCard: ({ scenario, startCollapsed }: { scenario: { id: string; title: string; durationLimitSec: number }; startCollapsed?: boolean }) =>
@@ -51,6 +51,25 @@ describe('Admin roleplay import concurrency', () => {
     });
   };
 
+  it('finds recipients by exact internal ID and retains the chosen recipient across search reset', () => {
+    const request=vi.fn();
+    vi.stubGlobal('fetch',request);
+    render(<NewRoleplayForm interpreters={[{id:17,name:'María de prueba'},{id:170,name:'Otro destinatario'}]} candidates={[]}/>);
+    const search=screen.getByLabelText('Buscar intérprete');
+    fireEvent.change(search,{target:{value:'17'}});
+    expect(screen.getByText('1 de 2 destinatarios coinciden con la búsqueda.')).toBeTruthy();
+    expect(screen.queryByRole('option',{name:'Otro destinatario'})).toBeNull();
+    fireEvent.click(screen.getByRole('button',{name:'Seleccionar a María de prueba'}));
+    fireEvent.change(search,{target:{value:'otro'}});
+    expect(screen.getByLabelText(/Destinatario ·/)).toHaveProperty('value','17');
+    expect(screen.getByText(/La selección anterior se conserva/)).toBeTruthy();
+    fireEvent.click(screen.getByRole('button',{name:'Limpiar búsqueda'}));
+    expect(search).toHaveProperty('value','');
+    expect(screen.getByLabelText(/Destinatario ·/)).toHaveProperty('value','17');
+    expect(screen.getByText('2 de 2 destinatarios disponibles en la lista.')).toBeTruthy();
+    expect(request).not.toHaveBeenCalled();
+  });
+
   it('validates a same-tab Studio transfer automatically without creating a session', async () => {
     const file = new File(['x'.repeat(22)], 'roleplay-studio.zip', { type: 'application/zip' });
     const audio = new File(['ID3'], 'segment-01.mp3', { type: 'audio/mpeg' });
@@ -78,6 +97,13 @@ describe('Admin roleplay import concurrency', () => {
     expect(screen.getByRole('combobox',{name:/Destinatario/})).toHaveProperty('value','');
     expect(screen.getByText('Desde Studio')).toBeTruthy();
     expect(prepareRoleplayManifestImport).toHaveBeenCalledTimes(1);
+    expect(fetcher).not.toHaveBeenCalled();
+    const returnLink=screen.getByRole('link',{name:'Volver al proyecto maestro sin asignar'});
+    expect(returnLink.getAttribute('href')).toBe('/admin/roleplays/studio?return=assignment#studio-source');
+    const confirm=vi.spyOn(window,'confirm').mockReturnValue(false);
+    expect(fireEvent.click(returnLink)).toBe(false);
+    expect(confirm).toHaveBeenCalledWith(expect.stringContaining('descartará los cambios'));
+    expect(screen.getByText('Desde Studio')).toBeTruthy();
     expect(fetcher).not.toHaveBeenCalled();
   });
 
@@ -112,9 +138,9 @@ describe('Admin roleplay import concurrency', () => {
     expect(request).toHaveBeenCalledTimes(1);
     expect(screen.getByText('¡Roleplay creado correctamente!')).toBeTruthy();
     const continuation = screen.getByRole('region',{name:'Continuar proyecto de Audio Studio'});
-    expect(continuation.textContent).toContain('Si activaste el respaldo local');
-    expect(continuation.textContent).toContain('El paquete temporal no conserva el proyecto maestro');
-    expect(screen.getByRole('link',{name:'Volver a Audio Studio'}).getAttribute('href')).toBe('/admin/roleplays/studio');
+    expect(continuation.textContent).toContain('recupera el respaldo local autorizado o abre el JSON maestro');
+    expect(continuation.textContent).toContain('La grabación no se conserva al salir del editor');
+    expect(screen.getByRole('link',{name:'Volver a Audio Studio'}).getAttribute('href')).toBe('/admin/roleplays/studio?return=assignment#studio-source');
     expect(productionStatus(key)).toBe('created');
   });
 
@@ -255,7 +281,7 @@ describe('Admin roleplay import concurrency', () => {
     render(<NewRoleplayForm interpreters={[]} candidates={[]} />);
 
     chooseManifest();
-    expect(screen.getByRole('status').textContent).toContain('Verificando archivos');
+    expect(screen.getAllByRole('status').some(status=>status.textContent?.includes('Verificando archivos'))).toBe(true);
 
     fireEvent.click(screen.getByRole('button', { name: /Añadir escenario/i }));
     expect(screen.getAllByTestId('draft-scenario')).toHaveLength(2);
