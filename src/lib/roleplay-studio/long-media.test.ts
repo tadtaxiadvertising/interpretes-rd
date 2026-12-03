@@ -1,6 +1,7 @@
 // @vitest-environment node
 import { describe, expect, it, vi } from 'vitest';
 import { createHash, webcrypto } from 'node:crypto';
+import { STUDIO_MAX_EDITOR_SEGMENTS } from './draft';
 import {
   createLongMediaDraft, fingerprintLocalMedia, mediaKind, openLongMediaDraft,
   usesLocalLongMode, validateLocalMedia, MAX_LOCAL_MEDIA_BYTES, FINGERPRINT_SAMPLE_BYTES,
@@ -38,7 +39,7 @@ describe('local-only long media projects', () => {
   });
 
   it('roundtrips expanded v3 local projects including compound cuts', () => {
-    const turns = Array.from({ length: 100 }, (_, i) => ({ ...segments[0], start: i * 40, end: i * 40 + 30 }));
+    const turns = Array.from({ length: STUDIO_MAX_EDITOR_SEGMENTS }, (_, i) => ({ ...segments[0], start: i * 40, end: i * 40 + 30 }));
     const compound = { ...turns[0], ranges: [{ start: 0, end: 10 }, { start: 20, end: 30 }] };
     const expanded = [compound, ...turns.slice(1)];
     const saved = createLongMediaDraft(222, hash, expanded, 21600);
