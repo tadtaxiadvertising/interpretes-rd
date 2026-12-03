@@ -62,15 +62,19 @@ describe('Audio Studio manual selection from long SRT transcripts', () => {
     fireEvent.click(last);
     expect(first.checked).toBe(true);
     expect(last.checked).toBe(true);
-    // Fill only the remaining slots, preserving both manually chosen turns.
+    // Fill all compatible turns while retaining both manual choices.
     fireEvent.click(screen.getByRole('button', { name: 'Completar con turnos compatibles de esta página' }));
-    expect(screen.getByText(/30 turnos disponibles y 25 seleccionados/)).toBeTruthy();
-    fireEvent.click(screen.getByRole('button', { name: /Aplicar selección al editor/i }));
-    expect(screen.getByText(/Intervenciones \(25\/25\)/)).toBeTruthy();
-    // Twenty-five turns are compacted by default; reveal the selected final
-    // turn rather than assuming every transcript detail is always mounted.
-    expect(screen.queryByText('Transcripción de referencia · solo editor')).toBeNull();
-    fireEvent.click(screen.getAllByRole('button', { name: 'Editar' })[24]);
+    expect(screen.getByText(/30 turnos disponibles y 30 seleccionados/)).toBeTruthy();
+    expect(first.checked).toBe(true);
+    expect(last.checked).toBe(true);
+    fireEvent.click(screen.getByRole('button', { name: 'Aplicar selección al editor (30)' }));
+    expect(screen.getByText(/Intervenciones \(30\/100\)/)).toBeTruthy();
+    // The expanded project stays editorial; navigate directly to the last
+    // intervention and ensure its private transcript is still available.
+    expect(screen.getByRole('button', { name: 'Descargar plan local de cortes (JSON)' })).toHaveProperty('disabled', true);
+    const picker = screen.getByLabelText('Ir a intervención') as HTMLSelectElement;
+    expect(picker.options).toHaveLength(30);
+    fireEvent.change(picker, { target: { value: picker.options[29].value } });
     expect(screen.getByText('Transcripción de referencia · solo editor')).toBeTruthy();
     expect(screen.getAllByText('Doctor: Review line 30').length).toBeGreaterThan(0);
   });
