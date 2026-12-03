@@ -27,6 +27,8 @@ vi.mock('@/lib/roleplay-studio/long-media', async () => {
 
 describe('Roleplay Studio editable project recovery', () => {
   beforeEach(() => {
+    // Legacy-view coverage explicitly opts into the alternative layout.
+    sessionStorage.setItem('studio-guided-view','full');
     let id = 0;
     vi.stubGlobal('crypto', { randomUUID: () => 'draft-' + ++id });
     Object.defineProperty(URL, 'createObjectURL', { configurable: true, value: vi.fn(() => 'blob:studio') });
@@ -40,6 +42,7 @@ describe('Roleplay Studio editable project recovery', () => {
     vi.mocked(fingerprintLocalMedia).mockClear();
   });
   afterEach(() => {
+    sessionStorage.removeItem('studio-guided-view');
     cleanup();
     vi.restoreAllMocks();
     vi.unstubAllGlobals();

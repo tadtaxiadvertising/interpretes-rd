@@ -17,6 +17,8 @@ vi.mock('@/lib/roleplay-studio/long-media', async () => {
 
 describe('Audio Studio video and long source local preparation', () => {
   beforeEach(() => {
+    // Legacy-view coverage explicitly opts into the alternative layout.
+    sessionStorage.setItem('studio-guided-view','full');
     let sequence = 0;
     vi.stubGlobal('crypto', { randomUUID: () => 'video-' + ++sequence });
     Object.defineProperty(URL, 'createObjectURL', {
@@ -30,6 +32,7 @@ describe('Audio Studio video and long source local preparation', () => {
     vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {});
   });
   afterEach(() => {
+    sessionStorage.removeItem('studio-guided-view');
     cleanup();
     vi.restoreAllMocks();
     vi.unstubAllGlobals();
