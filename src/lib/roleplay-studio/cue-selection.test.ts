@@ -44,6 +44,29 @@ describe('Long transcript selection for verified roleplay packages', () => {
     expect(() => selectTimedCues(overlapping, [0, 1], 'editor')).toThrow(/solapadas/);
   });
 
+  it('keeps the optimized editorial selection equivalent to canonical interval validation', () => {
+    const cues = Array.from({ length: 800 }, (_, i) => ({
+      start: i * 2 - (i % 11 === 0 ? 3 : 0),
+      end: i * 2 + (i % 7 === 0 ? 4 : 1),
+      text: 'Synthetic cue', speaker: i % 13 === 0 ? 'Interpreter' : 'Doctor',
+    }));
+    const indices = cues.map((_, i) => i).reverse();
+    const chosen = [1, 7];
+    const reference = [...chosen];
+    for (const index of [...indices].sort((a, b) =>
+      cues[a].end - cues[b].end || cues[a].start - cues[b].start || a - b)) {
+      if (reference.length >= STUDIO_MAX_EDITOR_SEGMENTS) break;
+      if (reference.includes(index) || cues[index].speaker === 'Interpreter') continue;
+      try {
+        selectTimedCues(cues, [...reference, index], 'editor');
+        reference.push(index);
+      } catch { /* invalid or overlapping candidate */ }
+    }
+    const actual = fillCompatibleTimedCueSelection(cues, chosen, indices, 'editor');
+    expect(actual).toEqual(reference.sort((a, b) => a - b));
+    expect(chosen).toEqual([1, 7]);
+  });
+
   it('accepts overlapping source captions for review but never exports overlapping selected clips', () => {
     const input = `WEBVTT
 
