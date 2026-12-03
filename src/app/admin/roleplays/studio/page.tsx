@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from 'react';
 import { useStudioPlayback } from './useStudioPlayback';
 import { focusStudioIntervention, isStudioShortcutTarget } from './studio-editor-focus';
 import Link from 'next/link';
@@ -204,6 +204,8 @@ export default function RoleplayStudioPage() {
   const [showCueReviewAlertsOnly, setShowCueReviewAlertsOnly] = useState(false);
   const [cueAlertFocus, setCueAlertFocus] = useState<{ index: number } | null>(null);
   const [guidedCueList, setGuidedCueList] = useState(false);
+  const [cueAutoAdvance, setCueAutoAdvance] = useState(false);
+  const pendingCueAdvance = useRef<{ index: number; source: File | null; revision: number } | null>(null);
   const [guidedCueIndex, setGuidedCueIndex] = useState<number | null>(null);
   const [guidedCueFiltersOpen, setGuidedCueFiltersOpen] = useState(false);
   const [guidedCueLanesOpen, setGuidedCueLanesOpen] = useState(false);
@@ -2655,6 +2657,93 @@ export default function RoleplayStudioPage() {
     setGuidedCueIndex(filteredCueEntries[position].index);
     setCueAlertFocus(showCueReviewAlertsOnly ? { index: filteredCueEntries[position].index } : null);
   };
+  const focusCueShortcutSurface = () => {
+    const section = document.getElementById('studio-transcript-review');
+    if (section && !section.closest('[hidden], [inert]')) section.focus({ preventScroll: true });
+  };
+  // Reuse the editorial action, then wait for its commit before auditioning
+  // the next cue: the existing replacement effect stops the old audition.
+  const assignShortcutCueProfile = (index: number, label: string | null) => {
+    if (busy || draftBusy || !reviewCues[index]) return;
+    setGuidedCueIndex(index);
+    assignReviewCueProfile(index, label);
+    if (cueAutoAdvance) pendingCueAdvance.current = { index, source: audio, revision: subtitleImportRevision.current };
+  };
+  useEffect(() => {
+    const pending = pendingCueAdvance.current;
+    if (!pending) return;
+    pendingCueAdvance.current = null;
+    const section = document.getElementById('studio-transcript-review');
+    if (pending.source !== audio || pending.revision !== subtitleImportRevision.current ||
+        !cueAutoAdvance || !section || section.closest('[hidden], [inert]')) return;
+    // Recalculate after profile/selection filters have changed.
+    const position = filteredCueEntries.findIndex(entry => entry.index > pending.index);
+    if (position < 0) {
+      stopPreview();
+      setNotice('Último turno de la vista actual. No se reinició la transcripción.');
+      focusCueShortcutSurface();
+      return;
+    }
+    const next = filteredCueEntries[position];
+    setCuePage(Math.floor(position / CUES_PER_PAGE));
+    setGuidedCueIndex(next.index);
+    setCueAlertFocus(null);
+    previewSubtitleCue(next.cue, next.index);
+    focusCueShortcutSurface();
+  });
+  const onCueShortcut = (event: ReactKeyboardEvent<HTMLElement>) => {
+    // Explicit focus protects native fields, controls and other studio stages.
+    if (event.defaultPrevented || event.nativeEvent.isComposing || event.ctrlKey ||
+        event.metaKey || event.altKey || !isStudioShortcutTarget(event.target) ||
+        busy || draftBusy || analyzingSilences || !(event.target instanceof HTMLElement) ||
+        event.target !== document.activeElement || event.currentTarget.closest('[hidden], [inert]')) return;
+    const row = event.target.id.match(/^studio-srt-cue-(\d+)$/);
+    if (event.target !== event.currentTarget && !row) return;
+    const entry = row ? visibleCues.find(item => item.index === Number(row[1])) : focusedCue;
+    const key = event.key.toLowerCase();
+    if (!['w','a','s','d','e','r','enter',' ','arrowup','arrowdown','arrowleft','arrowright'].includes(key)) return;
+    event.preventDefault();
+    if (event.repeat && !key.startsWith('arrow')) return;
+    if (key === 'r') { setCueAutoAdvance(previous => !previous); return; }
+    if (key === ' ') { stopPreview(); stopPairPreview(); return; }
+    const media = player.current;
+    if (key === 'arrowup' || key === 'arrowdown') {
+      if (media) {
+        media.volume = Math.min(1, Math.max(0, Math.round((media.volume + (key === 'arrowup' ? 0.05 : -0.05)) * 100) / 100));
+        if (media.volume > 0) media.muted = false;
+      }
+      return;
+    }
+    if (key === 'arrowleft' || key === 'arrowright') {
+      if (media && Number.isFinite(media.currentTime)) {
+        const seconds = media.currentTime + (key === 'arrowleft' ? -2 : 2);
+        if (activeSubtitleCue) {
+          const time = Math.max(activeSubtitleCue.start, Math.min(activeSubtitleCue.end, seconds));
+          media.currentTime = time;
+          setPlayhead(time);
+        } else seekAudio(seconds);
+      }
+      return;
+    }
+    if (!entry) return;
+    if (key === 'enter') {
+      const position = filteredCueEntries.findIndex(item => item.index === entry.index);
+      if (position >= 0 && position + 1 < filteredCueEntries.length) {
+        focusTranscriptCue(position + 1);
+        focusCueShortcutSurface();
+      }
+      return;
+    }
+    if (key === 'e') {
+      setGuidedCueIndex(entry.index);
+      if (previewingId !== 'subtitle-' + entry.index) previewSubtitleCue(entry.cue, entry.index);
+      return;
+    }
+    const label = key === 'w' ? 'Cliente (en)' : key === 'a' ? 'Hispanohablante (es)' :
+      key === 'd' ? interpreterReviewLabel(entry.cue.speaker) : null;
+    assignShortcutCueProfile(entry.index, label);
+    focusCueShortcutSurface();
+  };
   const cueFiltersVisible = !guidedCueReview || guidedCueFiltersOpen || filteredCueEntries.length === 0;
   const guidedTranscriptTools = activeGuideStage === null || (activeGuideStage === 'transcript' && (!reviewCues.length || showGuidedImportTools));
   useEffect(() => {
@@ -3287,7 +3376,7 @@ export default function RoleplayStudioPage() {
         )}
       </section>
       {audio && duration > 0 && reviewCues.length > 0 && (
-        <section id="studio-transcript-review" tabIndex={-1} hidden={activeGuideStage !== null && activeGuideStage !== 'transcript'} className={`scroll-mt-6 space-y-4 rounded-2xl border border-amber-400/25 bg-amber-400/5 p-5 ${activeGuideStage ? guidedStyles.enter : ''}`}>
+        <section id="studio-transcript-review" tabIndex={-1} onKeyDown={onCueShortcut} aria-describedby="studio-cue-keyboard-help" hidden={activeGuideStage !== null && activeGuideStage !== 'transcript'} className={`scroll-mt-6 space-y-4 rounded-2xl border border-amber-400/25 bg-amber-400/5 p-5 ${activeGuideStage ? guidedStyles.enter : ''}`}>
           <h2 className="text-lg font-bold text-[var(--foreground)]">Seleccionar turnos de la transcripción</h2>
           <p className="text-sm text-[var(--text-secondary)]">
             Hay {reviewCues.length} turnos disponibles y {chosenCueIndices.length} seleccionados
@@ -3295,6 +3384,18 @@ export default function RoleplayStudioPage() {
             Escucha cada turno, asigna su perfil y después pulsa «Aplicar». Los tiempos y el idioma no identifican por sí solos a quien habla.
             Tus cortes actuales no se reemplazan sin confirmación.
           </p>
+          <div role="group" aria-label="Atajos de transcripción" className="flex flex-wrap items-center gap-2 rounded-lg border border-[var(--border)] bg-[var(--theme-panel)] p-3">
+            <button type="button" onClick={focusCueShortcutSurface} disabled={busy || draftBusy || !focusedCue}
+              className="theme-action-secondary min-h-11 rounded-lg px-3 py-2 text-xs font-semibold disabled:opacity-40">Activar atajos de teclado</button>
+            <button type="button" aria-pressed={cueAutoAdvance} onClick={() => { setCueAutoAdvance(previous => !previous); focusCueShortcutSurface(); }}
+              className={`min-h-11 rounded-lg px-3 py-2 text-xs font-semibold ${cueAutoAdvance ? 'theme-action-primary' : 'theme-action-secondary'}`}>
+              Avance automático: {cueAutoAdvance ? 'Activado' : 'Desactivado'} · R
+            </button>
+            <p id="studio-cue-keyboard-help" className="basis-full text-xs leading-5 text-[var(--text-secondary)]">
+              W Cliente · A Hispanohablante · D Intérprete · S Sin asignar · E Escuchar · Enter Siguiente · Espacio Parar · R Avance automático · ↑/↓ Volumen (5 %) · ←/→ Audio (2 s). Activa los atajos para enfocar el turno actual; Tab vuelve a los controles.
+            </p>
+            {focusedCue && <span className="text-xs font-semibold text-[var(--foreground)]">Turno de teclado: {focusedCue.index + 1}</span>}
+          </div>
           {overlappingSourceCues.size > 0 && <p role="status" aria-label="Solapamientos de origen" className="text-xs leading-5 text-[var(--theme-warning)]">
             {overlappingSourceCues.size} turnos se solapan en la transcripción original. Escucha las zonas marcadas aunque no estén seleccionadas; una selección compatible no garantiza que el audio esté libre de voces simultáneas.
           </p>}
@@ -3589,8 +3690,8 @@ export default function RoleplayStudioPage() {
                       ['Sin asignar',null],
                     ] as const).map(([label,value]) => <button key={label} type="button"
                       aria-pressed={value === 'Intérprete' ? imported.speakerRole === 'interpreter' : cue.speaker === value}
-                      onClick={() => assignReviewCueProfile(index,value === 'Intérprete' ? interpreterReviewLabel(cue.speaker) : value)}
-                      className={`min-h-11 rounded-md px-2 text-xs font-semibold ${(value === 'Intérprete' ? imported.speakerRole === 'interpreter' : cue.speaker === value) ? 'theme-action-primary' : 'theme-action-secondary'}`}>{label}</button>)}
+                      onClick={() => assignShortcutCueProfile(index,value === 'Intérprete' ? interpreterReviewLabel(cue.speaker) : value)}
+                      className={`min-h-11 rounded-md px-2 text-xs font-semibold ${(value === 'Intérprete' ? imported.speakerRole === 'interpreter' : cue.speaker === value) ? 'theme-action-primary' : 'theme-action-secondary'}`}>{label} <kbd aria-hidden="true" className="ml-1 opacity-70">{value === 'Cliente (en)' ? 'W' : value === 'Hispanohablante (es)' ? 'A' : value === 'Intérprete' ? 'D' : 'S'}</kbd></button>)}
                   </div>}
                   {imported.speakerRole === 'interpreter' && <div role="group" aria-label={`Idioma del intérprete, turno ${index + 1}`} className="mt-2 flex flex-wrap items-center gap-1.5">
                     <span className="text-xs text-[var(--text-secondary)]">Idioma hablado:</span>
@@ -3601,7 +3702,7 @@ export default function RoleplayStudioPage() {
                   </div>}
                   {imported.speakerRole === 'interpreter' && excludeInterpreter && <p className="mt-1 text-xs text-[var(--theme-warning)]">Intérprete original: excluido al aplicar mientras esté activa esa preferencia.</p>}
                 </div>
-                <button type="button" onClick={() => previewSubtitleCue(cue, index)}
+                <button type="button" onClick={() => { setGuidedCueIndex(index); previewSubtitleCue(cue, index); }}
                   aria-label={previewingId === `subtitle-${index}`
                     ? `Detener escucha de turno ${index + 1}`
                     : `Escuchar solo turno ${index + 1}`}

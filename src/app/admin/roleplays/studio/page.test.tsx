@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import RoleplayStudioPage from './page';
 import { createLongMediaDraft } from '@/lib/roleplay-studio/long-media';
 import * as localMp3 from '@/lib/roleplay-studio/local-mp3-assignment';
@@ -347,6 +347,72 @@ describe('Audio Studio clip review player', () => {
     expect(screen.getByText('Intervenciones (1/25)')).toBeTruthy();
     expect(fetcher).not.toHaveBeenCalled();
     expect(screen.queryByText(/Transcript with private dialogue/)).toBeNull();
+  });
+
+  it('classifies, navigates and controls subtitle audio using scoped keyboard shortcuts', async () => {
+    const { container } = render(<RoleplayStudioPage />);
+    fireEvent.change(screen.getByLabelText(/Grabación original MP3/i), {
+      target: { files: [new File(['ID3'], 'keyboard.mp3', { type: 'audio/mpeg' })] },
+    });
+    const player = container.querySelector('audio')!;
+    Object.defineProperty(player, 'duration', { configurable: true, value: 90 });
+    fireEvent.loadedMetadata(player);
+    const stamp = (seconds: number) => '00:' + String(Math.floor(seconds / 60)).padStart(2, '0') +
+      ':' + String(seconds % 60).padStart(2, '0') + ',000';
+    const srt = new File(['srt'], 'keyboard.srt', { type: 'text/plain' });
+    Object.defineProperty(srt, 'text', { value: async () => Array.from({ length: 26 }, (_, i) =>
+      (i + 1) + '\n' + stamp(i * 3) + ' --> ' + stamp(i * 3 + 2) + '\nExample ' + i).join('\n\n') });
+    await act(async () => {
+      fireEvent.change(screen.getByLabelText(/Opcional: importar tiempos de transcripción/i), {
+        target: { files: [srt] },
+      });
+    });
+    const section = container.querySelector<HTMLElement>('#studio-transcript-review')!;
+    const row = (number: number) => within(screen.getByRole('group', { name: 'Turno ' + number + ' de transcripción' }));
+    const pressed = (number: number, name: string) => row(number).getByRole('button', { name }).getAttribute('aria-pressed');
+    const key = (value: string, extra = {}) => fireEvent.keyDown(section, { key: value, ...extra });
+    fireEvent.click(screen.getByRole('button', { name: 'Activar atajos de teclado' }));
+    expect(document.activeElement).toBe(section);
+    key('W');
+    expect(pressed(1, 'Cliente · en')).toBe('true');
+    key('a');
+    expect(pressed(1, 'Hispanohablante · es')).toBe('true');
+    key('s');
+    expect(pressed(1, 'Sin asignar')).toBe('true');
+    key('e');
+    expect(player.currentTime).toBe(0);
+    expect(screen.getByText(/Escuchando turno 1 ·/)).toBeTruthy();
+    player.volume = 0.98;
+    key('ArrowUp');
+    expect(player.volume).toBe(1);
+    key('ArrowDown');
+    expect(player.volume).toBe(0.95);
+    key('ArrowRight');
+    expect(player.currentTime).toBe(2);
+    key('ArrowLeft');
+    expect(player.currentTime).toBe(0);
+    key(' ');
+    expect(screen.queryByText(/Escuchando turno 1 ·/)).toBeNull();
+    key('Enter');
+    expect(screen.getByText('Turno de teclado: 2')).toBeTruthy();
+    key('r');
+    expect(screen.getByRole('button', { name: /Avance automático: Activado/ }).getAttribute('aria-pressed')).toBe('true');
+    key('d');
+    expect(pressed(2, 'Intérprete original')).toBe('true');
+    expect(screen.getByText('Turno de teclado: 3')).toBeTruthy();
+    expect(player.currentTime).toBe(6);
+    expect(screen.getByText(/Escuchando turno 3 ·/)).toBeTruthy();
+    key('w', { repeat: true });
+    expect(screen.getByText('Turno de teclado: 3')).toBeTruthy();
+    const search = screen.getByRole('searchbox', { name: 'Buscar turnos en transcripción' });
+    search.focus();
+    fireEvent.keyDown(search, { key: 'w' });
+    expect(pressed(3, 'Cliente · en')).toBe('false');
+    fireEvent.keyDown(search, { key: 'r' });
+    expect(screen.getByRole('button', { name: /Avance automático: Activado/ })).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Activar atajos de teclado' }));
+    key('r');
+    expect(screen.getByRole('button', { name: /Avance automático: Desactivado/ })).toBeTruthy();
   });
 
   it('does not misrepresent a pending SRT selection as a recoverable empty project', async () => {
