@@ -81,7 +81,7 @@ export default function CustomRecipientPicker({type,participants}:Props) {
     <ul className="space-y-1">
       {visible.map(item=><li key={item.id} className="rounded-lg border border-[var(--border)] p-2">
         <label className="flex min-h-11 items-center gap-3 text-sm">
-          <input type="checkbox" checked={chosen.has(item.id)} disabled={!chosen.has(item.id)&&selected.length>=MAX_CUSTOM_ROLEPLAY_RECIPIENTS} onChange={()=>toggle(item.id)}/>
+          <input type="checkbox" aria-label={item.name+' ID '+item.id} checked={chosen.has(item.id)} disabled={!chosen.has(item.id)&&selected.length>=MAX_CUSTOM_ROLEPLAY_RECIPIENTS} onChange={()=>toggle(item.id)}/>
           <span className="min-w-0 break-words text-[var(--foreground)]">{item.name}<span className="block text-xs text-[var(--text-secondary)]">ID {item.id}{item.email?' · '+item.email:''}</span></span>
         </label>
       </li>)}
