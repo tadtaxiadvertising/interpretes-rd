@@ -121,7 +121,7 @@ describe('Audio Studio stale subtitle playback requests', () => {
     expect(screen.getByText('Turno de teclado: 61')).toBeTruthy();
     expect(screen.getByRole('button', { name: 'Aplicar selección al editor (68)' })).toHaveProperty('disabled', false);
     fireEvent.click(screen.getByRole('button', { name: 'Aplicar selección al editor (68)' }));
-    expect(screen.getByText(/Intervenciones \(68\/100\)/)).toBeTruthy();
+    expect(screen.getByText(/Intervenciones \(68\/500\)/)).toBeTruthy();
   });
 
   it('preserves the source and review across guided stages and returns to the full view', async () => {
