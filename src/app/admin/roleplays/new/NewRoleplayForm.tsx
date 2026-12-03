@@ -257,6 +257,12 @@ export default function NewRoleplayForm({ interpreters, candidates, initialCandi
   const customGroup = isCustomGroup && verifiedGroup?.type === participantType ? verifiedGroup : null;
   const customReady = customGroupPublicationEnabled && Boolean(customGroup && customGroup.eligibleCount > 0 && parseCustomRoleplayRecipientIds(customGroup.ids.map(String)));
   const customBlocked = isCustomGroup && (!customReady || submissionUncertain);
+  useEffect(()=>{
+    if (!isCustomGroup || (!isCreating && !submissionUncertain)) return;
+    const warn=(event:BeforeUnloadEvent)=>{event.preventDefault();event.returnValue='';};
+    window.addEventListener('beforeunload',warn);
+    return ()=>window.removeEventListener('beforeunload',warn);
+  },[isCustomGroup,isCreating,submissionUncertain]);
   const participants = participantType === 'candidate' || participantType === 'selected-candidates' ? candidates : interpreters;
   const isCandidateBulk = participantType === 'all-candidates';
   const isBulk = participantType === 'all-active-interpreters' || isCandidateBulk;
@@ -1538,7 +1544,7 @@ export default function NewRoleplayForm({ interpreters, candidates, initialCandi
             className="inline-flex min-h-11 items-center text-[var(--theme-link)] font-semibold underline">Consultar sesiones existentes (nueva pestaña)</Link>
         </section>
       )}
-      {submissionUncertain && isCustomGroup && <p className="text-sm text-[var(--theme-warning)]">El grupo queda bloqueado tras un resultado incierto. Consulta las sesiones existentes antes de iniciar una nueva asignación; no se permite repetir automáticamente.</p>}
+      {submissionUncertain && isCustomGroup && <p className="text-sm text-[var(--theme-warning)]">El grupo queda bloqueado tras un resultado incierto. Consulta las sesiones existentes antes de iniciar una nueva asignación; no se permite repetir automáticamente. Conserva esta pestaña abierta para revisar el grupo original.</p>}
       {submissionUncertain && keyedStatus === null && (
         <p role="status" aria-label="Resultado de creación sin confirmar" className="rounded-xl border border-amber-400/25 bg-amber-400/5 px-4 py-3 text-sm text-[var(--theme-warning)]">
           El servidor no pudo confirmar la operación o se interrumpió la conexión. El roleplay podría haberse creado.
