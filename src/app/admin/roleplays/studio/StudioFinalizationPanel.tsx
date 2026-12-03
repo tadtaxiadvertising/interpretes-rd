@@ -69,11 +69,13 @@ export default function StudioFinalizationPanel({
   const preparationBlocked = !sourceReady || busy || draftBusy || analyzingSilences;
   // A project may exceed the duration or WAV byte budget even with 25 or fewer turns.
   const needsParts = segmentCount > ROLEPLAY_MAX_SCENARIOS || publicationPlan.parts.length > 1;
+  const missingPart = needsParts && !selectedPublicationPart;
+  const serverBlocked = preparationBlocked || !segmentCount || Boolean(publicationPlan.issue) || missingPart;
   const directPreparationAvailable = !localOnly || wavSource || localMp3Eligible;
   const localPlanRecommended = localOnly && (!directPreparationAvailable ||
     (wavSource && Boolean(currentWavPlan && (currentWavPlan.issue || !currentWavPlan.parts.length))));
   const partDownloadRecommended = !readyAssignment && needsParts &&
-    (localPlanRecommended || !localOnly);
+    localPlanRecommended;
   const downloadRecommended = !readyAssignment && localPlanRecommended && segmentCount > 0 &&
     !needsParts;
   const nextStep = !hasAudio || duration <= 0
@@ -83,10 +85,10 @@ export default function StudioFinalizationPanel({
         : analyzingSilences ? 'Finaliza el análisis de pausas antes de preparar el paquete.'
           : !segmentCount ? 'Añade al menos una intervención y revisa sus cortes.'
             : readyAssignment ? 'El paquete está preparado. Continúa a asignación para elegir el destinatario.'
-              : publicationPlan.issue && needsParts
+              : publicationPlan.issue
                 ? 'Guarda el borrador ampliado y revisa la incidencia del plan de publicación antes de preparar las partes.'
                 : !localOnly ? (needsParts
-                ? 'El proyecto supera el límite de publicación. Guarda el plan local de una parte para exportarla por separado.'
+                ? (missingPart ? 'Selecciona una parte para preparar o descargar su paquete.' : `Prepara la parte ${selectedPublicationPart!.number} para asignación o descarga su ZIP. El original se enviará al servidor.`)
                 : 'Revisa los cortes y pulsa «Preparar para asignación». El original se enviará al servidor.')
                 : wavSource ? (!currentWavPlan
                   ? 'Calculando la compatibilidad y el tamaño de los cortes WAV.'
@@ -113,13 +115,13 @@ export default function StudioFinalizationPanel({
     </div>
     <div hidden={assignmentOnly} className="space-y-3">
     {needsParts && <div role="status" className="rounded-lg border border-[var(--border)] p-3 text-sm text-[var(--theme-warning)]">
-      {segmentCount > ROLEPLAY_MAX_SCENARIOS ? `Este proyecto supera el máximo publicable de ${ROLEPLAY_MAX_SCENARIOS} intervenciones.` : 'Este proyecto necesita varias partes por duración o tamaño del audio.'} Puedes preparar partes independientes sin borrar intervenciones.
+      {segmentCount > ROLEPLAY_MAX_SCENARIOS ? `Este proyecto supera el máximo publicable de ${ROLEPLAY_MAX_SCENARIOS} intervenciones.` : 'Este proyecto necesita varias partes por duración o tamaño del audio.'} El proyecto maestro se conserva intacto. Selecciona la parte que quieres publicar.
       <button type="button" disabled={preparationBlocked} onClick={onSaveDraft} className="ml-2 rounded-lg theme-action-secondary px-3 py-2">Guardar borrador ampliado</button>
     </div>}
     {segmentCount > 0 && (expandedEditor || needsParts) && (
       <div className="space-y-2 rounded-lg border border-[var(--border)] bg-[var(--theme-surface-muted)] p-3">
         <h4 className="text-sm font-semibold text-[var(--foreground)]">Preparar roleplays por partes</h4>
-        <p className="text-xs text-[var(--text-secondary)]">Se proponen partes cronológicas de hasta {ROLEPLAY_MAX_SCENARIOS} intervenciones y 15 minutos de audio cada una. {currentWavPlan && !currentWavPlan.issue ? 'Para WAV también se aplica el máximo de 16 MiB por transferencia, incluido el manifiesto.' : 'Descarga solo la parte elegida, en formato local compatible.'} El proyecto completo no se modifica.</p>
+        <p className="text-xs text-[var(--text-secondary)]">Se proponen partes cronológicas de hasta {ROLEPLAY_MAX_SCENARIOS} intervenciones y 15 minutos de audio cada una. {currentWavPlan && !currentWavPlan.issue ? 'Para WAV también se aplica el máximo de 16 MiB por transferencia, incluido el manifiesto.' : 'Prepara únicamente la parte elegida; también puedes guardar su plan JSON local.'} El proyecto completo no se modifica.</p>
         {publicationPlan.issue ? <p role="alert" className="text-xs text-[var(--theme-warning)]">{publicationPlan.issue}</p> : <>
           <label className="block text-sm text-[var(--foreground)]">Parte del roleplay
             <select value={selectedPublicationPart?.key ?? ''} disabled={preparationBlocked}
@@ -132,6 +134,7 @@ export default function StudioFinalizationPanel({
               })}
             </select>
           </label>
+          {selectedPublicationPart && <p role="status" className="text-xs font-semibold text-[var(--foreground)]">Parte {selectedPublicationPart.number} de {publicationPlan.parts.length} · {selectedPublicationPart.last-selectedPublicationPart.first+1} intervenciones · {formatTime(selectedPublicationPart.seconds)}</p>}
           <button type="button" disabled={!selectedPublicationPart || preparationBlocked || Boolean(publicationPlan.issue)}
             onClick={onDownloadPart}
             className={`min-h-11 rounded-lg px-3 py-2 text-sm font-semibold disabled:opacity-50 ${partDownloadRecommended ? 'theme-action-primary' : 'theme-action-secondary'}`}>Descargar parte seleccionada (JSON local)</button>
@@ -164,7 +167,7 @@ export default function StudioFinalizationPanel({
     {directPreparationAvailable && (
       <div className="space-y-2 rounded-lg border border-[var(--border)] p-2.5">
         <h3 className="font-semibold text-[var(--foreground)]">Continuar a la asignación sin descargar ZIP</h3>
-        {hasAudio && duration > 0 && segmentCount > 0 && !localPlanRecommended && !(needsParts && !localOnly) && <p className="text-xs font-semibold text-[var(--theme-info)]">{readyAssignment ? 'Paquete preparado' : 'Ruta recomendada para esta grabación'}</p>}
+        {hasAudio && duration > 0 && segmentCount > 0 && !localPlanRecommended && !(needsParts && !selectedPublicationPart) && <p className="text-xs font-semibold text-[var(--theme-info)]">{readyAssignment ? 'Paquete preparado' : 'Ruta recomendada para esta grabación'}</p>}
         <p className="text-xs text-[var(--text-secondary)]">{localOnly ? 'El original no se sube; los cortes se subirán al crear el roleplay.' : 'Se procesará el MP3 en el servidor según la opción autorizada.'} No se creará ninguna sesión hasta confirmar el destinatario.</p>
         <p className="text-xs text-[var(--text-secondary)]">El paquete es temporal. Continúa en esta pestaña y guarda el proyecto original antes de salir.</p>
         <div hidden={assignmentOnly} className="space-y-2">
@@ -206,21 +209,21 @@ export default function StudioFinalizationPanel({
               className={`min-h-11 w-full rounded-xl px-4 py-2 sm:min-h-0 sm:w-auto font-semibold disabled:opacity-50 ${localPlanRecommended ? 'theme-action-secondary' : 'theme-action-primary'}`}>{currentWavPlan && currentWavPlan.parts.length > 1 && selectedPublicationPart ? `Preparar parte ${selectedPublicationPart.number} en WAV local` : 'Preparar WAV local para asignación'}</button>}
           </div>
         ) : <button type="button" onClick={onPrepareServer}
-            disabled={preparationBlocked || !segmentCount || needsParts}
-            className={`min-h-11 w-full rounded-xl px-4 py-2 sm:min-h-0 sm:w-auto font-semibold disabled:opacity-50 ${needsParts ? 'theme-action-secondary' : 'theme-action-primary'}`}>Preparar para asignación</button>}
+            disabled={serverBlocked}
+            className="min-h-11 w-full rounded-xl theme-action-primary px-4 py-2 sm:min-h-0 sm:w-auto font-semibold disabled:opacity-50">{needsParts && selectedPublicationPart ? `Preparar parte ${selectedPublicationPart.number} para asignación` : 'Preparar para asignación'}</button>}
       </div>
     )}
     <div hidden={assignmentOnly} className="space-y-3">
     <section aria-label="Descarga del plan o paquete" className="space-y-2 rounded-lg border border-[var(--border)] p-2.5">
       <h3 className="text-sm font-semibold text-[var(--foreground)]">{downloadRecommended ? 'Preparar con el exportador de escritorio' : 'Alternativa: descargar plan o paquete'}</h3>
       <p className="text-xs text-[var(--text-secondary)]">{localOnly ? 'El plan JSON no contiene la grabación. Conserva ambos archivos para preparar los cortes en tu equipo.' : 'El ZIP incluye los cortes y el manifiesto. La exportación envía la grabación original al servidor.'}</p>
-    {needsParts && <p className="text-xs text-[var(--text-secondary)]">Para exportar, selecciona una parte. Puedes guardar el proyecto maestro con «Guardar borrador ampliado».</p>}
-    <button type="button" onClick={onDownload} disabled={preparationBlocked || !segmentCount || needsParts}
+    {needsParts && <p className="text-xs text-[var(--text-secondary)]">{localOnly ? 'Usa el plan JSON de la parte elegida. El proyecto maestro se guarda por separado.' : missingPart ? 'Selecciona una parte para habilitar la descarga del ZIP.' : `Se exportará únicamente la parte ${selectedPublicationPart!.number}, sin cambiar el proyecto maestro.`}</p>}
+    <button type="button" onClick={onDownload} disabled={localOnly ? preparationBlocked || !segmentCount || needsParts : serverBlocked}
       className={`inline-flex min-h-11 w-full items-center justify-center gap-2 rounded-xl px-4 py-2 font-semibold sm:w-auto ${downloadRecommended ? 'theme-action-primary' : 'theme-action-secondary'}`}>
       <Download size={18} /> {busy
         ? 'Procesando segmentos…'
         : draftBusy ? 'Verificando proyecto…'
-          : localOnly ? 'Descargar plan local de cortes (JSON)' : 'Exportar MP3 + manifiesto ZIP (envía MP3 al servidor)'}
+          : localOnly ? 'Descargar plan local de cortes (JSON)' : needsParts && selectedPublicationPart ? `Exportar parte ${selectedPublicationPart.number} (ZIP, envía MP3 al servidor)` : 'Exportar MP3 + manifiesto ZIP (envía MP3 al servidor)'}
     </button>
     </section>
       {localOnly && duration > 0 && (

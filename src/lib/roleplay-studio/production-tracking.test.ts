@@ -2,6 +2,7 @@
 import { beforeAll, afterAll, describe, expect, it, vi } from 'vitest';
 import { webcrypto } from 'node:crypto';
 import { studioProductionKey, productionStatus, trackProductionTransfer, advanceProductionTransfer, restoreProductionReceipts, productionReceipts } from './production-tracking';
+import { STUDIO_MAX_EDITOR_SEGMENTS } from './draft';
 import { STUDIO_RECOVERY_KEY, createStudioRecovery, openStudioRecovery } from './recovery';
 
 beforeAll(()=>vi.stubGlobal('crypto',webcrypto));
@@ -93,6 +94,19 @@ describe('advisory same-tab production tracking',()=>{
     expect(productionStatus(key)).toBe('created');
     expect(storage.get(STUDIO_RECOVERY_KEY)).toBe(raw);
     expect(setItem).not.toHaveBeenCalled();
+  });
+  it('retains durable receipts across the expanded editorial capacity', () => {
+    const receipts = Array.from({ length: STUDIO_MAX_EDITOR_SEGMENTS }, (_, index) => ({
+      key: (index + 10000).toString(16).padStart(64, '0'),
+      status: 'created' as const,
+    }));
+    restoreProductionReceipts(receipts);
+    expect(productionReceipts(receipts.map(item => item.key))).toEqual(receipts);
+    const next = { key: 'fe'.repeat(32), status: 'created' as const };
+    restoreProductionReceipts([next]);
+    expect(productionStatus(receipts[0].key)).toBeUndefined();
+    expect(productionStatus(receipts[1].key)).toBe('created');
+    expect(productionStatus(next.key)).toBe('created');
   });
   it('restores durable receipts without importing transient states or downgrading confirmation',()=>{
     const key='55'.repeat(32), other='66'.repeat(32);

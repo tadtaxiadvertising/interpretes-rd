@@ -221,27 +221,39 @@ describe('finalization respects actual multipart plan', () => {
     {key:'x',number:1,first:1,last:4,seconds:800},
     {key:'y',number:2,first:5,last:6,seconds:400},
   ];
-  it.each([true,false])('recommends part download rather than an invalid whole export (local=%s)', localOnly => {
-    const {props} = setup({ segmentCount:6, expandedEditor:false, localOnly, wavSource:false,
-      localMp3Eligible:false, currentWavPlan:null, sourceRequiresLocal:localOnly,
-      allowServerZipExport:!localOnly, publicationPlan:{parts:byDuration,issue:null},selectedPublicationPart:byDuration[1] });
-    expect(screen.getByText(/necesita varias partes por duración o tamaño/)).toBeTruthy();
-    const part = screen.getByRole('button',{name:'Descargar parte seleccionada (JSON local)'});
-    const full = screen.getByRole('button',{name:localOnly ? /Descargar plan local de cortes/ : /Exportar MP3/});
+  it('offers a JSON plan when local browser preparation is unavailable', () => {
+    const {props} = setup({segmentCount:6, expandedEditor:false, localOnly:true, wavSource:false,
+      localMp3Eligible:false, currentWavPlan:null, publicationPlan:{parts:byDuration,issue:null},
+      selectedPublicationPart:byDuration[1]});
+    const part=screen.getByRole('button',{name:'Descargar parte seleccionada (JSON local)'});
     expect(part.className).toContain('theme-action-primary');
-    expect(full.matches(':disabled')).toBe(true);
-    fireEvent.click(full);
+    expect(screen.getByRole('button',{name:/Descargar plan local de cortes/})).toBeDisabled();
     fireEvent.click(part);
-    expect(props.onDownload).not.toHaveBeenCalled();
     expect(props.onDownloadPart).toHaveBeenCalledOnce();
-    if (!localOnly) {
-      const direct=screen.getByRole('button',{name:'Preparar para asignación'});
-      expect(direct.matches(':disabled')).toBe(true);
-      fireEvent.click(direct);
-      expect(props.onPrepareServer).not.toHaveBeenCalled();
-    }
-    fireEvent.click(screen.getByRole('button',{name:'Guardar borrador ampliado'}));
-    expect(props.onSaveDraft).toHaveBeenCalledOnce();
+    expect(props.onDownload).not.toHaveBeenCalled();
+  });
+  it('requires selection before server preparation and ZIP, then enables only the chosen part', () => {
+    const {props,rerender}=setup({segmentCount:6,expandedEditor:false,localOnly:false,wavSource:false,
+      localMp3Eligible:false,currentWavPlan:null,sourceRequiresLocal:false,allowServerZipExport:true,
+      publicationPlan:{parts:byDuration,issue:null},activeProductionKeys:null});
+    expect(screen.getByRole('button',{name:'Preparar para asignación'})).toBeDisabled();
+    expect(screen.getByRole('button',{name:/Exportar MP3/})).toBeDisabled();
+    fireEvent.change(screen.getByRole('combobox',{name:'Parte del roleplay'}),{target:{value:'y'}});
+    expect(props.onSelectPart).toHaveBeenCalledWith('y');
+    expect(props.onPrepareServer).not.toHaveBeenCalled();
+    rerender(<StudioFinalizationPanel {...props} selectedPublicationPart={byDuration[1]}/>);
+    const direct=screen.getByRole('button',{name:'Preparar parte 2 para asignación'});
+    const zip=screen.getByRole('button',{name:'Exportar parte 2 (ZIP, envía MP3 al servidor)'});
+    expect(direct).toBeEnabled();
+    expect(direct.className).toContain('theme-action-primary');
+    expect(zip).toBeEnabled();
+    fireEvent.click(direct);
+    fireEvent.click(zip);
+    expect(props.onPrepareServer).toHaveBeenCalledOnce();
+    expect(props.onDownload).toHaveBeenCalledOnce();
+    expect(props.onDownloadPart).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button',{name:'Descargar parte seleccionada (JSON local)'}));
+    expect(props.onDownloadPart).toHaveBeenCalledOnce();
   });
   it('keeps compatible multipart WAV preparation primary even with fewer than 25 turns',()=>{
     const {props}=setup({segmentCount:6,expandedEditor:false,publicationPlan:{parts:byDuration,issue:null},

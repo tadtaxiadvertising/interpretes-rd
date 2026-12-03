@@ -1778,13 +1778,17 @@ export default function RoleplayStudioPage() {
     }
   };
 
-  const exportPackage = async (part?: StudioPublicationPart<Segment>, purpose: 'download' | 'assignment' = 'download') => {
+  const exportPackage = async (part?: StudioPublicationPart<Segment>, purpose: 'download' | 'assignment' | 'plan' = 'download') => {
     if (!audio || !duration || !segments.length || busy || draftBusy || exportAbort.current) return;
     setError('');
     setNotice('');
     setTurnActionFeedback(null);
     if (purpose === 'assignment') setAssignmentPackage(null);
     const masterOrder = [...segments].sort((a, b) => a.start - b.start);
+    if (part && !publicationPlan.parts.some(candidate => candidate === part)) {
+      setError('La parte seleccionada cambió. Vuelve a elegirla antes de preparar el paquete.');
+      return;
+    }
     const ordered = part ? part.turns : masterOrder;
     const revealInvalidTurn = (segment: Segment, index: number, reason: string, issue?: StudioReviewCode) => {
       // Export is blocked before saving or uploading anything. Surface the
@@ -1846,7 +1850,7 @@ export default function RoleplayStudioPage() {
     // Long recordings create only a local JSON draft. Do not allocate a
     // remote ZIP AbortController for this branch: otherwise the early return
     // locks all subsequent downloads until an edit resets exportAbort.
-    if (part || usesLocalLongMode(audio, duration) ||
+    if (purpose === 'plan' || usesLocalLongMode(audio, duration) ||
         ordered.some(segment => segment.ranges !== undefined) ||
         !allowServerZipExport) {
       if (purpose === 'assignment') {
@@ -1885,7 +1889,7 @@ export default function RoleplayStudioPage() {
       if (purpose === 'assignment') {
         if (blob.size < 22 || blob.size > STUDIO_HANDOFF_MAX_BYTES) throw new Error('El paquete supera el límite de importación temporal. Usa la exportación habitual.');
         const file = new File([blob], 'roleplay-studio.zip', { type: 'application/zip' });
-        setAssignmentPackage({ token: crypto.randomUUID(), file, revision: editorRevision, source: audio, cuts: segments });
+        setAssignmentPackage({ token: crypto.randomUUID(), file, revision: editorRevision, source: audio, cuts: segments, partKey: part?.key });
         setNotice('Paquete listo para asignar. Continúa al formulario de creación; no se ha publicado ninguna sesión.');
         return;
       }
@@ -2186,7 +2190,7 @@ export default function RoleplayStudioPage() {
     }
     let cancelled = false;
     const source = audio;
-    const parts = localOnly ? currentWavPlan!.parts : publicationPlan.parts.length === 1 ? publicationPlan.parts : [];
+    const parts = localOnly ? currentWavPlan!.parts : publicationPlan.issue ? [] : publicationPlan.parts;
     void Promise.all(parts.map(async part => [part.key, await studioProductionKey(source, part.turns, productionMode)] as const))
       .then(entries => { if (!cancelled) setProductionKeys({ source, cuts: segments, mode: productionMode, keys: new Map(entries) }); })
       .catch(() => { if (!cancelled) setProductionKeys(null); });
@@ -2194,7 +2198,8 @@ export default function RoleplayStudioPage() {
   }, [audio, segments, localOnly, currentWavPlan, publicationPlan, productionMode]);
   const readyAssignment = assignmentPackage && assignmentPackage.source === audio &&
     assignmentPackage.cuts === segments && assignmentPackage.revision === subtitleImportRevision.current &&
-    (assignmentPackage.files ? (!assignmentPackage.partKey || assignmentPackage.partKey === publicationPartKey) : !localOnly)
+    (!assignmentPackage.partKey || assignmentPackage.partKey === publicationPartKey) &&
+    (assignmentPackage.files ? localOnly : !localOnly)
     ? assignmentPackage : null;
   useEffect(() => {
     if (assignmentPackage && !readyAssignment) setAssignmentPackage(null);
@@ -2638,7 +2643,7 @@ export default function RoleplayStudioPage() {
   const activeGuideStage = guidedStage === null ? null : !sourceReady ? 'source' : guidedStage === 'finish' && !segments.length ? 'edit' : guidedStage;
   const guidedEditing = activeGuideStage === null || activeGuideStage === 'edit';
   const guidedFinishing = activeGuideStage === null || activeGuideStage === 'finish';
-  const guidedFinalizing = activeGuideStage === 'finish' && !workspaceActive;
+  const guidedFinalizing = workspaceActive ? workspaceTab === 'finish' && activeGuideStage !== null : activeGuideStage === 'finish';
   const finalStep = guidedFinalStep === 'assign' && !readyAssignment ? 'prepare' : guidedFinalStep;
   useEffect(() => {
     if (guidedFinalStep === 'assign' && !readyAssignment) setGuidedFinalStep('prepare');
@@ -4304,22 +4309,6 @@ export default function RoleplayStudioPage() {
           {!workspaceActive && error && <p role="alert" className="rounded-lg border border-red-500/30 bg-red-500/10 p-3 text-sm text-[var(--theme-danger)]">{error}</p>}
           {!workspaceActive && notice && <p role="status" className="rounded-lg border border-emerald-500/30 bg-emerald-500/10 p-3 text-sm text-[var(--theme-success)]">{notice}</p>}
           <div hidden={guidedFinalizing && finalStep!=='quality'} className={`space-y-3 ${guidedFinalizing?guidedStyles.enter:''}`}>
-          {segments.length > 0 && !sourceRequiresLocal && !hasCompound && (
-            <StudioConsecutivePreview
-              sourceUrl={url}
-              sourceDuration={duration}
-              segments={segments}
-              interruptRevision={editorPlaybackRevision}
-              enabled={workspaceActive ? workspaceTab === 'finish' : guidedFinishing && (!guidedFinalizing || finalStep==='quality')}
-              onStart={pauseEditorialAudio}
-            />
-          )}
-          {hasCompound && !sourceRequiresLocal && (
-            <p className="text-xs text-[var(--theme-warning)]">
-              El simulador consecutivo de intervalos continuos está deshabilitado para proyectos compuestos.
-              Utiliza «Escuchar unido» para revisar cada unión física antes de generar el ZIP local.
-            </p>
-          )}
           {segments.length > 0 && (
             <section aria-label="Calidad antes de publicar" className="space-y-3 rounded-xl border border-[var(--theme-control-border)] bg-[var(--theme-panel)] p-3">
               <h3 className="text-base font-semibold text-[var(--foreground)]">Calidad antes de publicar</h3>
@@ -4366,7 +4355,24 @@ export default function RoleplayStudioPage() {
               <p className="text-xs text-[var(--text-secondary)]">Esta revisión es editorial; la preparación del paquete mantiene sus validaciones independientes.</p>
             </section>
           )}
-          {guidedFinalizing && reviewCues.length>0 && <button type="button" disabled={busy || draftBusy || analyzingSilences} onClick={()=>goGuidedStage('transcript')} className="theme-action-secondary min-h-11 rounded-lg px-3 py-2 text-sm font-semibold">Revisar selección de transcripción pendiente</button>}
+          {segments.length > 0 && !sourceRequiresLocal && !hasCompound && (
+            <StudioConsecutivePreview
+              editorial
+              sourceUrl={url}
+              sourceDuration={duration}
+              segments={segments}
+              interruptRevision={editorPlaybackRevision}
+              enabled={(workspaceActive ? workspaceTab === 'finish' : guidedFinishing) && (!guidedFinalizing || finalStep==='quality')}
+              onStart={pauseEditorialAudio}
+            />
+          )}
+          {hasCompound && !sourceRequiresLocal && (
+            <p className="text-xs text-[var(--theme-warning)]">
+              El simulador consecutivo de intervalos continuos está deshabilitado para proyectos compuestos.
+              Utiliza «Escuchar unido» para revisar cada unión física antes de generar el ZIP local.
+            </p>
+          )}
+          {guidedFinalizing && reviewCues.length>0 && <button type="button" disabled={busy || draftBusy || analyzingSilences} onClick={()=>{if(workspaceActive)setImmersiveMode(false);goGuidedStage('transcript');}} className="theme-action-secondary min-h-11 rounded-lg px-3 py-2 text-sm font-semibold">Revisar selección de transcripción pendiente</button>}
           </div>
           <div hidden={guidedFinalizing && finalStep!=='prepare'} className={`space-y-3 ${guidedFinalizing?guidedStyles.enter:''}`}>
           {segments.length > 0 && <section aria-label="Conservar proyecto antes de asignar" className="space-y-2 rounded-xl border border-[var(--theme-control-border)] bg-[var(--theme-panel)] p-3">
@@ -4398,7 +4404,7 @@ export default function RoleplayStudioPage() {
             busy={busy} draftBusy={draftBusy} analyzingSilences={analyzingSilences}
             activeProductionKeys={activeProductionKeys} readyAssignment={readyAssignment ? { token: readyAssignment.token, partKey: readyAssignment.partKey } : null}
             onSelectPart={setPublicationPartKey} onSaveDraft={() => void saveDraft()}
-            onDownloadPart={() => { if (selectedPublicationPart) void exportPackage(selectedPublicationPart); }}
+            onDownloadPart={() => { if (selectedPublicationPart) void exportPackage(selectedPublicationPart, 'plan'); }}
             onChangeMode={mode => {
               subtitleImportRevision.current += 1;
               draftOperationRevision.current += 1;
@@ -4418,8 +4424,16 @@ export default function RoleplayStudioPage() {
               segments.length > 0 && !genericPublicationPlan.issue && genericPublicationPlan.parts.length === 1
               ? () => void enableLocalMp3(true) : undefined}
             onPrepareLocal={() => void prepareLocalAssignment(currentWavPlan && currentWavPlan.parts.length > 1 ? selectedPublicationPart : undefined)}
-            onPrepareServer={() => void exportPackage(undefined, 'assignment')}
-            onDownload={() => void exportPackage()}
+            onPrepareServer={() => {
+              if (publicationPlan.parts.length > 1 && !selectedPublicationPart) { setError('Selecciona una parte del roleplay.'); return; }
+              void exportPackage(publicationPlan.parts.length > 1 ? selectedPublicationPart : undefined, 'assignment');
+            }}
+            onDownload={() => {
+              if (!localOnly && publicationPlan.parts.length > 1) {
+                if (!selectedPublicationPart) { setError('Selecciona una parte del roleplay.'); return; }
+                void exportPackage(selectedPublicationPart);
+              } else void exportPackage();
+            }}
             onConfirmNavigation={confirmEditorNavigation}
                   onContinue={event => {
                     if (!readyAssignment) { event.preventDefault(); return; }

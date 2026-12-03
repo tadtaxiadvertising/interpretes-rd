@@ -695,6 +695,45 @@ describe('Audio Studio clip review player', () => {
     expect(player.play).not.toHaveBeenCalled();
   });
 
+  it('prepares only the selected server part of a 27-turn project and invalidates it when the selection changes', async () => {
+    const {container}=render(<RoleplayStudioPage/>);
+    const original=new File(['ID3'],'multipart.mp3',{type:'audio/mpeg'});
+    fireEvent.change(screen.getByLabelText(/Grabación original MP3/i),{target:{files:[original]}});
+    const player=container.querySelector('audio')!;
+    Object.defineProperty(player,'duration',{configurable:true,value:120});
+    fireEvent.loadedMetadata(player);
+    const stamp=(n:number)=>'00:00:'+String(n).padStart(2,'0')+',000';
+    const transcript=Array.from({length:27},(_,i)=>
+      (i+1)+'\n'+stamp(i*2)+' --> '+stamp(i*2+1)+'\nCliente (en): Synthetic '+i).join('\n\n');
+    const file=new File(['srt'],'multipart.srt',{type:'text/plain'});
+    Object.defineProperty(file,'text',{value:async()=>transcript});
+    await act(async()=>{fireEvent.change(screen.getByLabelText(/Opcional: importar tiempos de transcripción/i),{target:{files:[file]}});});
+    fireEvent.click(screen.getByRole('button',{name:'Completar selección editorial (hasta 500)'}));
+    fireEvent.click(screen.getByRole('button',{name:'Aplicar selección al editor (27)'}));
+    selectServerZip();
+    const fetcher=vi.fn((_url:RequestInfo|URL,_init?:RequestInit)=>
+      Promise.resolve({ok:true,blob:async()=>new Blob(['synthetic-package-'.repeat(3)])} as Response));
+    vi.stubGlobal('fetch',fetcher);
+    const picker=screen.getByLabelText('Parte del roleplay') as HTMLSelectElement;
+    expect(picker.options).toHaveLength(3);
+    expect(screen.getByRole('button',{name:'Preparar para asignación'})).toHaveProperty('disabled',true);
+    fireEvent.change(picker,{target:{value:picker.options[2].value}});
+    expect(fetcher).not.toHaveBeenCalled();
+    await act(async()=>{fireEvent.click(screen.getByRole('button',{name:'Preparar parte 2 para asignación'}));});
+    expect(fetcher).toHaveBeenCalledTimes(1);
+    const form=fetcher.mock.calls[0][1]?.body as FormData;
+    expect(JSON.parse(String(form.get('segments'))).map((turn:{start:number})=>turn.start)).toEqual([50,52]);
+    expect(screen.getByRole('link',{name:'Continuar a asignación'})).toBeTruthy();
+    expect(screen.getByText(/Intervenciones \(27\/500\)/)).toBeTruthy();
+    const confirm=vi.spyOn(window,'confirm').mockReturnValue(true);
+    try {
+      fireEvent.change(picker,{target:{value:picker.options[1].value}});
+      expect(screen.queryByRole('link',{name:'Continuar a asignación'})).toBeNull();
+      expect(screen.getByRole('button',{name:'Preparar parte 1 para asignación'})).toBeTruthy();
+      expect(fetcher).toHaveBeenCalledTimes(1);
+    } finally {confirm.mockRestore();}
+  });
+
   it('still downloads a ZIP when the audio and edits remain unchanged', async () => {
     const { container } = render(<RoleplayStudioPage />);
     fireEvent.change(screen.getByLabelText(/Grabación original MP3/i), {
