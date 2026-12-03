@@ -5,8 +5,8 @@ import Link from 'next/link';
 import { Mic2, Loader2, User, UserPlus, AlertCircle, Plus } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { ScenarioCard } from './ScenarioCard';
-import CustomRecipientPicker from './CustomRecipientPicker';
-import { isCustomRoleplayRecipientType, type CustomRoleplayRecipientType } from '@/lib/roleplay/custom-recipient-selection';
+import CustomRecipientPicker, { type VerifiedCustomGroup } from './CustomRecipientPicker';
+import { isCustomRoleplayRecipientType, parseCustomRoleplayRecipientIds, type CustomRoleplayRecipientType } from '@/lib/roleplay/custom-recipient-selection';
 import { ROLEPLAY_MAX_SCENARIOS, ROLEPLAY_RESPONSE_MAX_DURATION_SEC } from '@/lib/roleplay-limits';
 import { prepareRoleplayManifestImport } from '@/lib/roleplay-manifest-import';
 import { inspectRoleplayAdminAudioDraft } from '@/lib/roleplay/browser-audio-preflight';
@@ -60,6 +60,7 @@ interface NewRoleplayFormProps {
   receiptRecoveryEnabled?: boolean;
   studioTransfer?: string;
   editorialTopicsEnabled?: boolean;
+  customGroupPublicationEnabled?: boolean;
   libraryReturnHref?: string;
   librarySource?: {
     id: string;
@@ -106,10 +107,11 @@ async function awaitPublication<T>(operation: Promise<T>, signal?: AbortSignal):
   }
 }
 
-export default function NewRoleplayForm({ interpreters, candidates, initialCandidateId, librarySource, libraryReturnHref = '/admin/roleplays/library', openingAssignmentEnabled = false, directUploadEnabled = false, creationRecoveryEnabled = false, receiptRecoveryEnabled = creationRecoveryEnabled, studioTransfer, editorialTopicsEnabled = false }: NewRoleplayFormProps) {
+export default function NewRoleplayForm({ interpreters, candidates, initialCandidateId, librarySource, libraryReturnHref = '/admin/roleplays/library', openingAssignmentEnabled = false, directUploadEnabled = false, creationRecoveryEnabled = false, receiptRecoveryEnabled = creationRecoveryEnabled, studioTransfer, editorialTopicsEnabled = false, customGroupPublicationEnabled = false }: NewRoleplayFormProps) {
   const [participantType, setParticipantType] = useState<'interpreter' | 'candidate' | 'all-active-interpreters' | 'all-candidates' | CustomRoleplayRecipientType>(initialCandidateId ? 'candidate' : 'interpreter');
   const [selectedParticipantId, setSelectedParticipantId] = useState<string>(initialCandidateId ? String(initialCandidateId) : '');
   const [participantSearch, setParticipantSearch] = useState('');
+  const [verifiedGroup,setVerifiedGroup]=useState<VerifiedCustomGroup|null>(null);
   const [requiresOpening, setRequiresOpening] = useState(openingAssignmentEnabled && !librarySource);
   const [scenarios, setScenarios] = useState<Scenario[]>([
     { id: INITIAL_SCENARIO_ID, title: '', baseAudioFile: null, baseAudioPreview: '', durationLimitSec: 0, scriptPrompt: '' }
@@ -252,6 +254,15 @@ export default function NewRoleplayForm({ interpreters, candidates, initialCandi
   const [eligibilityError, setEligibilityError] = useState<string | null>(null);
 
   const isCustomGroup = isCustomRoleplayRecipientType(participantType);
+  const customGroup = isCustomGroup && verifiedGroup?.type === participantType ? verifiedGroup : null;
+  const customReady = customGroupPublicationEnabled && Boolean(customGroup && customGroup.eligibleCount > 0 && parseCustomRoleplayRecipientIds(customGroup.ids.map(String)));
+  const customBlocked = isCustomGroup && (!customReady || submissionUncertain);
+  useEffect(()=>{
+    if (!isCustomGroup || (!isCreating && !submissionUncertain)) return;
+    const warn=(event:BeforeUnloadEvent)=>{event.preventDefault();event.returnValue='';};
+    window.addEventListener('beforeunload',warn);
+    return ()=>window.removeEventListener('beforeunload',warn);
+  },[isCustomGroup,isCreating,submissionUncertain]);
   const participants = participantType === 'candidate' || participantType === 'selected-candidates' ? candidates : interpreters;
   const isCandidateBulk = participantType === 'all-candidates';
   const isBulk = participantType === 'all-active-interpreters' || isCandidateBulk;
@@ -285,7 +296,8 @@ export default function NewRoleplayForm({ interpreters, candidates, initialCandi
 
   const changeParticipantType = (nextType: typeof participantType) => {
     if (nextType === participantType || createPending.current || isCreating || directLocked || keyedStatus !== null) return;
-    if (isCustomRoleplayRecipientType(nextType) && submissionUncertain) return;
+    if ((isCustomGroup || isCustomRoleplayRecipientType(nextType)) && submissionUncertain) return;
+    setVerifiedGroup(null);
     setParticipantType(nextType);
     setSelectedParticipantId('');
     setParticipantSearch('');
@@ -545,7 +557,11 @@ export default function NewRoleplayForm({ interpreters, candidates, initialCandi
   }, [studioTransfer, librarySource]);
 
   const validateForm = () => {
-    if (!isBulk && !selectedParticipantId) {
+    if (isCustomGroup && (!customReady || submissionUncertain)) {
+      setError('Comprueba la elegibilidad del grupo y resuelve cualquier intento sin confirmar antes de publicar.');
+      return false;
+    }
+    if (!isCustomGroup && !isBulk && !selectedParticipantId) {
       pendingFieldValidation.current = null;
       setError('Selecciona el intérprete o candidato que recibirá el roleplay.');
       document.getElementById('roleplay-participant-select')?.focus();
@@ -605,9 +621,10 @@ export default function NewRoleplayForm({ interpreters, candidates, initialCandi
   };
 
   const handleCreate = async () => {
-    if (isCustomGroup) return; // Preview-only: never submit a custom group as a creation request.
+    if (customBlocked) return; // No group publication without a verified explicit selection and server opt-in.
     if (directReview || directObservationPending.current || keyedAttempt.current || createPending.current || importPending.current || (!directAttempt.current && !validateForm())) return;
     if (!confirmRoleplayCreationRetry(submissionUncertain, Boolean(directAttempt.current), message => window.confirm(message))) return;
+    if (isCustomGroup && (!customGroup || !window.confirm(`Se solicitará crear sesiones exclusivamente para los ${customGroup.ids.length} destinatarios seleccionados (${customGroup.eligibleCount} elegibles en la última consulta). El servidor volverá a comprobar la elegibilidad, que puede cambiar. ${participantType === 'selected-candidates' ? 'No se cambiarán etapas ni se enviarán correos. ' : ''}¿Confirmas publicar este grupo?`))) return;
     if (isCandidateBulk && !window.confirm(
       'Se preparará un roleplay para todos los candidatos elegibles según el estado actual del servidor. No se modificarán sus etapas de selección ni se enviarán correos. ¿Confirmas la asignación masiva?'
     )) return;
@@ -693,7 +710,8 @@ export default function NewRoleplayForm({ interpreters, candidates, initialCandi
       const formData = new FormData();
       formData.append('participantType', participantType);
       if (openingAssignmentEnabled) formData.append('requiresBilingualOpening', String(requiresOpening || librarySource?.requiresOpening === true));
-      if (!isBulk) formData.append('participantId', selectedParticipantId);
+      if (isCustomGroup && customGroup) customGroup.ids.forEach(id=>formData.append('selectedParticipantId',String(id)));
+      else if (!isBulk) formData.append('participantId', selectedParticipantId);
       if (librarySource) {
         formData.append('librarySessionId', librarySource.id);
         formData.append('libraryFingerprint', librarySource.fingerprint);
@@ -780,6 +798,9 @@ export default function NewRoleplayForm({ interpreters, candidates, initialCandi
           bulk?: boolean;
           createdCount?: number;
           skippedCount?: number;
+          requestedCount?: number;
+          unavailableCount?: number;
+          sessionIds?: unknown;
           scenarioCount?: number;
           inviteLink?: string;
           sessionId?: string;
@@ -808,7 +829,14 @@ export default function NewRoleplayForm({ interpreters, candidates, initialCandi
       const validSingle = (payload?.bulk === undefined || payload?.bulk === false) &&
         ((typeof payload?.inviteLink === 'string' && payload.inviteLink.trim().length > 0) ||
           (typeof payload?.sessionId === 'string' && payload.sessionId.trim().length > 0));
-      if (!payload || res.ok === false || (!validBulk && !validSingle)) {
+      const validCustom = !isCustomGroup || (Boolean(customGroup) && validBulk &&
+        payload?.requestedCount === customGroup?.ids.length &&
+        Number.isSafeInteger(payload?.unavailableCount) && (payload?.unavailableCount ?? -1) >= 0 &&
+        (payload?.createdCount ?? 0) + (payload?.skippedCount ?? 0) + (payload?.unavailableCount ?? 0) === customGroup?.ids.length &&
+        payload?.scenarioCount === scenarioCount && Array.isArray(payload?.sessionIds) &&
+        payload.sessionIds.length === payload.createdCount && payload.sessionIds.every(isConfirmedRoleplaySessionId) &&
+        new Set(payload.sessionIds).size === payload.sessionIds.length);
+      if (!payload || res.ok === false || (!validBulk && !validSingle) || !validCustom) {
         setSubmissionUncertain(true);
         throw new Error(unknownResultMessage);
       }
@@ -827,8 +855,8 @@ export default function NewRoleplayForm({ interpreters, candidates, initialCandi
       if (payload.bulk) {
         setSuccess({
           link: `${window.location.origin}/admin/roleplays`,
-          participantName: isCandidateBulk ? `${payload.createdCount} candidato(s)` : `${payload.createdCount} intérprete(s) activo(s)`,
-          summary: `${payload.createdCount} sesiones creadas · ${payload.skippedCount} omitidas. ${payload.scenarioCount} escenarios ${librarySource ? 'reutilizados desde la biblioteca' : 'subidos una vez y compartidos entre sesiones'}.`,
+          participantName: isCandidateBulk || participantType === 'selected-candidates' ? `${payload.createdCount} candidato(s)` : `${payload.createdCount} intérprete(s) activo(s)`,
+          summary: `${payload.createdCount} sesiones creadas · ${payload.skippedCount} omitidas${isCustomGroup ? ` · ${payload.unavailableCount} no disponibles de ${payload.requestedCount} seleccionados` : ''}. ${payload.scenarioCount} escenarios ${librarySource ? 'reutilizados desde la biblioteca' : 'subidos una vez y compartidos entre sesiones'}.`,
         });
       } else {
         setSuccess({
@@ -911,7 +939,7 @@ export default function NewRoleplayForm({ interpreters, candidates, initialCandi
           Creado para <span className="font-bold text-[var(--foreground)]">{success.participantName}</span>
         </p>
         <p className="text-[var(--text-secondary)] mb-6">{librarySource?.scenarios.length ?? scenarios.length} escenarios configurados</p>
-        {(participantType === 'candidate' || isCandidateBulk) && (
+        {(participantType === 'candidate' || isCandidateBulk || participantType === 'selected-candidates') && (
           <div className="mb-4 rounded-xl border border-[var(--border)] bg-[var(--theme-surface-muted)] p-4 text-left text-sm">
             <p className="font-semibold text-[var(--foreground)]">Ejercicio preparado; acceso del candidato pendiente de comprobar</p>
             <p className="mt-1 text-[var(--text-secondary)]">Comprueba que cada candidato pueda iniciar sesión con el correo de su postulación y que su etapa de evaluación esté habilitada. Crear el ejercicio no activa cuentas, no cambia etapas ni envía invitaciones por correo.</p>
@@ -976,7 +1004,7 @@ export default function NewRoleplayForm({ interpreters, candidates, initialCandi
           </form>
         </details>
       )}
-      <fieldset disabled={directLocked || keyedStatus !== null} className="min-w-0 space-y-5">
+      <fieldset disabled={directLocked || keyedStatus !== null || (isCustomGroup && (isCreating || submissionUncertain))} className="min-w-0 space-y-5">
       <div>
         <h3 id="roleplay-recipient-heading" tabIndex={-1} className="scroll-mt-6 text-lg font-bold text-[var(--foreground)] mb-2 focus-visible:outline-2 focus-visible:outline-[var(--theme-focus)]">¿A quién se asignará?</h3>
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
@@ -1028,12 +1056,12 @@ export default function NewRoleplayForm({ interpreters, candidates, initialCandi
             <UserPlus size={24} className={isCandidateBulk ? 'text-[var(--theme-success)]' : 'text-[var(--text-secondary)]'} />
             <span className={cn('text-center', isCandidateBulk ? 'text-[var(--theme-success)]' : 'text-[var(--text-secondary)]')}>Todos los candidatos</span>
           </button>
-          <button type="button" aria-pressed={participantType === 'selected-interpreters'} disabled={isCreating || submissionUncertain} onClick={()=>changeParticipantType('selected-interpreters')} className={cn('p-4 rounded-2xl border-2 min-h-11 font-semibold disabled:opacity-50',participantType==='selected-interpreters'?'border-[var(--theme-link)] bg-[var(--theme-surface-muted)]':'border-[var(--border)]')}>Grupo de intérpretes (vista previa)</button>
-          <button type="button" aria-pressed={participantType === 'selected-candidates'} disabled={isCreating || submissionUncertain} onClick={()=>changeParticipantType('selected-candidates')} className={cn('p-4 rounded-2xl border-2 min-h-11 font-semibold disabled:opacity-50',participantType==='selected-candidates'?'border-[var(--theme-link)] bg-[var(--theme-surface-muted)]':'border-[var(--border)]')}>Grupo de candidatos (vista previa)</button>
+          <button type="button" aria-pressed={participantType === 'selected-interpreters'} disabled={isCreating || submissionUncertain} onClick={()=>changeParticipantType('selected-interpreters')} className={cn('p-4 rounded-2xl border-2 min-h-11 font-semibold disabled:opacity-50',participantType==='selected-interpreters'?'border-[var(--theme-link)] bg-[var(--theme-surface-muted)]':'border-[var(--border)]')}>{customGroupPublicationEnabled ? 'Grupo de intérpretes' : 'Grupo de intérpretes (vista previa)'}</button>
+          <button type="button" aria-pressed={participantType === 'selected-candidates'} disabled={isCreating || submissionUncertain} onClick={()=>changeParticipantType('selected-candidates')} className={cn('p-4 rounded-2xl border-2 min-h-11 font-semibold disabled:opacity-50',participantType==='selected-candidates'?'border-[var(--theme-link)] bg-[var(--theme-surface-muted)]':'border-[var(--border)]')}>{customGroupPublicationEnabled ? 'Grupo de candidatos' : 'Grupo de candidatos (vista previa)'}</button>
         </div>
       </div>
 
-      {isCustomRoleplayRecipientType(participantType) ? <CustomRecipientPicker key={participantType} type={participantType} participants={participants}/> : isBulk ? (
+      {isCustomRoleplayRecipientType(participantType) ? <CustomRecipientPicker key={participantType} type={participantType} participants={participants} publicationEnabled={customGroupPublicationEnabled} onVerified={setVerifiedGroup}/> : isBulk ? (
         <div className="p-4 rounded-xl border border-blue-500/20 bg-blue-500/5">
           <p className="font-semibold text-[var(--foreground)]">Asignación masiva</p>
           <p className="text-sm text-[var(--text-secondary)] mt-1">
@@ -1350,7 +1378,7 @@ export default function NewRoleplayForm({ interpreters, candidates, initialCandi
           <p className="mt-1 text-sm text-[var(--foreground)]">
             {ROLEPLAY_TOPICS.find(item => item.id === transferredTopic.topic)?.label} / {ROLEPLAY_TOPICS.find(item => item.id === transferredTopic.topic)?.subtopics.find(item => item.id === transferredTopic.subtopic)?.label}
           </p>
-          <p className="mt-1 text-xs text-[var(--text-secondary)]">{editorialTopicsEnabled && !isBulk ? 'Se intentará guardar esta categoría después de confirmar la creación individual. Si no se confirma, podrás reintentar sin crear otra sesión.' : 'Referencia temporal. Esta modalidad no guarda automáticamente la categoría; clasifica el ejercicio en la biblioteca cuando esté habilitada la edición temática.'}</p>
+          <p className="mt-1 text-xs text-[var(--text-secondary)]">{editorialTopicsEnabled && !isBulk && !isCustomGroup ? 'Se intentará guardar esta categoría después de confirmar la creación individual. Si no se confirma, podrás reintentar sin crear otra sesión.' : 'Referencia temporal. Esta modalidad no guarda automáticamente la categoría; clasifica el ejercicio en la biblioteca cuando esté habilitada la edición temática.'}</p>
           <button type="button" onClick={() => setTransferredTopic(null)} className="theme-action-secondary mt-2 min-h-11 rounded-lg px-3 py-2 text-xs font-semibold">Quitar referencia de tema</button>
         </section>
       )}
@@ -1359,7 +1387,7 @@ export default function NewRoleplayForm({ interpreters, candidates, initialCandi
         <h3 className="text-sm font-semibold text-[var(--foreground)]">Revisión antes de crear</h3>
         <p className="text-sm text-[var(--text-secondary)]">
           Destinatario: <span className="font-medium text-[var(--foreground)]">
-            {isCustomGroup ? 'Grupo personalizado · solo consulta de elegibilidad' : isBulk
+            {isCustomGroup ? (customGroup ? `Grupo personalizado · ${customGroup.ids.length} seleccionados · ${customGroup.eligibleCount} elegibles en la última consulta` : 'Grupo personalizado · verifica la selección') : isBulk
               ? eligibility && !eligibilityLoading
                 ? isCandidateBulk
                   ? `${eligibility.eligibleCount} candidatos elegibles de ${eligibility.activeCount} postulaciones abiertas`
@@ -1392,7 +1420,7 @@ export default function NewRoleplayForm({ interpreters, candidates, initialCandi
             </Link>
           </div>
         )}
-        {isCustomGroup ? <p className="text-xs text-[var(--theme-warning)]">Esta modalidad solo permite comprobar elegibilidad. Para crear una sesión, elige una modalidad de asignación habilitada.</p> : (!isBulk && !selectedParticipantId) ? (
+        {isCustomGroup && !customGroupPublicationEnabled ? <p className="text-xs text-[var(--theme-warning)]">Esta modalidad solo permite comprobar elegibilidad. Para crear una sesión, elige una modalidad de asignación habilitada.</p> : isCustomGroup && !customReady ? <p className="text-xs text-[var(--theme-warning)]">Verifica el grupo y comprueba que haya al menos un destinatario elegible.</p> : (!isCustomGroup && !isBulk && !selectedParticipantId) ? (
           <p className="text-xs text-[var(--theme-warning)]">Elige un destinatario antes de crear. El formulario te llevará al primer dato pendiente.</p>
         ) : readyScenarioCount !== scenarioCount || scenarioCount === 0 ? (
           <p className="text-xs text-[var(--theme-warning)]">Completa el título y audio de cada escenario antes de crear.</p>
@@ -1516,6 +1544,7 @@ export default function NewRoleplayForm({ interpreters, candidates, initialCandi
             className="inline-flex min-h-11 items-center text-[var(--theme-link)] font-semibold underline">Consultar sesiones existentes (nueva pestaña)</Link>
         </section>
       )}
+      {submissionUncertain && isCustomGroup && <p className="text-sm text-[var(--theme-warning)]">El grupo queda bloqueado tras un resultado incierto. Consulta las sesiones existentes antes de iniciar una nueva asignación; no se permite repetir automáticamente. Conserva esta pestaña abierta para revisar el grupo original.</p>}
       {submissionUncertain && keyedStatus === null && (
         <p role="status" aria-label="Resultado de creación sin confirmar" className="rounded-xl border border-amber-400/25 bg-amber-400/5 px-4 py-3 text-sm text-[var(--theme-warning)]">
           El servidor no pudo confirmar la operación o se interrumpió la conexión. El roleplay podría haberse creado.
@@ -1529,15 +1558,15 @@ export default function NewRoleplayForm({ interpreters, candidates, initialCandi
 
       <button
         onClick={handleCreate}
-        disabled={isCustomGroup || isCreating || isImporting || keyedStatus !== null || directReview !== null || directObservation === 'CHECKING'}
+        disabled={customBlocked || isCreating || isImporting || keyedStatus !== null || directReview !== null || directObservation === 'CHECKING'}
         className={cn(
           "w-full py-4 rounded-xl font-bold text-lg transition-all flex items-center justify-center gap-3",
-          isCustomGroup || isCreating || isImporting || keyedStatus !== null || directReview !== null || directObservation === 'CHECKING'
+          customBlocked || isCreating || isImporting || keyedStatus !== null || directReview !== null || directObservation === 'CHECKING'
             ? "bg-[var(--theme-surface-muted)] text-[var(--text-tertiary)] cursor-not-allowed"
             : "theme-action-danger shadow-lg shadow-red-600/20"
         )}
       >
-        {isCreating ? <><Loader2 className="animate-spin" size={24} /> Creando...</> : <><Mic2 size={24} /> {isCustomGroup ? 'Publicación personalizada aún no habilitada' : directReview ? 'Reserva pendiente de revisión' : directLocked ? 'Continuar creación' : librarySource ? 'Asignar plantilla' : isCandidateBulk ? 'Crear para todos los candidatos elegibles' : isBulk ? 'Crear para todos los intérpretes activos' : 'Crear roleplay'}</>}
+        {isCreating ? <><Loader2 className="animate-spin" size={24} /> Creando...</> : <><Mic2 size={24} /> {isCustomGroup ? (customGroupPublicationEnabled ? 'Crear para grupo seleccionado' : 'Publicación personalizada aún no habilitada') : directReview ? 'Reserva pendiente de revisión' : directLocked ? 'Continuar creación' : librarySource ? 'Asignar plantilla' : isCandidateBulk ? 'Crear para todos los candidatos elegibles' : isBulk ? 'Crear para todos los intérpretes activos' : 'Crear roleplay'}</>}
       </button>
     </div>
   );

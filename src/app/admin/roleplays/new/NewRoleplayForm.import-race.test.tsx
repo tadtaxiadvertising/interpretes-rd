@@ -71,6 +71,61 @@ describe('Admin roleplay import concurrency', () => {
     expect(fetcher).toHaveBeenCalledOnce();
   });
 
+  const customTemplate = {id:'template-custom',fingerprint:'a'.repeat(64),scenarios:[{title:'Consulta de prueba',durationLimitSec:120,scriptPrompt:''}]};
+
+  it('publishes only explicitly selected recipients after preview and confirmation',async()=>{
+    const confirm=vi.spyOn(window,'confirm').mockReturnValue(false);
+    const fetcher=vi.fn().mockResolvedValueOnce({ok:true,json:async()=>({success:true,data:{recipients:[{id:17,status:'eligible'},{id:19,status:'blocked'}]}})})
+      .mockResolvedValueOnce({ok:true,json:async()=>({success:true,data:{bulk:true,requestedCount:2,createdCount:1,skippedCount:1,unavailableCount:0,scenarioCount:1,sessionIds:['session-17']}})});
+    vi.stubGlobal('fetch',fetcher);
+    render(<NewRoleplayForm interpreters={[]} candidates={[{id:17,name:'Ana'},{id:19,name:'María'},{id:23,name:'Otra persona'}]} librarySource={customTemplate} customGroupPublicationEnabled/>);
+    fireEvent.click(screen.getByRole('button',{name:'Grupo de candidatos',exact:true}));
+    const publish=screen.getByRole('button',{name:'Crear para grupo seleccionado'});
+    expect(publish).toHaveProperty('disabled',true);
+    fireEvent.click(screen.getByRole('checkbox',{name:'María ID 19'}));
+    fireEvent.click(screen.getByRole('checkbox',{name:'Ana ID 17'}));
+    await act(async()=>{fireEvent.click(screen.getByRole('button',{name:'Comprobar elegibilidad del grupo'}));});
+    expect(publish).toHaveProperty('disabled',false);
+    fireEvent.click(publish);
+    expect(confirm).toHaveBeenCalledWith(expect.stringContaining('2 destinatarios seleccionados'));
+    expect(fetcher).toHaveBeenCalledOnce();
+    confirm.mockReturnValue(true);
+    await act(async()=>{fireEvent.click(publish);});
+    expect(fetcher).toHaveBeenCalledTimes(2);
+    const body=fetcher.mock.calls[1][1].body as FormData;
+    expect(body.get('participantType')).toBe('selected-candidates');
+    expect(body.getAll('selectedParticipantId')).toEqual(['17','19']);
+    expect(body.has('participantId')).toBe(false);
+    expect(body.has('scenarioAudios')).toBe(false);
+    expect(body.get('librarySessionId')).toBe('template-custom');
+    expect(screen.getByText(/1 sesiones creadas · 1 omitidas · 0 no disponibles de 2 seleccionados/)).toBeTruthy();
+  });
+
+  it('invalidates a verified group after editing the selection and blocks an incoherent publication result',async()=>{
+    vi.spyOn(window,'confirm').mockReturnValue(true);
+    const fetcher=vi.fn().mockResolvedValueOnce({ok:true,json:async()=>({success:true,data:{recipients:[{id:17,status:'eligible'}]}})})
+      .mockResolvedValueOnce({ok:true,json:async()=>({success:true,data:{recipients:[{id:17,status:'eligible'},{id:19,status:'eligible'}]}})})
+      .mockResolvedValueOnce({ok:true,json:async()=>({success:true,data:{bulk:true,requestedCount:2,createdCount:3,skippedCount:0,unavailableCount:0,scenarioCount:1,sessionIds:['a','b','c']}})});
+    vi.stubGlobal('fetch',fetcher);
+    render(<NewRoleplayForm interpreters={[{id:17,name:'Ana'},{id:19,name:'María'}]} candidates={[]} librarySource={customTemplate} customGroupPublicationEnabled/>);
+    fireEvent.click(screen.getByRole('button',{name:'Grupo de intérpretes',exact:true}));
+    const publish=screen.getByRole('button',{name:'Crear para grupo seleccionado'});
+    fireEvent.click(screen.getByRole('checkbox',{name:'Ana ID 17'}));
+    await act(async()=>{fireEvent.click(screen.getByRole('button',{name:'Comprobar elegibilidad del grupo'}));});
+    expect(publish).toHaveProperty('disabled',false);
+    fireEvent.click(screen.getByRole('checkbox',{name:'María ID 19'}));
+    expect(publish).toHaveProperty('disabled',true);
+    await act(async()=>{fireEvent.click(screen.getByRole('button',{name:'Comprobar elegibilidad del grupo'}));});
+    await act(async()=>{fireEvent.click(publish);});
+    expect(screen.getByText(/El grupo queda bloqueado tras un resultado incierto/)).toBeTruthy();
+    expect(publish).toHaveProperty('disabled',true);
+    fireEvent.click(publish);
+    expect(fetcher).toHaveBeenCalledTimes(3);
+    const body=fetcher.mock.calls[2][1].body as FormData;
+    expect(body.getAll('selectedParticipantId')).toEqual(['17','19']);
+    expect(body.get('participantType')).toBe('selected-interpreters');
+  });
+
   it('finds recipients by exact internal ID and retains the chosen recipient across search reset', () => {
     const request=vi.fn();
     vi.stubGlobal('fetch',request);
