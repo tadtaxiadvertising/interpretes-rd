@@ -5,6 +5,8 @@ import Link from 'next/link';
 import { Mic2, Loader2, User, UserPlus, AlertCircle, Plus } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { ScenarioCard } from './ScenarioCard';
+import CustomRecipientPicker from './CustomRecipientPicker';
+import { isCustomRoleplayRecipientType, type CustomRoleplayRecipientType } from '@/lib/roleplay/custom-recipient-selection';
 import { ROLEPLAY_MAX_SCENARIOS, ROLEPLAY_RESPONSE_MAX_DURATION_SEC } from '@/lib/roleplay-limits';
 import { prepareRoleplayManifestImport } from '@/lib/roleplay-manifest-import';
 import { inspectRoleplayAdminAudioDraft } from '@/lib/roleplay/browser-audio-preflight';
@@ -105,7 +107,7 @@ async function awaitPublication<T>(operation: Promise<T>, signal?: AbortSignal):
 }
 
 export default function NewRoleplayForm({ interpreters, candidates, initialCandidateId, librarySource, libraryReturnHref = '/admin/roleplays/library', openingAssignmentEnabled = false, directUploadEnabled = false, creationRecoveryEnabled = false, receiptRecoveryEnabled = creationRecoveryEnabled, studioTransfer, editorialTopicsEnabled = false }: NewRoleplayFormProps) {
-  const [participantType, setParticipantType] = useState<'interpreter' | 'candidate' | 'all-active-interpreters' | 'all-candidates'>(initialCandidateId ? 'candidate' : 'interpreter');
+  const [participantType, setParticipantType] = useState<'interpreter' | 'candidate' | 'all-active-interpreters' | 'all-candidates' | CustomRoleplayRecipientType>(initialCandidateId ? 'candidate' : 'interpreter');
   const [selectedParticipantId, setSelectedParticipantId] = useState<string>(initialCandidateId ? String(initialCandidateId) : '');
   const [participantSearch, setParticipantSearch] = useState('');
   const [requiresOpening, setRequiresOpening] = useState(openingAssignmentEnabled && !librarySource);
@@ -249,7 +251,8 @@ export default function NewRoleplayForm({ interpreters, candidates, initialCandi
   const [eligibilityLoading, setEligibilityLoading] = useState(false);
   const [eligibilityError, setEligibilityError] = useState<string | null>(null);
 
-  const participants = participantType === 'candidate' ? candidates : interpreters;
+  const isCustomGroup = isCustomRoleplayRecipientType(participantType);
+  const participants = participantType === 'candidate' || participantType === 'selected-candidates' ? candidates : interpreters;
   const isCandidateBulk = participantType === 'all-candidates';
   const isBulk = participantType === 'all-active-interpreters' || isCandidateBulk;
   const useDirectUpload = directUploadEnabled && openingAssignmentEnabled && requiresOpening && participantType === 'interpreter' && !librarySource;
@@ -281,7 +284,8 @@ export default function NewRoleplayForm({ interpreters, candidates, initialCandi
     scenarios.filter(scenario => scenario.durationLimitSec === 0).length;
 
   const changeParticipantType = (nextType: typeof participantType) => {
-    if (nextType === participantType) return;
+    if (nextType === participantType || createPending.current || isCreating || directLocked || keyedStatus !== null) return;
+    if (isCustomRoleplayRecipientType(nextType) && submissionUncertain) return;
     setParticipantType(nextType);
     setSelectedParticipantId('');
     setParticipantSearch('');
@@ -601,6 +605,7 @@ export default function NewRoleplayForm({ interpreters, candidates, initialCandi
   };
 
   const handleCreate = async () => {
+    if (isCustomGroup) return; // Preview-only: never submit a custom group as a creation request.
     if (directReview || directObservationPending.current || keyedAttempt.current || createPending.current || importPending.current || (!directAttempt.current && !validateForm())) return;
     if (!confirmRoleplayCreationRetry(submissionUncertain, Boolean(directAttempt.current), message => window.confirm(message))) return;
     if (isCandidateBulk && !window.confirm(
@@ -1023,10 +1028,12 @@ export default function NewRoleplayForm({ interpreters, candidates, initialCandi
             <UserPlus size={24} className={isCandidateBulk ? 'text-[var(--theme-success)]' : 'text-[var(--text-secondary)]'} />
             <span className={cn('text-center', isCandidateBulk ? 'text-[var(--theme-success)]' : 'text-[var(--text-secondary)]')}>Todos los candidatos</span>
           </button>
+          <button type="button" aria-pressed={participantType === 'selected-interpreters'} disabled={isCreating || submissionUncertain} onClick={()=>changeParticipantType('selected-interpreters')} className={cn('p-4 rounded-2xl border-2 min-h-11 font-semibold disabled:opacity-50',participantType==='selected-interpreters'?'border-[var(--theme-link)] bg-[var(--theme-surface-muted)]':'border-[var(--border)]')}>Grupo de intérpretes (vista previa)</button>
+          <button type="button" aria-pressed={participantType === 'selected-candidates'} disabled={isCreating || submissionUncertain} onClick={()=>changeParticipantType('selected-candidates')} className={cn('p-4 rounded-2xl border-2 min-h-11 font-semibold disabled:opacity-50',participantType==='selected-candidates'?'border-[var(--theme-link)] bg-[var(--theme-surface-muted)]':'border-[var(--border)]')}>Grupo de candidatos (vista previa)</button>
         </div>
       </div>
 
-      {isBulk ? (
+      {isCustomRoleplayRecipientType(participantType) ? <CustomRecipientPicker key={participantType} type={participantType} participants={participants}/> : isBulk ? (
         <div className="p-4 rounded-xl border border-blue-500/20 bg-blue-500/5">
           <p className="font-semibold text-[var(--foreground)]">Asignación masiva</p>
           <p className="text-sm text-[var(--text-secondary)] mt-1">
@@ -1352,7 +1359,7 @@ export default function NewRoleplayForm({ interpreters, candidates, initialCandi
         <h3 className="text-sm font-semibold text-[var(--foreground)]">Revisión antes de crear</h3>
         <p className="text-sm text-[var(--text-secondary)]">
           Destinatario: <span className="font-medium text-[var(--foreground)]">
-            {isBulk
+            {isCustomGroup ? 'Grupo personalizado · solo consulta de elegibilidad' : isBulk
               ? eligibility && !eligibilityLoading
                 ? isCandidateBulk
                   ? `${eligibility.eligibleCount} candidatos elegibles de ${eligibility.activeCount} postulaciones abiertas`
@@ -1385,7 +1392,7 @@ export default function NewRoleplayForm({ interpreters, candidates, initialCandi
             </Link>
           </div>
         )}
-        {(!isBulk && !selectedParticipantId) ? (
+        {isCustomGroup ? <p className="text-xs text-[var(--theme-warning)]">Esta modalidad solo permite comprobar elegibilidad. Para crear una sesión, elige una modalidad de asignación habilitada.</p> : (!isBulk && !selectedParticipantId) ? (
           <p className="text-xs text-[var(--theme-warning)]">Elige un destinatario antes de crear. El formulario te llevará al primer dato pendiente.</p>
         ) : readyScenarioCount !== scenarioCount || scenarioCount === 0 ? (
           <p className="text-xs text-[var(--theme-warning)]">Completa el título y audio de cada escenario antes de crear.</p>
@@ -1522,15 +1529,15 @@ export default function NewRoleplayForm({ interpreters, candidates, initialCandi
 
       <button
         onClick={handleCreate}
-        disabled={isCreating || isImporting || keyedStatus !== null || directReview !== null || directObservation === 'CHECKING'}
+        disabled={isCustomGroup || isCreating || isImporting || keyedStatus !== null || directReview !== null || directObservation === 'CHECKING'}
         className={cn(
           "w-full py-4 rounded-xl font-bold text-lg transition-all flex items-center justify-center gap-3",
-          isCreating || isImporting || keyedStatus !== null || directReview !== null || directObservation === 'CHECKING'
+          isCustomGroup || isCreating || isImporting || keyedStatus !== null || directReview !== null || directObservation === 'CHECKING'
             ? "bg-[var(--theme-surface-muted)] text-[var(--text-tertiary)] cursor-not-allowed"
             : "theme-action-danger shadow-lg shadow-red-600/20"
         )}
       >
-        {isCreating ? <><Loader2 className="animate-spin" size={24} /> Creando...</> : <><Mic2 size={24} /> {directReview ? 'Reserva pendiente de revisión' : directLocked ? 'Continuar creación' : librarySource ? 'Asignar plantilla' : isCandidateBulk ? 'Crear para todos los candidatos elegibles' : isBulk ? 'Crear para todos los intérpretes activos' : 'Crear roleplay'}</>}
+        {isCreating ? <><Loader2 className="animate-spin" size={24} /> Creando...</> : <><Mic2 size={24} /> {isCustomGroup ? 'Publicación personalizada aún no habilitada' : directReview ? 'Reserva pendiente de revisión' : directLocked ? 'Continuar creación' : librarySource ? 'Asignar plantilla' : isCandidateBulk ? 'Crear para todos los candidatos elegibles' : isBulk ? 'Crear para todos los intérpretes activos' : 'Crear roleplay'}</>}
       </button>
     </div>
   );
