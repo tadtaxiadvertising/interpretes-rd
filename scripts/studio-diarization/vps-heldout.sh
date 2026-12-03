@@ -17,6 +17,8 @@ cd /tmp/studio-models
 curl --fail --location --silent --show-error --max-time 90 --max-filesize 32000000 --proto '=https' -o campplus.onnx https://github.com/k2-fsa/sherpa-onnx/releases/download/speaker-recongition-models/3dspeaker_speech_campplus_sv_zh_en_16k-common_advanced.onnx
 echo '53cab20ba8f2eb2f6e2d89ecc18e88ef3222169b61b4419cbc13666744a4574b  campplus.onnx' | sha256sum -c -
 cd /lab
+# Existing evaluator regression requires the original synthetic reference.
+python3 generar.py
 python3 -m unittest -v test_evaluar.py
 python3 generar-heldout.py
 # Thresholds and gates are frozen before these recordings are scored.
