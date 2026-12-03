@@ -16,10 +16,10 @@ export function studioEditorialProfile(role: StudioSpeakerRole): { role: 'doctor
 
 /** Shared explicit profile selection for buttons and focused keyboard review.
  * Preserve a legacy client role when choosing its existing generic profile. */
-export function studioProfileSelection(current: StudioSpeakerRole, selected: 'doctor' | 'patient' | 'interpreter'): { speakerRole: StudioSpeakerRole; language: 'en' | 'es' } {
+export function studioProfileSelection(current: StudioSpeakerRole, selected: 'doctor' | 'patient' | 'interpreter', currentLanguage: StudioLanguage = 'unknown'): { speakerRole: StudioSpeakerRole; language: StudioLanguage } {
   return {
     speakerRole: selected === 'doctor' && studioEditorialProfile(current)?.role === 'doctor' ? current : selected,
-    language: selected === 'patient' ? 'es' : 'en',
+    language: selected === 'interpreter' ? currentLanguage : selected === 'patient' ? 'es' : 'en',
   };
 }
 
@@ -27,7 +27,7 @@ export function studioProfileSelection(current: StudioSpeakerRole, selected: 'do
  * not automatic correction: the recorded speech may differ from its label. */
 export function hasStudioProfileLanguageMismatch(role: StudioSpeakerRole, language: StudioLanguage): boolean {
   const profile = studioEditorialProfile(role);
-  return profile !== null && language !== 'unknown' && language !== profile.language;
+  return role !== 'interpreter' && profile !== null && language !== 'unknown' && language !== profile.language;
 }
 
 /** A profile name is searchable independently of the title or old role code. */

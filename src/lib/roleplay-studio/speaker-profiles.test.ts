@@ -30,7 +30,10 @@ describe('Studio three-party speaker review with bilingual role labels', () => {
     expect(studioProfileSelection('operator', 'doctor')).toEqual({ speakerRole: 'operator', language: 'en' });
     expect(studioProfileSelection('unknown', 'doctor')).toEqual({ speakerRole: 'doctor', language: 'en' });
     expect(studioProfileSelection('doctor', 'patient')).toEqual({ speakerRole: 'patient', language: 'es' });
-    expect(studioProfileSelection('patient', 'interpreter')).toEqual({ speakerRole: 'interpreter', language: 'en' });
+    expect(studioProfileSelection('unknown', 'interpreter')).toEqual({ speakerRole: 'interpreter', language: 'unknown' });
+    expect(studioProfileSelection('patient', 'interpreter', 'es')).toEqual({ speakerRole: 'interpreter', language: 'es' });
+    expect(studioProfileSelection('interpreter', 'interpreter', 'en')).toEqual({ speakerRole: 'interpreter', language: 'en' });
+    expect(hasStudioProfileLanguageMismatch('interpreter', 'es')).toBe(false);
   });
 
   it('retains an explicit interpreter language and supports both directions without inferring one', () => {
