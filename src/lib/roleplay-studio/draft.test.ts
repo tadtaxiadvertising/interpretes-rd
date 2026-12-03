@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { createStudioDraft, openStudioDraft, MAX_STUDIO_DRAFT_CHARS } from './draft';
+import { createStudioDraft, openStudioDraft, MAX_STUDIO_DRAFT_CHARS, STUDIO_MAX_EDITOR_SEGMENTS } from './draft';
 
 const hash = 'ab'.repeat(32);
 const sourceSize = 1500;
@@ -32,12 +32,12 @@ describe('Roleplay Studio resumable, SHA-256-bound project drafts', () => {
   });
 
   it('roundtrips an expanded v3 editorial draft without expanding legacy versions', () => {
-    const turns = Array.from({ length: 100 }, (_, i) => ({ ...segment, start: i * 6, end: i * 6 + 5 }));
-    const saved = createStudioDraft(sourceSize, hash, turns, 700);
+    const turns = Array.from({ length: STUDIO_MAX_EDITOR_SEGMENTS }, (_, i) => ({ ...segment, start: i * 6, end: i * 6 + 5 }));
+    const saved = createStudioDraft(sourceSize, hash, turns, 3100);
     expect(saved.version).toBe(3);
-    expect(openStudioDraft(JSON.stringify(saved), sourceSize, hash, 700)).toEqual(turns);
-    expect(() => openStudioDraft(JSON.stringify({ ...saved, version: 1 }), sourceSize, hash, 700)).toThrow();
-    expect(() => createStudioDraft(sourceSize, hash, [...turns, segment], 700)).toThrow();
+    expect(openStudioDraft(JSON.stringify(saved), sourceSize, hash, 3100)).toEqual(turns);
+    expect(() => openStudioDraft(JSON.stringify({ ...saved, version: 1 }), sourceSize, hash, 3100)).toThrow();
+    expect(() => createStudioDraft(sourceSize, hash, [...turns, segment], 3100)).toThrow();
   });
 
   it('preserves an empty editing project so an admin can return later', () => {
