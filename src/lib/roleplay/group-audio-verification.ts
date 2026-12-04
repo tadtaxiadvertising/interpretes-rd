@@ -20,7 +20,7 @@ export class GroupAudioVerificationError extends Error {
   }
 }
 
-export function planGroupAudioVerification(input:GroupAudioGroupAudioVerificationInput){
+export function planGroupAudioVerification(input:GroupAudioVerificationInput){
   const identity=normalizeGroupCreationIdentity(input.identity);
   const intent=input.intent;
   if(identity.projectPart!==null||intent.projectPart!==null||intent.content.requiresBilingualOpening!==false||
@@ -45,7 +45,7 @@ export function planGroupAudioVerification(input:GroupAudioGroupAudioVerificatio
  * committed winning claim. It never uploads, overwrites, deletes, signs,
  * retries, or publishes. Verification and publication remain separate;
  * immutable-object policy and a durable write fence must prevent TOCTOU. */
-export async function verifyGroupAudioBatch(db:Reader,port:GroupAudioReadPort,input:GroupAudioGroupAudioVerificationInput,signal?:AbortSignal):Promise<GroupAudioObject[]>{
+export async function verifyGroupAudioBatch(db:Reader,port:GroupAudioReadPort,input:GroupAudioVerificationInput,signal?:AbortSignal):Promise<GroupAudioObject[]>{
   let prepared:ReturnType<typeof planGroupAudioVerification>;
   try{prepared=planGroupAudioVerification(input);}catch{throw new GroupAudioVerificationError('INVALID_REQUEST');}
   const {identity,claimToken,objects}=prepared;
@@ -76,7 +76,7 @@ export async function verifyGroupAudioBatch(db:Reader,port:GroupAudioReadPort,in
 /** Only a preparation wrapper; the publisher still rechecks the winning
  * claim in its own transaction. Do not expose the claim token or objects to
  * a browser. No automatic cleanup on an uncertain publication. */
-export async function prepareVerifiedGroupPublication(db:Reader,port:GroupAudioReadPort,input:GroupAudioGroupAudioVerificationInput,signal?:AbortSignal){
+export async function prepareVerifiedGroupPublication(db:Reader,port:GroupAudioReadPort,input:GroupAudioVerificationInput,signal?:AbortSignal){
   const verifiedAudio=await verifyGroupAudioBatch(db,port,input,signal);
   if(signal?.aborted) throw new GroupLedgerError('COMPLETION_REJECTED');
   return {...input,verifiedAudio};
