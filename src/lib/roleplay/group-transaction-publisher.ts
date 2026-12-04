@@ -7,6 +7,7 @@ import { prepareGroupCreationIdentity,normalizeGroupCreationIdentity,type GroupC
 import { completeGroupCreationInTransaction,GroupLedgerError } from './group-creation-ledger';
 import { loadGroupSessionEvidence } from './group-creation-evidence';
 import { parseRoleplayReceiptRequest } from './creation-receipt';
+import { groupAudioBatchPath } from './group-audio-batch-path';
 
 type VerifiedAudio={path:string;url:string;mime:string;sizeBytes:number;sha256:string};
 type PublicationInput={
@@ -19,7 +20,6 @@ type PublicationInput={
   /** Trusted configured Supabase origin, not an HTTP request field. */
   storageOrigin:string;
 };
-const UUID=/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/;
 const fail=():never=>{throw new GroupLedgerError('COMPLETION_REJECTED');};
 
 function prepare(input:PublicationInput){
@@ -37,17 +37,13 @@ function prepare(input:PublicationInput){
   if(origin.protocol!=='https:'||origin.username||origin.password||
     origin.pathname!=='/'||origin.search||origin.hash) return fail();
   if(!Array.isArray(input.verifiedAudio)||input.verifiedAudio.length!==identity.scenarioCount) return fail();
-  let batch:string|undefined;
+  const batch=groupAudioBatchPath(identity,input.claimToken);
   for(let i=0;i<input.verifiedAudio.length;i++){
     const audio=input.verifiedAudio[i];
     const digest=intent.content.audios[i];
     if(!audio||!digest||audio.mime!==digest.mime||audio.sizeBytes!==digest.sizeBytes||audio.sha256!==digest.sha256) return fail();
     const extension=getAdminRoleplayAudioExtension(audio.mime);
-    const parts=audio.path.split('/');
-    if(!extension||parts.length!==3||parts[0]!=='base'||!parts[1].startsWith('bulk-')||
-       !UUID.test(parts[1].slice(5))||parts[2]!==i+'.'+extension) return fail();
-    if(batch!==undefined&&batch!==parts[1]) return fail();
-    batch=parts[1];
+    if(!extension||audio.path!==batch+'/'+i+'.'+extension) return fail();
     if(audio.url!==origin.origin+'/storage/v1/object/public/roleplay-audio/'+audio.path) return fail();
   }
   const scenarios=intent.content.scenarios.map((s,i)=>({
