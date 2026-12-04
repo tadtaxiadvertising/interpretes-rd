@@ -153,4 +153,70 @@ none='{"status":"NO_CREATIONS","requestedCount":2,"createdCount":0,"skippedCount
 [[ "$(cat "$workdir/none")" == 1 ]]
 [[ "$(db -c "SELECT status FROM public.roleplay_group_creation_requests WHERE actor_user_id='admin-2'")" == NO_CREATIONS ]]
 [[ "$(db -c "SELECT count(*) FROM public.roleplay_sessions")" == 1 ]]
+# Run the evidence reader's actual SELECT against both staged schemas and
+# synthetic session/scenario rows. No production schema or credentials.
+db <<'SQL'
+CREATE TABLE public.recruitment_candidates(id integer PRIMARY KEY);
+CREATE TABLE public.interpreters(id integer PRIMARY KEY);
+INSERT INTO public.recruitment_candidates VALUES (1),(2);
+INSERT INTO public.interpreters VALUES (9);
+ALTER TABLE public.roleplay_sessions ADD COLUMN interpreter_id integer;
+UPDATE public.roleplay_sessions SET interpreter_id=9 WHERE id='s1';
+CREATE TABLE public.roleplay_scenarios(id text PRIMARY KEY, session_id text NOT NULL REFERENCES public.roleplay_sessions(id), "order" integer NOT NULL);
+INSERT INTO public.roleplay_scenarios VALUES ('turn1','s1',0);
+SQL
+registry="$root/docs/operations/staged-sql/roleplay-sequential-registry.sql"
+python3 - "$registry" <<'PY' | db
+import pathlib,re,sys
+s=pathlib.Path(sys.argv[1]).read_text().rstrip()
+assert len(re.findall(r'^BEGIN;
+,s,re.M))==1
+assert len(re.findall(r'^ROLLBACK;
+,s,re.M))==1 and s.endswith('ROLLBACK;')
+print(s[:-len('ROLLBACK;')]+'COMMIT;')
+PY
+python3 - "$root/src/lib/roleplay/group-creation-evidence.ts" "$workdir" <<'PY'
+import pathlib,re,sys
+source=pathlib.Path(sys.argv[1]).read_text()
+matches=re.findall(r'\x60([^\x60]*?FROM public\.roleplay_sessions s[^\x60]*)\x60',source,re.S)
+assert len(matches)==1
+sql=matches[0].strip()
+assert sql.count('${JSON.stringify(ids)}')==1
+sql=sql.replace('${JSON.stringify(ids)}',":'ids'")
+assert '${' not in sql
+# Return JSON so assertions do not depend on column order or psql formatting.
+(pathlib.Path(sys.argv[2])/'evidence.sql').write_text('SELECT row_to_json(evidence) FROM ('+sql+') evidence;\n')
+PY
+read_evidence() {
+  { printf 'BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY;\n'; cat "$workdir/evidence.sql"; printf 'COMMIT;\n'; } | db -v ids="$1"
+}
+read_evidence '["s1","missing"]' > "$workdir/unbound"
+python3 - "$workdir/unbound" <<'PY'
+import json,pathlib,sys
+rows=[json.loads(line) for line in pathlib.Path(sys.argv[1]).read_text().splitlines()]
+assert len(rows)==1
+r=rows[0]
+assert r['sessionId']=='s1' and r['candidateId']==1 and r['interpreterId']==9
+assert r['bindingSessionId'] is None and r['sealed'] is None
+assert r['scenarioCount']==1 and r['distinctOrders']==1 and r['firstOrder']==r['lastOrder']==0
+PY
+db <<'SQL'
+INSERT INTO public.roleplay_projects(id,created_by) VALUES ('00000000-0000-0000-0000-000000000001','fixture');
+INSERT INTO public.roleplay_project_versions(id,project_id,version_number,part_count,manifest_digest)
+VALUES ('00000000-0000-0000-0000-000000000011','00000000-0000-0000-0000-000000000001',1,1,repeat('b',64));
+INSERT INTO public.roleplay_project_parts VALUES ('00000000-0000-0000-0000-000000000011',1,repeat('a',64));
+UPDATE public.roleplay_project_versions SET sealed=true WHERE version_number=1;
+INSERT INTO public.roleplay_project_assignments(session_id,version_id,part_number,part_digest,candidate_id)
+VALUES ('s1','00000000-0000-0000-0000-000000000011',1,repeat('a',64),1);
+INSERT INTO public.roleplay_scenarios VALUES ('turn2','s1',0);
+SQL
+read_evidence '["s1"]' > "$workdir/bound"
+python3 - "$workdir/bound" <<'PY'
+import json,pathlib,sys
+r=json.loads(pathlib.Path(sys.argv[1]).read_text())
+assert r['bindingSessionId']=='s1' and r['bindingCandidateId']==1 and r['bindingInterpreterId'] is None
+assert r['sealed'] is True and r['versionId']=='00000000-0000-0000-0000-000000000011'
+assert r['partNumber']==1 and r['partDigest']==r['verifiedPartDigest']=='a'*64
+assert r['scenarioCount']==2 and r['distinctOrders']==1
+PY
 echo 'Isolated group ledger PostgreSQL checks passed.'
