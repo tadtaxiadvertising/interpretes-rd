@@ -171,4 +171,45 @@ COMMIT;
 SQL
 [[ "$(db -c "SELECT count(*) FROM public.roleplay_sessions WHERE group_request_key IS NOT NULL")" == 3 ]]
 [[ "$(db -c "SELECT count(*) FROM public.roleplay_sessions WHERE group_request_key IS NULL AND id='legacy'")" == 1 ]]
+# Race two writers for one pending claim. The first holds the claim row lock,
+# then commits the matching receipt. The second must see the terminal state.
+db <<'SQL'
+INSERT INTO public.roleplay_group_creation_requests(actor_user_id,request_key,payload_hash,identity,claim_token)
+VALUES ('admin-race','123e4567-e89b-42d3-a456-426614174010',repeat('a',64),
+ '{"actorUserId":"admin-race","requestKey":"123e4567-e89b-42d3-a456-426614174010","payloadHash":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","recipientType":"selected-candidates","recipientIds":[1,2],"projectPart":null,"scenarioCount":1}',
+ '123e4567-e89b-42d3-a456-426614174011');
+SQL
+db > "$workdir/race-first" 2>&1 <<'SQL' &
+BEGIN;
+SET LOCAL application_name='origin-first';
+SET LOCAL lock_timeout='10s';
+INSERT INTO public.roleplay_sessions(id,recruitment_candidate_id,group_actor_user_id,group_request_key)
+VALUES ('race-winner',1,'admin-race','123e4567-e89b-42d3-a456-426614174010');
+SELECT pg_sleep(3);
+UPDATE public.roleplay_group_creation_requests SET status='COMPLETED',completed_at=now(),
+ receipt='{"status":"COMPLETED","recipients":[{"status":"created","recipientId":1,"sessionId":"race-winner"},{"status":"blocked","recipientId":2}]}'
+ WHERE actor_user_id='admin-race';
+COMMIT;
+SQL
+first=$!
+ready=false
+for _ in $(seq 1 100); do
+  if [[ "$(db -c "SELECT EXISTS(SELECT 1 FROM pg_stat_activity WHERE application_name='origin-first' AND wait_event='PgSleep')")" == t ]]; then ready=true; break; fi
+  sleep .05
+done
+[[ "$ready" == true ]]
+if db > "$workdir/race-second" 2>&1 <<'SQL'
+BEGIN;
+SET LOCAL lock_timeout='10s';
+INSERT INTO public.roleplay_sessions(id,recruitment_candidate_id,group_actor_user_id,group_request_key)
+VALUES ('race-loser',2,'admin-race','123e4567-e89b-42d3-a456-426614174010');
+COMMIT;
+SQL
+then
+  echo 'Concurrent publisher bypassed final receipt' >&2; exit 1
+fi
+grep -q 'Group session requires pending origin' "$workdir/race-second"
+wait "$first"
+[[ "$(db -c "SELECT count(*) FROM public.roleplay_sessions WHERE group_actor_user_id='admin-race'")" == 1 ]]
+[[ "$(db -c "SELECT status FROM public.roleplay_group_creation_requests WHERE actor_user_id='admin-race'")" == COMPLETED ]]
 echo 'Isolated group session provenance checks passed.'
