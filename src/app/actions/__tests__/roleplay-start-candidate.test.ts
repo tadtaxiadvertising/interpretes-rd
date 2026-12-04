@@ -52,7 +52,7 @@ vi.mock('@/lib/prisma', () => ({
     recruitmentApplication: { findUnique: m.appFindUnique, findFirst: m.applicationFindFirst },
     $transaction: async (cb: any) =>
       cb({
-        roleplaySession: { create: m.sessionCreate },
+        roleplaySession: { create: m.sessionCreate, update: m.sessionUpdate },
         $queryRaw: m.retryQuery,
         recruitmentApplication: {
           findUnique: m.appFindUnique,
@@ -412,6 +412,75 @@ describe('startCandidateRoleplay', () => {
     expect(m.advanceApplication).not.toHaveBeenCalled();
     expect(m.sessionCreate).not.toHaveBeenCalled();
     expect(m.cookieSet).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['false', 'true'],
+    ['true', 'false'],
+    ['false', 'false'],
+  ])('blocks required-opening retries with incomplete assignment flags (UI=%s, assignment=%s)', async (ui, assignment) => {
+    vi.stubEnv('ROLEPLAY_BILINGUAL_OPENING_API_ENABLED', 'true');
+    vi.stubEnv('ROLEPLAY_BILINGUAL_OPENING_UI_ENABLED', ui);
+    vi.stubEnv('ROLEPLAY_BILINGUAL_OPENING_ASSIGNMENT_ENABLED', assignment);
+    try {
+      m.applicationFindFirst.mockResolvedValue({ id: 'app-1', status: 'ROLEPLAY_REVIEW' });
+      m.sessionFindFirst.mockResolvedValue({
+        ...ASSIGNED_SESSION, status: 'EVALUATED', qaScore: { totalScore: 60, criticalError: false },
+      });
+      m.retryQuery.mockResolvedValueOnce([{
+        status: 'EVALUATED', groupActor: null, groupKey: null,
+        groupActorColumn: false, groupKeyColumn: false, sequentialColumn: false,
+        registryPresent: false, openingRequired: 'true',
+      }]);
+
+      expect(await startCandidateRoleplay()).toMatchObject({ success: false, code: 'CONFLICT' });
+      expect(m.retryQuery).toHaveBeenCalledTimes(1);
+      expect(m.advanceApplication).not.toHaveBeenCalled();
+      expect(m.sessionCreate).not.toHaveBeenCalled();
+      expect(m.sessionUpdate).not.toHaveBeenCalled();
+      expect(m.accessUpsert).not.toHaveBeenCalled();
+      expect(m.cookieSet).not.toHaveBeenCalled();
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
+  it('preserves the required opening and scenarios when all assignment flags are enabled', async () => {
+    vi.stubEnv('ROLEPLAY_BILINGUAL_OPENING_API_ENABLED', 'true');
+    vi.stubEnv('ROLEPLAY_BILINGUAL_OPENING_UI_ENABLED', 'true');
+    vi.stubEnv('ROLEPLAY_BILINGUAL_OPENING_ASSIGNMENT_ENABLED', 'true');
+    try {
+      const reference = 'private-base/123e4567-e89b-42d3-a456-426614174000/0.wav';
+      m.applicationFindFirst.mockResolvedValue({ id: 'app-1', status: 'ROLEPLAY_REVIEW' });
+      m.sessionFindFirst.mockResolvedValue({
+        ...ASSIGNED_SESSION, status: 'EVALUATED', qaScore: { totalScore: 60, criticalError: false },
+        baseAudioUrl: reference, baseAudioPath: reference,
+      });
+      m.retryQuery.mockResolvedValueOnce([{
+        status: 'EVALUATED', groupActor: null, groupKey: null,
+        groupActorColumn: false, groupKeyColumn: false, sequentialColumn: false,
+        registryPresent: false, openingRequired: 'true',
+      }]).mockImplementationOnce((_sql, id: string) => Promise.resolve([{ id, updatedAt: new Date() }]));
+
+      const result = await startCandidateRoleplay();
+      expect(result).toMatchObject({ success: true });
+      expect(m.retryQuery).toHaveBeenCalledTimes(2);
+      const [sql, id, interpreterId, candidateId, audioUrl, audioPath, status] = m.retryQuery.mock.calls[1];
+      expect(sql.join('')).toContain('requires_bilingual_opening');
+      expect(sql.join('')).toContain('CURRENT_TIMESTAMP, CURRENT_TIMESTAMP, 0, true');
+      expect([interpreterId, candidateId, audioUrl, audioPath, status]).toEqual([null, 5, reference, reference, 'STARTED']);
+      expect(m.advanceApplication).toHaveBeenCalledTimes(1);
+      expect(m.sessionCreate).not.toHaveBeenCalled();
+      expect(m.sessionUpdate).toHaveBeenCalledWith({
+        where: { id },
+        data: { scenarios: { create: [expect.objectContaining({
+          order: 0, baseAudioUrl: ASSIGNED_SESSION.scenarios[0].baseAudioUrl,
+        })] } },
+      });
+      expect(m.cookieSet).toHaveBeenCalledWith('roleplay_session', id, expect.any(Object));
+    } finally {
+      vi.unstubAllEnvs();
+    }
   });
 
   it('preserves canonical base audio path in a permitted legacy retry',async()=>{
