@@ -1,6 +1,6 @@
 // @vitest-environment node
 import { createHash,randomUUID } from 'node:crypto';
-import { writeGroupAudioSlotOnce } from './group-audio-write-fence';
+import { recoverGroupAudioSlot,writeGroupAudioSlotOnce } from './group-audio-write-fence';
 import { readFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { Client } from 'pg';
@@ -70,7 +70,7 @@ describe.skipIf(!enabled)('isolated real Prisma group publisher',()=>{
       const concurrentAudio=await Promise.allSettled([writeGroupAudioSlotOnce(db1,port,audioInput,0,wav),writeGroupAudioSlotOnce(db2,port,audioInput,0,wav)]);
       expect(concurrentAudio.some(r=>r.status==='fulfilled')).toBe(true);
       expect(writes).toBe(1);
-      expect((await writeGroupAudioSlotOnce(db2,port,audioInput,0,wav)).sha256).toBe(audioIntent.content.audios[0].sha256);
+      expect((await recoverGroupAudioSlot(db2,{read:port.read},audioInput,0)).sha256).toBe(audioIntent.content.audios[0].sha256);
       expect(writes).toBe(1);
       expect((await setup.query("SELECT count(*)::int AS n FROM public.roleplay_group_audio_write_claims WHERE actor_user_id='ci-fence'")).rows[0].n).toBe(1);
       await expect(setup.query("DELETE FROM public.roleplay_group_audio_write_claims WHERE actor_user_id='ci-fence'")).rejects.toMatchObject({code:'23514'});
