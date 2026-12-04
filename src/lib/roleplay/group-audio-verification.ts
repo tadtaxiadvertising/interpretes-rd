@@ -1,9 +1,8 @@
 import 'server-only';
-import { createHash } from 'node:crypto';
 import type { Prisma } from '@prisma/client';
 import { prepareGroupCreationIdentity,normalizeGroupCreationIdentity,type GroupCreationIdentity,type GroupCreationIntent } from './group-creation-contract';
 import { GroupLedgerError } from './group-creation-ledger';
-import { parseRoleplayReceiptRequest } from './creation-receipt';
+import { groupAudioBatchPath } from './group-audio-batch-path';
 import { getAdminRoleplayAudioExtension } from './admin-audio-extension';
 import { verifyDecodedClinicalAudio } from './direct-upload-audio-decoder';
 
@@ -19,20 +18,6 @@ export class GroupAudioVerificationError extends Error {
   constructor(readonly code:'INVALID_REQUEST'|'CLAIM_UNAVAILABLE'|'AUDIO_UNVERIFIED'){
     super(code);this.name='GroupAudioVerificationError';
   }
-}
-
-/** Deterministic, domain-separated namespace derived from the private winning
- * claim token. The token itself never occurs in any object key or URL.
- * No capability to write is returned; a durable write fence is still needed. */
-export function groupAudioBatchPath(identity:GroupCreationIdentity,claimToken:string):string{
-  const normalized=normalizeGroupCreationIdentity(identity);
-  parseRoleplayReceiptRequest({requestKey:claimToken});
-  const hash=createHash('sha256').update(JSON.stringify({
-    domain:'roleplay-group-audio-batch-v1',actor:normalized.actorUserId,key:normalized.requestKey,
-    payloadHash:normalized.payloadHash,claimToken,
-  })).digest('hex').slice(0,32);
-  const uuid=hash.slice(0,8)+'-'+hash.slice(8,12)+'-'+hash.slice(12,16)+'-'+hash.slice(16,20)+'-'+hash.slice(20);
-  return 'base/bulk-'+uuid;
 }
 
 function plan(input:VerificationInput){
