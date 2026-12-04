@@ -1,0 +1,38 @@
+name: Isolated group session provenance PostgreSQL
+
+on:
+  pull_request:
+    paths:
+      - 'docs/operations/staged-sql/roleplay-group-session-provenance.sql'
+      - 'docs/operations/staged-sql/roleplay-group-creation-requests.sql'
+      - 'docs/operations/staged-sql/roleplay-sequential-registry.sql'
+      - 'scripts/ci/verify-roleplay-group-provenance-postgres.sh'
+      - '.github/workflows/roleplay-group-provenance-postgres.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  provenance:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_DB: roleplay_group_origin_test
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: isolated-ci-fixture-only
+        options: >-
+          --health-cmd "pg_isready -U postgres -d roleplay_group_origin_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Verify group session provenance on disposable PostgreSQL
+        env:
+          POSTGRES_CONTAINER: ${{ job.services.postgres.id }}
+        run: bash scripts/ci/verify-roleplay-group-provenance-postgres.sh
