@@ -101,9 +101,13 @@ wait "$first"
 [[ "$(cat "$workdir/wrong")" == 0 ]]
 [[ "$(db -c "SELECT count(*) FROM public.roleplay_sessions")" == 0 ]]
 [[ "$(db -c "SELECT status FROM public.roleplay_group_creation_requests WHERE actor_user_id='admin-1'")" == IN_PROGRESS ]]
-# Even a successful CAS is rolled back if a subsequent operation fails.
-{ printf "BEGIN; INSERT INTO public.roleplay_sessions VALUES ('s1',1);\n"; cat "$workdir/complete.sql"; printf '\\echo :ROW_COUNT\nROLLBACK;\n'; } | complete "$token1" > "$workdir/rollback"
+# A successful CAS followed by an actual SQL failure must roll back on
+# disconnect (ON_ERROR_STOP). Do not swallow the failing transaction.
+if { printf "BEGIN; INSERT INTO public.roleplay_sessions VALUES ('s1',1);\n"; cat "$workdir/complete.sql"; printf '\\echo :ROW_COUNT\nSELECT 1/0; COMMIT;\n'; } | complete "$token1" > "$workdir/rollback" 2> "$workdir/rollback-error"; then
+  echo 'Unexpected commit after simulated failure' >&2; exit 1
+fi
 [[ "$(cat "$workdir/rollback")" == 1 ]]
+grep -q 'division by zero' "$workdir/rollback-error"
 [[ "$(db -c "SELECT count(*) FROM public.roleplay_sessions")" == 0 ]]
 [[ "$(db -c "SELECT status FROM public.roleplay_group_creation_requests WHERE actor_user_id='admin-1'")" == IN_PROGRESS ]]
 # Successful publication and receipt share one commit.
@@ -115,10 +119,10 @@ wait "$first"
 # private claim token and returns the original committed receipt.
 db -v actor=admin-1 -v key="$key" < "$workdir/read.sql" > "$workdir/receipt"
 grep -q '"sessionId": "s1"' "$workdir/receipt"
-! grep -q "$token1" "$workdir/receipt"
+if grep -q "$token1" "$workdir/receipt"; then echo "Private token leaked" >&2; exit 1; fi
 db -v actor=admin-2 -v key="$key" < "$workdir/read.sql" > "$workdir/other"
 grep -q IN_PROGRESS "$workdir/other"
-! grep -q '"sessionId": "s1"' "$workdir/other"
+if grep -q '"sessionId": "s1"' "$workdir/other"; then echo "Foreign receipt leaked" >&2; exit 1; fi
 [[ -z "$(db -v actor=admin-3 -v key="$key" < "$workdir/read.sql")" ]]
 # Replayed completion cannot publish another session; CAS affects zero rows.
 { printf "BEGIN; INSERT INTO public.roleplay_sessions VALUES ('duplicate',1);\n"; cat "$workdir/complete.sql"; printf '\\echo :ROW_COUNT\nROLLBACK;\n'; } | complete "$token1" > "$workdir/replay"
@@ -142,4 +146,11 @@ BEGIN
 END
 $test$;
 SQL
+# Explicit no-creations terminal result must be different from success,
+# and must not modify any session.
+none='{"status":"NO_CREATIONS","requestedCount":2,"createdCount":0,"skippedCount":1,"unavailableCount":1,"scenarioCount":1,"recipients":[{"recipientId":1,"status":"blocked"},{"recipientId":2,"status":"unavailable"}]}'
+{ cat "$workdir/complete.sql"; printf '\\echo :ROW_COUNT\n'; } | db -v actor=admin-2 -v key="$key" -v hash="$hash" -v identity="$(identity admin-2)" -v token="$token2" -v status=NO_CREATIONS -v receipt="$none" > "$workdir/none"
+[[ "$(cat "$workdir/none")" == 1 ]]
+[[ "$(db -c "SELECT status FROM public.roleplay_group_creation_requests WHERE actor_user_id='admin-2'")" == NO_CREATIONS ]]
+[[ "$(db -c "SELECT count(*) FROM public.roleplay_sessions")" == 1 ]]
 echo 'Isolated group ledger PostgreSQL checks passed.'
