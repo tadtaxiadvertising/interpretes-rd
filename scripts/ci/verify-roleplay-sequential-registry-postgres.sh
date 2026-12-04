@@ -161,7 +161,8 @@ wait "$second"
 [[ "$(cat "$workdir/first" "$workdir/second" | grep -Ec '^race[12]$')" == 1 ]]
 [[ "$(db -c "SELECT count(*) FROM public.roleplay_project_assignments WHERE candidate_id=3")" == 1 ]]
 # Deterministically hold the first transaction open until a second client
-# reaches its lock wait. Advisory locks here are fixture synchronization only.
+# attempts the conflicting operation. Poll the first client's sleep rather
+# than assuming process launch order.
 # Exercise both transaction isolation levels, with independent fixture rows.
 wait_sleep() {
   local name="$1"
@@ -182,7 +183,7 @@ for level in 'READ COMMITTED' 'REPEATABLE READ'; do
   # Under REPEATABLE READ the waiting sealer may correctly reject the old
   # snapshot. Never treat that rejection as a successful seal.
   if db -c "BEGIN ISOLATION LEVEL $level; SET LOCAL lock_timeout='10s'; UPDATE public.roleplay_project_versions SET sealed=true WHERE id='$v'; COMMIT;" > "$workdir/seal-second" 2>&1; then
-    [[ "$level" == 'READ COMMITTED' || "$level" == 'REPEATABLE READ' ]]
+    [[ "$(db -c "SELECT sealed FROM public.roleplay_project_versions WHERE id='$v'")" == t ]]
   else
     grep -Eq 'Version parts are incomplete|could not serialize access' "$workdir/seal-second"
   fi
