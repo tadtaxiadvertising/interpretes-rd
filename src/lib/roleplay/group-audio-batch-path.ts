@@ -9,7 +9,7 @@ export function groupAudioBatchPath(identity:GroupCreationIdentity,claimToken:st
   const normalized=normalizeGroupCreationIdentity(identity);
   parseRoleplayReceiptRequest({requestKey:claimToken});
   const hash=createHash('sha256').update(JSON.stringify({
-    domain:'roleplay-group-audio-batch-v1',actor:normalized.actorUserId,key:normalized.requestKey,
+    domain:'roleplay-group-private-audio-batch-v2',actor:normalized.actorUserId,key:normalized.requestKey,
     payloadHash:normalized.payloadHash,claimToken,
   })).digest('hex').slice(0,32);
   const uuid=hash.slice(0,8)+'-'+hash.slice(8,12)+'-'+hash.slice(12,16)+'-'+hash.slice(16,20)+'-'+hash.slice(20);
