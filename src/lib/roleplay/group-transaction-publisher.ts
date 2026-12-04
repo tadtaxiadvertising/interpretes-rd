@@ -8,6 +8,7 @@ import { completeGroupCreationInTransaction,GroupLedgerError } from './group-cre
 import { loadGroupSessionEvidence } from './group-creation-evidence';
 import { parseRoleplayReceiptRequest } from './creation-receipt';
 import { groupAudioBatchPath } from './group-audio-batch-path';
+import { hasExactGroupAudioFences } from './group-audio-fence-evidence';
 
 type VerifiedAudio={path:string;url:string;mime:string;sizeBytes:number;sha256:string};
 type PublicationInput={
@@ -52,7 +53,8 @@ function prepare(input:PublicationInput){
     studioTurn:s.studioTurn??null,studioSpeaker:s.studioSpeaker??null,studioLanguage:s.studioLanguage??null,
     sourceStartSec:s.sourceStartSec??null,sourceEndSec:s.sourceEndSec??null,expectedKeys:[...(s.expectedKeys??[])],
   }));
-  return {identity,claimToken:input.claimToken,scenarios,baseAudioPath:input.verifiedAudio[0].path};
+  return {identity,claimToken:input.claimToken,scenarios,baseAudioPath:input.verifiedAudio[0].path,
+    audio:input.verifiedAudio.map(({path,mime,sizeBytes,sha256})=>({path,mime,sizeBytes,sha256}))};
 }
 
 /** Experimental first writer. Not invoked by any HTTP route. Requires verified
@@ -62,7 +64,7 @@ function prepare(input:PublicationInput){
 export async function publishVerifiedGroupTransaction(db:Pick<PrismaClient,'$transaction'>,input:PublicationInput):Promise<GroupReceipt>{
   let prepared:ReturnType<typeof prepare>;
   try{prepared=prepare(input);}catch{throw new GroupLedgerError('INVALID_REQUEST');}
-  const {identity,claimToken,scenarios,baseAudioPath}=prepared;
+  const {identity,claimToken,scenarios,baseAudioPath,audio}=prepared;
   const candidate=identity.recipientType==='selected-candidates';
   try{
     return await db.$transaction(async (tx:Prisma.TransactionClient)=>{
@@ -81,6 +83,7 @@ export async function publishVerifiedGroupTransaction(db:Pick<PrismaClient,'$tra
         FOR UPDATE
       `;
       if(claims.length!==1||claims[0].ok!==1) return fail();
+      if(!await hasExactGroupAudioFences(tx,identity,audio)) return fail();
       const outcomes:GroupRecipientOutcome[]=[];
       const sessionIds:string[]=[];
       for(const id of identity.recipientIds){
