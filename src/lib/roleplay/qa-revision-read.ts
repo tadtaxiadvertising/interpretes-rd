@@ -65,6 +65,9 @@ export async function readRoleplayQaRevisionEvidence(tx: Tx, sessionId: string, 
       ) r
     ) history
     WHERE s.id=${sessionId} AND s.recruitment_candidate_id=${candidateId}
+      AND NOT pg_catalog.row_security_active('public.roleplay_sessions'::regclass)
+      AND NOT pg_catalog.row_security_active('public.qa_scores'::regclass)
+      AND NOT pg_catalog.row_security_active('public.roleplay_qa_revisions'::regclass)
   `;
   if (rows.length !== 1) return unavailable;
   const row = rows[0];
