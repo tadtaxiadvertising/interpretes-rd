@@ -18,7 +18,7 @@ export function privateClinicalObjectPath(reference: string): string | null {
 
 export function makePrivateClinicalReference(batchId: string, order: number, extension: string): string {
   const reference = PREFIX + batchId + '/' + order + '.' + extension;
-  if (!privateClinicalObjectPath(reference)) throw new Error('Invalid private clinical reference');
+  if (!PATH.test(reference) || !privateClinicalObjectPath(reference)) throw new Error('Invalid private clinical reference');
   return reference;
 }
 
