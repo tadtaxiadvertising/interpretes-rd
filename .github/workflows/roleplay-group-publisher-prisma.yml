@@ -1,0 +1,59 @@
+name: Isolated group publisher Prisma PostgreSQL
+on:
+  pull_request:
+    paths:
+      - 'src/lib/roleplay/group-*.ts'
+      - 'src/lib/roleplay-assignment-ownership.ts'
+      - 'src/lib/roleplay/custom-recipient-selection.ts'
+      - 'src/lib/roleplay/creation-*.ts'
+      - 'src/lib/roleplay-limits.ts'
+      - 'scripts/ci/fixtures/roleplay-group-publisher.sql'
+      - 'docs/operations/staged-sql/roleplay-group-*.sql'
+      - 'docs/operations/staged-sql/roleplay-sequential-registry.sql'
+      - 'prisma/schema.prisma'
+      - 'prisma.config.ts'
+      - 'vitest.config.ts'
+      - 'vitest.setup.ts'
+      - 'package.json'
+      - 'package-lock.json'
+      - '.github/workflows/roleplay-group-publisher-prisma.yml'
+
+permissions:
+  contents: read
+jobs:
+  publisher:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_DB: roleplay_group_publisher_test
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: isolated-ci-fixture-only
+        ports:
+          - 55439:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d roleplay_group_publisher_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      CI: 'true'
+      ROLEPLAY_ISOLATED_GROUP_PUBLISHER: 'true'
+      DATABASE_URL: postgresql://postgres:isolated-ci-fixture-only@127.0.0.1:55439/roleplay_group_publisher_test
+      DIRECT_URL: postgresql://postgres:isolated-ci-fixture-only@127.0.0.1:55439/roleplay_group_publisher_test
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+      - name: Install pinned dependencies
+        run: npm ci --legacy-peer-deps
+      - name: Generate application Prisma client without migrations
+        run: npx prisma generate
+      - name: Exercise actual publisher and receipt recovery
+        run: npx vitest run src/lib/roleplay/group-transaction-publisher.pilot.test.ts
