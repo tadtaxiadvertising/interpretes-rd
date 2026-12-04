@@ -6,6 +6,11 @@ on:
       - 'docs/operations/staged-sql/roleplay-qa-revisions.sql'
       - 'scripts/ci/verify-roleplay-qa-revisions-postgres.sh'
       - '.github/workflows/roleplay-qa-revisions-postgres.yml'
+      - 'src/lib/roleplay/qa-revision-*.ts'
+      - 'src/lib/roleplay/decimal-scoring.ts'
+      - 'src/lib/roleplay/scoring.ts'
+      - 'prisma/schema.prisma'
+      - 'package-lock.json'
 
 permissions:
   contents: read
@@ -13,7 +18,7 @@ permissions:
 jobs:
   qa-revision-registry:
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 15
     services:
       postgres:
         image: postgres:16
@@ -21,6 +26,7 @@ jobs:
           POSTGRES_DB: roleplay_qa_revision_test
           POSTGRES_USER: postgres
           POSTGRES_PASSWORD: isolated-ci-fixture-only
+        ports: ['5432:5432']
         options: >-
           --health-cmd "pg_isready -U postgres -d roleplay_qa_revision_test"
           --health-interval 5s
@@ -34,3 +40,15 @@ jobs:
         env:
           POSTGRES_CONTAINER: ${{ job.services.postgres.id }}
         run: bash scripts/ci/verify-roleplay-qa-revisions-postgres.sh
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+      - name: Install pinned dependencies and generate Prisma client
+        run: |
+          npm ci --legacy-peer-deps
+          npx prisma generate
+      - name: Verify actual Prisma history reader on disposable PostgreSQL
+        env:
+          ROLEPLAY_ISOLATED_QA_REVISION_PILOT: 'true'
+        run: npx vitest run src/lib/roleplay/qa-revision-read.pilot.test.ts
