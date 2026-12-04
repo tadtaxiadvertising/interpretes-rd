@@ -1,5 +1,7 @@
 /** A bounded, explicit selection. Missing or malformed input never means "all". */
 export const MAX_CUSTOM_ROLEPLAY_RECIPIENTS = 50;
+// Prisma Int maps to PostgreSQL integer, not JavaScript's safe integer range.
+export const MAX_CUSTOM_ROLEPLAY_RECIPIENT_ID = 2147483647;
 export type CustomRoleplayRecipientType = 'selected-candidates' | 'selected-interpreters';
 
 export function isCustomRoleplayRecipientType(value: unknown): value is CustomRoleplayRecipientType {
@@ -14,7 +16,7 @@ export function parseCustomRoleplayRecipientIds(raw: readonly unknown[]): number
   for (const item of raw) {
     if (typeof item !== 'string' || !/^[1-9][0-9]{0,15}$/.test(item)) return null;
     const id = Number(item);
-    if (!Number.isSafeInteger(id) || ids.has(id)) return null;
+    if (!Number.isSafeInteger(id) || id > MAX_CUSTOM_ROLEPLAY_RECIPIENT_ID || ids.has(id)) return null;
     ids.add(id);
   }
   return [...ids].sort((a,b)=>a-b);
