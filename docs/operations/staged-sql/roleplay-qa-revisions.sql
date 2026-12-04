@@ -18,6 +18,30 @@ $score$;
 ALTER TABLE public.roleplay_sessions ADD CONSTRAINT roleplay_revision_session_qa_key
   UNIQUE(id,qa_score_id);
 
+-- A persisted freeze bit makes the original-row protection independent of
+-- a possibly stale MVCC snapshot of the revision table. It changes the row
+-- version at the first accepted revision. A direct privileged early freeze
+-- fails safe (denial of mutation); authorization/grants remain rollout work.
+ALTER TABLE public.qa_scores ADD COLUMN roleplay_revision_frozen BOOLEAN NOT NULL DEFAULT FALSE;
+
+CREATE FUNCTION public.guard_roleplay_revision_original() RETURNS trigger
+LANGUAGE plpgsql SET search_path = pg_catalog, public AS $guard$
+BEGIN
+  IF OLD.roleplay_revision_frozen THEN
+    IF NEW IS DISTINCT FROM OLD THEN
+      RAISE EXCEPTION 'Original roleplay QA is frozen' USING ERRCODE='23514';
+    END IF;
+  ELSIF NEW.roleplay_revision_frozen AND
+      (to_jsonb(NEW)-'roleplay_revision_frozen') IS DISTINCT FROM
+      (to_jsonb(OLD)-'roleplay_revision_frozen') THEN
+    RAISE EXCEPTION 'Freezing must preserve original QA' USING ERRCODE='23514';
+  END IF;
+  RETURN NEW;
+END
+$guard$;
+CREATE TRIGGER roleplay_revision_original_guard BEFORE UPDATE
+  ON public.qa_scores FOR EACH ROW EXECUTE FUNCTION public.guard_roleplay_revision_original();
+
 CREATE TABLE public.roleplay_qa_revisions (
   session_id TEXT NOT NULL,
   original_qa_id INTEGER NOT NULL,
@@ -64,7 +88,7 @@ BEGIN
   IF NOT FOUND OR linked_qa IS DISTINCT FROM NEW.original_qa_id OR linked_status<>'EVALUATED' THEN
     RAISE EXCEPTION 'Original roleplay QA link unavailable' USING ERRCODE='23514';
   END IF;
-  SELECT * INTO q FROM public.qa_scores WHERE id=linked_qa FOR SHARE;
+  SELECT * INTO q FROM public.qa_scores WHERE id=linked_qa FOR UPDATE;
   IF NOT FOUND OR q.production_log_id IS NOT NULL OR q.critical_error IS NULL OR q.total_score IS NULL THEN
     RAISE EXCEPTION 'Original roleplay QA evidence unavailable' USING ERRCODE='23514';
   END IF;
@@ -90,6 +114,9 @@ BEGIN
       RAISE EXCEPTION 'Revision chain or original evidence mismatch' USING ERRCODE='23514';
     END IF;
   END IF;
+  IF NOT q.roleplay_revision_frozen THEN
+    UPDATE public.qa_scores SET roleplay_revision_frozen=TRUE WHERE id=linked_qa;
+  END IF;
   RETURN NEW;
 END
 $guard$;
@@ -98,14 +125,14 @@ CREATE TRIGGER roleplay_qa_revision_guard BEFORE INSERT OR UPDATE OR DELETE
 
 ALTER TABLE public.roleplay_qa_revisions ENABLE ROW LEVEL SECURITY;
 REVOKE ALL ON TABLE public.roleplay_qa_revisions FROM PUBLIC;
-REVOKE ALL ON FUNCTION public.roleplay_revision_total(INTEGER[],BOOLEAN),public.guard_roleplay_qa_revision() FROM PUBLIC;
+REVOKE ALL ON FUNCTION public.roleplay_revision_total(INTEGER[],BOOLEAN),public.guard_roleplay_qa_revision(),public.guard_roleplay_revision_original() FROM PUBLIC;
 DO $acl$
 DECLARE role_name TEXT;
 BEGIN
   FOREACH role_name IN ARRAY ARRAY['anon','authenticated','service_role'] LOOP
     IF EXISTS(SELECT 1 FROM pg_catalog.pg_roles WHERE rolname=role_name) THEN
       EXECUTE format('REVOKE ALL ON TABLE public.roleplay_qa_revisions FROM %I',role_name);
-      EXECUTE format('REVOKE ALL ON FUNCTION public.roleplay_revision_total(INTEGER[],BOOLEAN),public.guard_roleplay_qa_revision() FROM %I',role_name);
+      EXECUTE format('REVOKE ALL ON FUNCTION public.roleplay_revision_total(INTEGER[],BOOLEAN),public.guard_roleplay_qa_revision(),public.guard_roleplay_revision_original() FROM %I',role_name);
     END IF;
   END LOOP;
 END

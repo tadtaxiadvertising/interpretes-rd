@@ -50,6 +50,7 @@ BEGIN
   FOREACH r IN ARRAY ARRAY['anon','authenticated','service_role'] LOOP
     IF has_table_privilege(r,'public.roleplay_qa_revisions','SELECT,INSERT,UPDATE,DELETE,TRUNCATE')
        OR has_function_privilege(r,'public.roleplay_revision_total(integer[],boolean)','EXECUTE')
+       OR has_function_privilege(r,'public.guard_roleplay_revision_original()','EXECUTE')
        OR has_function_privilege(r,'public.guard_roleplay_qa_revision()','EXECUTE') THEN RAISE EXCEPTION 'Unexpected ACL'; END IF;
   END LOOP;
   IF public.roleplay_revision_total(ARRAY[1,0,0,0,0],false)<>4
@@ -82,6 +83,14 @@ BEGIN
   EXCEPTION WHEN check_violation THEN NULL; END;
 END
 $test$;
+-- Failed first revisions must not leave a persistent freeze.
+DO $test$
+BEGIN
+  IF EXISTS(SELECT 1 FROM public.qa_scores WHERE roleplay_revision_frozen) THEN
+    RAISE EXCEPTION 'Rejected revision froze original';
+  END IF;
+END
+$test$;
 SELECT pg_temp.add_revision('session-a',1,1,'00000000-0000-0000-0000-000000000001',800,900);
 DO $test$
 BEGIN
@@ -93,6 +102,20 @@ BEGIN
     PERFORM pg_temp.add_revision('session-a',1,2,'00000000-0000-0000-0000-000000000001',900,950);
     RAISE EXCEPTION 'Duplicate request accepted';
   EXCEPTION WHEN unique_violation THEN NULL; END;
+  IF NOT (SELECT roleplay_revision_frozen FROM public.qa_scores WHERE id=1) THEN RAISE EXCEPTION 'Original not frozen'; END IF;
+  BEGIN
+    UPDATE public.qa_scores SET protocol_score=9,total_score=83.50 WHERE id=1;
+    RAISE EXCEPTION 'Original score rewritten';
+  EXCEPTION WHEN check_violation THEN NULL; END;
+  BEGIN
+    UPDATE public.qa_scores SET roleplay_revision_frozen=false WHERE id=1;
+    RAISE EXCEPTION 'Original unfrozen';
+  EXCEPTION WHEN check_violation THEN NULL; END;
+  BEGIN
+    UPDATE public.qa_scores SET critical_error=true,total_score=0 WHERE id=1;
+    RAISE EXCEPTION 'Original verdict rewritten';
+  EXCEPTION WHEN check_violation THEN NULL; END;
+  UPDATE public.qa_scores SET total_score=82 WHERE id=2;
   BEGIN
     UPDATE public.roleplay_qa_revisions SET reason='Rewritten reason';
     RAISE EXCEPTION 'History update accepted';
@@ -115,4 +138,43 @@ SELECT pg_temp.add_revision('session-a',1,2,'00000000-0000-0000-0000-00000000000
 SQL
 [[ "$(db -c "SELECT count(*) FROM public.roleplay_qa_revisions WHERE session_id='session-a'")" == 2 ]]
 [[ "$(db -c "SELECT total_score FROM public.qa_scores WHERE id=1")" == 80.00 ]]
+# Competing administrators submit different revisions with the same number
+# and before snapshot. Wait until the first writer holds the row locks.
+workdir="$(mktemp -d)"
+trap 'rm -rf "$workdir"' EXIT
+db > "$workdir/winner" 2>&1 <<'SQL' &
+BEGIN;
+SET LOCAL application_name='qa-revision-first';
+SET LOCAL statement_timeout='15s';
+INSERT INTO public.roleplay_qa_revisions(session_id,original_qa_id,revision,request_id,requested_by,approved_by,reason,formula_version,
+ before_dimensions,before_critical,before_total,after_dimensions,after_critical,after_total)
+VALUES('session-a',1,3,'00000000-0000-0000-0000-000000000003','requester','approver','Synthetic concurrent correction','roleplay-v1',
+ array_fill(950,ARRAY[5]),false,9500,array_fill(960,ARRAY[5]),false,9600);
+SELECT pg_sleep(4);
+COMMIT;
+SQL
+first=$!
+ready=false
+for _ in $(seq 1 100); do
+  if [[ "$(db -c "SELECT EXISTS(SELECT 1 FROM pg_stat_activity WHERE application_name='qa-revision-first' AND wait_event='PgSleep')")" == t ]]; then ready=true; break; fi
+  sleep .05
+done
+[[ "$ready" == true ]]
+if db > "$workdir/loser" 2>&1 <<'SQL'
+BEGIN ISOLATION LEVEL READ COMMITTED;
+SET LOCAL statement_timeout='15s';
+INSERT INTO public.roleplay_qa_revisions(session_id,original_qa_id,revision,request_id,requested_by,approved_by,reason,formula_version,
+ before_dimensions,before_critical,before_total,after_dimensions,after_critical,after_total)
+VALUES('session-a',1,3,'00000000-0000-0000-0000-000000000004','other-requester','other-approver','Conflicting concurrent correction','roleplay-v1',
+ array_fill(950,ARRAY[5]),false,9500,array_fill(970,ARRAY[5]),false,9700);
+COMMIT;
+SQL
+then
+  echo 'Concurrent stale revision accepted' >&2; exit 1
+fi
+grep -Eq 'Revision chain or original evidence mismatch|duplicate key value violates unique constraint' "$workdir/loser"
+wait "$first"
+[[ "$(db -c "SELECT count(*) FROM public.roleplay_qa_revisions WHERE session_id='session-a'")" == 3 ]]
+[[ "$(db -c "SELECT after_total FROM public.roleplay_qa_revisions WHERE session_id='session-a' AND revision=3")" == 9600 ]]
+[[ "$(db -c "SELECT roleplay_revision_frozen AND total_score=80 FROM public.qa_scores WHERE id=1")" == t ]]
 echo 'Isolated QA revision registry checks passed.'
