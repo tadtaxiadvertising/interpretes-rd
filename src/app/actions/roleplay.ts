@@ -21,7 +21,7 @@ import { rateLimit, RATE_LIMITS } from '@/lib/security/rate-limit';
 import { advanceApplication } from '@/services/recruitment/transitions';
 import { publicRoleplayActionError, roleplayBusinessError } from '@/lib/roleplay/action-errors';
 import { prepareOpeningEvaluation, persistOpeningEvaluation } from '@/lib/roleplay/bilingual-opening-evaluation';
-import { insertOpeningRequiredSession } from '@/lib/roleplay/bilingual-opening-assignment';
+import { insertOpeningRequiredSession, openingAssignmentEnabled } from '@/lib/roleplay/bilingual-opening-assignment';
 import { inspectLegacyRetryBoundary } from '@/lib/roleplay/legacy-retry-boundary';
 import { resolveInvitationBaseAudioUrl } from '@/lib/roleplay/invitation-base-audio';
 import { getSignedAudioUrl } from '@/lib/roleplay';
@@ -329,7 +329,9 @@ export async function startCandidateRoleplay() {
           [previousSession.baseAudioUrl, previousSession.baseAudioPath, ...previousSession.scenarios.map(s => s.baseAudioUrl)],
           process.env.ROLEPLAY_BILINGUAL_OPENING_API_ENABLED === 'true',
         );
-        if (!boundary.allowed) return { success: false as const, requiresReview: true as const };
+        if (!boundary.allowed || (boundary.requiresOpening && !openingAssignmentEnabled())) {
+          return { success: false as const, requiresReview: true as const };
+        }
         const retryTransition = await advanceApplication({
           applicationId: application.id,
           fromStatuses: ['ROLEPLAY_REVIEW'],
