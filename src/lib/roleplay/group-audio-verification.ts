@@ -7,7 +7,7 @@ import { getAdminRoleplayAudioExtension } from './admin-audio-extension';
 import { verifyDecodedClinicalAudio } from './direct-upload-audio-decoder';
 
 type Reader=Pick<Prisma.TransactionClient,'$queryRaw'>;
-type VerificationInput={identity:GroupCreationIdentity;intent:GroupCreationIntent;claimToken:string;storageOrigin:string};
+export type GroupAudioVerificationInput={identity:GroupCreationIdentity;intent:GroupCreationIntent;claimToken:string;storageOrigin:string};
 export type GroupAudioObject={path:string;url:string;mime:string;sizeBytes:number;sha256:string};
 /** Trusted server-only port: read only the requested immutable object from
  * the configured bucket; enforce origin, no redirects and bounded download.
@@ -20,7 +20,7 @@ export class GroupAudioVerificationError extends Error {
   }
 }
 
-function plan(input:VerificationInput){
+export function planGroupAudioVerification(input:GroupAudioVerificationInput){
   const identity=normalizeGroupCreationIdentity(input.identity);
   const intent=input.intent;
   if(identity.projectPart!==null||intent.projectPart!==null||intent.content.requiresBilingualOpening!==false||
@@ -45,9 +45,9 @@ function plan(input:VerificationInput){
  * committed winning claim. It never uploads, overwrites, deletes, signs,
  * retries, or publishes. Verification and publication remain separate;
  * immutable-object policy and a durable write fence must prevent TOCTOU. */
-export async function verifyGroupAudioBatch(db:Reader,port:GroupAudioReadPort,input:VerificationInput,signal?:AbortSignal):Promise<GroupAudioObject[]>{
-  let prepared:ReturnType<typeof plan>;
-  try{prepared=plan(input);}catch{throw new GroupAudioVerificationError('INVALID_REQUEST');}
+export async function verifyGroupAudioBatch(db:Reader,port:GroupAudioReadPort,input:GroupAudioVerificationInput,signal?:AbortSignal):Promise<GroupAudioObject[]>{
+  let prepared:ReturnType<typeof planGroupAudioVerification>;
+  try{prepared=planGroupAudioVerification(input);}catch{throw new GroupAudioVerificationError('INVALID_REQUEST');}
   const {identity,claimToken,objects}=prepared;
   if(signal?.aborted) throw new GroupAudioVerificationError('AUDIO_UNVERIFIED');
   try{
@@ -76,7 +76,7 @@ export async function verifyGroupAudioBatch(db:Reader,port:GroupAudioReadPort,in
 /** Only a preparation wrapper; the publisher still rechecks the winning
  * claim in its own transaction. Do not expose the claim token or objects to
  * a browser. No automatic cleanup on an uncertain publication. */
-export async function prepareVerifiedGroupPublication(db:Reader,port:GroupAudioReadPort,input:VerificationInput,signal?:AbortSignal){
+export async function prepareVerifiedGroupPublication(db:Reader,port:GroupAudioReadPort,input:GroupAudioVerificationInput,signal?:AbortSignal){
   const verifiedAudio=await verifyGroupAudioBatch(db,port,input,signal);
   if(signal?.aborted) throw new GroupLedgerError('COMPLETION_REJECTED');
   return {...input,verifiedAudio};
