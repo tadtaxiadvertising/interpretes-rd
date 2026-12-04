@@ -75,16 +75,23 @@ export type GroupReceipt={
  * Caller must load trusted session ownership and project bindings, not echo
  * request data. No invitation credentials are ever copied into the receipt.
  * This helper is shared by a future transactional writer and receipt reader. */
-export function buildGroupReceipt(
-  identity:GroupCreationIdentity,outcomes:readonly GroupRecipientOutcome[],sessions:readonly GroupSessionEvidence[],
-):GroupReceipt{
+export function normalizeGroupCreationIdentity(identity:GroupCreationIdentity):GroupCreationIdentity{
+  if(!identity) return invalid();
   const ids=normalizedIds(identity.recipientIds);
   if(typeof identity.actorUserId!=='string'||!identity.actorUserId.trim()||identity.actorUserId.length>256||
       typeof identity.payloadHash!=='string'||!SHA256.test(identity.payloadHash)) return invalid();
   try{parseRoleplayReceiptRequest({requestKey:identity.requestKey});}catch{return invalid();}
   if(!isCustomRoleplayRecipientType(identity.recipientType)||!validPart(identity.projectPart)||
-      !Number.isSafeInteger(identity.scenarioCount)||identity.scenarioCount<1||identity.scenarioCount>ROLEPLAY_MAX_SCENARIOS||
-      !Array.isArray(outcomes)||outcomes.length!==ids.length||!Array.isArray(sessions)||sessions.length>ids.length) return invalid();
+      !Number.isSafeInteger(identity.scenarioCount)||identity.scenarioCount<1||identity.scenarioCount>ROLEPLAY_MAX_SCENARIOS) return invalid();
+  return {actorUserId:identity.actorUserId,requestKey:identity.requestKey,payloadHash:identity.payloadHash,recipientType:identity.recipientType,recipientIds:ids,projectPart:canonicalPart(identity.projectPart),scenarioCount:identity.scenarioCount};
+}
+
+export function buildGroupReceipt(
+  identity:GroupCreationIdentity,outcomes:readonly GroupRecipientOutcome[],sessions:readonly GroupSessionEvidence[],
+):GroupReceipt{
+  identity=normalizeGroupCreationIdentity(identity);
+  const ids=identity.recipientIds;
+  if(!Array.isArray(outcomes)||outcomes.length!==ids.length||!Array.isArray(sessions)||sessions.length>ids.length) return invalid();
   const byRecipient=new Map<number,GroupRecipientOutcome>();
   const bySession=new Map<string,GroupSessionEvidence>();
   for(const session of sessions){
