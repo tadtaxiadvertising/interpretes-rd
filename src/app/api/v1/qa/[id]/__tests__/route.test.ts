@@ -4,6 +4,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 vi.mock('@/lib/prisma', () => ({
   default: {
     $transaction: vi.fn(),
+    $queryRaw: vi.fn(),
     qAScore: {
       findUnique: vi.fn(),
       update: vi.fn(),
@@ -44,7 +45,8 @@ describe('QA detail API privacy and error isolation', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     vi.mocked(guardApiAuth).mockResolvedValue(null);
-    vi.mocked(prisma.qAScore.findUnique).mockResolvedValue(score as never);
+    vi.mocked(prisma.$queryRaw).mockResolvedValue([{ id: 8 }] as never);
+    vi.mocked(prisma.qAScore.findUnique).mockResolvedValue({ ...score, roleplaySession: null } as never);
     vi.mocked(prisma.qAScore.update).mockResolvedValue(score as never);
     vi.mocked(prisma.qAScore.delete).mockResolvedValue(score as never);
     vi.mocked(prisma.$transaction).mockImplementation(
@@ -63,6 +65,7 @@ describe('QA detail API privacy and error isolation', () => {
     const response = await handler(request(), params);
     expect(response.status).toBe(403);
     privateResponse(response);
+    expect(prisma.$queryRaw).not.toHaveBeenCalled();
     expect(prisma.qAScore.findUnique).not.toHaveBeenCalled();
     expect(prisma.qAScore.update).not.toHaveBeenCalled();
     expect(prisma.qAScore.delete).not.toHaveBeenCalled();
@@ -120,6 +123,41 @@ describe('QA detail API privacy and error isolation', () => {
     expect(invalid.status).toBe(400);
     privateResponse(invalid);
     expect(prisma.qAScore.update).toHaveBeenCalledOnce();
+  });
+
+  it.each([
+    ['scoring PATCH', PATCH, () => patch({ protocolScore: 100 })],
+    ['metadata PATCH', PATCH, () => patch({ comentarios: 'Review' })],
+    ['DELETE', DELETE, remove],
+  ] as const)('rejects %s for a roleplay-linked QA score before mutation', async (_name, handler, request) => {
+    vi.mocked(prisma.qAScore.findUnique).mockResolvedValueOnce({
+      ...score, roleplaySession: { id: 'synthetic-roleplay' },
+    } as never);
+    const response = await handler(request(), params);
+    expect(response.status).toBe(409);
+    privateResponse(response);
+    expect(await response.json()).toEqual({
+      success: false, error: 'Roleplay QA requires a dedicated review workflow',
+    });
+    expect(prisma.$transaction).toHaveBeenCalledOnce();
+    const [sql, id] = vi.mocked(prisma.$queryRaw).mock.calls[0];
+    expect((sql as TemplateStringsArray).join('')).toContain('FOR UPDATE');
+    expect(id).toBe(8);
+    expect(prisma.qAScore.findUnique).toHaveBeenCalledWith({
+      where: { id: 8 }, include: { roleplaySession: { select: { id: true } } },
+    });
+    expect(vi.mocked(prisma.$queryRaw).mock.invocationCallOrder[0])
+      .toBeLessThan(vi.mocked(prisma.qAScore.findUnique).mock.invocationCallOrder[0]);
+    expect(prisma.qAScore.update).not.toHaveBeenCalled();
+    expect(prisma.qAScore.delete).not.toHaveBeenCalled();
+  });
+
+  it('returns 404 when DELETE finds no QA row under the transaction lock', async () => {
+    vi.mocked(prisma.qAScore.findUnique).mockResolvedValueOnce(null);
+    const response = await DELETE(remove(), params);
+    expect(response.status).toBe(404);
+    privateResponse(response);
+    expect(prisma.qAScore.delete).not.toHaveBeenCalled();
   });
 
   it('returns private DELETE success and idempotent-not-found responses', async () => {
