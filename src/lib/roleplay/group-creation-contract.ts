@@ -63,7 +63,7 @@ export type GroupRecipientOutcome=
   | {recipientId:number;status:'created';sessionId:string}
   | {recipientId:number;status:'blocked'|'unavailable'};
 export type GroupSessionEvidence={
-  sessionId:string;candidateId:number|null;interpreterId:number|null;projectPart:ProjectPart|null;
+  sessionId:string;candidateId:number|null;interpreterId:number|null;projectPart:ProjectPart|null;scenarioCount:number;
 };
 export type GroupReceipt={
   status:'COMPLETED'|'NO_CREATIONS';
@@ -79,6 +79,9 @@ export function buildGroupReceipt(
   identity:GroupCreationIdentity,outcomes:readonly GroupRecipientOutcome[],sessions:readonly GroupSessionEvidence[],
 ):GroupReceipt{
   const ids=normalizedIds(identity.recipientIds);
+  if(typeof identity.actorUserId!=='string'||!identity.actorUserId.trim()||identity.actorUserId.length>256||
+      typeof identity.payloadHash!=='string'||!SHA256.test(identity.payloadHash)) return invalid();
+  try{parseRoleplayReceiptRequest({requestKey:identity.requestKey});}catch{return invalid();}
   if(!isCustomRoleplayRecipientType(identity.recipientType)||!validPart(identity.projectPart)||
       !Number.isSafeInteger(identity.scenarioCount)||identity.scenarioCount<1||identity.scenarioCount>ROLEPLAY_MAX_SCENARIOS||
       !Array.isArray(outcomes)||outcomes.length!==ids.length||!Array.isArray(sessions)||sessions.length>ids.length) return invalid();
@@ -86,7 +89,7 @@ export function buildGroupReceipt(
   const bySession=new Map<string,GroupSessionEvidence>();
   for(const session of sessions){
     if(!session||typeof session.sessionId!=='string'||!SESSION_ID.test(session.sessionId)||bySession.has(session.sessionId)||
-      !validPart(session.projectPart)) return invalid();
+      !validPart(session.projectPart)||session.scenarioCount!==identity.scenarioCount) return invalid();
     bySession.set(session.sessionId,session);
   }
   const used=new Set<string>();
