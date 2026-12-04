@@ -332,6 +332,24 @@ export async function startCandidateRoleplay() {
         if (!boundary.allowed || (boundary.requiresOpening && !openingAssignmentEnabled())) {
           return { success: false as const, requiresReview: true as const };
         }
+        // The earlier QA read is only a preflight. The boundary holds the
+        // session row lock; re-read and lock the linked QA row before any
+        // transition so a changed or removed verdict cannot authorize a retry.
+        // Keep the explicit legacy FAILED status contract unchanged.
+        if (previousSession.status === 'EVALUATED') {
+          const failedQa = await tx.$queryRaw<{ failed: number }[]>`
+            SELECT 1 AS failed
+            FROM public.roleplay_sessions s
+            JOIN public.qa_scores q ON q.id = s.qa_score_id
+            WHERE s.id = ${previousSession.id}
+              AND s.recruitment_candidate_id = ${candidate.id}
+              AND q.production_log_id IS NULL
+              AND (q.critical_error IS TRUE OR
+                (q.total_score >= 0 AND q.total_score < ${ROLEPLAY_PASS_THRESHOLD}))
+            FOR SHARE OF q
+          `;
+          if (failedQa.length !== 1) return { success: false as const, requiresReview: true as const };
+        }
         const retryTransition = await advanceApplication({
           applicationId: application.id,
           fromStatuses: ['ROLEPLAY_REVIEW'],
