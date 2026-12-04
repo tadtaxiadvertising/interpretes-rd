@@ -40,7 +40,7 @@ CREATE FUNCTION pg_temp.add_revision(s text,q integer,n integer,k uuid,b integer
 RETURNS void LANGUAGE sql AS $f$
   INSERT INTO public.roleplay_qa_revisions(session_id,original_qa_id,revision,request_id,requested_by,approved_by,reason,formula_version,
     before_dimensions,before_critical,before_total,after_dimensions,after_critical,after_total)
-  VALUES(s,q,n,k,'requester',approver,'Synthetic correction reason','roleplay-v1',
+  VALUES(s,q,n,k,'requester',approver,'Synthetic correction reason','roleplay-decimal-v2',
     array_fill(b,ARRAY[5]),false,b*10,array_fill(a,ARRAY[5]),false,a*10)
 $f$;
 DO $test$
@@ -57,6 +57,12 @@ BEGIN
      OR public.roleplay_revision_total(ARRAY[1000,1000,1000,1000,1000],true)<>0
      OR public.roleplay_revision_total(ARRAY[1,2,3,4,NULL]::integer[],false) IS NOT NULL
      OR public.roleplay_revision_total(ARRAY[1001,0,0,0,0],false) IS NOT NULL THEN RAISE EXCEPTION 'Score contract mismatch'; END IF;
+  IF public.roleplay_revision_total(ARRAY[357,1000,700,700,700],false)<>7000
+     OR public.roleplay_revision_total(ARRAY[101,116,700,700,700],false)<>2568
+     OR public.roleplay_revision_total(ARRAY[101,124,700,700,700],false)<>2600
+     OR public.roleplay_revision_total(ARRAY[101,275,700,700,700],false)<>3204 THEN
+    RAISE EXCEPTION 'Decimal rounding regression';
+  END IF;
   BEGIN
     PERFORM pg_temp.add_revision('session-a',1,2,'00000000-0000-0000-0000-000000000002',800,900);
     RAISE EXCEPTION 'Revision gap accepted';
@@ -148,7 +154,7 @@ SET LOCAL application_name='qa-revision-first';
 SET LOCAL statement_timeout='15s';
 INSERT INTO public.roleplay_qa_revisions(session_id,original_qa_id,revision,request_id,requested_by,approved_by,reason,formula_version,
  before_dimensions,before_critical,before_total,after_dimensions,after_critical,after_total)
-VALUES('session-a',1,3,'00000000-0000-0000-0000-000000000003','requester','approver','Synthetic concurrent correction','roleplay-v1',
+VALUES('session-a',1,3,'00000000-0000-0000-0000-000000000003','requester','approver','Synthetic concurrent correction','roleplay-decimal-v2',
  array_fill(950,ARRAY[5]),false,9500,array_fill(960,ARRAY[5]),false,9600);
 SELECT pg_sleep(4);
 COMMIT;
@@ -165,7 +171,7 @@ BEGIN ISOLATION LEVEL READ COMMITTED;
 SET LOCAL statement_timeout='15s';
 INSERT INTO public.roleplay_qa_revisions(session_id,original_qa_id,revision,request_id,requested_by,approved_by,reason,formula_version,
  before_dimensions,before_critical,before_total,after_dimensions,after_critical,after_total)
-VALUES('session-a',1,3,'00000000-0000-0000-0000-000000000004','other-requester','other-approver','Conflicting concurrent correction','roleplay-v1',
+VALUES('session-a',1,3,'00000000-0000-0000-0000-000000000004','other-requester','other-approver','Conflicting concurrent correction','roleplay-decimal-v2',
  array_fill(950,ARRAY[5]),false,9500,array_fill(970,ARRAY[5]),false,9700);
 COMMIT;
 SQL
