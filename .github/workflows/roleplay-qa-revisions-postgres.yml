@@ -1,0 +1,36 @@
+name: Isolated QA revision registry PostgreSQL
+
+on:
+  pull_request:
+    paths:
+      - 'docs/operations/staged-sql/roleplay-qa-revisions.sql'
+      - 'scripts/ci/verify-roleplay-qa-revisions-postgres.sh'
+      - '.github/workflows/roleplay-qa-revisions-postgres.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  qa-revision-registry:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_DB: roleplay_qa_revision_test
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: isolated-ci-fixture-only
+        options: >-
+          --health-cmd "pg_isready -U postgres -d roleplay_qa_revision_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Verify staged QA revisions on disposable PostgreSQL
+        env:
+          POSTGRES_CONTAINER: ${{ job.services.postgres.id }}
+        run: bash scripts/ci/verify-roleplay-qa-revisions-postgres.sh
