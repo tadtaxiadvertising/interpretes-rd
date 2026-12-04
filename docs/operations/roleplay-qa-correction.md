@@ -24,3 +24,12 @@ Esta restricción de producto es deliberadamente provisional. No corrige resulta
 ## Evidencia de esta fase
 
 Pruebas unitarias del preview: cambio con mismo veredicto, identidad/revisión incorrecta, contexto no verificado, sesión no admitida, puntuación inconsistente, propuesta inválida, ausencia de cambio y ambos sentidos de cambio de veredicto. Pendiente CI; no existe evidencia de persistencia ni concurrencia real de correcciones. No se ha modificado el flujo de evaluación activo.
+
+
+## Registro de revisiones — diseño SQL staged
+
+PR #1520 integrado con 3/3 workflows aprobados. El borrador `staged-sql/roleplay-qa-revisions.sql` conserva la evaluación original y añade una cadena inmutable de revisiones numeradas. La FK compuesta vincula sesión y QA original y restringe desvinculación/borrado. La solicitud tiene UUID único, solicitante y aprobador distintos, motivo y versión de fórmula. El trigger bloquea primero sesión, luego QA, comprueba evidencia original y continuidad de la cadena. Rechaza cambiar el veredicto y no autoriza actualizar la nota efectiva ni el embudo. La puntuación se representa en centésimas enteras con redondeo decimal exacto; puede diferir de ties en la fórmula JS histórica. No normalizar ni corregir discrepancias automáticamente; reconciliar ambos contratos antes de activar.
+
+El esquema está fuera de migraciones activas, termina en ROLLBACK y no concede acceso de aplicación. El nuevo workflow PostgreSQL 16 desechable prueba rollback, ACL/RLS, vínculo original, cadena, duplicación de petición, veredicto, autoaprobación e inmutabilidad de las revisiones. Pendiente resultado CI. El fixture simplifica tablas y no certifica el esquema completo Prisma ni concurrencia entre escritores reales.
+
+Bloqueos pendientes: retención y borrado (incluidas FK y costes de índice), identidad/autorización real de solicitante y aprobador, consistencia de todos los lectores y nota efectiva, control de versiones e idempotencia con recuperación de recibo, verificación de propietario, historial posterior, origen grupal/secuencial y apertura, locks de destinatario y pruebas concurrentes. El trigger no bloquea modificaciones directas de las dimensiones de QA original por otros escritores privilegiados; detecta discrepancias al añadir una revisión. RLS y revocaciones directas no certifican permisos heredados, propietarios, bypass ni TRUNCATE privilegiado. No activar ni convertir a migración hasta resolver estas condiciones. Mantener congelación de despliegue.
