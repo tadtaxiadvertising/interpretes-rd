@@ -25,11 +25,12 @@ function fixture(bytes=wav()){
       audios:[{mime:'audio/wav',sizeBytes:bytes.length,sha256:digest}]}};
   const identity=prepareGroupCreationIdentity('ci-admin',key,intent);
   const input={identity,intent,claimToken:token,storageOrigin:origin};
-  const query=vi.fn().mockResolvedValue([{ok:1}]);
+  const fence={...intent.content.audios[0],path:groupAudioBatchPath(identity,token)+'/0.wav',order:0,payloadHash:identity.payloadHash};
+  const query=vi.fn(async (strings:TemplateStringsArray)=>strings.join('').includes('roleplay_group_audio_write_claims')?[fence]:[{ok:1}]);
   const db={$queryRaw:query} as unknown as Pick<Prisma.TransactionClient,'$queryRaw'>;
   const read=vi.fn(async (_path:string,_signal:AbortSignal)=>new Response(new Uint8Array(bytes)).body!);
   const path=groupAudioBatchPath(identity,token)+'/0.wav';
-  return {input,db,query,read,path,bytes};
+  return {input,db,query,read,path,bytes,fence};
 }
 describe('experimental claim-bound group audio verification',()=>{
   it('derives stable separate namespaces without exposing raw token',()=>{
@@ -47,8 +48,8 @@ describe('experimental claim-bound group audio verification',()=>{
     const result=await prepareVerifiedGroupPublication(f.db,{read:f.read},f.input);
     expect(result.verifiedAudio).toEqual([{...f.input.intent.content.audios[0],path:f.path,
       url:origin+'/storage/v1/object/public/roleplay-audio/'+f.path}]);
-    expect(f.query).toHaveBeenCalledOnce();
-    expect(f.query.mock.invocationCallOrder[0]).toBeLessThan(f.read.mock.invocationCallOrder[0]);
+    expect(f.query).toHaveBeenCalledTimes(2);
+    expect(f.query.mock.invocationCallOrder[1]).toBeLessThan(f.read.mock.invocationCallOrder[0]);
     expect(f.read).toHaveBeenCalledExactlyOnceWith(f.path,expect.any(AbortSignal));
   },60_000);
   it('never reads audio for a missing, ambiguous or unavailable claim',async()=>{
@@ -59,6 +60,16 @@ describe('experimental claim-bound group audio verification',()=>{
     }
     const f=fixture();f.query.mockRejectedValue(new Error('private database error'));
     await expect(verifyGroupAudioBatch(f.db,{read:f.read},f.input)).rejects.toMatchObject({code:'CLAIM_UNAVAILABLE'});
+    expect(f.read).not.toHaveBeenCalled();
+  });
+  it('rejects missing, extra or mismatched write fences before reading any object',async()=>{
+    const f=fixture();
+    for(const rows of [[],[f.fence,f.fence],[{...f.fence,order:1}],[{...f.fence,path:'other'}],
+      [{...f.fence,mime:'audio/mpeg'}],[{...f.fence,sizeBytes:1}],[{...f.fence,sha256:'b'.repeat(64)}],
+      [{...f.fence,payloadHash:'c'.repeat(64)}]]){
+      f.query.mockResolvedValueOnce([{ok:1}]).mockResolvedValueOnce(rows);
+      await expect(verifyGroupAudioBatch(f.db,{read:f.read},f.input)).rejects.toMatchObject({code:'CLAIM_UNAVAILABLE'});
+    }
     expect(f.read).not.toHaveBeenCalled();
   });
   it('rejects modified identity, insecure origin or unsupported mode before reads',async()=>{
