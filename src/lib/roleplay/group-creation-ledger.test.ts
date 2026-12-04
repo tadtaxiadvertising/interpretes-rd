@@ -86,10 +86,10 @@ describe('experimental group creation ledger',()=>{
     const none=buildGroupReceipt(identity,[{recipientId:1,status:'blocked'},{recipientId:2,status:'unavailable'}],[]);
     const {db,query}=fixture();
     query.mockResolvedValueOnce([{...row,status:'NO_CREATIONS',receipt:none}]).mockResolvedValueOnce([{...row,status:'IN_PROGRESS',receipt:null,completedAt:null}]).mockResolvedValueOnce([]);
-    const load=vi.fn();
+    const load=vi.fn().mockResolvedValue([]);
     expect(await lookupGroupCreationReceipt(db,'admin-1',key,load)).toEqual(none);
     expect(await lookupGroupCreationReceipt(db,'admin-1',key,load)).toEqual({status:'IN_PROGRESS'});
     expect(await lookupGroupCreationReceipt(db,'admin-1',key,load)).toEqual({status:'NOT_FOUND'});
-    expect(load).not.toHaveBeenCalled();
+    expect(load).toHaveBeenCalledExactlyOnceWith([]);
   });
 });

@@ -153,50 +153,70 @@ none='{"status":"NO_CREATIONS","requestedCount":2,"createdCount":0,"skippedCount
 [[ "$(cat "$workdir/none")" == 1 ]]
 [[ "$(db -c "SELECT status FROM public.roleplay_group_creation_requests WHERE actor_user_id='admin-2'")" == NO_CREATIONS ]]
 [[ "$(db -c "SELECT count(*) FROM public.roleplay_sessions")" == 1 ]]
-# Run the evidence reader's actual SELECT against both staged schemas and
-# synthetic session/scenario rows. No production schema or credentials.
+# The provenance schema refuses historical claims. Use a SECOND disposable
+# database so the earlier legacy ledger checks stay intact.
+docker exec -i "$POSTGRES_CONTAINER" createdb -U postgres roleplay_group_evidence_test
+db() {
+  docker exec -i "$POSTGRES_CONTAINER" psql -X -q -A -t -v ON_ERROR_STOP=1 -U postgres -d roleplay_group_evidence_test "$@"
+}
+[[ "$(db -c 'SELECT current_database()')" == roleplay_group_evidence_test ]]
 db <<'SQL'
 CREATE TABLE public.recruitment_candidates(id integer PRIMARY KEY);
 CREATE TABLE public.interpreters(id integer PRIMARY KEY);
 INSERT INTO public.recruitment_candidates VALUES (1),(2);
 INSERT INTO public.interpreters VALUES (9);
-ALTER TABLE public.roleplay_sessions ADD COLUMN interpreter_id integer;
-UPDATE public.roleplay_sessions SET interpreter_id=9 WHERE id='s1';
-CREATE TABLE public.roleplay_scenarios(id text PRIMARY KEY, session_id text NOT NULL REFERENCES public.roleplay_sessions(id), "order" integer NOT NULL);
-INSERT INTO public.roleplay_scenarios VALUES ('turn1','s1',0);
+CREATE TABLE public.roleplay_sessions(id text PRIMARY KEY,recruitment_candidate_id integer,interpreter_id integer);
+CREATE TABLE public.roleplay_scenarios(id text PRIMARY KEY,session_id text NOT NULL REFERENCES public.roleplay_sessions(id),"order" integer NOT NULL);
+INSERT INTO public.roleplay_sessions VALUES ('legacy',1,9);
 SQL
-registry="$root/docs/operations/staged-sql/roleplay-sequential-registry.sql"
-python3 - "$registry" <<'PY' | db
-import pathlib,re,sys
+for schema in roleplay-sequential-registry.sql roleplay-group-creation-requests.sql roleplay-group-session-provenance.sql; do
+  python3 - "$root/docs/operations/staged-sql/$schema" <<'PY' | db
+import pathlib,sys
 s=pathlib.Path(sys.argv[1]).read_text().rstrip()
 assert s.splitlines().count('BEGIN;')==1
 assert s.splitlines().count('ROLLBACK;')==1 and s.endswith('ROLLBACK;')
 print(s[:-len('ROLLBACK;')]+'COMMIT;')
 PY
+done
+claim admin-1 "$token1" < "$workdir/claim.sql" >/dev/null
+claim admin-2 "$token2" < "$workdir/claim.sql" >/dev/null
+db <<'SQL'
+BEGIN;
+INSERT INTO public.roleplay_sessions(id,recruitment_candidate_id,interpreter_id,group_actor_user_id,group_request_key)
+VALUES ('s1',1,9,'admin-1','123e4567-e89b-42d3-a456-426614174000'),
+       ('foreign',1,9,'admin-2','123e4567-e89b-42d3-a456-426614174000');
+INSERT INTO public.roleplay_scenarios VALUES ('turn1','s1',0),('foreign-turn','foreign',0);
+UPDATE public.roleplay_group_creation_requests SET status='COMPLETED',completed_at=now(),
+ receipt='{"status":"COMPLETED","recipients":[{"recipientId":1,"status":"created","sessionId":"s1"},{"recipientId":2,"status":"blocked"}]}' WHERE actor_user_id='admin-1';
+UPDATE public.roleplay_group_creation_requests SET status='COMPLETED',completed_at=now(),
+ receipt='{"status":"COMPLETED","recipients":[{"recipientId":1,"status":"created","sessionId":"foreign"},{"recipientId":2,"status":"blocked"}]}' WHERE actor_user_id='admin-2';
+COMMIT;
+SQL
 python3 - "$root/src/lib/roleplay/group-creation-evidence.ts" "$workdir" <<'PY'
 import pathlib,re,sys
 source=pathlib.Path(sys.argv[1]).read_text()
 matches=re.findall(r'\x60([^\x60]*?FROM public\.roleplay_sessions s[^\x60]*)\x60',source,re.S)
 assert len(matches)==1
 sql=matches[0].strip()
-assert sql.count('${JSON.stringify(ids)}')==1
-sql=sql.replace('${JSON.stringify(ids)}',":'ids'")
-assert '${' not in sql
-# Return JSON so assertions do not depend on column order or psql formatting.
+mapping={'actor':":'actor'",'key':":'key'",'MAX_CUSTOM_ROLEPLAY_RECIPIENTS+1':'51'}
+sql=re.sub(r'\$\{([^}]+)\}',lambda m:mapping[m.group(1)],sql)
 (pathlib.Path(sys.argv[2])/'evidence.sql').write_text('SELECT row_to_json(evidence) FROM ('+sql+') evidence;\n')
 PY
 read_evidence() {
-  { printf 'BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY;\n'; cat "$workdir/evidence.sql"; printf 'COMMIT;\n'; } | db -v ids="$1"
+  { printf 'BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY;\n'; cat "$workdir/evidence.sql"; printf 'COMMIT;\n'; } | db -v actor="$1" -v key="$key"
 }
-read_evidence '["s1","missing"]' > "$workdir/unbound"
-python3 - "$workdir/unbound" <<'PY'
+read_evidence admin-1 > "$workdir/unbound"
+read_evidence admin-2 > "$workdir/foreign"
+[[ -z "$(read_evidence admin-3)" ]]
+python3 - "$workdir/unbound" "$workdir/foreign" <<'PY'
 import json,pathlib,sys
-rows=[json.loads(line) for line in pathlib.Path(sys.argv[1]).read_text().splitlines()]
-assert len(rows)==1
-r=rows[0]
+r=json.loads(pathlib.Path(sys.argv[1]).read_text())
+f=json.loads(pathlib.Path(sys.argv[2]).read_text())
 assert r['sessionId']=='s1' and r['candidateId']==1 and r['interpreterId']==9
+assert r['originActor']=='admin-1' and r['originKey']=='123e4567-e89b-42d3-a456-426614174000'
 assert r['bindingSessionId'] is None and r['sealed'] is None
 assert r['scenarioCount']==1 and r['distinctOrders']==1 and r['firstOrder']==r['lastOrder']==0
+assert f['sessionId']=='foreign' and f['originActor']=='admin-2'
 PY
 db <<'SQL'
 INSERT INTO public.roleplay_projects(id,created_by) VALUES ('00000000-0000-0000-0000-000000000001','fixture');
@@ -208,7 +228,7 @@ INSERT INTO public.roleplay_project_assignments(session_id,version_id,part_numbe
 VALUES ('s1','00000000-0000-0000-0000-000000000011',1,repeat('a',64),1);
 INSERT INTO public.roleplay_scenarios VALUES ('turn2','s1',0);
 SQL
-read_evidence '["s1"]' > "$workdir/bound"
+read_evidence admin-1 > "$workdir/bound"
 python3 - "$workdir/bound" <<'PY'
 import json,pathlib,sys
 r=json.loads(pathlib.Path(sys.argv[1]).read_text())

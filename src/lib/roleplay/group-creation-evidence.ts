@@ -4,10 +4,12 @@ import { MAX_CUSTOM_ROLEPLAY_RECIPIENTS, MAX_CUSTOM_ROLEPLAY_RECIPIENT_ID } from
 import { ROLEPLAY_MAX_SCENARIOS } from '@/lib/roleplay-limits';
 import { GroupLedgerError, lookupGroupCreationReceipt, type GroupReceiptLookup } from './group-creation-ledger';
 import type { GroupSessionEvidence } from './group-creation-contract';
+import { parseRoleplayReceiptRequest } from './creation-receipt';
 
 type Reader=Pick<Prisma.TransactionClient,'$queryRaw'>;
 type EvidenceRow={
   sessionId:string;candidateId:number|null;interpreterId:number|null;
+  originActor:string;originKey:string;
   bindingSessionId:string|null;bindingCandidateId:number|null;bindingInterpreterId:number|null;
   versionId:string|null;partNumber:number|null;partDigest:string|null;sealed:boolean|null;
   verifiedPartDigest:string|null;
@@ -23,14 +25,16 @@ const validOwner=(value:unknown):boolean=>value===null||
  * receipts: a missing registry must not be interpreted as no binding.
  * All rows come from the supplied transaction, never from request metadata.
  * No audio, names, invitation tokens or QA contents are read. */
-export async function loadGroupSessionEvidence(tx:Reader,ids:readonly string[]):Promise<GroupSessionEvidence[]>{
+export async function loadGroupSessionEvidence(tx:Reader,actor:string,key:string,ids:readonly string[]):Promise<GroupSessionEvidence[]>{
+  if(typeof actor!=='string'||!actor.trim()||actor.length>256) throw new GroupLedgerError('INVALID_REQUEST');
+  try{parseRoleplayReceiptRequest({requestKey:key});}catch{throw new GroupLedgerError('INVALID_REQUEST');}
   if(!Array.isArray(ids)||ids.length>MAX_CUSTOM_ROLEPLAY_RECIPIENTS||
     ids.some(id=>typeof id!=='string'||!SESSION_ID.test(id))||new Set(ids).size!==ids.length)
     throw new GroupLedgerError('INVALID_REQUEST');
-  if(ids.length===0) return [];
   const rows=await tx.$queryRaw<EvidenceRow[]>`
     SELECT s.id AS "sessionId", s.recruitment_candidate_id AS "candidateId",
-      s.interpreter_id AS "interpreterId", a.session_id AS "bindingSessionId",
+      s.interpreter_id AS "interpreterId", s.group_actor_user_id AS "originActor",
+      s.group_request_key::text AS "originKey", a.session_id AS "bindingSessionId",
       a.candidate_id AS "bindingCandidateId", a.interpreter_id AS "bindingInterpreterId",
       a.version_id::text AS "versionId", a.part_number AS "partNumber",
       a.part_digest AS "partDigest", v.sealed, p.part_digest AS "verifiedPartDigest",
@@ -45,13 +49,15 @@ export async function loadGroupSessionEvidence(tx:Reader,ids:readonly string[]):
         min(r."order") AS first_order, max(r."order") AS last_order
       FROM public.roleplay_scenarios r WHERE r.session_id=s.id
     ) counts
-    WHERE s.id IN (SELECT jsonb_array_elements_text(${JSON.stringify(ids)}::jsonb))
+    WHERE s.group_actor_user_id=${actor} AND s.group_request_key=${key}::uuid
     ORDER BY s.id
+    LIMIT ${MAX_CUSTOM_ROLEPLAY_RECIPIENTS+1}
   `;
   const seen=new Set<string>();
   const evidence:GroupSessionEvidence[]=[];
   for(const row of rows){
-    if(!row||!ids.includes(row.sessionId)||seen.has(row.sessionId)) return [];
+    if(!row||row.originActor!==actor||row.originKey!==key||!ids.includes(row.sessionId)||seen.has(row.sessionId))
+      throw new GroupLedgerError('COMPLETION_REJECTED');
     seen.add(row.sessionId);
     if(!validOwner(row.candidateId)||!validOwner(row.interpreterId)||
       (row.candidateId===null&&row.interpreterId===null)||
@@ -73,7 +79,8 @@ export async function loadGroupSessionEvidence(tx:Reader,ids:readonly string[]):
     evidence.push({sessionId:row.sessionId,candidateId:row.candidateId,interpreterId:row.interpreterId,projectPart,scenarioCount:row.scenarioCount});
   }
   // No partial evidence: a deleted or altered session prevents confirmation.
-  return evidence.length===ids.length?evidence:[];
+  if(evidence.length!==ids.length) throw new GroupLedgerError('COMPLETION_REJECTED');
+  return evidence;
 }
 
 /** Future authenticated service entrypoint. One read-only repeatable-read
@@ -86,7 +93,7 @@ export async function recoverGroupReceiptSnapshot(
   try{
     return await db.$transaction(async tx=>{
       await tx.$executeRaw`SET TRANSACTION READ ONLY`;
-      return lookupGroupCreationReceipt(tx,actor,key,ids=>loadGroupSessionEvidence(tx,ids));
+      return lookupGroupCreationReceipt(tx,actor,key,ids=>loadGroupSessionEvidence(tx,actor,key,ids));
     },{isolationLevel:'RepeatableRead'});
   }catch(error){
     if(error instanceof GroupLedgerError) throw error;
