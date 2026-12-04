@@ -80,6 +80,25 @@ describe('experimental QA correction preview', () => {
       .toEqual({ allowed: false, reason: 'verdict-change' });
   });
 
+  it('rejects historical evidence when exact rounding would change its recorded verdict', () => {
+    const dimensions = {...dims(7),protocol:3.57,interpretation:10};
+    expect(previewRoleplayQaCorrection(
+      {...original,dimensions,totalScore:69.99},
+      {...proposal,dimensions:dims(6)},context,
+    )).toEqual({allowed:false,reason:'formula-disagreement'});
+  });
+
+  it('rejects a proposed correction whose two formulas disagree', () => {
+    const dimensions = {...dims(7),protocol:3.57,interpretation:10};
+    expect(previewRoleplayQaCorrection(original,{...proposal,dimensions},context))
+      .toEqual({allowed:false,reason:'formula-disagreement'});
+  });
+
+  it('exposes the exact scoring version only for compatible previews', () => {
+    expect(previewRoleplayQaCorrection(original,proposal,context))
+      .toMatchObject({allowed:true,formulaVersion:'roleplay-decimal-v2',activationAuthorized:false});
+  });
+
   it('permits preview of a failed-to-failed score change without authorizing writes', () => {
     expect(previewRoleplayQaCorrection(
       { ...original, dimensions: dims(6), totalScore: 60 },
