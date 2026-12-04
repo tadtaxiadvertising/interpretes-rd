@@ -1,5 +1,6 @@
 // @vitest-environment node
-import { randomUUID } from 'node:crypto';
+import { createHash,randomUUID } from 'node:crypto';
+import { recoverGroupAudioSlot,writeGroupAudioSlotOnce } from './group-audio-write-fence';
 import { readFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { Client } from 'pg';
@@ -28,7 +29,7 @@ describe.skipIf(!enabled)('isolated real Prisma group publisher',()=>{
       const fresh=await setup.query<{ok:boolean}>("SELECT current_database()='roleplay_group_publisher_test' AND to_regclass('public.roleplay_sessions') IS NULL AND to_regclass('public.roleplay_group_creation_requests') IS NULL AS ok");
       expect(fresh.rows[0]?.ok).toBe(true);
       await setup.query(await readFile(resolve(process.cwd(),'scripts/ci/fixtures/roleplay-group-publisher.sql'),'utf8'));
-      for(const name of ['roleplay-sequential-registry.sql','roleplay-group-creation-requests.sql','roleplay-group-session-provenance.sql']){
+      for(const name of ['roleplay-sequential-registry.sql','roleplay-group-creation-requests.sql','roleplay-group-session-provenance.sql','roleplay-group-audio-write-claims.sql']){
         const sql=(await readFile(resolve(process.cwd(),'docs/operations/staged-sql',name),'utf8')).trimEnd();
         expect(sql.split('\n').filter(line=>line==='BEGIN;')).toHaveLength(1);
         expect(sql.split('\n').filter(line=>line==='ROLLBACK;')).toHaveLength(1);
@@ -47,6 +48,32 @@ describe.skipIf(!enabled)('isolated real Prisma group publisher',()=>{
         const path=groupAudioBatchPath(f.identity,claimToken)+'/0.mp3';
         return {...f,claimToken,verifiedAudio:[{...f.intent.content.audios[0],path,url:origin+'/storage/v1/object/public/roleplay-audio/'+path}]};
       };
+      // Actual DB fence, two independent Prisma clients, synthetic provider.
+      const wav=Buffer.alloc(16044);
+      wav.write('RIFF',0);wav.writeUInt32LE(wav.length-8,4);wav.write('WAVEfmt ',8);
+      wav.writeUInt32LE(16,16);wav.writeUInt16LE(1,20);wav.writeUInt16LE(1,22);
+      wav.writeUInt32LE(8000,24);wav.writeUInt32LE(16000,28);wav.writeUInt16LE(2,32);
+      wav.writeUInt16LE(16,34);wav.write('data',36);wav.writeUInt32LE(16000,40);
+      const audioIntent:GroupCreationIntent={...fixture('ci-fence',[1]).intent,
+        content:{requiresBilingualOpening:false,libraryFingerprint:null,
+          scenarios:[{title:'Synthetic fence',durationLimitSec:60,scriptPrompt:null}],
+          audios:[{mime:'audio/wav',sizeBytes:wav.length,sha256:createHash('sha256').update(wav).digest('hex')}]}};
+      const audioIdentity=prepareGroupCreationIdentity('ci-fence',randomUUID(),audioIntent);
+      const audioClaim=await claimGroupCreation(db1,audioIdentity);
+      if(audioClaim.kind!=='CLAIMED') throw new Error('Audio claim failed');
+      const audioInput={identity:audioIdentity,intent:audioIntent,claimToken:audioClaim.claimToken,storageOrigin:origin};
+      let writes=0;let stored:Uint8Array|undefined;
+      const port={
+        async writeIfAbsent(_path:string,bytes:Uint8Array){writes++;stored=new Uint8Array(bytes);throw new Error('Synthetic lost acknowledgement');},
+        async read(){if(!stored) throw new Error('Not present');return new Response(new Uint8Array(stored)).body!;},
+      };
+      const concurrentAudio=await Promise.allSettled([writeGroupAudioSlotOnce(db1,port,audioInput,0,wav),writeGroupAudioSlotOnce(db2,port,audioInput,0,wav)]);
+      expect(concurrentAudio.some(r=>r.status==='fulfilled')).toBe(true);
+      expect(writes).toBe(1);
+      expect((await recoverGroupAudioSlot(db2,{read:port.read},audioInput,0)).sha256).toBe(audioIntent.content.audios[0].sha256);
+      expect(writes).toBe(1);
+      expect((await setup.query("SELECT count(*)::int AS n FROM public.roleplay_group_audio_write_claims WHERE actor_user_id='ci-fence'")).rows[0].n).toBe(1);
+      await expect(setup.query("DELETE FROM public.roleplay_group_audio_write_claims WHERE actor_user_id='ci-fence'")).rejects.toMatchObject({code:'23514'});
       const f=fixture('ci-admin-a',[3,2,1]);
       const claims=await Promise.all([claimGroupCreation(db1,f.identity),claimGroupCreation(db2,f.identity)]);
       const winners=claims.filter(c=>c.kind==='CLAIMED');
