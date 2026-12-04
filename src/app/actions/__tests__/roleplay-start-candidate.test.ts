@@ -129,7 +129,10 @@ describe('startCandidateRoleplay', () => {
     m.candidateFindUnique.mockResolvedValue({ id: 5 });
     m.advanceApplication.mockResolvedValue({ success: true, data: { advanced: true } });
     m.retryQuery.mockReset();
-    m.retryQuery.mockResolvedValue([{status:'EVALUATED',groupActor:null,groupKey:null,groupActorColumn:false,groupKeyColumn:false,sequentialColumn:false,registryPresent:false,openingRequired:null}]);
+    m.retryQuery.mockImplementation((sql: TemplateStringsArray) => Promise.resolve(
+      sql.join('').includes('FOR SHARE OF q') ? [{ failed: 1 }] :
+        [{status:'EVALUATED',groupActor:null,groupKey:null,groupActorColumn:false,groupKeyColumn:false,sequentialColumn:false,registryPresent:false,openingRequired:null}],
+    ));
     m.applicationFindFirst.mockResolvedValue({ id: 'app-1', status: 'ROLEPLAY_PENDING' });
     m.sessionFindFirst.mockResolvedValue(null);
     m.sessionCreate.mockResolvedValue({ id: 'sess-new', status: 'STARTED' });
@@ -392,6 +395,31 @@ describe('startCandidateRoleplay', () => {
     expect(m.cookieSet).toHaveBeenCalledWith('roleplay_session', 'sess-retry', expect.any(Object));
   });
 
+  it('rejects a previously failing evaluation when the locked current QA no longer qualifies', async () => {
+    m.applicationFindFirst.mockResolvedValue({ id: 'app-1', status: 'ROLEPLAY_REVIEW' });
+    m.sessionFindFirst.mockResolvedValue({
+      ...ASSIGNED_SESSION, status: 'EVALUATED', qaScore: { totalScore: 60, criticalError: false },
+    });
+    m.retryQuery.mockResolvedValueOnce([{
+      status: 'EVALUATED', groupActor: null, groupKey: null,
+      groupActorColumn: false, groupKeyColumn: false, sequentialColumn: false,
+      registryPresent: false, openingRequired: null,
+    }]).mockResolvedValueOnce([]);
+
+    expect(await startCandidateRoleplay()).toMatchObject({ success: false, code: 'CONFLICT' });
+    expect(m.retryQuery).toHaveBeenCalledTimes(2);
+    const [sql, ...params] = m.retryQuery.mock.calls[1];
+    expect(sql.join('')).toContain('JOIN public.qa_scores q ON q.id = s.qa_score_id');
+    expect(sql.join('')).toContain('q.production_log_id IS NULL');
+    expect(sql.join('')).toContain('q.critical_error IS TRUE');
+    expect(sql.join('')).toContain('FOR SHARE OF q');
+    expect(params).toEqual(['sess-assigned', 5, 70]);
+    expect(m.advanceApplication).not.toHaveBeenCalled();
+    expect(m.sessionCreate).not.toHaveBeenCalled();
+    expect(m.accessUpsert).not.toHaveBeenCalled();
+    expect(m.cookieSet).not.toHaveBeenCalled();
+  });
+
   it('blocks a private group retry before any legacy transition or session creation',async()=>{
     const reference='private-base/bulk-123e4567-e89b-12d3-0456-426614174000/0.wav';
     m.applicationFindFirst.mockResolvedValue({id:'app-1',status:'ROLEPLAY_REVIEW'});
@@ -460,12 +488,12 @@ describe('startCandidateRoleplay', () => {
         status: 'EVALUATED', groupActor: null, groupKey: null,
         groupActorColumn: false, groupKeyColumn: false, sequentialColumn: false,
         registryPresent: false, openingRequired: 'true',
-      }]).mockImplementationOnce((_sql, id: string) => Promise.resolve([{ id, updatedAt: new Date() }]));
+      }]).mockResolvedValueOnce([{ failed: 1 }]).mockImplementationOnce((_sql, id: string) => Promise.resolve([{ id, updatedAt: new Date() }]));
 
       const result = await startCandidateRoleplay();
       expect(result).toMatchObject({ success: true });
-      expect(m.retryQuery).toHaveBeenCalledTimes(2);
-      const [sql, id, interpreterId, candidateId, audioUrl, audioPath, status] = m.retryQuery.mock.calls[1];
+      expect(m.retryQuery).toHaveBeenCalledTimes(3);
+      const [sql, id, interpreterId, candidateId, audioUrl, audioPath, status] = m.retryQuery.mock.calls[2];
       expect(sql.join('')).toContain('requires_bilingual_opening');
       expect(sql.join('')).toContain('CURRENT_TIMESTAMP, CURRENT_TIMESTAMP, 0, true');
       expect([interpreterId, candidateId, audioUrl, audioPath, status]).toEqual([null, 5, reference, reference, 'STARTED']);

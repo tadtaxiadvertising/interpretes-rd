@@ -74,6 +74,9 @@ jobs:
       - name: Verify call reconciliation SQL on isolated PostgreSQL
         run: npx tsx scripts/ci/verify-call-production-audit-query.ts
 
+      - name: Verify retry QA locks on isolated PostgreSQL
+        run: npx tsx scripts/ci/verify-roleplay-retry-postgres.ts
+
       - name: Verify Roleplay and deployment-preflight test harness
         run: npx vitest run src/app/admin/roleplays/studio/compact-editor.test.tsx src/lib/deployment-preflight.test.ts
 
