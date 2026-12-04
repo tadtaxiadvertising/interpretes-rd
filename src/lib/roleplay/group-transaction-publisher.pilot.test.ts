@@ -8,6 +8,7 @@ import { PrismaPg } from '@prisma/adapter-pg';
 import { describe,it,expect } from 'vitest';
 import { prepareGroupCreationIdentity,type GroupCreationIntent } from './group-creation-contract';
 import { claimGroupCreation } from './group-creation-ledger';
+import { groupAudioBatchPath } from './group-audio-batch-path';
 import { publishVerifiedGroupTransaction } from './group-transaction-publisher';
 import { recoverGroupReceiptSnapshot } from './group-creation-evidence';
 
@@ -40,9 +41,11 @@ describe.skipIf(!enabled)('isolated real Prisma group publisher',()=>{
           recipientIds:ids,projectPart:null,content:{requiresBilingualOpening:false,libraryFingerprint:null,
             scenarios:[{title:'Synthetic fixture',durationLimitSec:60,scriptPrompt:null}],
             audios:[{mime:'audio/mpeg',sizeBytes:10,sha256:'a'.repeat(64)}]}};
-        const path='base/bulk-'+randomUUID()+'/0.mp3';
-        return {identity:prepareGroupCreationIdentity(actor,requestKey,intent),intent,storageOrigin:origin,
-          verifiedAudio:[{...intent.content.audios[0],path,url:origin+'/storage/v1/object/public/roleplay-audio/'+path}]};
+        return {identity:prepareGroupCreationIdentity(actor,requestKey,intent),intent,storageOrigin:origin};
+      };
+      const withClaim=(f:ReturnType<typeof fixture>,claimToken:string)=>{
+        const path=groupAudioBatchPath(f.identity,claimToken)+'/0.mp3';
+        return {...f,claimToken,verifiedAudio:[{...f.intent.content.audios[0],path,url:origin+'/storage/v1/object/public/roleplay-audio/'+path}]};
       };
       const f=fixture('ci-admin-a',[3,2,1]);
       const claims=await Promise.all([claimGroupCreation(db1,f.identity),claimGroupCreation(db2,f.identity)]);
@@ -51,7 +54,7 @@ describe.skipIf(!enabled)('isolated real Prisma group publisher',()=>{
       expect(claims.filter(c=>c.kind==='IN_PROGRESS')).toHaveLength(1);
       const winner=winners[0];
       if(winner.kind!=='CLAIMED') throw new Error('No claim winner');
-      const publication={...f,claimToken:winner.claimToken};
+      const publication=withClaim(f,winner.claimToken);
       // Competing writers with the same winning token still cannot publish twice.
       const results=await Promise.allSettled([publishVerifiedGroupTransaction(db1,publication),publishVerifiedGroupTransaction(db2,publication)]);
       expect(results.filter(r=>r.status==='fulfilled')).toHaveLength(1);
@@ -69,21 +72,21 @@ describe.skipIf(!enabled)('isolated real Prisma group publisher',()=>{
       const i=fixture('ci-admin-i',[1],false);
       const ic=await claimGroupCreation(db1,i.identity);
       if(ic.kind!=='CLAIMED') throw new Error('Interpreter claim failed');
-      const ir=await publishVerifiedGroupTransaction(db1,{...i,claimToken:ic.claimToken});
+      const ir=await publishVerifiedGroupTransaction(db1,withClaim(i,ic.claimToken));
       expect(ir.createdCount).toBe(1);
       expect(await recoverGroupReceiptSnapshot(db2,i.identity.actorUserId,i.identity.requestKey)).toEqual(ir);
       // A distinct request cannot duplicate an already occupied recipient.
       const blocked=fixture('ci-admin-b',[1,2]);
       const bc=await claimGroupCreation(db1,blocked.identity);
       if(bc.kind!=='CLAIMED') throw new Error('Blocked claim failed');
-      const br=await publishVerifiedGroupTransaction(db1,{...blocked,claimToken:bc.claimToken});
+      const br=await publishVerifiedGroupTransaction(db1,withClaim(blocked,bc.claimToken));
       expect(br).toMatchObject({status:'NO_CREATIONS',createdCount:0,skippedCount:2});
       expect(await recoverGroupReceiptSnapshot(db2,blocked.identity.actorUserId,blocked.identity.requestKey)).toEqual(br);
       // Fixture trigger throws on candidate 5, after candidate 4's writes.
       const bad=fixture('ci-admin-fail',[4,5]);
       const fc=await claimGroupCreation(db1,bad.identity);
       if(fc.kind!=='CLAIMED') throw new Error('Failure claim failed');
-      await expect(publishVerifiedGroupTransaction(db1,{...bad,claimToken:fc.claimToken})).rejects.toMatchObject({code:'STORE_UNAVAILABLE'});
+      await expect(publishVerifiedGroupTransaction(db1,withClaim(bad,fc.claimToken))).rejects.toMatchObject({code:'STORE_UNAVAILABLE'});
       expect(await count('ci-admin-fail')).toBe(0);
       expect(await recoverGroupReceiptSnapshot(db2,bad.identity.actorUserId,bad.identity.requestKey)).toEqual({status:'IN_PROGRESS'});
       const orphans=await setup.query<{n:number}>("SELECT (SELECT count(*) FROM public.roleplay_scenarios r LEFT JOIN public.roleplay_sessions s ON s.id=r.session_id WHERE s.id IS NULL)::int+(SELECT count(*) FROM public.roleplay_access a LEFT JOIN public.roleplay_sessions s ON s.id=a.session_id WHERE s.id IS NULL)::int AS n");

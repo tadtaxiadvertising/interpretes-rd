@@ -2,17 +2,19 @@ import {describe,it,expect,vi} from 'vitest';
 vi.mock('server-only',()=>({}));
 import type {Prisma,PrismaClient} from '@prisma/client';
 import {publishVerifiedGroupTransaction} from './group-transaction-publisher';
+import {groupAudioBatchPath} from './group-audio-batch-path';
 import {prepareGroupCreationIdentity,type GroupCreationIntent} from './group-creation-contract';
 
 const key='123e4567-e89b-42d3-a456-426614174000';
 const token='123e4567-e89b-42d3-a456-426614174001';
 const origin='https://fixture.invalid';
-const path='base/bulk-123e4567-e89b-42d3-a456-426614174002/0.mp3';
 function input(candidate=true){
   const intent:GroupCreationIntent={recipientType:candidate?'selected-candidates':'selected-interpreters',recipientIds:[3,1,2],projectPart:null,
     content:{requiresBilingualOpening:false,libraryFingerprint:null,scenarios:[{title:'Fixture',durationLimitSec:60,scriptPrompt:null}],
       audios:[{mime:'audio/mpeg',sizeBytes:10,sha256:'a'.repeat(64)}]}};
-  return {intent,identity:prepareGroupCreationIdentity('admin-1',key,intent),claimToken:token,storageOrigin:origin,
+  const identity=prepareGroupCreationIdentity('admin-1',key,intent);
+  const path=groupAudioBatchPath(identity,token)+'/0.mp3';
+  return {intent,identity,claimToken:token,storageOrigin:origin,
     verifiedAudio:[{...intent.content.audios[0],path,url:origin+'/storage/v1/object/public/roleplay-audio/'+path}]};
 }
 function fixture(candidate=true){
@@ -63,6 +65,7 @@ describe('experimental verified group transaction publisher',()=>{
     const base=input();
     for(const bad of [
       {...base,claimToken:'bad'},
+      {...base,claimToken:'123e4567-e89b-42d3-a456-426614174002'},
       {...base,intent:{...base.intent,recipientIds:[1,2]}},
       {...base,intent:{...base.intent,content:{...base.intent.content,requiresBilingualOpening:true}}},
       {...base,verifiedAudio:[{...base.verifiedAudio[0],url:'https://other.invalid/audio.mp3'}]},
