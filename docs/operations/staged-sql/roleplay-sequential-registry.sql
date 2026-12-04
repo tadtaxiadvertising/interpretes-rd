@@ -77,6 +77,19 @@ CREATE TRIGGER roleplay_project_part_guard
 BEFORE INSERT OR UPDATE OR DELETE ON public.roleplay_project_parts
 FOR EACH ROW EXECUTE FUNCTION public.guard_sequential_project_part();
 
+-- Declarative ownership prevents later legacy UPDATEs (including concurrent
+-- changes at higher isolation) from detaching a bound session. Candidate
+-- precedence is preserved even when a provisional interpreter ID exists.
+-- STORED generated column can rewrite the existing table: assess lock/disk
+-- costs before considering any actual migration.
+ALTER TABLE public.roleplay_sessions ADD COLUMN sequential_owner_key TEXT
+  GENERATED ALWAYS AS (CASE WHEN recruitment_candidate_id IS NOT NULL
+    THEN 'candidate:' || recruitment_candidate_id::text
+    WHEN interpreter_id IS NOT NULL THEN 'interpreter:' || interpreter_id::text
+    ELSE NULL END) STORED;
+ALTER TABLE public.roleplay_sessions ADD CONSTRAINT roleplay_session_sequential_owner_key
+  UNIQUE (id, sequential_owner_key);
+
 CREATE TABLE public.roleplay_project_assignments (
   session_id TEXT PRIMARY KEY REFERENCES public.roleplay_sessions(id) ON DELETE RESTRICT,
   version_id UUID NOT NULL,
@@ -85,8 +98,13 @@ CREATE TABLE public.roleplay_project_assignments (
   part_digest TEXT NOT NULL,
   candidate_id INTEGER REFERENCES public.recruitment_candidates(id) ON DELETE RESTRICT,
   interpreter_id INTEGER REFERENCES public.interpreters(id) ON DELETE RESTRICT,
+  owner_key TEXT GENERATED ALWAYS AS (CASE WHEN candidate_id IS NOT NULL
+    THEN 'candidate:' || candidate_id::text
+    WHEN interpreter_id IS NOT NULL THEN 'interpreter:' || interpreter_id::text
+    ELSE NULL END) STORED NOT NULL,
   created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
   CHECK (num_nonnulls(candidate_id, interpreter_id)=1),
+  FOREIGN KEY (session_id, owner_key) REFERENCES public.roleplay_sessions(id, sequential_owner_key) ON UPDATE RESTRICT ON DELETE RESTRICT,
   FOREIGN KEY (version_id, version_sealed) REFERENCES public.roleplay_project_versions(id, sealed) ON DELETE RESTRICT,
   FOREIGN KEY (version_id, part_number, part_digest) REFERENCES public.roleplay_project_parts(version_id, part_number, part_digest) ON DELETE RESTRICT
 );
@@ -99,7 +117,7 @@ ON public.roleplay_project_assignments(version_id,part_number,part_digest);
 
 -- Verify the existing session's authoritative owner when binding. Legacy
 -- candidate-owned sessions may also have interpreter_id; candidate wins.
--- This does NOT yet prevent later ownership mutation through legacy writers.
+-- The composite foreign key additionally prevents later changes of effective owner.
 CREATE FUNCTION public.guard_sequential_project_assignment() RETURNS trigger
 LANGUAGE plpgsql SET search_path = pg_catalog, public AS $guard$
 DECLARE owner_candidate INTEGER; owner_interpreter INTEGER;
@@ -128,6 +146,20 @@ REVOKE ALL ON TABLE public.roleplay_projects, public.roleplay_project_versions,
   public.roleplay_project_parts, public.roleplay_project_assignments FROM PUBLIC;
 REVOKE ALL ON FUNCTION public.guard_sequential_project_version(),
   public.guard_sequential_project_part(), public.guard_sequential_project_assignment() FROM PUBLIC;
+
+-- Revoke direct grants from standard Supabase client roles if present.
+-- Memberships, other custom roles and owner/bypass access still require audit.
+DO $acl$
+DECLARE role_name TEXT;
+BEGIN
+  FOREACH role_name IN ARRAY ARRAY['anon','authenticated','service_role'] LOOP
+    IF EXISTS (SELECT 1 FROM pg_catalog.pg_roles WHERE rolname=role_name) THEN
+      EXECUTE format('REVOKE ALL ON TABLE public.roleplay_projects, public.roleplay_project_versions, public.roleplay_project_parts, public.roleplay_project_assignments FROM %I',role_name);
+      EXECUTE format('REVOKE ALL ON FUNCTION public.guard_sequential_project_version(), public.guard_sequential_project_part(), public.guard_sequential_project_assignment() FROM %I',role_name);
+    END IF;
+  END LOOP;
+END
+$acl$;
 
 -- Deliberately roll back even if opened accidentally in psql. To test,
 -- an isolated fixture harness must explicitly replace this final rollback.

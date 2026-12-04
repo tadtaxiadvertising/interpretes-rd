@@ -1,0 +1,36 @@
+name: Isolated sequential registry PostgreSQL
+
+on:
+  pull_request:
+    paths:
+      - 'docs/operations/staged-sql/roleplay-sequential-registry.sql'
+      - 'scripts/ci/verify-roleplay-sequential-registry-postgres.sh'
+      - '.github/workflows/roleplay-sequential-registry-postgres.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  sequential-registry:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_DB: roleplay_sequential_test
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: isolated-ci-fixture-only
+        options: >-
+          --health-cmd "pg_isready -U postgres -d roleplay_sequential_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Verify staged registry on disposable PostgreSQL
+        env:
+          POSTGRES_CONTAINER: ${{ job.services.postgres.id }}
+        run: bash scripts/ci/verify-roleplay-sequential-registry-postgres.sh
