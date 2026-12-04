@@ -50,7 +50,7 @@ CREATE TABLE public.roleplay_qa_revisions (
   requested_by TEXT NOT NULL CHECK(length(btrim(requested_by)) BETWEEN 1 AND 256),
   approved_by TEXT NOT NULL CHECK(length(btrim(approved_by)) BETWEEN 1 AND 256),
   reason TEXT NOT NULL CHECK(length(btrim(reason)) BETWEEN 10 AND 1000),
-  formula_version TEXT NOT NULL CHECK(formula_version='roleplay-v1'),
+  formula_version TEXT NOT NULL CHECK(formula_version='roleplay-decimal-v2'),
   before_dimensions INTEGER[] NOT NULL,
   before_critical BOOLEAN NOT NULL,
   before_total INTEGER NOT NULL,
