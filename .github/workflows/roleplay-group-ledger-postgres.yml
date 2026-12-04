@@ -5,6 +5,8 @@ on:
     paths:
       - 'docs/operations/staged-sql/roleplay-group-creation-requests.sql'
       - 'src/lib/roleplay/group-creation-ledger*.ts'
+      - 'src/lib/roleplay/group-creation-evidence*.ts'
+      - 'docs/operations/staged-sql/roleplay-sequential-registry.sql'
       - 'src/lib/roleplay/group-creation-contract*.ts'
       - 'scripts/ci/verify-roleplay-group-ledger-postgres.sh'
       - '.github/workflows/roleplay-group-ledger-postgres.yml'
