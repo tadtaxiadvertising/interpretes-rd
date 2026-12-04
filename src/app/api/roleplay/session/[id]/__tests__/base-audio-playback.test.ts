@@ -66,6 +66,57 @@ describe('authorized scenario base-audio playback', () => {
     expect(m.getSignedAudioUrl).toHaveBeenCalledWith(path, 3600);
   });
 
+  it('signs private group audio for the authorized candidate and admin without returning the internal reference', async () => {
+    const ref='private-base/bulk-123e4567-e89b-12d3-0456-426614174000/0.wav';
+    m.session.baseAudioUrl=ref;m.session.baseAudioPath=ref;m.session.scenarios[0].baseAudioUrl=ref;
+    m.getSignedAudioUrl.mockResolvedValue('https://signed.test/group');
+    for(const identity of [m.identity,{userId:'admin-fixture',role:'admin',candidateId:null,interpreterId:null}]){
+      m.identity=identity;
+      const response=await GET(request(),params);
+      const body=await response.json();
+      expect(response.status).toBe(200);
+      expect(body.data.baseAudioUrl).toBe('https://signed.test/group');
+      expect(body.data.scenarios[0].baseAudioUrl).toBe('https://signed.test/group');
+      expect(JSON.stringify(body)).not.toContain(ref);
+    }
+    expect(m.getSignedAudioUrl).toHaveBeenCalledTimes(4);
+  });
+
+  it('never signs group audio for foreign users, unvalidated or consumed invites, or cancelled sessions',async()=>{
+    const ref='private-base/bulk-123e4567-e89b-12d3-0456-426614174000/0.wav';
+    m.session.baseAudioUrl=ref;m.session.baseAudioPath=ref;m.session.scenarios[0].baseAudioUrl=ref;
+    m.identity.candidateId=8;
+    expect((await GET(request(),params)).status).toBe(403);
+    m.identity={userId:'interpreter-fixture',role:'interpreter',interpreterId:9,candidateId:null};
+    m.session.interpreterId=9;
+    expect((await GET(request(),params)).status).toBe(403);
+    m.identity={userId:'candidate-user',role:'candidate',candidateId:7,interpreterId:null};
+    m.session.access.validatedAt=null;
+    let response=await GET(request(),params);
+    expect((await response.json()).data.baseAudioUrl).toBeNull();
+    m.session.access.validatedAt=new Date();m.session.access.usedAt=new Date();
+    response=await GET(request(),params);
+    expect((await response.json()).data.scenarios[0].baseAudioUrl).toBe('');
+    m.session.status='CANCELLED';
+    expect((await GET(request(),params)).status).toBe(403);
+    expect(m.getSignedAudioUrl).not.toHaveBeenCalled();
+  });
+
+  it('allows an assigned interpreter but not a different interpreter to play private group audio',async()=>{
+    const ref='private-base/bulk-123e4567-e89b-12d3-0456-426614174000/0.wav';
+    m.session.recruitmentCandidateId=null;m.session.interpreterId=9;
+    m.session.baseAudioUrl=ref;m.session.baseAudioPath=ref;m.session.scenarios[0].baseAudioUrl=ref;
+    m.identity={userId:'interpreter-fixture',role:'interpreter',interpreterId:8,candidateId:null};
+    expect((await GET(request(),params)).status).toBe(403);
+    expect(m.getSignedAudioUrl).not.toHaveBeenCalled();
+    m.identity.interpreterId=9;
+    m.getSignedAudioUrl.mockResolvedValue('https://signed.test/group');
+    const response=await GET(request(),params);
+    expect(response.status).toBe(200);
+    expect((await response.json()).data.scenarios[0].baseAudioUrl).toBe('https://signed.test/group');
+    expect(m.getSignedAudioUrl).toHaveBeenCalledTimes(2);
+  });
+
   it('does not sign a scenario before a candidate validates their invitation', async () => {
     m.session.access.validatedAt = null;
     const response = await GET(request(), params);
