@@ -1,0 +1,38 @@
+name: Isolated group ledger PostgreSQL
+
+on:
+  pull_request:
+    paths:
+      - 'docs/operations/staged-sql/roleplay-group-creation-requests.sql'
+      - 'src/lib/roleplay/group-creation-ledger*.ts'
+      - 'src/lib/roleplay/group-creation-contract*.ts'
+      - 'scripts/ci/verify-roleplay-group-ledger-postgres.sh'
+      - '.github/workflows/roleplay-group-ledger-postgres.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  group-ledger:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_DB: roleplay_group_ledger_test
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: isolated-ci-fixture-only
+        options: >-
+          --health-cmd "pg_isready -U postgres -d roleplay_group_ledger_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Verify actual group ledger SQL in disposable PostgreSQL
+        env:
+          POSTGRES_CONTAINER: ${{ job.services.postgres.id }}
+        run: bash scripts/ci/verify-roleplay-group-ledger-postgres.sh

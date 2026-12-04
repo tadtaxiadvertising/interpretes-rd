@@ -1,0 +1,156 @@
+#!/usr/bin/env bash
+# Dedicated CI container only. Never use DATABASE_URL or application secrets.
+set -euo pipefail
+: "${POSTGRES_CONTAINER:?Dedicated PostgreSQL service container required}"
+root="$(cd "$(dirname "$0")/../.." && pwd)"
+db() {
+  docker exec -i "$POSTGRES_CONTAINER" psql -X -q -A -t -v ON_ERROR_STOP=1 -U postgres -d roleplay_group_ledger_test "$@"
+}
+[[ "$(db -c 'SELECT current_database()')" == roleplay_group_ledger_test ]]
+[[ "$(db -c "SELECT to_regclass('public.roleplay_group_creation_requests') IS NULL AND to_regclass('public.roleplay_sessions') IS NULL")" == t ]]
+workdir="$(mktemp -d)"
+trap 'rm -rf "$workdir"' EXIT
+schema="$root/docs/operations/staged-sql/roleplay-group-creation-requests.sql"
+db <<'SQL'
+CREATE ROLE anon NOLOGIN;
+CREATE ROLE authenticated NOLOGIN;
+CREATE ROLE service_role NOLOGIN;
+ALTER DEFAULT PRIVILEGES GRANT SELECT,INSERT,UPDATE,DELETE,TRUNCATE ON TABLES TO anon,authenticated,service_role;
+ALTER DEFAULT PRIVILEGES GRANT EXECUTE ON FUNCTIONS TO anon,authenticated,service_role;
+CREATE TABLE public.roleplay_sessions(id text PRIMARY KEY, recruitment_candidate_id integer NOT NULL);
+SQL
+db < "$schema"
+[[ "$(db -c "SELECT to_regclass('public.roleplay_group_creation_requests') IS NULL")" == t ]]
+python3 - "$schema" <<'PY' | db
+import pathlib,re,sys
+source=pathlib.Path(sys.argv[1]).read_text().rstrip()
+assert len(re.findall(r'^BEGIN;$',source,re.M))==1
+assert len(re.findall(r'^ROLLBACK;$',source,re.M))==1 and source.endswith('ROLLBACK;')
+print(source[:-len('ROLLBACK;')]+'COMMIT;')
+PY
+# Exercise the actual tagged SQL templates from the adapter, not independently
+# rewritten equivalents. Substitute only allowlisted parameters with psql
+# quoted variables. Any unexpected template modification fails the test.
+python3 - "$root/src/lib/roleplay/group-creation-ledger.ts" "$workdir" <<'PY'
+import pathlib,re,sys
+source=pathlib.Path(sys.argv[1]).read_text()
+out=pathlib.Path(sys.argv[2])
+mapping={
+ 'actor': 'actor', 'key':'key',
+ 'identity.actorUserId':'actor','identity.requestKey':'key',
+ 'identity.payloadHash':'hash','JSON.stringify(identity)':'identity',
+ 'token':'token','claimToken':'token',
+ 'receipt.status':'status','JSON.stringify(receipt)':'receipt',
+}
+templates=re.findall(r'\x60([^\x60]*?(?:FROM|INTO|UPDATE) public\.roleplay_group_creation_requests[^\x60]*)\x60',source,re.S)
+assert len(templates)==3, f'Expected three ledger SQL templates, got {len(templates)}'
+for name,anchor in [('read','SELECT actor_user_id'),('claim','INSERT INTO'),('complete','UPDATE public')]:
+    matches=[s for s in templates if anchor in s]
+    assert len(matches)==1, name
+    sql=re.sub(r'\$\{([^}]+)\}',lambda m: ":'"+mapping[m.group(1)]+"'",matches[0].strip())
+    assert '${' not in sql
+    (out/(name+'.sql')).write_text(sql+';\n')
+PY
+db <<'SQL'
+DO $test$
+DECLARE r text;
+BEGIN
+  IF NOT (SELECT relrowsecurity FROM pg_class WHERE oid='public.roleplay_group_creation_requests'::regclass) THEN RAISE EXCEPTION 'Missing RLS'; END IF;
+  FOREACH r IN ARRAY ARRAY['anon','authenticated','service_role'] LOOP
+    IF has_table_privilege(r,'public.roleplay_group_creation_requests','SELECT,INSERT,UPDATE,DELETE,TRUNCATE')
+      OR has_function_privilege(r,'public.guard_roleplay_group_creation_request()','EXECUTE')
+    THEN RAISE EXCEPTION 'Unexpected grants for %',r; END IF;
+  END LOOP;
+END
+$test$;
+SQL
+key='123e4567-e89b-42d3-a456-426614174000'
+token1='123e4567-e89b-42d3-a456-426614174001'
+token2='123e4567-e89b-42d3-a456-426614174002'
+hash="$(printf '%064d' 0)"
+identity() {
+  printf '{"actorUserId":"%s","requestKey":"%s","payloadHash":"%s","recipientType":"selected-candidates","recipientIds":[1,2],"projectPart":null,"scenarioCount":1}' "$1" "$key" "$hash"
+}
+claim() {
+  db -v actor="$1" -v key="$key" -v hash="$hash" -v identity="$(identity "$1")" -v token="$2"
+}
+receipt='{"status":"COMPLETED","requestedCount":2,"createdCount":1,"skippedCount":1,"unavailableCount":0,"scenarioCount":1,"recipients":[{"recipientId":1,"status":"created","sessionId":"s1"},{"recipientId":2,"status":"blocked"}]}'
+complete() {
+  db -v actor=admin-1 -v key="$key" -v hash="$hash" -v identity="$(identity admin-1)" -v token="$1" -v status=COMPLETED -v receipt="$receipt"
+}
+# Two independent clients compete for one actor/key. Hold the first transaction
+# open so the other client must wait on the unique constraint.
+{ printf "BEGIN; SET LOCAL application_name='group-claim-first'; SET LOCAL lock_timeout='10s';\n"; cat "$workdir/claim.sql"; printf 'SELECT pg_sleep(3); COMMIT;\n'; } | claim admin-1 "$token1" > "$workdir/first" &
+first=$!
+ready=false
+for _ in $(seq 1 100); do
+  if [[ "$(db -c "SELECT EXISTS(SELECT 1 FROM pg_stat_activity WHERE application_name='group-claim-first' AND wait_event='PgSleep')")" == t ]]; then ready=true; break; fi
+  sleep .05
+done
+[[ "$ready" == true ]]
+claim admin-1 "$token2" < "$workdir/claim.sql" > "$workdir/second"
+wait "$first"
+[[ "$(grep -c "^$token1$" "$workdir/first")" == 1 ]]
+[[ ! -s "$workdir/second" ]]
+[[ "$(db -c "SELECT count(*) FROM public.roleplay_group_creation_requests WHERE actor_user_id='admin-1'")" == 1 ]]
+# Same UUID belongs to a distinct actor; never use another actor's row.
+[[ "$(claim admin-2 "$token2" < "$workdir/claim.sql")" == "$token2" ]]
+# Wrong token -> zero affected rows. The fixture follows the adapter's
+# required contract: an unsuccessful CAS aborts the enclosing transaction.
+{ printf "BEGIN; INSERT INTO public.roleplay_sessions VALUES ('s1',1);\n"; cat "$workdir/complete.sql"; printf '\\echo :ROW_COUNT\nROLLBACK;\n'; } | complete "$token2" > "$workdir/wrong"
+[[ "$(cat "$workdir/wrong")" == 0 ]]
+[[ "$(db -c "SELECT count(*) FROM public.roleplay_sessions")" == 0 ]]
+[[ "$(db -c "SELECT status FROM public.roleplay_group_creation_requests WHERE actor_user_id='admin-1'")" == IN_PROGRESS ]]
+# A successful CAS followed by an actual SQL failure must roll back on
+# disconnect (ON_ERROR_STOP). Do not swallow the failing transaction.
+if { printf "BEGIN; INSERT INTO public.roleplay_sessions VALUES ('s1',1);\n"; cat "$workdir/complete.sql"; printf '\\echo :ROW_COUNT\nSELECT 1/0; COMMIT;\n'; } | complete "$token1" > "$workdir/rollback" 2> "$workdir/rollback-error"; then
+  echo 'Unexpected commit after simulated failure' >&2; exit 1
+fi
+[[ "$(cat "$workdir/rollback")" == 1 ]]
+grep -q 'division by zero' "$workdir/rollback-error"
+[[ "$(db -c "SELECT count(*) FROM public.roleplay_sessions")" == 0 ]]
+[[ "$(db -c "SELECT status FROM public.roleplay_group_creation_requests WHERE actor_user_id='admin-1'")" == IN_PROGRESS ]]
+# Successful publication and receipt share one commit.
+{ printf "BEGIN; INSERT INTO public.roleplay_sessions VALUES ('s1',1);\n"; cat "$workdir/complete.sql"; printf '\\echo :ROW_COUNT\nCOMMIT;\n'; } | complete "$token1" > "$workdir/commit"
+[[ "$(cat "$workdir/commit")" == 1 ]]
+[[ "$(db -c "SELECT count(*) FROM public.roleplay_sessions")" == 1 ]]
+[[ "$(db -c "SELECT status FROM public.roleplay_group_creation_requests WHERE actor_user_id='admin-1'")" == COMPLETED ]]
+# Simulate a lost HTTP response: lookup is actor-scoped, read-only, excludes
+# private claim token and returns the original committed receipt.
+db -v actor=admin-1 -v key="$key" < "$workdir/read.sql" > "$workdir/receipt"
+grep -q '"sessionId": "s1"' "$workdir/receipt"
+if grep -q "$token1" "$workdir/receipt"; then echo "Private token leaked" >&2; exit 1; fi
+db -v actor=admin-2 -v key="$key" < "$workdir/read.sql" > "$workdir/other"
+grep -q IN_PROGRESS "$workdir/other"
+if grep -q '"sessionId": "s1"' "$workdir/other"; then echo "Foreign receipt leaked" >&2; exit 1; fi
+[[ -z "$(db -v actor=admin-3 -v key="$key" < "$workdir/read.sql")" ]]
+# Replayed completion cannot publish another session; CAS affects zero rows.
+{ printf "BEGIN; INSERT INTO public.roleplay_sessions VALUES ('duplicate',1);\n"; cat "$workdir/complete.sql"; printf '\\echo :ROW_COUNT\nROLLBACK;\n'; } | complete "$token1" > "$workdir/replay"
+[[ "$(cat "$workdir/replay")" == 0 ]]
+[[ "$(db -c "SELECT count(*) FROM public.roleplay_sessions")" == 1 ]]
+db <<'SQL'
+DO $test$
+BEGIN
+  BEGIN
+    UPDATE public.roleplay_group_creation_requests SET receipt='{}' WHERE actor_user_id='admin-1';
+    RAISE EXCEPTION 'Final receipt mutated';
+  EXCEPTION WHEN check_violation THEN NULL; END;
+  BEGIN
+    DELETE FROM public.roleplay_group_creation_requests WHERE actor_user_id='admin-1';
+    RAISE EXCEPTION 'Final claim deleted';
+  EXCEPTION WHEN check_violation THEN NULL; END;
+  BEGIN
+    UPDATE public.roleplay_group_creation_requests SET status='NO_CREATIONS',receipt=NULL,completed_at=now() WHERE actor_user_id='admin-2';
+    RAISE EXCEPTION 'Null final receipt accepted';
+  EXCEPTION WHEN check_violation THEN NULL; END;
+END
+$test$;
+SQL
+# Explicit no-creations terminal result must be different from success,
+# and must not modify any session.
+none='{"status":"NO_CREATIONS","requestedCount":2,"createdCount":0,"skippedCount":1,"unavailableCount":1,"scenarioCount":1,"recipients":[{"recipientId":1,"status":"blocked"},{"recipientId":2,"status":"unavailable"}]}'
+{ cat "$workdir/complete.sql"; printf '\\echo :ROW_COUNT\n'; } | db -v actor=admin-2 -v key="$key" -v hash="$hash" -v identity="$(identity admin-2)" -v token="$token2" -v status=NO_CREATIONS -v receipt="$none" > "$workdir/none"
+[[ "$(cat "$workdir/none")" == 1 ]]
+[[ "$(db -c "SELECT status FROM public.roleplay_group_creation_requests WHERE actor_user_id='admin-2'")" == NO_CREATIONS ]]
+[[ "$(db -c "SELECT count(*) FROM public.roleplay_sessions")" == 1 ]]
+echo 'Isolated group ledger PostgreSQL checks passed.'
