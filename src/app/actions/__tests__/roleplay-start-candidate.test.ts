@@ -63,6 +63,7 @@ vi.mock('@/lib/prisma', () => ({
 
 vi.mock('@/lib/roleplay', () => ({
   createSignedUploadUrl: vi.fn(),
+  getSignedAudioUrl: vi.fn(),
   getBaseAudioPath: vi.fn(),
   getResponseAudioPath: vi.fn(),
   confirmUpload: vi.fn(),
@@ -713,6 +714,7 @@ describe('validateInviteToken protects candidate responses from database details
     const result = await validateInviteToken({ token: 'candidate-own-token' });
     expect(result.success).toBe(true);
     expect(m.cookieSet).toHaveBeenCalledWith('roleplay_session', 'session-1', expect.any(Object));
+    expect(result.data?.baseAudioUrl).toBe('https://example.test/audio.mp3');
   });
 
   it('returns a generic action error and never reflects internal connection strings', async () => {
