@@ -48,6 +48,16 @@ describe.skipIf(!enabled)('isolated real Prisma group publisher',()=>{
         const path=groupAudioBatchPath(f.identity,claimToken)+'/0.mp3';
         return {...f,claimToken,verifiedAudio:[{...f.intent.content.audios[0],path,url:origin+'/storage/v1/object/public/roleplay-audio/'+path}]};
       };
+      // Synthetic references are not actual Storage evidence; insert only the
+      // database fence in this fixture to exercise the transactional guard.
+      const seedFence=async(publication:ReturnType<typeof withClaim>)=>{
+        for(const [order,item] of publication.verifiedAudio.entries()){
+          await setup.query(
+            'INSERT INTO public.roleplay_group_audio_write_claims(actor_user_id,request_key,slot_order,object_path,mime,size_bytes,sha256,payload_hash) VALUES ($1,$2,$3,$4,$5,$6,$7,$8)',
+            [publication.identity.actorUserId,publication.identity.requestKey,order,item.path,item.mime,item.sizeBytes,item.sha256,publication.identity.payloadHash],
+          );
+        }
+      };
       // Actual DB fence, two independent Prisma clients, synthetic provider.
       const wav=Buffer.alloc(16044);
       wav.write('RIFF',0);wav.writeUInt32LE(wav.length-8,4);wav.write('WAVEfmt ',8);
@@ -82,6 +92,9 @@ describe.skipIf(!enabled)('isolated real Prisma group publisher',()=>{
       const winner=winners[0];
       if(winner.kind!=='CLAIMED') throw new Error('No claim winner');
       const publication=withClaim(f,winner.claimToken);
+      await expect(publishVerifiedGroupTransaction(db1,publication)).rejects.toMatchObject({code:'COMPLETION_REJECTED'});
+      expect(await recoverGroupReceiptSnapshot(db2,f.identity.actorUserId,f.identity.requestKey)).toEqual({status:'IN_PROGRESS'});
+      await seedFence(publication);
       // Competing writers with the same winning token still cannot publish twice.
       const results=await Promise.allSettled([publishVerifiedGroupTransaction(db1,publication),publishVerifiedGroupTransaction(db2,publication)]);
       expect(results.filter(r=>r.status==='fulfilled')).toHaveLength(1);
@@ -99,21 +112,27 @@ describe.skipIf(!enabled)('isolated real Prisma group publisher',()=>{
       const i=fixture('ci-admin-i',[1],false);
       const ic=await claimGroupCreation(db1,i.identity);
       if(ic.kind!=='CLAIMED') throw new Error('Interpreter claim failed');
-      const ir=await publishVerifiedGroupTransaction(db1,withClaim(i,ic.claimToken));
+      const ip=withClaim(i,ic.claimToken);
+      await seedFence(ip);
+      const ir=await publishVerifiedGroupTransaction(db1,ip);
       expect(ir.createdCount).toBe(1);
       expect(await recoverGroupReceiptSnapshot(db2,i.identity.actorUserId,i.identity.requestKey)).toEqual(ir);
       // A distinct request cannot duplicate an already occupied recipient.
       const blocked=fixture('ci-admin-b',[1,2]);
       const bc=await claimGroupCreation(db1,blocked.identity);
       if(bc.kind!=='CLAIMED') throw new Error('Blocked claim failed');
-      const br=await publishVerifiedGroupTransaction(db1,withClaim(blocked,bc.claimToken));
+      const bp=withClaim(blocked,bc.claimToken);
+      await seedFence(bp);
+      const br=await publishVerifiedGroupTransaction(db1,bp);
       expect(br).toMatchObject({status:'NO_CREATIONS',createdCount:0,skippedCount:2});
       expect(await recoverGroupReceiptSnapshot(db2,blocked.identity.actorUserId,blocked.identity.requestKey)).toEqual(br);
       // Fixture trigger throws on candidate 5, after candidate 4's writes.
       const bad=fixture('ci-admin-fail',[4,5]);
       const fc=await claimGroupCreation(db1,bad.identity);
       if(fc.kind!=='CLAIMED') throw new Error('Failure claim failed');
-      await expect(publishVerifiedGroupTransaction(db1,withClaim(bad,fc.claimToken))).rejects.toMatchObject({code:'STORE_UNAVAILABLE'});
+      const fp=withClaim(bad,fc.claimToken);
+      await seedFence(fp);
+      await expect(publishVerifiedGroupTransaction(db1,fp)).rejects.toMatchObject({code:'STORE_UNAVAILABLE'});
       expect(await count('ci-admin-fail')).toBe(0);
       expect(await recoverGroupReceiptSnapshot(db2,bad.identity.actorUserId,bad.identity.requestKey)).toEqual({status:'IN_PROGRESS'});
       const orphans=await setup.query<{n:number}>("SELECT (SELECT count(*) FROM public.roleplay_scenarios r LEFT JOIN public.roleplay_sessions s ON s.id=r.session_id WHERE s.id IS NULL)::int+(SELECT count(*) FROM public.roleplay_access a LEFT JOIN public.roleplay_sessions s ON s.id=a.session_id WHERE s.id IS NULL)::int AS n");
