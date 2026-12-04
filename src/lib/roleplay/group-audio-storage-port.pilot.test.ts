@@ -16,7 +16,7 @@ import { groupAudioBatchPath } from './group-audio-batch-path';
 
 const local='http://127.0.0.1:54321';
 const origin='https://synthetic-group-storage.invalid';
-const bucket='roleplay-audio';
+const bucket='roleplay-audio-private';
 const enabled=process.env.ROLEPLAY_ISOLATED_STORAGE_PILOT==='true'&&
   process.env.CI==='true'&&process.env.GITHUB_ACTIONS==='true'&&
   !!process.env.ROLEPLAY_LOCAL_STATUS_FILE&&process.env.NODE_ENV!=='production';
@@ -69,7 +69,7 @@ describe.skipIf(!enabled)('isolated group Storage transport with real Prisma and
       assert(!buckets.error&&buckets.data?.length===0,'unexpected local buckets');
       // Private fixture exercises authenticated transport, NOT the current
       // publisher's public URL delivery; no clinical content is involved.
-      const created=await storage.createBucket(bucket,{public:false,fileSizeLimit:15*1024*1024,allowedMimeTypes:['audio/wav']});
+      const created=await storage.createBucket(bucket,{public:false,fileSizeLimit:15*1024*1024,allowedMimeTypes:['audio/mpeg','audio/wav','audio/webm','audio/mp4']});
       assert(!created.error,'local bucket creation failed');
       const metadata=await storage.getBucket(bucket);
       assert(!metadata.error&&metadata.data?.public===false,'local bucket not private');
@@ -89,7 +89,11 @@ describe.skipIf(!enabled)('isolated group Storage transport with real Prisma and
       // local HTTP stack. No TLS claim; no external network or redirects.
       const network:typeof fetch=async(input,init)=>{
         const url=new URL(input instanceof Request?input.url:String(input));
-        assert(url.origin===origin&&/^\/storage\/v1\/object\/(?:authenticated\/)?roleplay-audio\/base\/bulk-[0-9a-f-]{36}\/0\.wav$/.test(url.pathname)&&!url.search&&!url.hash,'unexpected fixture request');
+        if(url.origin===origin&&url.pathname==='/storage/v1/bucket/'+bucket&&!url.search&&!url.hash){
+          assert(init?.method==='GET'&&init.redirect==='error','invalid metadata request');
+          return fetch(local+url.pathname,{...init,redirect:'error'});
+        }
+        assert(url.origin===origin&&/^\/storage\/v1\/object\/(?:authenticated\/)?roleplay-audio-private\/base\/bulk-[0-9a-f-]{36}\/0\.wav$/.test(url.pathname)&&!url.search&&!url.hash,'unexpected fixture request');
         assert(init?.redirect==='error','redirect policy absent');
         if(init?.method==='POST'){
           posts++;
@@ -125,6 +129,13 @@ describe.skipIf(!enabled)('isolated group Storage transport with real Prisma and
       const read=await api.download(path);
       assert(!read.error&&read.data,'local download failed');
       expect(digest(new Uint8Array(await read.data.arrayBuffer()))).toBe(digest(bytes));
+      const signed=await api.createSignedUrl(path,60);
+      assert(!signed.error&&signed.data?.signedUrl,'local private signing failed');
+      const signedUrl=new URL(signed.data.signedUrl);
+      assert(signedUrl.origin===local&&signedUrl.pathname==='/storage/v1/object/sign/'+bucket+'/'+path&&signedUrl.searchParams.has('token'),'invalid local signed URL');
+      const signedResponse=await fetch(signedUrl,{redirect:'error',signal:AbortSignal.timeout(10000)});
+      expect(signedResponse.status).toBe(200);
+      expect(digest(new Uint8Array(await signedResponse.arrayBuffer()))).toBe(digest(bytes));
       const anonymous=await fetch(local+'/storage/v1/object/public/'+bucket+'/'+path,{redirect:'error',signal:AbortSignal.timeout(10000)});
       expect(anonymous.ok).toBe(false);
       await anonymous.body?.cancel();

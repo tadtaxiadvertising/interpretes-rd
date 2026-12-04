@@ -15,7 +15,7 @@ function input(candidate=true){
   const identity=prepareGroupCreationIdentity('admin-1',key,intent);
   const path=groupAudioBatchPath(identity,token)+'/0.mp3';
   return {intent,identity,claimToken:token,storageOrigin:origin,
-    verifiedAudio:[{...intent.content.audios[0],path,url:origin+'/storage/v1/object/public/roleplay-audio/'+path}]};
+    verifiedAudio:[{...intent.content.audios[0],path,url:'private-'+path}]};
 }
 function fixture(candidate=true){
   const created:string[]=[];
@@ -54,7 +54,7 @@ describe('experimental verified group transaction publisher',()=>{
       recipients:[{recipientId:1,status:'created',sessionId:f.created[0]},{recipientId:2,status:'blocked'},{recipientId:3,status:'unavailable'}]});
     expect(f.query.mock.calls.slice(0,3).map(call=>call[1])).toEqual([1,2,3].map(id=>'roleplay:'+(candidate?'candidate':'interpreter')+':'+id));
     expect(f.transaction).toHaveBeenCalledExactlyOnceWith(expect.any(Function),{isolationLevel:'ReadCommitted',timeout:60_000});
-    expect(f.scenarios).toHaveBeenCalledExactlyOnceWith({data:[expect.objectContaining({sessionId:f.created[0],order:0,title:'Fixture'})]});
+    expect(f.scenarios).toHaveBeenCalledExactlyOnceWith({data:[expect.objectContaining({sessionId:f.created[0],order:0,title:'Fixture',baseAudioUrl:input(candidate).verifiedAudio[0].url})]});
     expect(f.access).toHaveBeenCalledTimes(candidate?1:0);
     if(candidate) expect(f.access.mock.calls[0][0].data.inviteCode).toMatch(/^[A-F0-9]{24}$/);
     expect(f.execute).toHaveBeenCalledOnce();
@@ -70,6 +70,7 @@ describe('experimental verified group transaction publisher',()=>{
       {...base,intent:{...base.intent,recipientIds:[1,2]}},
       {...base,intent:{...base.intent,content:{...base.intent.content,requiresBilingualOpening:true}}},
       {...base,verifiedAudio:[{...base.verifiedAudio[0],url:'https://other.invalid/audio.mp3'}]},
+      {...base,verifiedAudio:[{...base.verifiedAudio[0],url:origin+'/storage/v1/object/public/roleplay-audio/'+base.verifiedAudio[0].path}]},
       {...base,verifiedAudio:[{...base.verifiedAudio[0],sha256:'b'.repeat(64)}]},
       {...base,verifiedAudio:[{...base.verifiedAudio[0],path:'base/foreign/0.mp3'}]},
     ]) await expect(publishVerifiedGroupTransaction(f.db,bad)).rejects.toMatchObject({code:'INVALID_REQUEST'});

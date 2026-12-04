@@ -46,7 +46,7 @@ describe.skipIf(!enabled)('isolated real Prisma group publisher',()=>{
       };
       const withClaim=(f:ReturnType<typeof fixture>,claimToken:string)=>{
         const path=groupAudioBatchPath(f.identity,claimToken)+'/0.mp3';
-        return {...f,claimToken,verifiedAudio:[{...f.intent.content.audios[0],path,url:origin+'/storage/v1/object/public/roleplay-audio/'+path}]};
+        return {...f,claimToken,verifiedAudio:[{...f.intent.content.audios[0],path,url:'private-'+path}]};
       };
       // Synthetic references are not actual Storage evidence; insert only the
       // database fence in this fixture to exercise the transactional guard.
@@ -108,6 +108,8 @@ describe.skipIf(!enabled)('isolated real Prisma group publisher',()=>{
       const linked=await setup.query<{status:string;scenarios:number;accesses:number}>(
         "SELECT s.status::text AS status,(SELECT count(*)::int FROM public.roleplay_scenarios r WHERE r.session_id=s.id) AS scenarios,(SELECT count(*)::int FROM public.roleplay_access a WHERE a.session_id=s.id) AS accesses FROM public.roleplay_sessions s WHERE group_actor_user_id='ci-admin-a'");
       expect(linked.rows).toEqual([{status:'DRAFT',scenarios:1,accesses:1}]);
+      const privateRows=await setup.query("SELECT s.base_audio_url,s.base_audio_path,r.base_audio_url AS scenario_url FROM public.roleplay_sessions s JOIN public.roleplay_scenarios r ON r.session_id=s.id WHERE s.group_actor_user_id='ci-admin-a'");
+      expect(privateRows.rows).toEqual([{base_audio_url:publication.verifiedAudio[0].url,base_audio_path:publication.verifiedAudio[0].url,scenario_url:publication.verifiedAudio[0].url}]);
       // Legacy candidate owner must not block an interpreter with the same ID.
       const i=fixture('ci-admin-i',[1],false);
       const ic=await claimGroupCreation(db1,i.identity);

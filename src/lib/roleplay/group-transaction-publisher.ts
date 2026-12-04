@@ -8,6 +8,7 @@ import { completeGroupCreationInTransaction,GroupLedgerError } from './group-cre
 import { loadGroupSessionEvidence } from './group-creation-evidence';
 import { parseRoleplayReceiptRequest } from './creation-receipt';
 import { groupAudioBatchPath } from './group-audio-batch-path';
+import { makePrivateGroupClinicalReference } from './private-clinical-reference';
 import { hasExactGroupAudioFences } from './group-audio-fence-evidence';
 
 type VerifiedAudio={path:string;url:string;mime:string;sizeBytes:number;sha256:string};
@@ -45,7 +46,7 @@ function prepare(input:PublicationInput){
     if(!audio||!digest||audio.mime!==digest.mime||audio.sizeBytes!==digest.sizeBytes||audio.sha256!==digest.sha256) return fail();
     const extension=getAdminRoleplayAudioExtension(audio.mime);
     if(!extension||audio.path!==batch+'/'+i+'.'+extension) return fail();
-    if(audio.url!==origin.origin+'/storage/v1/object/public/roleplay-audio/'+audio.path) return fail();
+    if(audio.url!==makePrivateGroupClinicalReference(audio.path)) return fail();
   }
   const scenarios=intent.content.scenarios.map((s,i)=>({
     order:i,title:s.title.trim(),baseAudioUrl:input.verifiedAudio[i].url,
@@ -53,7 +54,7 @@ function prepare(input:PublicationInput){
     studioTurn:s.studioTurn??null,studioSpeaker:s.studioSpeaker??null,studioLanguage:s.studioLanguage??null,
     sourceStartSec:s.sourceStartSec??null,sourceEndSec:s.sourceEndSec??null,expectedKeys:[...(s.expectedKeys??[])],
   }));
-  return {identity,claimToken:input.claimToken,scenarios,baseAudioPath:input.verifiedAudio[0].path,
+  return {identity,claimToken:input.claimToken,scenarios,baseAudioPath:input.verifiedAudio[0].url,
     audio:input.verifiedAudio.map(({path,mime,sizeBytes,sha256})=>({path,mime,sizeBytes,sha256}))};
 }
 

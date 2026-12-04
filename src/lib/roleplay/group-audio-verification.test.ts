@@ -47,7 +47,7 @@ describe('experimental claim-bound group audio verification',()=>{
     const f=fixture();
     const result=await prepareVerifiedGroupPublication(f.db,{read:f.read},f.input);
     expect(result.verifiedAudio).toEqual([{...f.input.intent.content.audios[0],path:f.path,
-      url:origin+'/storage/v1/object/public/roleplay-audio/'+f.path}]);
+      url:'private-'+f.path}]);
     expect(f.query).toHaveBeenCalledTimes(2);
     expect(f.query.mock.invocationCallOrder[1]).toBeLessThan(f.read.mock.invocationCallOrder[0]);
     expect(f.read).toHaveBeenCalledExactlyOnceWith(f.path,expect.any(AbortSignal));
