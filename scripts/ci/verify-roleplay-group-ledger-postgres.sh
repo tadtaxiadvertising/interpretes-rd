@@ -169,10 +169,8 @@ registry="$root/docs/operations/staged-sql/roleplay-sequential-registry.sql"
 python3 - "$registry" <<'PY' | db
 import pathlib,re,sys
 s=pathlib.Path(sys.argv[1]).read_text().rstrip()
-assert len(re.findall(r'^BEGIN;
-,s,re.M))==1
-assert len(re.findall(r'^ROLLBACK;
-,s,re.M))==1 and s.endswith('ROLLBACK;')
+assert s.splitlines().count('BEGIN;')==1
+assert s.splitlines().count('ROLLBACK;')==1 and s.endswith('ROLLBACK;')
 print(s[:-len('ROLLBACK;')]+'COMMIT;')
 PY
 python3 - "$root/src/lib/roleplay/group-creation-evidence.ts" "$workdir" <<'PY'
