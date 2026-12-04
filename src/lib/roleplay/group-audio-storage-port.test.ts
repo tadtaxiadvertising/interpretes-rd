@@ -17,8 +17,13 @@ function fixture(){
   const input={identity,intent,claimToken:token,storageOrigin:origin};
   const config={origin,serviceRoleKey:'synthetic-server-key'};
   const request=vi.fn<typeof fetch>();
-  const port=createGroupAudioStoragePort(config,input,request);
-  return {bytes,input,config,request,port,path:groupAudioBatchPath(identity,token)+'/0.wav',signal:new AbortController().signal};
+  const metadata={id:'roleplay-audio-private',name:'roleplay-audio-private',public:false,file_size_limit:15*1024*1024,
+    allowed_mime_types:['audio/mpeg','audio/wav','audio/webm','audio/mp4']};
+  const bucketRequest=vi.fn<typeof fetch>().mockImplementation(async()=>Response.json(metadata));
+  const transport:typeof fetch=(url,init)=>String(url)===origin+'/storage/v1/bucket/roleplay-audio-private'
+    ? bucketRequest(url,init):request(url,init);
+  const port=createGroupAudioStoragePort(config,input,transport);
+  return {bytes,input,config,request,bucketRequest,metadata,port,path:groupAudioBatchPath(identity,token)+'/0.wav',signal:new AbortController().signal};
 }
 describe('experimental scoped Storage transport',()=>{
   it('uses only the canonical path, multipart upload, no upsert or redirects, and bounded signal',async()=>{
@@ -26,7 +31,7 @@ describe('experimental scoped Storage transport',()=>{
     await f.port.writeIfAbsent(f.path,f.bytes,'audio/wav',f.signal);
     expect(f.request).toHaveBeenCalledOnce();
     const [url,init]=f.request.mock.calls[0];
-    expect(url).toBe(origin+'/storage/v1/object/roleplay-audio/'+f.path);
+    expect(url).toBe(origin+'/storage/v1/object/roleplay-audio-private/'+f.path);
     expect(init).toMatchObject({method:'POST',redirect:'error',cache:'no-store',headers:{'x-upsert':'false',apikey:f.config.serviceRoleKey,Authorization:'Bearer '+f.config.serviceRoleKey}});
     expect(init?.signal).toBeInstanceOf(AbortSignal);
     const form=init?.body as FormData;
@@ -59,7 +64,7 @@ describe('experimental scoped Storage transport',()=>{
       f.request.mockResolvedValueOnce(new Response(f.bytes,{headers:{'content-length':'4'}}));
       const stream=await f.port.read(f.path,f.signal);
       expect(new Uint8Array(await new Response(stream).arrayBuffer())).toEqual(f.bytes);
-      expect(f.request.mock.calls[1][0]).toBe(origin+'/storage/v1/object/authenticated/roleplay-audio/'+f.path);
+      expect(f.request.mock.calls[1][0]).toBe(origin+'/storage/v1/object/authenticated/roleplay-audio-private/'+f.path);
       expect(f.request.mock.calls[1][1]).toMatchObject({method:'GET',redirect:'error',cache:'no-store',headers:{'Accept-Encoding':'identity'}});
     }
     const f=fixture();f.request.mockRejectedValueOnce(new Error('secret provider message'));
@@ -74,6 +79,20 @@ describe('experimental scoped Storage transport',()=>{
       f.request.mockResolvedValueOnce(response);
       await expect(f.port.read(f.path,f.signal)).rejects.toThrow(/^GROUP_STORAGE_UNAVAILABLE$/);
     }
+  });
+  it('fails closed before object access when the bucket is public, missing or misconfigured',async()=>{
+    for(const bad of [{public:true},{file_size_limit:1},{allowed_mime_types:['audio/wav']}]){
+      const f=fixture();
+      f.bucketRequest.mockImplementation(async()=>Response.json({...f.metadata,...bad}));
+      await expect(f.port.writeIfAbsent(f.path,f.bytes,'audio/wav',f.signal)).rejects.toThrow('GROUP_STORAGE_UNAVAILABLE');
+      await expect(f.port.read(f.path,f.signal)).rejects.toThrow('GROUP_STORAGE_UNAVAILABLE');
+      expect(f.request).not.toHaveBeenCalled();
+      expect(f.bucketRequest).toHaveBeenCalledTimes(2);
+    }
+    const f=fixture();
+    f.bucketRequest.mockResolvedValueOnce(new Response('missing',{status:404}));
+    await expect(f.port.read(f.path,f.signal)).rejects.toThrow('GROUP_STORAGE_UNAVAILABLE');
+    expect(f.request).not.toHaveBeenCalled();
   });
   it('rejects mismatched or unsafe configuration before issuing requests',()=>{
     const f=fixture();
