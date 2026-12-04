@@ -386,6 +386,35 @@ describe('GET /api/roleplay/session/[id]', () => {
     expect(body.data.scenarios[0].responses[0]).not.toHaveProperty('processedAudioPath');
   });
 
+  it.each(['responses/other/scenario-1/a.mp3','responses/sess-1/other/a.mp3',
+    'private-base/bulk-123e4567-e89b-12d3-0456-426614174000/0.wav',
+    'base/sess-1/a.mp3','responses/sess-1/../a.mp3','responses/sess-1/a%2fb.mp3',
+    'responses/sess-1/a.mp3?token=SECRET','responses/sess-1/a.mp3\n'])(
+    'does not sign or return stale URLs for an invalid persisted response key: %s',async(path)=>{
+      m.session={...candidateSession('STARTED'),scenarios:[{
+        id:'scenario-1',order:0,title:'Fixture',baseAudioUrl:'',durationLimitSec:120,scriptPrompt:null,
+        responses:[{sourceAudioPath:path,processedAudioPath:null,sourceAudioUrl:'https://expired.example/old?token=SECRET',durationSec:30,selfScore:null,selfNotes:null}],
+      }]};
+      const res=await GET(makeRequest('sess-1'),{params});
+      const body=await res.json();
+      expect(res.status).toBe(200);
+      expect(body.data.scenarios[0].responses[0].sourceAudioUrl).toBeNull();
+      expect(JSON.stringify(body)).not.toContain('SECRET');
+      expect(m.getSignedAudioUrl).not.toHaveBeenCalled();
+    });
+
+  it('ignores a foreign processed path and signs only the scoped original',async()=>{
+    m.session={...candidateSession('STARTED'),scenarios:[{
+      id:'scenario-1',order:0,title:'Fixture',baseAudioUrl:'',durationLimitSec:120,scriptPrompt:null,
+      responses:[{sourceAudioPath:'responses/sess-1/scenario-1/source.webm',processedAudioPath:'responses/other/scenario-1/output.mp3',
+        sourceAudioUrl:'https://expired.example/old',durationSec:30,selfScore:null,selfNotes:null}],
+    }]};
+    const res=await GET(makeRequest('sess-1'),{params});
+    expect(res.status).toBe(200);
+    expect((await res.json()).data.scenarios[0].responses[0].sourceAudioUrl).toBe('https://signed.test/responses/sess-1/scenario-1/source.webm');
+    expect(m.getSignedAudioUrl).toHaveBeenCalledExactlyOnceWith('responses/sess-1/scenario-1/source.webm',3600);
+  });
+
   it('recovers playback from the original when processed MP3 signing fails', async () => {
     m.session = {
       ...candidateSession('STARTED'),
