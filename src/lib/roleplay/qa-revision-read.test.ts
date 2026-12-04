@@ -29,6 +29,9 @@ describe('experimental scoped QA revision snapshot',()=>{
     expect(statement).toContain('max(revision)');
     expect(statement).toContain('ORDER BY r.revision');
     expect(statement).toContain('s.recruitment_candidate_id=');
+    for(const table of ['roleplay_sessions','qa_scores','roleplay_qa_revisions']){
+      expect(statement).toContain("NOT pg_catalog.row_security_active('public."+table+"'::regclass)");
+    }
     expect(values).toEqual([1001,'s1',5]);
     expect(statement).not.toMatch(/\b(INSERT|UPDATE|DELETE)\b/i);
   });
