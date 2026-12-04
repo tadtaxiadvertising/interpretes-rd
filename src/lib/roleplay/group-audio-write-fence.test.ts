@@ -4,7 +4,7 @@ import type { PrismaClient } from '@prisma/client';
 import { describe,it,expect,vi } from 'vitest';
 import { prepareGroupCreationIdentity,type GroupCreationIntent } from './group-creation-contract';
 import { groupAudioBatchPath } from './group-audio-batch-path';
-import { writeGroupAudioSlotOnce } from './group-audio-write-fence';
+import { recoverGroupAudioSlot,writeGroupAudioSlotOnce } from './group-audio-write-fence';
 
 const key='123e4567-e89b-42d3-a456-426614174000';
 const token='123e4567-e89b-42d3-a456-426614174001';
@@ -83,6 +83,25 @@ describe('experimental permanent group audio write fence',()=>{
       await expect(writeGroupAudioSlotOnce(f.db,f.port,f.input,0,f.source)).rejects.toMatchObject({code:'WRITE_CLAIM_UNAVAILABLE'});
       expect(f.write).not.toHaveBeenCalled();expect(f.read).not.toHaveBeenCalled();
     }
+  });
+  it('recovers an existing audio fence without original source or write capability',async()=>{
+    const f=fixture();
+    const verified=await writeGroupAudioSlotOnce(f.db,f.port,f.input,0,f.source);
+    f.query.mockClear();f.write.mockClear();f.read.mockClear();
+    expect(await recoverGroupAudioSlot(f.db,{read:f.read},f.input,0)).toEqual(verified);
+    expect(f.query).toHaveBeenCalledOnce();
+    expect(f.query.mock.calls[0][0].join('')).toContain('SELECT w.slot_order');
+    expect(f.query.mock.calls[0][0].join('')).not.toContain('INSERT');
+    expect(f.write).not.toHaveBeenCalled();
+    expect(f.read).toHaveBeenCalledOnce();
+  },60_000);
+  it('does not create a fence or read Storage during recovery of an unknown slot',async()=>{
+    const f=fixture();
+    await expect(recoverGroupAudioSlot(f.db,{read:f.read},f.input,0)).rejects.toMatchObject({code:'WRITE_CLAIM_UNAVAILABLE'});
+    expect(f.query).toHaveBeenCalledOnce();
+    expect(f.query.mock.calls[0][0].join('')).not.toContain('INSERT');
+    expect(f.read).not.toHaveBeenCalled();
+    expect(f.write).not.toHaveBeenCalled();
   });
   it('cancellation after claiming leaves a permanent fence and no write',async()=>{
     const f=fixture();const controller=new AbortController();
