@@ -200,8 +200,7 @@ assert len(matches)==1
 params=[]
 def substitute(match):
     params.append(match.group(1))
-    return '
-+str(len(params))
+    return chr(36)+str(len(params))
 query=re.sub(r'\$\{([^}]+)\}',substitute,matches[0])
 assert params==['MAX_REVISIONS + 1','sessionId','candidateId']
 # SECURITY INVOKER is essential: the query must see the caller's RLS state.
@@ -212,22 +211,22 @@ DO $test$
 DECLARE result jsonb;
 BEGIN
   SELECT * INTO STRICT result FROM public.ci_read_revision_snapshot(1001,'session-a',5);
-  IF result->>'revisionCount'<>'3' OR result->>'lastRevision'<>'3'
-     OR result->>'total'<>'8000' OR result->>'frozen'<>'true'
-     OR jsonb_array_length(result->'revisions')<>3
-     OR result->'revisions'->2->'after'->>'total'<>'9600'
-     OR result->'revisions'->0->>'revision'<>'1'
-     OR result->'revisions'->1->>'revision'<>'2'
-     OR result->'revisions'->2->>'revision'<>'3'
-     OR result->'dimensions'<>'[800,800,800,800,800]'::jsonb THEN
+  IF result->>'revisionCount' IS DISTINCT FROM '3' OR result->>'lastRevision' IS DISTINCT FROM '3'
+     OR result->>'total' IS DISTINCT FROM '8000' OR result->>'frozen' IS DISTINCT FROM 'true'
+     OR jsonb_array_length(result->'revisions') IS DISTINCT FROM 3
+     OR result->'revisions'->2->'after'->>'total' IS DISTINCT FROM '9600'
+     OR result->'revisions'->0->>'revision' IS DISTINCT FROM '1'
+     OR result->'revisions'->1->>'revision' IS DISTINCT FROM '2'
+     OR result->'revisions'->2->>'revision' IS DISTINCT FROM '3'
+     OR result->'dimensions' IS DISTINCT FROM '[800,800,800,800,800]'::jsonb THEN
     RAISE EXCEPTION 'Exact reader snapshot mismatch';
   END IF;
   IF EXISTS(SELECT 1 FROM public.ci_read_revision_snapshot(1001,'session-a',6)) THEN
     RAISE EXCEPTION 'Foreign owner visible';
   END IF;
   SELECT * INTO STRICT result FROM public.ci_read_revision_snapshot(1,'session-a',5);
-  IF result->>'revisionCount'<>'3' OR result->>'lastRevision'<>'3'
-     OR jsonb_array_length(result->'revisions')<>1 THEN
+  IF result->>'revisionCount' IS DISTINCT FROM '3' OR result->>'lastRevision' IS DISTINCT FROM '3'
+     OR jsonb_array_length(result->'revisions') IS DISTINCT FROM 1 THEN
     RAISE EXCEPTION 'Independent cardinality did not reveal truncated history';
   END IF;
 END
