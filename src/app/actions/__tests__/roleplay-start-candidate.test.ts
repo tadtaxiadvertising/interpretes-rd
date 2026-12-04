@@ -19,6 +19,7 @@ const m = vi.hoisted(() => ({
   appUpdateMany: vi.fn(),
   eventCreate: vi.fn(),
   advanceApplication: vi.fn(),
+  retryQuery: vi.fn(),
 }));
 
 vi.mock('next/headers', () => ({
@@ -52,6 +53,7 @@ vi.mock('@/lib/prisma', () => ({
     $transaction: async (cb: any) =>
       cb({
         roleplaySession: { create: m.sessionCreate },
+        $queryRaw: m.retryQuery,
         recruitmentApplication: {
           findUnique: m.appFindUnique,
           updateMany: m.appUpdateMany,
@@ -126,6 +128,8 @@ describe('startCandidateRoleplay', () => {
     };
     m.candidateFindUnique.mockResolvedValue({ id: 5 });
     m.advanceApplication.mockResolvedValue({ success: true, data: { advanced: true } });
+    m.retryQuery.mockReset();
+    m.retryQuery.mockResolvedValue([{status:'EVALUATED',groupActor:null,groupKey:null,groupActorColumn:false,groupKeyColumn:false,sequentialColumn:false,registryPresent:false,openingRequired:null}]);
     m.applicationFindFirst.mockResolvedValue({ id: 'app-1', status: 'ROLEPLAY_PENDING' });
     m.sessionFindFirst.mockResolvedValue(null);
     m.sessionCreate.mockResolvedValue({ id: 'sess-new', status: 'STARTED' });
@@ -388,6 +392,36 @@ describe('startCandidateRoleplay', () => {
     expect(m.cookieSet).toHaveBeenCalledWith('roleplay_session', 'sess-retry', expect.any(Object));
   });
 
+  it('blocks a private group retry before any legacy transition or session creation',async()=>{
+    const reference='private-base/bulk-123e4567-e89b-12d3-0456-426614174000/0.wav';
+    m.applicationFindFirst.mockResolvedValue({id:'app-1',status:'ROLEPLAY_REVIEW'});
+    m.sessionFindFirst.mockResolvedValue({...ASSIGNED_SESSION,status:'EVALUATED',qaScore:{totalScore:60,criticalError:false},baseAudioPath:reference});
+    const result=await startCandidateRoleplay();
+    expect(result).toMatchObject({success:false,code:'CONFLICT'});
+    expect(m.advanceApplication).not.toHaveBeenCalled();
+    expect(m.sessionCreate).not.toHaveBeenCalled();
+    expect(m.accessUpsert).not.toHaveBeenCalled();
+    expect(m.cookieSet).not.toHaveBeenCalled();
+  });
+
+  it('blocks a persisted sequential binding before the retry transition',async()=>{
+    m.applicationFindFirst.mockResolvedValue({id:'app-1',status:'ROLEPLAY_REVIEW'});
+    m.sessionFindFirst.mockResolvedValue({...ASSIGNED_SESSION,status:'EVALUATED',qaScore:{totalScore:60,criticalError:false}});
+    m.retryQuery.mockResolvedValueOnce([{status:'EVALUATED',groupActor:null,groupKey:null,groupActorColumn:true,groupKeyColumn:true,sequentialColumn:true,registryPresent:true,openingRequired:null}]).mockResolvedValueOnce([{linked:1}]);
+    expect(await startCandidateRoleplay()).toMatchObject({success:false,code:'CONFLICT'});
+    expect(m.advanceApplication).not.toHaveBeenCalled();
+    expect(m.sessionCreate).not.toHaveBeenCalled();
+    expect(m.cookieSet).not.toHaveBeenCalled();
+  });
+
+  it('preserves canonical base audio path in a permitted legacy retry',async()=>{
+    const reference='private-base/123e4567-e89b-42d3-a456-426614174000/0.wav';
+    m.applicationFindFirst.mockResolvedValue({id:'app-1',status:'ROLEPLAY_REVIEW'});
+    m.sessionFindFirst.mockResolvedValue({...ASSIGNED_SESSION,status:'EVALUATED',qaScore:{totalScore:60,criticalError:false},baseAudioUrl:reference,baseAudioPath:reference});
+    expect(await startCandidateRoleplay()).toMatchObject({success:true});
+    expect(m.sessionCreate).toHaveBeenCalledWith(expect.objectContaining({data:expect.objectContaining({baseAudioPath:reference,baseAudioUrl:reference})}));
+  });
+
   it('creates the replacement session through the same transaction as the QA retry transition', async () => {
     m.applicationFindFirst.mockResolvedValue({ id: 'app-1', status: 'ROLEPLAY_REVIEW' });
     m.sessionFindFirst.mockResolvedValue({
@@ -457,6 +491,7 @@ describe('startCandidateRoleplay', () => {
       status: 'FAILED',
     });
     m.sessionCreate.mockResolvedValue({ id: 'sess-retry', status: 'STARTED' });
+    m.retryQuery.mockResolvedValueOnce([{status:'FAILED',groupActor:null,groupKey:null,groupActorColumn:false,groupKeyColumn:false,sequentialColumn:false,registryPresent:false,openingRequired:null}]);
     m.scenarioCount.mockResolvedValue(1);
 
     const res = await startCandidateRoleplay();

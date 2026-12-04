@@ -21,7 +21,8 @@ import { rateLimit, RATE_LIMITS } from '@/lib/security/rate-limit';
 import { advanceApplication } from '@/services/recruitment/transitions';
 import { publicRoleplayActionError, roleplayBusinessError } from '@/lib/roleplay/action-errors';
 import { prepareOpeningEvaluation, persistOpeningEvaluation } from '@/lib/roleplay/bilingual-opening-evaluation';
-import { readOpeningRequirement, insertOpeningRequiredSession } from '@/lib/roleplay/bilingual-opening-assignment';
+import { insertOpeningRequiredSession } from '@/lib/roleplay/bilingual-opening-assignment';
+import { inspectLegacyRetryBoundary } from '@/lib/roleplay/legacy-retry-boundary';
 import { resolveInvitationBaseAudioUrl } from '@/lib/roleplay/invitation-base-audio';
 import { getSignedAudioUrl } from '@/lib/roleplay';
 
@@ -232,6 +233,7 @@ export async function startCandidateRoleplay() {
         id: true,
         status: true,
         baseAudioUrl: true,
+        baseAudioPath: true,
         evaluatorId: true,
         qaScoreId: true,
         // A retry must be based on an actually reviewed, non-passing result.
@@ -322,6 +324,12 @@ export async function startCandidateRoleplay() {
     let session;
     if (retryingFromReview) {
       const retryResult = await db.$transaction(async (tx) => {
+        const boundary = await inspectLegacyRetryBoundary(
+          tx, previousSession.id, candidate.id, previousSession.status,
+          [previousSession.baseAudioUrl, previousSession.baseAudioPath, ...previousSession.scenarios.map(s => s.baseAudioUrl)],
+          process.env.ROLEPLAY_BILINGUAL_OPENING_API_ENABLED === 'true',
+        );
+        if (!boundary.allowed) return { success: false as const, requiresReview: true as const };
         const retryTransition = await advanceApplication({
           applicationId: application.id,
           fromStatuses: ['ROLEPLAY_REVIEW'],
@@ -337,8 +345,7 @@ export async function startCandidateRoleplay() {
           return { success: false as const };
         }
 
-        const requiresOpening = process.env.ROLEPLAY_BILINGUAL_OPENING_API_ENABLED === 'true' &&
-          await readOpeningRequirement(tx, previousSession.id);
+        const requiresOpening = boundary.requiresOpening;
         const scenarioRows = previousSession.scenarios.map((scenario) => ({
                 order: scenario.order,
                 title: scenario.title,
@@ -355,11 +362,12 @@ export async function startCandidateRoleplay() {
         const newSession = requiresOpening
           ? await insertOpeningRequiredSession(tx, {
               interpreterId: null, recruitmentCandidateId: candidate.id,
-              baseAudioUrl: previousSession.baseAudioUrl, status: 'STARTED',
+              baseAudioUrl: previousSession.baseAudioUrl, baseAudioPath: previousSession.baseAudioPath, status: 'STARTED',
             })
           : await tx.roleplaySession.create({
               data: {
                 recruitmentCandidateId: candidate.id, baseAudioUrl: previousSession.baseAudioUrl,
+                baseAudioPath: previousSession.baseAudioPath,
                 status: 'STARTED', scenarios: { create: scenarioRows },
               },
               select: { id: true, status: true },
@@ -374,7 +382,9 @@ export async function startCandidateRoleplay() {
       if (!retryResult.success) {
         return {
           success: false as const,
-          error: 'No se pudo habilitar el reintento de Roleplay. Inténtalo de nuevo.',
+          error: 'requiresReview' in retryResult && retryResult.requiresReview
+            ? 'Este ejercicio requiere que el equipo de reclutamiento autorice un nuevo intento. Contacta al equipo para continuar.'
+            : 'No se pudo habilitar el reintento de Roleplay. Inténtalo de nuevo.',
           code: 'CONFLICT' as const,
         };
       }
