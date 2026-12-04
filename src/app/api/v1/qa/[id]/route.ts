@@ -1,4 +1,5 @@
 import { NextResponse } from 'next/server';
+import type { Prisma } from '@prisma/client';
 import prisma from '@/lib/prisma';
 import { QAScorePatchSchema } from '@/lib/api-schemas';
 import { apiError, numericIdParamSchema, parseJsonBody } from '@/lib/api-responses';
@@ -67,6 +68,24 @@ const QA_SCORE_FIELDS = [
   'technicalScore',
 ] as const;
 
+// The generic QA API uses a different score scale and does not reconcile
+// roleplay outcomes or recruitment transitions. Preserve linked roleplay QA
+// until a dedicated correction workflow can perform that reconciliation.
+async function lockQaForMutation(tx: Prisma.TransactionClient, id: number) {
+  await tx.$queryRaw`SELECT id FROM public.qa_scores WHERE id = ${id} FOR UPDATE`;
+  return tx.qAScore.findUnique({
+    where: { id },
+    include: { roleplaySession: { select: { id: true } } },
+  });
+}
+
+function roleplayQaConflict(request: Request) {
+  return privateAdminJson(
+    { success: false, error: 'Roleplay QA requires a dedicated review workflow' },
+    { status: 409, headers: corsHeaders(request, METHODS) },
+  );
+}
+
 export async function PATCH(
   request: Request,
   { params }: { params: Promise<{ id: string }> }
@@ -90,8 +109,9 @@ export async function PATCH(
       QA_SCORE_FIELDS.some(field => updateData[field] !== undefined);
 
     const updatedScore = await prisma.$transaction(async tx => {
-      const existing = await tx.qAScore.findUnique({ where: { id } });
+      const existing = await lockQaForMutation(tx, id);
       if (!existing) return null;
+      if (existing.roleplaySession) return { protectedRoleplay: true } as const;
 
       let expectedTotal: number | null = null;
       if (scoreChanged) {
@@ -149,6 +169,7 @@ export async function PATCH(
     if (!updatedScore) {
       return privateAdminJson({ success: false, error: 'Scorecard not found' }, { status: 404 });
     }
+    if ('protectedRoleplay' in updatedScore) return roleplayQaConflict(request);
     return privateAdminJson(updatedScore, { headers: corsHeaders(request, METHODS) });
   } catch (error) {
     console.error('QA PATCH ERROR:', safeServerErrorCategory(error));
@@ -168,9 +189,17 @@ export async function DELETE(
 
     const { id } = numericIdParamSchema.parse(await params);
 
-    await prisma.qAScore.delete({
-      where: { id },
+    const outcome = await prisma.$transaction(async tx => {
+      const existing = await lockQaForMutation(tx, id);
+      if (!existing) return 'missing' as const;
+      if (existing.roleplaySession) return 'protected' as const;
+      await tx.qAScore.delete({ where: { id } });
+      return 'deleted' as const;
     });
+    if (outcome === 'protected') return roleplayQaConflict(request);
+    if (outcome === 'missing') {
+      return privateAdminJson({ success: false, error: 'Scorecard not found' }, { status: 404 });
+    }
 
     return privateAdminJson({ success: true, message: 'Scorecard deleted successfully' }, {
       headers: corsHeaders(request, METHODS),
