@@ -3,6 +3,7 @@ import type { Prisma } from '@prisma/client';
 import { prepareGroupCreationIdentity,normalizeGroupCreationIdentity,type GroupCreationIdentity,type GroupCreationIntent } from './group-creation-contract';
 import { GroupLedgerError } from './group-creation-ledger';
 import { groupAudioBatchPath } from './group-audio-batch-path';
+import { hasExactGroupAudioFences } from './group-audio-fence-evidence';
 import { getAdminRoleplayAudioExtension } from './admin-audio-extension';
 import { verifyDecodedClinicalAudio } from './direct-upload-audio-decoder';
 
@@ -58,6 +59,7 @@ export async function verifyGroupAudioBatch(db:Reader,port:GroupAudioReadPort,in
         AND claim_token=${claimToken}::uuid AND status='IN_PROGRESS'
     `;
     if(claims.length!==1||claims[0].ok!==1) throw new GroupAudioVerificationError('CLAIM_UNAVAILABLE');
+    if(!await hasExactGroupAudioFences(db,identity,objects)) throw new GroupAudioVerificationError('CLAIM_UNAVAILABLE');
   }catch{throw new GroupAudioVerificationError('CLAIM_UNAVAILABLE');}
   const result:GroupAudioObject[]=[];
   try{
