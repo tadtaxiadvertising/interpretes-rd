@@ -1,4 +1,4 @@
-import { calculateRoleplayScore, ROLEPLAY_DIMENSIONS, type RoleplayScoreInput } from './scoring';
+import { calculateRoleplayScore, type RoleplayScoreInput } from './scoring';
 import { calculateDecimalRoleplayScore, roleplayDimensionCents, ROLEPLAY_DECIMAL_FORMULA_VERSION } from './decimal-scoring';
 
 /**
@@ -39,8 +39,9 @@ function verifyScore(score: StoredScore) {
   if (typeof score.criticalError !== 'boolean' || score.dimensions.length !== 5 ||
       !Number.isSafeInteger(score.total)) return null;
   if (!score.dimensions.every(value => Number.isSafeInteger(value) && value >= 0 && value <= 1000)) return null;
-  const input = Object.fromEntries(ROLEPLAY_DIMENSIONS.map((key, i) =>
-    [key, roleplayDimensionCents(score.dimensions[i] / 100) / 100])) as RoleplayScoreInput;
+  const [protocol, interpretation, language, service, technical] =
+    score.dimensions.map(value => roleplayDimensionCents(value / 100) / 100);
+  const input: RoleplayScoreInput = { protocol, interpretation, language, service, technical };
   const legacy = calculateRoleplayScore({...input,criticalError:score.criticalError});
   const exact = calculateDecimalRoleplayScore({...input,criticalError:score.criticalError});
   // This phase accepts only agreement, even on historical snapshots.
