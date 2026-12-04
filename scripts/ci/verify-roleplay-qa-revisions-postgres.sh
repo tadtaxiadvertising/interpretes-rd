@@ -183,4 +183,85 @@ wait "$first"
 [[ "$(db -c "SELECT count(*) FROM public.roleplay_qa_revisions WHERE session_id='session-a'")" == 3 ]]
 [[ "$(db -c "SELECT after_total FROM public.roleplay_qa_revisions WHERE session_id='session-a' AND revision=3")" == 9600 ]]
 [[ "$(db -c "SELECT roleplay_revision_frozen AND total_score=80 FROM public.qa_scores WHERE id=1")" == t ]]
-echo 'Isolated QA revision registry checks passed.'
+# Execute the exact application query rather than copying its SQL into a test.
+# Extend the disposable minimal fixture with the reader's actual columns.
+db <<'SQL'
+ALTER TABLE public.roleplay_sessions ADD COLUMN recruitment_candidate_id integer;
+ALTER TABLE public.roleplay_sessions ADD COLUMN evaluator_id text;
+ALTER TABLE public.roleplay_sessions ADD COLUMN evaluated_at timestamptz;
+UPDATE public.roleplay_sessions SET recruitment_candidate_id=5,evaluator_id='synthetic-reviewer',evaluated_at=now() WHERE id='session-a';
+UPDATE public.roleplay_sessions SET recruitment_candidate_id=6,evaluator_id='synthetic-reviewer',evaluated_at=now() WHERE id='session-b';
+SQL
+python3 - "$root/src/lib/roleplay/qa-revision-read.ts" <<'PY' | db
+import pathlib,re,sys
+source=pathlib.Path(sys.argv[1]).read_text()
+matches=re.findall(r'\$queryRaw<ReadRow\[\]>`([\s\S]*?)`',source)
+assert len(matches)==1
+params=[]
+def substitute(match):
+    params.append(match.group(1))
+    return '
++str(len(params))
+query=re.sub(r'\$\{([^}]+)\}',substitute,matches[0])
+assert params==['MAX_REVISIONS + 1','sessionId','candidateId']
+# SECURITY INVOKER is essential: the query must see the caller's RLS state.
+print('CREATE FUNCTION public.ci_read_revision_snapshot(integer,text,integer) RETURNS SETOF jsonb LANGUAGE sql SECURITY INVOKER AS $fixture$ SELECT to_jsonb(snapshot) FROM ('+query+') snapshot $fixture$;')
+PY
+db <<'SQL'
+DO $test$
+DECLARE result jsonb;
+BEGIN
+  SELECT * INTO STRICT result FROM public.ci_read_revision_snapshot(1001,'session-a',5);
+  IF result->>'revisionCount'<>'3' OR result->>'lastRevision'<>'3'
+     OR result->>'total'<>'8000' OR result->>'frozen'<>'true'
+     OR jsonb_array_length(result->'revisions')<>3
+     OR result->'revisions'->2->'after'->>'total'<>'9600'
+     OR result->'revisions'->0->>'revision'<>'1'
+     OR result->'revisions'->1->>'revision'<>'2'
+     OR result->'revisions'->2->>'revision'<>'3'
+     OR result->'dimensions'<>'[800,800,800,800,800]'::jsonb THEN
+    RAISE EXCEPTION 'Exact reader snapshot mismatch';
+  END IF;
+  IF EXISTS(SELECT 1 FROM public.ci_read_revision_snapshot(1001,'session-a',6)) THEN
+    RAISE EXCEPTION 'Foreign owner visible';
+  END IF;
+  SELECT * INTO STRICT result FROM public.ci_read_revision_snapshot(1,'session-a',5);
+  IF result->>'revisionCount'<>'3' OR result->>'lastRevision'<>'3'
+     OR jsonb_array_length(result->'revisions')<>1 THEN
+    RAISE EXCEPTION 'Independent cardinality did not reveal truncated history';
+  END IF;
+END
+$test$;
+-- A role with partial history visibility must fail closed, even when its
+-- visible count and prefix would otherwise look internally consistent.
+CREATE ROLE ci_revision_reader NOLOGIN;
+GRANT USAGE ON SCHEMA public TO ci_revision_reader;
+GRANT SELECT ON public.roleplay_sessions,public.qa_scores,public.roleplay_qa_revisions TO ci_revision_reader;
+GRANT EXECUTE ON FUNCTION public.ci_read_revision_snapshot(integer,text,integer) TO ci_revision_reader;
+CREATE POLICY ci_revision_prefix ON public.roleplay_qa_revisions FOR SELECT TO ci_revision_reader USING (revision=1);
+SET ROLE ci_revision_reader;
+DO $test$
+BEGIN
+  IF (SELECT count(*) FROM public.roleplay_qa_revisions)<>1 THEN
+    RAISE EXCEPTION 'Partial visibility fixture not active';
+  END IF;
+  IF EXISTS(SELECT 1 FROM public.ci_read_revision_snapshot(1001,'session-a',5)) THEN
+    RAISE EXCEPTION 'Reader accepted a potentially truncated RLS history';
+  END IF;
+END
+$test$;
+RESET ROLE;
+-- Removing SELECT entirely must produce an error, not a baseline fallback.
+REVOKE SELECT ON public.roleplay_qa_revisions FROM ci_revision_reader;
+SET ROLE ci_revision_reader;
+DO $test$
+BEGIN
+  BEGIN
+    PERFORM public.ci_read_revision_snapshot(1001,'session-a',5);
+    RAISE EXCEPTION 'Reader accepted missing history permission';
+  EXCEPTION WHEN insufficient_privilege THEN NULL; END;
+END
+$test$;
+RESET ROLE;
+SQL
+echo 'Isolated QA revision registry and exact snapshot SQL checks passed.'
