@@ -18,6 +18,35 @@ export class GroupAudioWriteError extends Error{
   }
 }
 
+type Plan=ReturnType<typeof planGroupAudioVerification>;
+
+async function requireExistingFence(db:Store,planned:Plan,item:GroupAudioObject,order:number){
+  const {identity,claimToken}=planned;
+  try{
+    const previous=await db.$queryRaw<{order:number}[]>`
+      SELECT w.slot_order AS "order" FROM public.roleplay_group_audio_write_claims w
+      JOIN public.roleplay_group_creation_requests c USING(actor_user_id,request_key)
+      WHERE w.actor_user_id=${identity.actorUserId} AND w.request_key=${identity.requestKey}::uuid
+        AND w.slot_order=${order}::integer AND w.object_path=${item.path} AND w.mime=${item.mime}
+        AND w.size_bytes=${item.sizeBytes}::integer AND w.sha256=${item.sha256}
+        AND w.payload_hash=${identity.payloadHash} AND c.payload_hash=w.payload_hash
+        AND c.identity=${JSON.stringify(identity)}::jsonb AND c.claim_token=${claimToken}::uuid AND c.status='IN_PROGRESS'
+    `;
+    if(previous.length!==1||previous[0].order!==order) throw new Error();
+  }catch{throw new GroupAudioWriteError('WRITE_CLAIM_UNAVAILABLE');}
+}
+
+async function verifyObject(port:GroupAudioReadPort,item:GroupAudioObject,signal?:AbortSignal):Promise<GroupAudioObject>{
+  if(signal?.aborted) throw new GroupAudioWriteError('AUDIO_UNVERIFIED');
+  try{
+    const downloadSignal=AbortSignal.any([AbortSignal.timeout(60_000),...(signal?[signal]:[])]);
+    const stream=await port.read(item.path,downloadSignal);
+    const actual=await verifyDecodedClinicalAudio(stream,item,downloadSignal,signal);
+    if(signal?.aborted||actual.sizeBytes!==item.sizeBytes||actual.sha256!==item.sha256) throw new Error();
+    return {...item,sizeBytes:actual.sizeBytes,sha256:actual.sha256};
+  }catch{throw new GroupAudioWriteError('AUDIO_UNVERIFIED');}
+}
+
 /** Experimental per-object write fence. A losing caller may read and verify
  * an existing object, never write again. An absent object after a committed
  * claim requires reconciliation, even if the provider never received bytes.
@@ -55,16 +84,7 @@ export async function writeGroupAudioSlotOnce(db:Store,port:GroupAudioWritePort,
     `;
     if(claimed.length===1&&claimed[0].order===order) won=true;
     else if(claimed.length===0){
-      const previous=await db.$queryRaw<{order:number}[]>`
-        SELECT w.slot_order AS "order" FROM public.roleplay_group_audio_write_claims w
-        JOIN public.roleplay_group_creation_requests c USING(actor_user_id,request_key)
-        WHERE w.actor_user_id=${identity.actorUserId} AND w.request_key=${identity.requestKey}::uuid
-          AND w.slot_order=${order}::integer AND w.object_path=${item.path} AND w.mime=${item.mime}
-          AND w.size_bytes=${item.sizeBytes}::integer AND w.sha256=${item.sha256}
-          AND w.payload_hash=${identity.payloadHash} AND c.payload_hash=w.payload_hash
-          AND c.identity=${JSON.stringify(identity)}::jsonb AND c.claim_token=${claimToken}::uuid AND c.status='IN_PROGRESS'
-      `;
-      if(previous.length!==1||previous[0].order!==order) throw new Error();
+      await requireExistingFence(db,planned,item,order);
     }else throw new Error();
   }catch{throw new GroupAudioWriteError('WRITE_CLAIM_UNAVAILABLE');}
   if(signal?.aborted) throw new GroupAudioWriteError('AUDIO_UNVERIFIED');
@@ -77,12 +97,20 @@ export async function writeGroupAudioSlotOnce(db:Store,port:GroupAudioWritePort,
       // The durable claim is never released.
     }
   }
-  if(signal?.aborted) throw new GroupAudioWriteError('AUDIO_UNVERIFIED');
+  return verifyObject(port,item,signal);
+}
+
+/** Recover only an existing fence. No source file, new INSERT or write
+ * capability is required. Missing or unverifiable objects stay unresolved. */
+export async function recoverGroupAudioSlot(db:Store,port:GroupAudioReadPort,input:GroupAudioVerificationInput,
+  order:number,signal?:AbortSignal):Promise<GroupAudioObject>{
+  let planned:Plan;
   try{
-    const downloadSignal=AbortSignal.any([AbortSignal.timeout(60_000),...(signal?[signal]:[])]);
-    const stream=await port.read(item.path,downloadSignal);
-    const actual=await verifyDecodedClinicalAudio(stream,item,downloadSignal,signal);
-    if(signal?.aborted||actual.sizeBytes!==item.sizeBytes||actual.sha256!==item.sha256) throw new Error();
-    return {...item,sizeBytes:actual.sizeBytes,sha256:actual.sha256};
-  }catch{throw new GroupAudioWriteError('AUDIO_UNVERIFIED');}
+    planned=planGroupAudioVerification(input);
+    if(!Number.isSafeInteger(order)||order<0||!planned.objects[order]) throw new Error();
+  }catch{throw new GroupAudioWriteError('INVALID_REQUEST');}
+  if(signal?.aborted) throw new GroupAudioWriteError('AUDIO_UNVERIFIED');
+  const item=planned.objects[order];
+  await requireExistingFence(db,planned,item,order);
+  return verifyObject(port,item,signal);
 }
