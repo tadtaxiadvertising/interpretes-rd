@@ -10,6 +10,7 @@ import { hasPersistedRoleplayRecording } from '@/lib/roleplay/recording-presence
 import { getSignedAudioUrl } from '@/lib/roleplay';
 import { resolveInvitationBaseAudioUrl } from '@/lib/roleplay/invitation-base-audio';
 import { canProgressPastBilingualOpening } from '@/lib/roleplay/bilingual-opening-guard';
+import { isScopedResponsePlaybackPath } from '@/lib/roleplay/response-playback-path';
 
 const db = prisma;
 
@@ -215,9 +216,16 @@ export async function GET(
         processedAudioPath,
         ...response
       }) => {
-        const playbackPaths = [processedAudioPath, sourceAudioPath]
-          .filter((path): path is string => Boolean(path));
-        if (playbackPaths.length === 0) return response;
+        const storedPaths = [processedAudioPath, sourceAudioPath];
+        const playbackPaths = storedPaths.filter((path): path is string =>
+          isScopedResponsePlaybackPath(path, session.id, scenario.id));
+        // A malformed persisted key must never authorize signing an unrelated
+        // recording, or fall back to a stale URL when no safe key remains.
+        if (playbackPaths.length === 0) {
+          return storedPaths.some(path => path != null && path !== '')
+            ? { ...response, sourceAudioUrl: null }
+            : response;
+        }
         // Converted MP3 can be missing while the original upload is intact.
         // Try signing only canonical paths already selected for this authorized
         // session. A failed signature must never return the persisted URL.
