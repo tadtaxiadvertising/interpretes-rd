@@ -115,7 +115,13 @@ export async function lookupGroupCreationReceipt(
       ids.push(result.sessionId);
     }else if(!['blocked','unavailable'].includes(result.status)||'sessionId' in result) return {status:'REVIEW_REQUIRED'};
   }
-  const sessions=ids.length?await loadSessions(ids).catch(()=>{throw new GroupLedgerError('STORE_UNAVAILABLE');}):[];
+  // Even a zero-creations receipt must prove that its origin has no sessions.
+  let sessions:readonly GroupSessionEvidence[];
+  try{sessions=await loadSessions(ids);}
+  catch(error){
+    if(error instanceof GroupLedgerError&&error.code==='COMPLETION_REJECTED') return {status:'REVIEW_REQUIRED'};
+    throw new GroupLedgerError('STORE_UNAVAILABLE');
+  }
   try{
     const result=buildGroupReceipt(identity,row.receipt.recipients,sessions);
     if(result.status!==row.status||result.status!==row.receipt.status||
