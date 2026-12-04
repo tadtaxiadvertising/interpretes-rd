@@ -3,6 +3,7 @@ import type { Prisma } from '@prisma/client';
 import { prepareGroupCreationIdentity,normalizeGroupCreationIdentity,type GroupCreationIdentity,type GroupCreationIntent } from './group-creation-contract';
 import { GroupLedgerError } from './group-creation-ledger';
 import { groupAudioBatchPath } from './group-audio-batch-path';
+import { makePrivateGroupClinicalReference } from './private-clinical-reference';
 import { hasExactGroupAudioFences } from './group-audio-fence-evidence';
 import { getAdminRoleplayAudioExtension } from './admin-audio-extension';
 import { verifyDecodedClinicalAudio } from './direct-upload-audio-decoder';
@@ -37,7 +38,7 @@ export function planGroupAudioVerification(input:GroupAudioVerificationInput){
     if(!extension) throw new GroupAudioVerificationError('INVALID_REQUEST');
     const path=batch+'/'+index+'.'+extension;
     return {mime:audio.mime,sizeBytes:audio.sizeBytes,sha256:audio.sha256,path,
-      url:origin.origin+'/storage/v1/object/public/roleplay-audio/'+path};
+      url:makePrivateGroupClinicalReference(path)};
   });
   return {identity,claimToken:input.claimToken,objects};
 }
