@@ -23,6 +23,7 @@ function fixture(candidate=true){
     const sql=strings.join('');
     if(sql.includes('pg_advisory_xact_lock')) return [{locked:1}];
     if(sql.includes('SELECT 1 AS ok')) return [{ok:1}];
+    if(sql.includes('FROM public.roleplay_group_audio_write_claims')) return input(candidate).verifiedAudio.map((item,order)=>({...item,order,payloadHash:input(candidate).identity.payloadHash}));
     if(sql.includes('INSERT INTO public.roleplay_sessions')){
       created.push(String(values[0]));return [{id:values[0]}];
     }
@@ -81,6 +82,16 @@ describe('experimental verified group transaction publisher',()=>{
     expect(f.eligible).not.toHaveBeenCalled();
     expect(f.scenarios).not.toHaveBeenCalled();
     expect(f.execute).not.toHaveBeenCalled();
+  });
+  it('rejects a pending claim with missing or mismatched audio fences before any session writes',async()=>{
+    for(const rows of [[],[{...input().verifiedAudio[0],order:0,payloadHash:'b'.repeat(64)}]]){
+      const f=fixture();
+      f.query.mockResolvedValueOnce([{locked:1}]).mockResolvedValueOnce([{locked:1}]).mockResolvedValueOnce([{locked:1}]).mockResolvedValueOnce([{ok:1}]).mockResolvedValueOnce(rows);
+      await expect(publishVerifiedGroupTransaction(f.db,input())).rejects.toMatchObject({code:'COMPLETION_REJECTED'});
+      expect(f.eligible).not.toHaveBeenCalled();
+      expect(f.created).toEqual([]);
+      expect(f.execute).not.toHaveBeenCalled();
+    }
   });
   it('propagates an incomplete write and does not finalize a partial receipt',async()=>{
     const f=fixture();
