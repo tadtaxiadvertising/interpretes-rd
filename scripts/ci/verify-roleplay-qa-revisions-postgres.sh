@@ -191,6 +191,10 @@ ALTER TABLE public.roleplay_sessions ADD COLUMN evaluator_id text;
 ALTER TABLE public.roleplay_sessions ADD COLUMN evaluated_at timestamptz;
 UPDATE public.roleplay_sessions SET recruitment_candidate_id=5,evaluator_id='synthetic-reviewer',evaluated_at=now() WHERE id='session-a';
 UPDATE public.roleplay_sessions SET recruitment_candidate_id=6,evaluator_id='synthetic-reviewer',evaluated_at=now() WHERE id='session-b';
+INSERT INTO public.qa_scores(id,production_log_id,critical_error,protocol_score,interpretation_score,language_score,service_score,technical_score,total_score)
+VALUES (4,NULL,false,8,8,8,8,8,80);
+INSERT INTO public.roleplay_sessions(id,status,qa_score_id,recruitment_candidate_id,evaluator_id,evaluated_at)
+VALUES ('session-unrevised','EVALUATED',4,5,'synthetic-reviewer',now());
 SQL
 python3 - "$root/src/lib/roleplay/qa-revision-read.ts" <<'PY' | db
 import pathlib,re,sys
