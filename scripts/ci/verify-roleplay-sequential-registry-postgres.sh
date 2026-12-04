@@ -160,4 +160,47 @@ wait "$first"
 wait "$second"
 [[ "$(cat "$workdir/first" "$workdir/second" | grep -Ec '^race[12]$')" == 1 ]]
 [[ "$(db -c "SELECT count(*) FROM public.roleplay_project_assignments WHERE candidate_id=3")" == 1 ]]
+# Deterministically hold the first transaction open until a second client
+# reaches its lock wait. Advisory locks here are fixture synchronization only.
+# Exercise both transaction isolation levels, with independent fixture rows.
+wait_sleep() {
+  local name="$1"
+  for _ in $(seq 1 100); do
+    if [[ "$(db -c "SELECT EXISTS(SELECT 1 FROM pg_stat_activity WHERE application_name='$name' AND wait_event='PgSleep')")" == t ]]; then return 0; fi
+    sleep 0.05
+  done
+  echo "Fixture transaction failed to reach synchronization point" >&2
+  return 1
+}
+for level in 'READ COMMITTED' 'REPEATABLE READ'; do
+  if [[ "$level" == 'READ COMMITTED' ]]; then n=21; else n=22; fi
+  v="00000000-0000-0000-0000-0000000000$n"
+  db -c "INSERT INTO public.roleplay_project_versions(id,project_id,version_number,part_count,manifest_digest) VALUES ('$v','00000000-0000-0000-0000-000000000001',$n,2,repeat('f',64)); INSERT INTO public.roleplay_project_parts VALUES ('$v',1,repeat('a',64));"
+  db -c "BEGIN ISOLATION LEVEL $level; SET LOCAL application_name='registry-first'; SET LOCAL lock_timeout='10s'; INSERT INTO public.roleplay_project_parts VALUES ('$v',2,repeat('b',64)); SELECT pg_sleep(3); COMMIT;" > "$workdir/seal-first" &
+  first=$!
+  wait_sleep registry-first
+  # Under REPEATABLE READ the waiting sealer may correctly reject the old
+  # snapshot. Never treat that rejection as a successful seal.
+  if db -c "BEGIN ISOLATION LEVEL $level; SET LOCAL lock_timeout='10s'; UPDATE public.roleplay_project_versions SET sealed=true WHERE id='$v'; COMMIT;" > "$workdir/seal-second" 2>&1; then
+    [[ "$level" == 'READ COMMITTED' || "$level" == 'REPEATABLE READ' ]]
+  else
+    grep -Eq 'Version parts are incomplete|could not serialize access' "$workdir/seal-second"
+  fi
+  wait "$first"
+  [[ "$(db -c "SELECT count(*) FROM public.roleplay_project_parts WHERE version_id='$v'")" == 2 ]]
+  # A fresh snapshot can always complete the valid version.
+  db -c "UPDATE public.roleplay_project_versions SET sealed=true WHERE id='$v' AND NOT sealed;"
+  [[ "$(db -c "SELECT sealed FROM public.roleplay_project_versions WHERE id='$v'")" == t ]]
+  # A concurrent owner update must not invalidate a new assignment.
+  db -c "INSERT INTO public.roleplay_sessions(id,interpreter_id,status) VALUES ('owner-$n',1,'EVALUATED');"
+  db -c "BEGIN ISOLATION LEVEL $level; SET LOCAL application_name='registry-first'; SET LOCAL lock_timeout='10s'; INSERT INTO public.roleplay_project_assignments(session_id,version_id,part_number,part_digest,interpreter_id) VALUES ('owner-$n','$v',1,repeat('a',64),1); SELECT pg_sleep(3); COMMIT;" > "$workdir/owner-first" &
+  first=$!
+  wait_sleep registry-first
+  if db -c "BEGIN ISOLATION LEVEL $level; SET LOCAL lock_timeout='10s'; UPDATE public.roleplay_sessions SET interpreter_id=2 WHERE id='owner-$n'; COMMIT;" > "$workdir/owner-second" 2>&1; then
+    echo 'Concurrent owner change accepted' >&2; exit 1
+  fi
+  grep -Eq 'violates foreign key constraint|could not serialize access' "$workdir/owner-second"
+  wait "$first"
+  [[ "$(db -c "SELECT s.interpreter_id=a.interpreter_id AND s.sequential_owner_key=a.owner_key FROM public.roleplay_sessions s JOIN public.roleplay_project_assignments a ON a.session_id=s.id WHERE s.id='owner-$n'")" == t ]]
+done
 echo 'Isolated sequential registry PostgreSQL checks passed.'
