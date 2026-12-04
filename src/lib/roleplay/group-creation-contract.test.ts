@@ -11,7 +11,7 @@ const intent=():GroupCreationIntent=>({
 });
 const identity=()=>prepareGroupCreationIdentity('admin-1',key,intent());
 const outcomes:GroupRecipientOutcome[]=[{recipientId:3,status:'unavailable'},{recipientId:1,status:'created',sessionId:'s1'},{recipientId:2,status:'blocked'}];
-const sessions:GroupSessionEvidence[]=[{sessionId:'s1',candidateId:1,interpreterId:99,projectPart:part}];
+const sessions:GroupSessionEvidence[]=[{sessionId:'s1',candidateId:1,interpreterId:99,projectPart:part,scenarioCount:1}];
 
 describe('isolated group creation contract',()=>{
   it('canonicalizes exact selection and never changes the legacy identity contract',()=>{
@@ -54,7 +54,7 @@ describe('isolated group creation contract',()=>{
     ]) expect(()=>buildGroupReceipt(identity(),rows,sessions)).toThrow(InvalidGroupCreationContract);
     for(const evidence of [
       [],[...sessions,...sessions],[{...sessions[0],candidateId:2}],
-      [{...sessions[0],projectPart:null}],[{...sessions[0],projectPart:{...part,partNumber:2}}],
+      [{...sessions[0],scenarioCount:2}],[{...sessions[0],projectPart:null}],[{...sessions[0],projectPart:{...part,partNumber:2}}],
       [...sessions,{...sessions[0],sessionId:'extra'}],
     ]) expect(()=>buildGroupReceipt(identity(),outcomes,evidence)).toThrow(InvalidGroupCreationContract);
   });
