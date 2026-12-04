@@ -5,6 +5,8 @@ on:
       - '.github/workflows/roleplay-storage-pilot.yml'
       - 'scripts/ci/verify-roleplay-storage-pilot.ts'
       - 'src/lib/roleplay/direct-upload-*.ts'
+      - 'src/lib/roleplay/group-*.ts'
+      - 'src/lib/roleplay/creation-*.ts'
       - 'src/lib/roleplay/admin-audio-extension.ts'
       - 'src/lib/roleplay-limits.ts'
       - 'docs/operations/staged-sql/roleplay-*.sql'
@@ -25,7 +27,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        pilot: [provider, guarded]
+        pilot: [provider, guarded, group]
     runs-on: ubuntu-latest
     timeout-minutes: 20
     env:
@@ -90,6 +92,15 @@ jobs:
           export DIRECT_URL="$DATABASE_URL"
           npx prisma generate
           ROLEPLAY_LOCAL_STATUS_FILE="$RUNNER_TEMP/roleplay-storage-pilot/status.json" npx vitest run src/lib/roleplay/direct-upload-guarded-storage.pilot.test.ts
+      - name: Verify actual group transport and persistent audio fence
+        if: ${{ matrix.pilot == 'group' && steps.local-start.outcome == 'success' }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          export DATABASE_URL=postgresql://postgres:postgres@127.0.0.1:54322/postgres
+          export DIRECT_URL="$DATABASE_URL"
+          npx prisma generate
+          ROLEPLAY_LOCAL_STATUS_FILE="$RUNNER_TEMP/roleplay-storage-pilot/status.json" npx vitest run src/lib/roleplay/group-audio-storage-port.pilot.test.ts
       - name: Stop disposable local stack
         if: always()
         shell: bash
