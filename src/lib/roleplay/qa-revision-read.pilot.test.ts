@@ -2,7 +2,7 @@
 import { describe, expect, it } from 'vitest';
 import { PrismaClient } from '@prisma/client';
 import { PrismaPg } from '@prisma/adapter-pg';
-import { readRoleplayQaRevisionEvidence } from './qa-revision-read';
+import { readRoleplayQaRevisionEvidence, readAndPrepareRoleplayQaRevision } from './qa-revision-read';
 
 const enabled = process.env.CI === 'true' && process.env.GITHUB_ACTIONS === 'true' &&
   process.env.ROLEPLAY_ISOLATED_QA_REVISION_PILOT === 'true' && process.env.NODE_ENV !== 'production';
@@ -33,6 +33,20 @@ describe.skipIf(!enabled)('isolated QA revision reader Prisma pilot', () => {
       expect(await readRoleplayQaRevisionEvidence(db, 'session-unrevised', 5)).toMatchObject({
         verified: true, revision: 0, effective: { totalScore: 80, passed: true }, activationAuthorized: false,
       });
+      const proposal = {
+        expectedSessionId:'session-a',expectedQaScoreId:1,expectedRevision:3,
+        requestId:'00000000-0000-0000-0000-000000000010',
+        dimensions:{protocol:9.8,interpretation:9.8,language:9.8,service:9.8,technical:9.8},
+        criticalError:false,reason:'Synthetic pilot correction',
+      };
+      const context={ownershipVerified:true,laterAttemptExists:false,sequentialOrGroup:false,openingRequired:false};
+      const actors={requestedBy:'pilot-requester',approvedBy:'pilot-approver'};
+      expect(await readAndPrepareRoleplayQaRevision(db,'session-a',5,proposal,context,actors))
+        .toMatchObject({prepared:true,draft:{revision:4,before:{total:9600},after:{total:9800}},activationAuthorized:false});
+      expect(await readAndPrepareRoleplayQaRevision(db,'session-a',6,proposal,context,actors))
+        .toEqual({prepared:false,reason:'unavailable-history'});
+      expect(await readAndPrepareRoleplayQaRevision(db,'session-a',5,{...proposal,expectedRevision:2},context,actors))
+        .toEqual({prepared:false,reason:'stale-revision'});
       // Read-only: the original and revision count must remain unchanged.
       expect(await db.$queryRaw<{ total: number; count: number }[]>`
         SELECT (q.total_score*100)::integer AS total,
