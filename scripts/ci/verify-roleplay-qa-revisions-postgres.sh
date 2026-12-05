@@ -279,4 +279,95 @@ UPDATE public.roleplay_sessions SET created_at='2026-11-02T00:00:00Z',requires_b
 UPDATE public.roleplay_sessions SET created_at='2026-11-01T00:00:00Z',requires_bilingual_opening=false,base_audio_url='https://example.invalid/base.wav' WHERE id='session-unrevised';
 INSERT INTO public.roleplay_scenarios VALUES ('scenario-a','session-a','https://example.invalid/base.wav');
 SQL
+# Independent staged entitlement registry; no real actor or credential.
+db <<'SQL'
+CREATE TABLE public.rbac_users(id text PRIMARY KEY, role text NOT NULL);
+INSERT INTO public.rbac_users VALUES ('ci-requester','ADMIN'),('ci-approver','ADMIN'),('ci-generic','ADMIN'),('ci-holder','HOLDER');
+SQL
+actor_schema="$root/docs/operations/staged-sql/roleplay-qa-actor-permissions.sql"
+db < "$actor_schema"
+[[ "$(db -c "SELECT to_regclass('public.roleplay_qa_actor_permissions') IS NULL")" == t ]]
+python3 - "$actor_schema" <<'PY' | db
+import pathlib,sys
+s=pathlib.Path(sys.argv[1]).read_text().rstrip()
+assert s.splitlines().count('BEGIN;') == 1
+assert s.splitlines().count('ROLLBACK;') == 1 and s.endswith('ROLLBACK;')
+print(s[:-len('ROLLBACK;')]+'COMMIT;')
+PY
+db <<'SQL'
+DO $test$
+DECLARE r text;
+BEGIN
+  IF EXISTS(SELECT 1 FROM public.roleplay_qa_actor_permissions)
+    OR NOT (SELECT relrowsecurity FROM pg_class WHERE oid='public.roleplay_qa_actor_permissions'::regclass)
+  THEN RAISE EXCEPTION 'Entitlements must start empty and private'; END IF;
+  FOREACH r IN ARRAY ARRAY['anon','authenticated','service_role'] LOOP
+    IF has_table_privilege(r,'public.roleplay_qa_actor_permissions','SELECT,INSERT,UPDATE,DELETE,TRUNCATE')
+      THEN RAISE EXCEPTION 'Unexpected entitlement ACL'; END IF;
+  END LOOP;
+END
+$test$;
+INSERT INTO public.roleplay_qa_actor_permissions(actor_id,duty) VALUES
+ ('ci-requester','request'),('ci-approver','approve'),('ci-holder','approve');
+DO $test$
+BEGIN
+  BEGIN
+    INSERT INTO public.roleplay_qa_actor_permissions(actor_id,duty) VALUES ('ci-requester','approve');
+    RAISE EXCEPTION 'Dual duty allowed';
+  EXCEPTION WHEN unique_violation THEN NULL; END;
+  BEGIN
+    INSERT INTO public.roleplay_qa_actor_permissions(actor_id,duty) VALUES ('ci-generic','both');
+    RAISE EXCEPTION 'Invalid duty allowed';
+  EXCEPTION WHEN check_violation THEN NULL; END;
+  BEGIN
+    INSERT INTO public.roleplay_qa_actor_permissions(actor_id,duty) VALUES ('unknown','request');
+    RAISE EXCEPTION 'Unknown identity allowed';
+  EXCEPTION WHEN foreign_key_violation THEN NULL; END;
+END
+$test$;
+SQL
+python3 - "$root/src/lib/roleplay/qa-revision-actor-authorization.ts" <<'PY' | db
+import pathlib,re,sys
+source=pathlib.Path(sys.argv[1]).read_text()
+matches=re.findall(r'\$queryRaw<PermissionRow\[\]>\x60([\s\S]*?)\x60',source)
+assert len(matches)==1
+params=[]
+def substitute(match):
+    params.append(match.group(1))
+    return chr(36)+str(len(params))
+query=re.sub(r'\$\{([^}]+)\}',substitute,matches[0])
+assert params==['actor.id','duty']
+print('CREATE FUNCTION public.ci_qa_actor_permission(text,text) RETURNS SETOF jsonb LANGUAGE sql SECURITY INVOKER AS $fixture$ SELECT to_jsonb(p) FROM ('+query+') p $fixture$;')
+PY
+db <<'SQL'
+DO $test$
+DECLARE result jsonb;
+BEGIN
+  SELECT * INTO STRICT result FROM public.ci_qa_actor_permission('ci-requester','request');
+  IF result->>'actorId' IS DISTINCT FROM 'ci-requester' OR result->>'duty' IS DISTINCT FROM 'request'
+    THEN RAISE EXCEPTION 'Requester entitlement mismatch'; END IF;
+  IF NOT EXISTS(SELECT 1 FROM public.ci_qa_actor_permission('ci-approver','approve'))
+     OR EXISTS(SELECT 1 FROM public.ci_qa_actor_permission('ci-requester','approve'))
+     OR EXISTS(SELECT 1 FROM public.ci_qa_actor_permission('ci-generic','request'))
+     OR EXISTS(SELECT 1 FROM public.ci_qa_actor_permission('ci-holder','approve'))
+     THEN RAISE EXCEPTION 'Incorrect dedicated authorization'; END IF;
+  UPDATE public.rbac_users SET role='HOLDER' WHERE id='ci-requester';
+  IF EXISTS(SELECT 1 FROM public.ci_qa_actor_permission('ci-requester','request'))
+    THEN RAISE EXCEPTION 'Demoted actor still authorized'; END IF;
+END
+$test$;
+GRANT SELECT ON public.rbac_users,public.roleplay_qa_actor_permissions TO ci_revision_reader;
+GRANT EXECUTE ON FUNCTION public.ci_qa_actor_permission(text,text) TO ci_revision_reader;
+CREATE POLICY ci_actor_read ON public.roleplay_qa_actor_permissions FOR SELECT TO ci_revision_reader USING (true);
+SET ROLE ci_revision_reader;
+DO $test$
+BEGIN
+  IF NOT EXISTS(SELECT 1 FROM public.roleplay_qa_actor_permissions WHERE actor_id='ci-approver')
+     THEN RAISE EXCEPTION 'RLS fixture not active'; END IF;
+  IF EXISTS(SELECT 1 FROM public.ci_qa_actor_permission('ci-approver','approve'))
+     THEN RAISE EXCEPTION 'RLS-filtered actor registry accepted'; END IF;
+END
+$test$;
+RESET ROLE;
+SQL
 echo 'Isolated QA revision registry and exact snapshot SQL checks passed.'
