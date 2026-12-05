@@ -4,6 +4,8 @@ import { PrismaClient } from '@prisma/client';
 import { PrismaPg } from '@prisma/adapter-pg';
 import { readRoleplayQaRevisionEvidence, readAndPrepareRoleplayQaRevision } from './qa-revision-read';
 
+import { prepareScopedQaRevisionPreview } from './qa-revision-eligibility';
+
 const enabled = process.env.CI === 'true' && process.env.GITHUB_ACTIONS === 'true' &&
   process.env.ROLEPLAY_ISOLATED_QA_REVISION_PILOT === 'true' && process.env.NODE_ENV !== 'production';
 
@@ -47,6 +49,14 @@ describe.skipIf(!enabled)('isolated QA revision reader Prisma pilot', () => {
         .toEqual({prepared:false,reason:'unavailable-history'});
       expect(await readAndPrepareRoleplayQaRevision(db,'session-a',5,{...proposal,expectedRevision:2},context,actors))
         .toEqual({prepared:false,reason:'stale-revision'});
+      // Synthetic eligibility fixtures are installed by the disposable SQL harness.
+      expect(await prepareScopedQaRevisionPreview(db,'session-a',5,proposal,actors))
+        .toMatchObject({prepared:true,draft:{revision:4,before:{total:9600},after:{total:9800}},activationAuthorized:false});
+      expect(await prepareScopedQaRevisionPreview(db,'session-a',6,proposal,actors))
+        .toEqual({prepared:false,reason:'unverified-context'});
+      const olderProposal={...proposal,expectedSessionId:'session-unrevised',expectedQaScoreId:4,expectedRevision:0};
+      expect(await prepareScopedQaRevisionPreview(db,'session-unrevised',5,olderProposal,actors))
+        .toEqual({prepared:false,reason:'unverified-context'});
       // Read-only: the original and revision count must remain unchanged.
       expect(await db.$queryRaw<{ total: number; count: number }[]>`
         SELECT (q.total_score*100)::integer AS total,

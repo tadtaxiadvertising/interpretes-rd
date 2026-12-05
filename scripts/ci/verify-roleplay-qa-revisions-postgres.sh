@@ -267,4 +267,16 @@ END
 $test$;
 RESET ROLE;
 SQL
+# Extend only the disposable fixture for persisted eligibility. Explicitly
+# mark the newer individual session as not requiring bilingual opening.
+db <<'SQL'
+ALTER TABLE public.roleplay_sessions ADD COLUMN created_at timestamptz;
+ALTER TABLE public.roleplay_sessions ADD COLUMN base_audio_url text;
+ALTER TABLE public.roleplay_sessions ADD COLUMN base_audio_path text;
+ALTER TABLE public.roleplay_sessions ADD COLUMN requires_bilingual_opening boolean;
+CREATE TABLE public.roleplay_scenarios(id text PRIMARY KEY, session_id text NOT NULL REFERENCES public.roleplay_sessions(id), base_audio_url text);
+UPDATE public.roleplay_sessions SET created_at='2026-11-02T00:00:00Z',requires_bilingual_opening=false,base_audio_url='https://example.invalid/base.wav' WHERE id='session-a';
+UPDATE public.roleplay_sessions SET created_at='2026-11-01T00:00:00Z',requires_bilingual_opening=false,base_audio_url='https://example.invalid/base.wav' WHERE id='session-unrevised';
+INSERT INTO public.roleplay_scenarios VALUES ('scenario-a','session-a','https://example.invalid/base.wav');
+SQL
 echo 'Isolated QA revision registry and exact snapshot SQL checks passed.'
