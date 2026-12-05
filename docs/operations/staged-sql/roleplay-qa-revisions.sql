@@ -41,6 +41,9 @@ END
 $guard$;
 CREATE TRIGGER roleplay_revision_original_guard BEFORE UPDATE
   ON public.qa_scores FOR EACH ROW EXECUTE FUNCTION public.guard_roleplay_revision_original();
+-- Also check the final row after other BEFORE UPDATE triggers have run.
+CREATE TRIGGER roleplay_revision_original_final_guard AFTER UPDATE
+  ON public.qa_scores FOR EACH ROW EXECUTE FUNCTION public.guard_roleplay_revision_original();
 
 CREATE TABLE public.roleplay_qa_revisions (
   session_id TEXT NOT NULL,
@@ -114,25 +117,51 @@ BEGIN
       RAISE EXCEPTION 'Revision chain or original evidence mismatch' USING ERRCODE='23514';
     END IF;
   END IF;
-  IF NOT q.roleplay_revision_frozen THEN
-    UPDATE public.qa_scores SET roleplay_revision_frozen=TRUE WHERE id=linked_qa;
-  END IF;
+  -- Do not mutate QA in a BEFORE INSERT trigger: ON CONFLICT DO NOTHING
+  -- can skip the actual insertion without rolling back BEFORE side effects.
   RETURN NEW;
 END
 $guard$;
 CREATE TRIGGER roleplay_qa_revision_guard BEFORE INSERT OR UPDATE OR DELETE
   ON public.roleplay_qa_revisions FOR EACH ROW EXECUTE FUNCTION public.guard_roleplay_qa_revision();
 
+-- Only a row actually inserted may freeze its original. The BEFORE guard
+-- already holds session and QA locks through the transaction. Any failure
+-- of this AFTER trigger rolls back the inserted revision as well.
+CREATE FUNCTION public.freeze_roleplay_revision_original() RETURNS trigger
+LANGUAGE plpgsql SET search_path = pg_catalog, public AS $freeze$
+DECLARE original public.qa_scores%ROWTYPE;
+  frozen public.qa_scores%ROWTYPE;
+BEGIN
+  SELECT * INTO original FROM public.qa_scores WHERE id=NEW.original_qa_id FOR UPDATE;
+  IF NOT FOUND THEN
+    RAISE EXCEPTION 'Original QA unavailable at freeze' USING ERRCODE='23514';
+  END IF;
+  IF NOT original.roleplay_revision_frozen THEN
+    UPDATE public.qa_scores SET roleplay_revision_frozen=TRUE WHERE id=original.id
+      RETURNING * INTO frozen;
+    IF NOT FOUND OR frozen.roleplay_revision_frozen IS DISTINCT FROM true OR
+      (to_jsonb(frozen)-'roleplay_revision_frozen') IS DISTINCT FROM
+      (to_jsonb(original)-'roleplay_revision_frozen') THEN
+      RAISE EXCEPTION 'Freezing must preserve original QA' USING ERRCODE='23514';
+    END IF;
+  END IF;
+  RETURN NULL;
+END
+$freeze$;
+CREATE TRIGGER roleplay_qa_revision_freeze AFTER INSERT
+  ON public.roleplay_qa_revisions FOR EACH ROW EXECUTE FUNCTION public.freeze_roleplay_revision_original();
+
 ALTER TABLE public.roleplay_qa_revisions ENABLE ROW LEVEL SECURITY;
 REVOKE ALL ON TABLE public.roleplay_qa_revisions FROM PUBLIC;
-REVOKE ALL ON FUNCTION public.roleplay_revision_total(INTEGER[],BOOLEAN),public.guard_roleplay_qa_revision(),public.guard_roleplay_revision_original() FROM PUBLIC;
+REVOKE ALL ON FUNCTION public.roleplay_revision_total(INTEGER[],BOOLEAN),public.guard_roleplay_qa_revision(),public.guard_roleplay_revision_original(),public.freeze_roleplay_revision_original() FROM PUBLIC;
 DO $acl$
 DECLARE role_name TEXT;
 BEGIN
   FOREACH role_name IN ARRAY ARRAY['anon','authenticated','service_role'] LOOP
     IF EXISTS(SELECT 1 FROM pg_catalog.pg_roles WHERE rolname=role_name) THEN
       EXECUTE format('REVOKE ALL ON TABLE public.roleplay_qa_revisions FROM %I',role_name);
-      EXECUTE format('REVOKE ALL ON FUNCTION public.roleplay_revision_total(INTEGER[],BOOLEAN),public.guard_roleplay_qa_revision(),public.guard_roleplay_revision_original() FROM %I',role_name);
+      EXECUTE format('REVOKE ALL ON FUNCTION public.roleplay_revision_total(INTEGER[],BOOLEAN),public.guard_roleplay_qa_revision(),public.guard_roleplay_revision_original(),public.freeze_roleplay_revision_original() FROM %I',role_name);
     END IF;
   END LOOP;
 END
