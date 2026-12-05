@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { Prisma } from '@prisma/client';
-import { readRoleplayQaRevisionEvidence } from './qa-revision-read';
+import { readRoleplayQaRevisionEvidence, readAndPrepareRoleplayQaRevision } from './qa-revision-read';
 
 const score = (v: number) => ({dimensions:[v,v,v,v,v],criticalError:false,total:v*10});
 const first = {
@@ -57,5 +57,62 @@ describe('experimental scoped QA revision snapshot',()=>{
     const f=fixture();
     f.query.mockRejectedValueOnce(new Error('staged schema unavailable'));
     await expect(f.read()).rejects.toThrow('staged schema unavailable');
+  });
+});
+
+
+describe('experimental scoped read and preparation',()=>{
+  const proposal={
+    expectedSessionId:'s1',expectedQaScoreId:7,expectedRevision:1,
+    requestId:'00000000-0000-0000-0000-000000000002',
+    dimensions:{protocol:9.5,interpretation:9.5,language:9.5,service:9.5,technical:9.5},
+    criticalError:false,reason:'Synthetic correction after review',
+  };
+  const context={ownershipVerified:true,laterAttemptExists:false,sequentialOrGroup:false,openingRequired:false};
+  const actors={requestedBy:'new-requester',approvedBy:'new-approver'};
+  function prepare(rows:unknown=[row]){
+    const query=vi.fn().mockResolvedValue(rows);
+    const tx={$queryRaw:query} as unknown as Pick<Prisma.TransactionClient,'$queryRaw'>;
+    return {query,run:(p=proposal,c=context,a=actors)=>readAndPrepareRoleplayQaRevision(tx,'s1',5,p,c,a)};
+  }
+  it('prepares against the effective score from exactly one scoped statement',async()=>{
+    const f=prepare();
+    expect(await f.run()).toMatchObject({prepared:true,draft:{
+      sessionId:'s1',originalQaId:7,revision:2,before:score(900),after:score(950),...actors,
+    },activationAuthorized:false});
+    expect(f.query).toHaveBeenCalledOnce();
+    expect(f.query.mock.calls[0].slice(1)).toEqual([1001,'s1',5]);
+    expect(f.query.mock.calls[0][0].join('')).not.toMatch(/\b(INSERT|UPDATE|DELETE)\b/i);
+    expect(row.revisions).toHaveLength(1);
+  });
+  it('does not expose the raw revision list via the original read API',async()=>{
+    const result=await fixture().read();
+    expect(result).not.toHaveProperty('revisions');
+    expect(result).not.toHaveProperty('score');
+  });
+  it('rejects a foreign session proposal before SQL',async()=>{
+    const f=prepare();
+    expect(await f.run({...proposal,expectedSessionId:'foreign'})).toEqual({prepared:false,reason:'invalid-identity'});
+    expect(f.query).not.toHaveBeenCalled();
+  });
+  it('rejects stale revision and mismatched QA',async()=>{
+    const f=prepare();
+    expect(await f.run({...proposal,expectedRevision:0})).toEqual({prepared:false,reason:'stale-revision'});
+    expect(await f.run({...proposal,expectedQaScoreId:8})).toEqual({prepared:false,reason:'invalid-identity'});
+  });
+  it('rejects absent, truncated or corrupt histories',async()=>{
+    expect(await prepare([]).run()).toEqual({prepared:false,reason:'unavailable-history'});
+    expect(await prepare([{...row,revisionCount:'2',lastRevision:2}]).run()).toEqual({prepared:false,reason:'unavailable-history'});
+    expect(await prepare([{...row,revisions:[{...first,originalQaId:8}]}]).run()).toEqual({prepared:false,reason:'invalid-revision'});
+  });
+  it('does not substitute the history read for eligibility or independent actors',async()=>{
+    const f=prepare();
+    expect(await f.run(proposal,{...context,laterAttemptExists:true})).toEqual({prepared:false,reason:'unverified-context'});
+    expect(await f.run(proposal,context,{requestedBy:'same',approvedBy:'same'})).toEqual({prepared:false,reason:'invalid-actors'});
+  });
+  it('propagates failed reads rather than preparing from browser data',async()=>{
+    const f=prepare();
+    f.query.mockRejectedValueOnce(new Error('schema unavailable'));
+    await expect(f.run()).rejects.toThrow('schema unavailable');
   });
 });
