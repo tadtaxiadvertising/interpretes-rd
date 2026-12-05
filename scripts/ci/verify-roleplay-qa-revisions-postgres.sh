@@ -370,4 +370,105 @@ END
 $test$;
 RESET ROLE;
 SQL
+# Review artifact schema: no actual approval or revision writes outside CI.
+approval_schema="$root/docs/operations/staged-sql/roleplay-qa-correction-approvals.sql"
+db < "$approval_schema"
+[[ "$(db -c "SELECT to_regclass('public.roleplay_qa_correction_requests') IS NULL AND to_regclass('public.roleplay_qa_correction_approvals') IS NULL")" == t ]]
+python3 - "$approval_schema" <<'PY' | db
+import pathlib,sys
+s=pathlib.Path(sys.argv[1]).read_text().rstrip()
+assert s.splitlines().count('BEGIN;') == 1
+assert s.splitlines().count('ROLLBACK;') == 1 and s.endswith('ROLLBACK;')
+print(s[:-len('ROLLBACK;')]+'COMMIT;')
+PY
+db <<'SQL'
+UPDATE public.rbac_users SET role='ADMIN' WHERE id='ci-requester';
+DO $test$
+DECLARE t text; r text;
+BEGIN
+  FOREACH t IN ARRAY ARRAY['roleplay_qa_correction_requests','roleplay_qa_correction_approvals'] LOOP
+    IF NOT (SELECT relrowsecurity FROM pg_class WHERE oid=to_regclass('public.'||t))
+      THEN RAISE EXCEPTION 'Missing RLS for review artifact'; END IF;
+    FOREACH r IN ARRAY ARRAY['anon','authenticated','service_role'] LOOP
+      IF has_table_privilege(r,'public.'||t,'SELECT,INSERT,UPDATE,DELETE,TRUNCATE')
+        THEN RAISE EXCEPTION 'Unexpected review artifact ACL'; END IF;
+    END LOOP;
+  END LOOP;
+END
+$test$;
+CREATE FUNCTION pg_temp.request_correction(k uuid,actor text,candidate integer DEFAULT 5)
+RETURNS void LANGUAGE sql AS $f$
+ INSERT INTO public.roleplay_qa_correction_requests(request_id,session_id,candidate_id,original_qa_id,
+  expected_revision,requested_by,reason,formula_version,before_dimensions,before_critical,before_total,
+  after_dimensions,after_critical,after_total,payload_digest)
+ VALUES(k,'session-a',candidate,1,3,actor,'Synthetic approval review','roleplay-decimal-v2',
+  array_fill(960,ARRAY[5]),false,9600,array_fill(980,ARRAY[5]),false,9800,decode(repeat('00',32),'hex'))
+$f$;
+DO $test$
+DECLARE k uuid:='00000000-0000-0000-0000-000000000020'; d bytea;
+BEGIN
+  BEGIN
+    PERFORM pg_temp.request_correction(k,'ci-generic');
+    RAISE EXCEPTION 'Generic administrator submitted request';
+  EXCEPTION WHEN check_violation THEN NULL; END;
+  BEGIN
+    PERFORM pg_temp.request_correction(k,'ci-requester',6);
+    RAISE EXCEPTION 'Wrong candidate scope accepted';
+  EXCEPTION WHEN check_violation THEN NULL; END;
+  PERFORM pg_temp.request_correction(k,'ci-requester');
+  SELECT payload_digest INTO STRICT d FROM public.roleplay_qa_correction_requests WHERE request_id=k;
+  IF octet_length(d)<>32 OR d=decode(repeat('00',32),'hex')
+    THEN RAISE EXCEPTION 'Database did not issue digest'; END IF;
+  BEGIN
+    UPDATE public.roleplay_qa_correction_requests SET reason='Changed after review' WHERE request_id=k;
+    RAISE EXCEPTION 'Request rewritten';
+  EXCEPTION WHEN check_violation THEN NULL; END;
+  BEGIN
+    DELETE FROM public.roleplay_qa_correction_requests WHERE request_id=k;
+    RAISE EXCEPTION 'Request deleted';
+  EXCEPTION WHEN check_violation THEN NULL; END;
+  BEGIN
+    INSERT INTO public.roleplay_qa_correction_approvals(request_id,requested_by,reviewed_digest,approved_by)
+      VALUES(k,'ci-requester',decode(repeat('00',32),'hex'),'ci-approver');
+    RAISE EXCEPTION 'Wrong digest approved';
+  EXCEPTION WHEN foreign_key_violation THEN NULL; END;
+  BEGIN
+    INSERT INTO public.roleplay_qa_correction_approvals(request_id,requested_by,reviewed_digest,approved_by)
+      VALUES(k,'ci-generic',d,'ci-approver');
+    RAISE EXCEPTION 'Wrong requester approved';
+  EXCEPTION WHEN foreign_key_violation THEN NULL; END;
+  BEGIN
+    INSERT INTO public.roleplay_qa_correction_approvals(request_id,requested_by,reviewed_digest,approved_by)
+      VALUES(k,'ci-requester',d,'ci-holder');
+    RAISE EXCEPTION 'Nonadmin approver accepted';
+  EXCEPTION WHEN check_violation THEN NULL; END;
+  -- Even after duty reassignment the original requester cannot approve.
+  UPDATE public.roleplay_qa_actor_permissions SET duty='approve' WHERE actor_id='ci-requester';
+  BEGIN
+    INSERT INTO public.roleplay_qa_correction_approvals(request_id,requested_by,reviewed_digest,approved_by)
+      VALUES(k,'ci-requester',d,'ci-requester');
+    RAISE EXCEPTION 'Self approval after duty change accepted';
+  EXCEPTION WHEN check_violation THEN NULL; END;
+  UPDATE public.roleplay_qa_actor_permissions SET duty='request' WHERE actor_id='ci-requester';
+  INSERT INTO public.roleplay_qa_correction_approvals(request_id,requested_by,reviewed_digest,approved_by)
+    VALUES(k,'ci-requester',d,'ci-approver');
+  BEGIN
+    INSERT INTO public.roleplay_qa_correction_approvals(request_id,requested_by,reviewed_digest,approved_by)
+      VALUES(k,'ci-requester',d,'ci-approver');
+    RAISE EXCEPTION 'Duplicate approval accepted';
+  EXCEPTION WHEN unique_violation THEN NULL; END;
+  BEGIN
+    UPDATE public.roleplay_qa_correction_approvals SET approved_at=now() WHERE request_id=k;
+    RAISE EXCEPTION 'Approval rewritten';
+  EXCEPTION WHEN check_violation THEN NULL; END;
+  BEGIN
+    DELETE FROM public.roleplay_qa_correction_approvals WHERE request_id=k;
+    RAISE EXCEPTION 'Approval deleted';
+  EXCEPTION WHEN check_violation THEN NULL; END;
+  IF (SELECT count(*) FROM public.roleplay_qa_revisions WHERE session_id='session-a')<>3
+    OR (SELECT total_score FROM public.qa_scores WHERE id=1)<>80
+    THEN RAISE EXCEPTION 'Approval altered existing QA'; END IF;
+END
+$test$;
+SQL
 echo 'Isolated QA revision registry and exact snapshot SQL checks passed.'
