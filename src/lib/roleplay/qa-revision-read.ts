@@ -1,6 +1,7 @@
 import 'server-only';
 import type { Prisma } from '@prisma/client';
 import { verifyRoleplayQaRevisionEvidence } from './qa-revision-evidence';
+import { MAX_QA_REVISIONS, prepareRoleplayQaRevision } from './qa-revision-prepare';
 
 type Tx = Pick<Prisma.TransactionClient, '$queryRaw'>;
 type Original = Parameters<typeof verifyRoleplayQaRevisionEvidence>[0];
@@ -21,7 +22,7 @@ type ReadRow = {
   lastRevision: number;
   revisions: Revision[];
 };
-const MAX_REVISIONS = 1000;
+const MAX_REVISIONS = MAX_QA_REVISIONS;
 
 /**
  * Experimental read only. Caller must authenticate the administrator and
@@ -30,7 +31,7 @@ const MAX_REVISIONS = 1000;
  * A missing staged schema or database error propagates; never fall back to
  * the original score or use this result for active recruitment decisions.
  */
-export async function readRoleplayQaRevisionEvidence(tx: Tx, sessionId: string, candidateId: number) {
+async function readVerifiedSnapshot(tx: Tx, sessionId: string, candidateId: number) {
   const unavailable = { verified: false as const, reason: 'unavailable-history' as const };
   if (!sessionId.trim() || !Number.isSafeInteger(candidateId) || candidateId < 1) return unavailable;
 
@@ -84,9 +85,38 @@ export async function readRoleplayQaRevisionEvidence(tx: Tx, sessionId: string, 
     criticalError: row.criticalError,
     total: row.total,
   };
-  return verifyRoleplayQaRevisionEvidence({
+  const original: Original = {
     sessionId: row.sessionId, qaScoreId: row.qaScoreId, status: row.status,
     productionLogId: row.productionLogId, evaluatorId: row.evaluatorId,
     evaluatedAt: row.evaluatedAt, frozen: row.frozen, score,
-  }, row.revisions);
+  };
+  const evidence = verifyRoleplayQaRevisionEvidence(original, row.revisions);
+  if (!evidence.verified) return evidence;
+  return {verified:true as const, evidence, original, revisions:row.revisions};
+}
+
+/** Preserve the existing evidence-only response; no raw history is exposed. */
+export async function readRoleplayQaRevisionEvidence(tx: Tx, sessionId: string, candidateId: number) {
+  const snapshot = await readVerifiedSnapshot(tx,sessionId,candidateId);
+  return snapshot.verified ? snapshot.evidence : snapshot;
+}
+
+/**
+ * Experimental server-only composition, not a public route or write service.
+ * Scope, context and actors must be independently authenticated/derived on
+ * the server. The proposal alone may come from a validated request.
+ * A one-statement read proves consistency at read time, not future eligibility.
+ * Never persist the draft without fresh checks and appropriate recipient locks.
+ */
+export async function readAndPrepareRoleplayQaRevision(
+  tx: Tx, sessionId: string, candidateId: number,
+  proposal: Parameters<typeof prepareRoleplayQaRevision>[2],
+  context: Parameters<typeof prepareRoleplayQaRevision>[3],
+  actors: Parameters<typeof prepareRoleplayQaRevision>[4],
+) {
+  // Do not query a different session based on client-supplied identifiers.
+  if (proposal.expectedSessionId !== sessionId) return {prepared:false as const,reason:'invalid-identity'};
+  const snapshot = await readVerifiedSnapshot(tx,sessionId,candidateId);
+  if (!snapshot.verified) return {prepared:false as const,reason:snapshot.reason};
+  return prepareRoleplayQaRevision(snapshot.original,snapshot.revisions,proposal,context,actors);
 }
