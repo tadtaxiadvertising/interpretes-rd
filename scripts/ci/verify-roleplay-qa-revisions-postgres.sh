@@ -471,4 +471,104 @@ BEGIN
 END
 $test$;
 SQL
+# The binding must refuse existing unapproved revisions rather than silently
+# grandfathering them. Keep the earlier Prisma pilot fixture unchanged.
+binding_schema="$root/docs/operations/staged-sql/roleplay-qa-finalization-binding.sql"
+if db < "$binding_schema" > "$workdir/binding-preflight" 2>&1; then
+  echo 'Binding accepted unreconciled history' >&2; exit 1
+fi
+grep -q 'Existing QA revisions require explicit reconciliation' "$workdir/binding-preflight"
+[[ "$(db -c "SELECT count(*) FROM public.roleplay_qa_revisions")" == 3 ]]
+[[ "$(db -c "SELECT to_regprocedure('public.guard_qa_revision_approved_content()') IS NULL")" == t ]]
+# Test installation from an empty revision registry INSIDE a rolled-back
+# transaction, in the already identity-checked disposable CI database only.
+# The previous synthetic history and freeze flags survive the final rollback.
+{
+  python3 - "$binding_schema" <<'PY'
+import pathlib,sys
+s=pathlib.Path(sys.argv[1]).read_text().splitlines()
+assert s.count('BEGIN;') == 1 and s.count('ROLLBACK;') == 1
+assert s[-1]=='ROLLBACK;'
+i=s.index('BEGIN;')
+print('\n'.join(s[:i+1]))
+print('TRUNCATE public.roleplay_qa_revisions;')
+print('\n'.join(s[i+1:-1]))
+PY
+  cat <<'SQL'
+-- Use a separate unrevised synthetic session, not the truncated original.
+INSERT INTO public.roleplay_qa_correction_requests(request_id,session_id,candidate_id,original_qa_id,
+ expected_revision,requested_by,reason,formula_version,before_dimensions,before_critical,before_total,
+ after_dimensions,after_critical,after_total,payload_digest)
+VALUES('00000000-0000-0000-0000-000000000030','session-unrevised',5,4,0,'ci-requester',
+ 'Synthetic finalization review','roleplay-decimal-v2',
+ array_fill(800,ARRAY[5]),false,8000,array_fill(900,ARRAY[5]),false,9000,decode(repeat('00',32),'hex'));
+
+CREATE FUNCTION pg_temp.finalize_correction(k uuid,approver text,proposed integer DEFAULT 900)
+RETURNS void LANGUAGE sql AS $f$
+ INSERT INTO public.roleplay_qa_revisions(session_id,original_qa_id,revision,request_id,requested_by,approved_by,
+ reason,formula_version,before_dimensions,before_critical,before_total,after_dimensions,after_critical,after_total)
+ VALUES('session-unrevised',4,1,k,'ci-requester',approver,
+ 'Synthetic finalization review','roleplay-decimal-v2',
+ array_fill(800,ARRAY[5]),false,8000,array_fill(proposed,ARRAY[5]),false,proposed*10)
+$f$;
+DO $test$
+DECLARE k uuid:='00000000-0000-0000-0000-000000000030'; d bytea;
+BEGIN
+  SELECT payload_digest INTO STRICT d FROM public.roleplay_qa_correction_requests WHERE request_id=k;
+  BEGIN
+    PERFORM pg_temp.finalize_correction('00000000-0000-0000-0000-000000000031','ci-approver');
+    RAISE EXCEPTION 'Unregistered request accepted';
+  EXCEPTION WHEN check_violation THEN NULL; END;
+  BEGIN
+    PERFORM pg_temp.finalize_correction(k,'ci-approver');
+    RAISE EXCEPTION 'Unapproved request accepted';
+  EXCEPTION WHEN check_violation THEN NULL; END;
+  INSERT INTO public.roleplay_qa_correction_approvals(request_id,requested_by,reviewed_digest,approved_by)
+    VALUES(k,'ci-requester',d,'ci-approver');
+  BEGIN
+    PERFORM pg_temp.finalize_correction(k,'ci-approver',950);
+    RAISE EXCEPTION 'Altered approved score accepted';
+  EXCEPTION WHEN check_violation THEN NULL; END;
+  BEGIN
+    PERFORM pg_temp.finalize_correction(k,'ci-generic');
+    RAISE EXCEPTION 'Wrong approver accepted';
+  EXCEPTION WHEN check_violation THEN NULL; END;
+  UPDATE public.roleplay_sessions SET recruitment_candidate_id=6 WHERE id='session-unrevised';
+  BEGIN
+    PERFORM pg_temp.finalize_correction(k,'ci-approver');
+    RAISE EXCEPTION 'Changed candidate accepted';
+  EXCEPTION WHEN check_violation THEN NULL; END;
+  UPDATE public.roleplay_sessions SET recruitment_candidate_id=5 WHERE id='session-unrevised';
+  UPDATE public.rbac_users SET role='HOLDER' WHERE id='ci-approver';
+  BEGIN
+    PERFORM pg_temp.finalize_correction(k,'ci-approver');
+    RAISE EXCEPTION 'Revoked admin role accepted';
+  EXCEPTION WHEN check_violation THEN NULL; END;
+  UPDATE public.rbac_users SET role='ADMIN' WHERE id='ci-approver';
+  DELETE FROM public.roleplay_qa_actor_permissions WHERE actor_id='ci-requester';
+  BEGIN
+    PERFORM pg_temp.finalize_correction(k,'ci-approver');
+    RAISE EXCEPTION 'Revoked requester entitlement accepted';
+  EXCEPTION WHEN check_violation THEN NULL; END;
+  INSERT INTO public.roleplay_qa_actor_permissions(actor_id,duty) VALUES('ci-requester','request');
+  IF EXISTS(SELECT 1 FROM public.roleplay_qa_revisions)
+    OR (SELECT roleplay_revision_frozen FROM public.qa_scores WHERE id=4)
+    THEN RAISE EXCEPTION 'Rejected finalization changed QA'; END IF;
+  PERFORM pg_temp.finalize_correction(k,'ci-approver');
+  IF (SELECT count(*) FROM public.roleplay_qa_revisions WHERE request_id=k)<>1
+    OR (SELECT after_total FROM public.roleplay_qa_revisions WHERE request_id=k) IS DISTINCT FROM 9000
+    OR (SELECT roleplay_revision_frozen AND total_score=80 FROM public.qa_scores WHERE id=4) IS DISTINCT FROM true
+    THEN RAISE EXCEPTION 'Approved revision did not preserve original'; END IF;
+  BEGIN
+    PERFORM pg_temp.finalize_correction(k,'ci-approver');
+    RAISE EXCEPTION 'Duplicate finalization accepted';
+  EXCEPTION WHEN check_violation OR unique_violation THEN NULL; END;
+END
+$test$;
+ROLLBACK;
+SQL
+} | db
+[[ "$(db -c "SELECT count(*) FROM public.roleplay_qa_revisions")" == 3 ]]
+[[ "$(db -c "SELECT NOT roleplay_revision_frozen AND total_score=80 FROM public.qa_scores WHERE id=4")" == t ]]
+[[ "$(db -c "SELECT to_regprocedure('public.guard_qa_revision_approved_content()') IS NULL")" == t ]]
 echo 'Isolated QA revision registry and exact snapshot SQL checks passed.'

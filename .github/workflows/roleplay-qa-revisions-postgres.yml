@@ -4,6 +4,9 @@ on:
   pull_request:
     paths:
       - 'docs/operations/staged-sql/roleplay-qa-revisions.sql'
+      - 'docs/operations/staged-sql/roleplay-qa-actor-permissions.sql'
+      - 'docs/operations/staged-sql/roleplay-qa-correction-approvals.sql'
+      - 'docs/operations/staged-sql/roleplay-qa-finalization-binding.sql'
       - 'scripts/ci/verify-roleplay-qa-revisions-postgres.sh'
       - '.github/workflows/roleplay-qa-revisions-postgres.yml'
       - 'src/lib/roleplay/qa-revision-*.ts'
