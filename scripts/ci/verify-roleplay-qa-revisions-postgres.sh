@@ -451,10 +451,19 @@ END
 $test$;
 UPDATE public.rbac_users SET role='ADMIN' WHERE id='ci-requester';
 INSERT INTO public.roleplay_qa_candidate_permissions(actor_id,candidate_id,duty)
-VALUES('ci-requester',5,'request'),('ci-holder',5,'approve'),('ci-generic',5,'request');
+VALUES('ci-requester',5,'request');
 DO $test$
-DECLARE result jsonb;
+DECLARE result jsonb; prior_epoch bigint; renewed_epoch bigint;
 BEGIN
+  BEGIN
+    INSERT INTO public.roleplay_qa_candidate_permissions(actor_id,candidate_id,duty) VALUES('ci-holder',5,'approve');
+    RAISE EXCEPTION 'Nonadmin candidate grant accepted';
+  EXCEPTION WHEN check_violation THEN NULL; END;
+  BEGIN
+    INSERT INTO public.roleplay_qa_candidate_permissions(actor_id,candidate_id,duty) VALUES('ci-generic',5,'request');
+    RAISE EXCEPTION 'Candidate grant without global duty accepted';
+  EXCEPTION WHEN check_violation THEN NULL; END;
+  SELECT grant_epoch INTO STRICT prior_epoch FROM public.roleplay_qa_actor_permissions WHERE actor_id='ci-requester';
   SELECT * INTO STRICT result FROM public.ci_qa_candidate_scope('ci-requester','request','session-a',5);
   IF result IS DISTINCT FROM '{"actorId":"ci-requester","candidateId":5,"sessionId":"session-a","duty":"request"}'::jsonb
     THEN RAISE EXCEPTION 'Candidate grant mismatch'; END IF;
@@ -470,6 +479,28 @@ BEGIN
     OR EXISTS(SELECT 1 FROM public.ci_qa_candidate_scope('ci-requester','approve','session-a',5))
     THEN RAISE EXCEPTION 'Changed duty inherited candidate scope'; END IF;
   UPDATE public.roleplay_qa_actor_permissions SET duty='request' WHERE actor_id='ci-requester';
+  IF EXISTS(SELECT 1 FROM public.ci_qa_candidate_scope('ci-requester','request','session-a',5))
+    THEN RAISE EXCEPTION 'Restored duty reactivated old candidate scope'; END IF;
+  SELECT grant_epoch INTO STRICT renewed_epoch FROM public.roleplay_qa_actor_permissions WHERE actor_id='ci-requester';
+  IF renewed_epoch<=prior_epoch THEN RAISE EXCEPTION 'Grant epoch was reused'; END IF;
+  BEGIN
+    UPDATE public.roleplay_qa_candidate_permissions SET grant_epoch=renewed_epoch WHERE actor_id='ci-requester';
+    RAISE EXCEPTION 'Old scope restamped';
+  EXCEPTION WHEN check_violation THEN NULL; END;
+  INSERT INTO public.roleplay_qa_candidate_permissions(actor_id,candidate_id,duty,grant_epoch)
+    VALUES('ci-requester',5,'request',prior_epoch);
+  IF NOT EXISTS(SELECT 1 FROM public.roleplay_qa_candidate_permissions WHERE actor_id='ci-requester' AND grant_epoch=renewed_epoch)
+    THEN RAISE EXCEPTION 'Candidate grant accepted client epoch'; END IF;
+  UPDATE public.rbac_users SET role='HOLDER' WHERE id='ci-requester';
+  UPDATE public.rbac_users SET role='ADMIN' WHERE id='ci-requester';
+  IF EXISTS(SELECT 1 FROM public.ci_qa_candidate_scope('ci-requester','request','session-a',5))
+    THEN RAISE EXCEPTION 'Role restoration reactivated old scope'; END IF;
+  INSERT INTO public.roleplay_qa_candidate_permissions(actor_id,candidate_id,duty) VALUES('ci-requester',5,'request');
+  DELETE FROM public.roleplay_qa_actor_permissions WHERE actor_id='ci-requester';
+  INSERT INTO public.roleplay_qa_actor_permissions(actor_id,duty) VALUES('ci-requester','request');
+  IF EXISTS(SELECT 1 FROM public.ci_qa_candidate_scope('ci-requester','request','session-a',5))
+    THEN RAISE EXCEPTION 'Recreated duty reactivated old scope'; END IF;
+  INSERT INTO public.roleplay_qa_candidate_permissions(actor_id,candidate_id,duty) VALUES('ci-requester',5,'request');
   DELETE FROM public.roleplay_qa_candidate_permissions WHERE actor_id='ci-requester' AND candidate_id=5;
   IF EXISTS(SELECT 1 FROM public.ci_qa_candidate_scope('ci-requester','request','session-a',5))
     THEN RAISE EXCEPTION 'Revoked candidate scope accepted'; END IF;
@@ -572,6 +603,7 @@ BEGIN
     RAISE EXCEPTION 'Self approval after duty change accepted';
   EXCEPTION WHEN check_violation THEN NULL; END;
   UPDATE public.roleplay_qa_actor_permissions SET duty='request' WHERE actor_id='ci-requester';
+  INSERT INTO public.roleplay_qa_candidate_permissions(actor_id,candidate_id,duty) VALUES('ci-requester',5,'request');
   INSERT INTO public.roleplay_qa_correction_approvals(request_id,requested_by,reviewed_digest,approved_by)
     VALUES(k,'ci-requester',d,'ci-approver');
   BEGIN
@@ -667,6 +699,7 @@ BEGIN
     RAISE EXCEPTION 'Revoked admin role accepted';
   EXCEPTION WHEN check_violation THEN NULL; END;
   UPDATE public.rbac_users SET role='ADMIN' WHERE id='ci-approver';
+  INSERT INTO public.roleplay_qa_candidate_permissions(actor_id,candidate_id,duty) VALUES('ci-approver',5,'approve');
   DELETE FROM public.roleplay_qa_actor_permissions WHERE actor_id='ci-requester';
   BEGIN
     PERFORM pg_temp.finalize_correction(k,'ci-approver');
@@ -721,6 +754,9 @@ BEGIN
   IF EXISTS(SELECT 1 FROM public.read_qa_revision_receipt(k,'session-unrevised',5,d,'ci-approver'))
     THEN RAISE EXCEPTION 'Revoked approver receipt accepted'; END IF;
   UPDATE public.roleplay_qa_actor_permissions SET duty='approve' WHERE actor_id='ci-approver';
+  IF EXISTS(SELECT 1 FROM public.read_qa_revision_receipt(k,'session-unrevised',5,d,'ci-approver'))
+    THEN RAISE EXCEPTION 'Receipt scope reactivated after duty restoration'; END IF;
+  INSERT INTO public.roleplay_qa_candidate_permissions(actor_id,candidate_id,duty) VALUES('ci-approver',5,'approve');
   DELETE FROM public.roleplay_qa_candidate_permissions WHERE actor_id='ci-approver' AND candidate_id=5 AND duty='approve';
   IF EXISTS(SELECT 1 FROM public.read_qa_revision_receipt(k,'session-unrevised',5,d,'ci-approver'))
     THEN RAISE EXCEPTION 'Revoked candidate scope receipt accepted'; END IF;
