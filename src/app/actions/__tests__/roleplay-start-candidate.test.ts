@@ -20,6 +20,8 @@ const m = vi.hoisted(() => ({
   eventCreate: vi.fn(),
   advanceApplication: vi.fn(),
   retryQuery: vi.fn(),
+  recipientLockQuery: vi.fn(),
+  currentRetryQuery: vi.fn(),
 }));
 
 vi.mock('next/headers', () => ({
@@ -53,7 +55,12 @@ vi.mock('@/lib/prisma', () => ({
     $transaction: async (cb: any) =>
       cb({
         roleplaySession: { create: m.sessionCreate, update: m.sessionUpdate },
-        $queryRaw: m.retryQuery,
+        $queryRaw: (sql: TemplateStringsArray, ...params: unknown[]) => {
+          const text=sql.join('');
+          if(text.includes('pg_advisory_xact_lock')) return m.recipientLockQuery(sql,...params);
+          if(text.includes('SELECT 1 AS current')) return m.currentRetryQuery(sql,...params);
+          return m.retryQuery(sql,...params);
+        },
         recruitmentApplication: {
           findUnique: m.appFindUnique,
           updateMany: m.appUpdateMany,
@@ -128,6 +135,8 @@ describe('startCandidateRoleplay', () => {
     };
     m.candidateFindUnique.mockResolvedValue({ id: 5 });
     m.advanceApplication.mockResolvedValue({ success: true, data: { advanced: true } });
+    m.recipientLockQuery.mockReset().mockResolvedValue([{locked:1}]);
+    m.currentRetryQuery.mockReset().mockResolvedValue([{current:1}]);
     m.retryQuery.mockReset();
     m.retryQuery.mockImplementation((sql: TemplateStringsArray) => Promise.resolve(
       sql.join('').includes('FOR SHARE OF q') ? [{ failed: 1 }] :
@@ -393,6 +402,33 @@ describe('startCandidateRoleplay', () => {
       toStatus: 'ROLEPLAY_PENDING',
     }));
     expect(m.cookieSet).toHaveBeenCalledWith('roleplay_session', 'sess-retry', expect.any(Object));
+  });
+
+  it('takes the same candidate lock as administrative assignment before reading locked retry evidence',async()=>{
+    m.applicationFindFirst.mockResolvedValue({id:'app-1',status:'ROLEPLAY_REVIEW'});
+    m.sessionFindFirst.mockResolvedValue({...ASSIGNED_SESSION,status:'EVALUATED',qaScore:{totalScore:60,criticalError:false}});
+    expect(await startCandidateRoleplay()).toMatchObject({success:true});
+    const [sql,key]=m.recipientLockQuery.mock.calls[0];
+    expect(sql.join('')).toContain('pg_advisory_xact_lock(hashtextextended(');
+    expect(key).toBe('roleplay:candidate:5');
+    expect(m.recipientLockQuery.mock.invocationCallOrder[0]).toBeLessThan(m.retryQuery.mock.invocationCallOrder[0]);
+    expect(m.retryQuery.mock.invocationCallOrder[0]).toBeLessThan(m.currentRetryQuery.mock.invocationCallOrder[0]);
+    expect(m.currentRetryQuery.mock.invocationCallOrder[0]).toBeLessThan(m.advanceApplication.mock.invocationCallOrder[0]);
+    expect(m.currentRetryQuery.mock.calls[0].slice(1)).toEqual(['sess-assigned',5]);
+  });
+
+  it.each(['missing-lock','newer-attempt'])('rejects retry with %s without transitioning or issuing access',async(reason)=>{
+    m.applicationFindFirst.mockResolvedValue({id:'app-1',status:'ROLEPLAY_REVIEW'});
+    m.sessionFindFirst.mockResolvedValue({...ASSIGNED_SESSION,status:'EVALUATED',qaScore:{totalScore:60,criticalError:false}});
+    if(reason==='missing-lock') m.recipientLockQuery.mockResolvedValueOnce([]);
+    else m.currentRetryQuery.mockResolvedValueOnce([]);
+    expect(await startCandidateRoleplay()).toMatchObject({success:false,code:'CONFLICT'});
+    if(reason==='missing-lock') expect(m.retryQuery).not.toHaveBeenCalled();
+    else expect(m.retryQuery).toHaveBeenCalledTimes(1);
+    expect(m.advanceApplication).not.toHaveBeenCalled();
+    expect(m.sessionCreate).not.toHaveBeenCalled();
+    expect(m.accessUpsert).not.toHaveBeenCalled();
+    expect(m.cookieSet).not.toHaveBeenCalled();
   });
 
   it('rejects a previously failing evaluation when the locked current QA no longer qualifies', async () => {
