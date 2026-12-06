@@ -45,6 +45,7 @@ CREATE TABLE public.roleplay_sessions (
   recruitment_candidate_id integer
 );
 CREATE TABLE public.rbac_users(id text PRIMARY KEY,role text NOT NULL);
+CREATE TABLE public.recruitment_candidates(id integer PRIMARY KEY);
 INSERT INTO public.rbac_users VALUES ('receipt-requester','ADMIN'),('receipt-approver','ADMIN');
 INSERT INTO public.qa_scores VALUES(1,NULL,false,8,8,8,8,8,80);
 INSERT INTO public.roleplay_sessions VALUES('receipt-session','EVALUATED',1,5);
