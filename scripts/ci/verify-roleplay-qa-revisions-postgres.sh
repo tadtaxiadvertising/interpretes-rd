@@ -337,7 +337,7 @@ INSERT INTO public.rbac_users VALUES ('ci-requester','ADMIN'),('ci-approver','AD
 SQL
 actor_schema="$root/docs/operations/staged-sql/roleplay-qa-actor-permissions.sql"
 db < "$actor_schema"
-[[ "$(db -c "SELECT to_regclass('public.roleplay_qa_actor_permissions') IS NULL AND to_regclass('public.roleplay_qa_candidate_permissions') IS NULL AND to_regclass('public.roleplay_qa_grant_epoch_seq') IS NULL AND to_regprocedure('public.invalidate_qa_epoch_on_role_loss()') IS NULL")" == t ]]
+[[ "$(db -c "SELECT to_regclass('public.roleplay_qa_actor_permissions') IS NULL AND to_regclass('public.roleplay_qa_candidate_permissions') IS NULL AND to_regclass('public.roleplay_qa_grant_epoch_seq') IS NULL AND to_regprocedure('public.invalidate_qa_epoch_on_role_loss()') IS NULL AND to_regclass('public.roleplay_qa_permission_events') IS NULL AND to_regclass('public.roleplay_qa_permission_events_event_id_seq') IS NULL AND to_regprocedure('public.record_qa_permission_event()') IS NULL")" == t ]]
 python3 - "$actor_schema" <<'PY' | db
 import pathlib,sys
 s=pathlib.Path(sys.argv[1]).read_text().rstrip()
@@ -352,6 +352,9 @@ BEGIN
   IF EXISTS(SELECT 1 FROM public.roleplay_qa_actor_permissions)
     OR NOT (SELECT relrowsecurity FROM pg_class WHERE oid='public.roleplay_qa_actor_permissions'::regclass)
   THEN RAISE EXCEPTION 'Entitlements must start empty and private'; END IF;
+  IF EXISTS(SELECT 1 FROM public.roleplay_qa_permission_events)
+    OR NOT (SELECT relrowsecurity FROM pg_class WHERE oid='public.roleplay_qa_permission_events'::regclass)
+    THEN RAISE EXCEPTION 'Permission audit must start empty and private'; END IF;
   FOREACH r IN ARRAY ARRAY['anon','authenticated','service_role'] LOOP
     IF has_table_privilege(r,'public.roleplay_qa_actor_permissions','SELECT,INSERT,UPDATE,DELETE,TRUNCATE')
       THEN RAISE EXCEPTION 'Unexpected entitlement ACL'; END IF;
@@ -360,6 +363,11 @@ BEGIN
       OR has_function_privilege(r,'public.bind_qa_candidate_grant_epoch()','EXECUTE')
       OR has_function_privilege(r,'public.invalidate_qa_epoch_on_role_loss()','EXECUTE')
       THEN RAISE EXCEPTION 'Unexpected epoch ACL'; END IF;
+    IF has_table_privilege(r,'public.roleplay_qa_permission_events','SELECT,INSERT,UPDATE,DELETE,TRUNCATE')
+      OR has_sequence_privilege(r,'public.roleplay_qa_permission_events_event_id_seq','USAGE,SELECT,UPDATE')
+      OR has_function_privilege(r,'public.record_qa_permission_event()','EXECUTE')
+      OR has_function_privilege(r,'public.guard_qa_permission_event_history()','EXECUTE')
+      THEN RAISE EXCEPTION 'Unexpected permission audit ACL'; END IF;
   END LOOP;
 END
 $test$;
@@ -526,6 +534,93 @@ END
 $test$;
 RESET ROLE;
 SQL
+# Permission mutations and their evidence are atomic. Use a spare identity
+# in a rolled-back transaction so the existing revision pilot is unchanged.
+audit_before="$(db -c 'SELECT count(*) FROM public.roleplay_qa_permission_events')"
+db <<'SQL'
+BEGIN;
+DO $test$
+DECLARE first_epoch bigint; second_epoch bigint; initial_count bigint;
+BEGIN
+  SELECT count(*) INTO initial_count FROM public.roleplay_qa_permission_events;
+  INSERT INTO public.roleplay_qa_actor_permissions(actor_id,duty) VALUES('ci-generic','request')
+    RETURNING grant_epoch INTO first_epoch;
+  INSERT INTO public.roleplay_qa_candidate_permissions(actor_id,candidate_id,duty) VALUES('ci-generic',5,'request');
+  INSERT INTO public.roleplay_qa_candidate_permissions(actor_id,candidate_id,duty) VALUES('ci-generic',5,'request') ON CONFLICT DO NOTHING;
+  INSERT INTO public.roleplay_qa_actor_permissions(actor_id,duty) VALUES('ci-generic','request') ON CONFLICT DO NOTHING;
+  IF (SELECT count(*) FROM public.roleplay_qa_permission_events)<>initial_count+2 THEN
+    RAISE EXCEPTION 'Skipped conflict recorded a permission event'; END IF;
+  BEGIN
+    INSERT INTO public.roleplay_qa_candidate_permissions(actor_id,candidate_id,duty) VALUES('ci-generic',6,'approve');
+    RAISE EXCEPTION 'Unauthorized grant succeeded';
+  EXCEPTION WHEN check_violation THEN NULL; END;
+  IF (SELECT count(*) FROM public.roleplay_qa_permission_events)<>initial_count+2 THEN
+    RAISE EXCEPTION 'Failed grant recorded a permission event'; END IF;
+  DELETE FROM public.roleplay_qa_candidate_permissions WHERE actor_id='ci-generic' AND candidate_id=5;
+  UPDATE public.roleplay_qa_actor_permissions SET duty='approve' WHERE actor_id='ci-generic'
+    RETURNING grant_epoch INTO second_epoch;
+  DELETE FROM public.roleplay_qa_actor_permissions WHERE actor_id='ci-generic';
+  IF (SELECT count(*) FROM public.roleplay_qa_permission_events)<>initial_count+5 THEN
+    RAISE EXCEPTION 'Permission event cardinality mismatch'; END IF;
+  IF (SELECT jsonb_agg(jsonb_build_array(scope,operation,candidate_id,before_duty,before_epoch,after_duty,after_epoch) ORDER BY event_id)
+    FROM public.roleplay_qa_permission_events WHERE actor_id='ci-generic') IS DISTINCT FROM
+    jsonb_build_array(
+      jsonb_build_array('global','grant',NULL,NULL,NULL,'request',first_epoch),
+      jsonb_build_array('candidate','grant',5,NULL,NULL,'request',first_epoch),
+      jsonb_build_array('candidate','revoke',5,'request',first_epoch,NULL,NULL),
+      jsonb_build_array('global','rotate',NULL,'request',first_epoch,'approve',second_epoch),
+      jsonb_build_array('global','revoke',NULL,'approve',second_epoch,NULL,NULL))
+    THEN RAISE EXCEPTION 'Permission event content mismatch'; END IF;
+  IF EXISTS(SELECT 1 FROM public.roleplay_qa_permission_events WHERE actor_id='ci-generic'
+    AND (db_session_role<>session_user::text OR db_effective_role<>current_user::text OR NOT isfinite(recorded_at)))
+    THEN RAISE EXCEPTION 'Permission event database identity mismatch'; END IF;
+  BEGIN
+    UPDATE public.roleplay_qa_permission_events SET actor_id='changed' WHERE actor_id='ci-generic';
+    RAISE EXCEPTION 'Audit update succeeded';
+  EXCEPTION WHEN check_violation THEN
+    IF SQLERRM<>'QA permission audit history is append-only' THEN RAISE; END IF;
+  END;
+  BEGIN
+    DELETE FROM public.roleplay_qa_permission_events WHERE actor_id='ci-generic';
+    RAISE EXCEPTION 'Audit delete succeeded';
+  EXCEPTION WHEN check_violation THEN
+    IF SQLERRM<>'QA permission audit history is append-only' THEN RAISE; END IF;
+  END;
+  BEGIN
+    TRUNCATE public.roleplay_qa_permission_events;
+    RAISE EXCEPTION 'Audit truncate succeeded';
+  EXCEPTION WHEN check_violation THEN
+    IF SQLERRM<>'QA permission audit history is append-only' THEN RAISE; END IF;
+  END;
+  BEGIN
+    TRUNCATE public.roleplay_qa_candidate_permissions;
+    RAISE EXCEPTION 'Candidate grant truncate succeeded';
+  EXCEPTION WHEN check_violation THEN
+    IF SQLERRM<>'QA permission audit history is append-only' THEN RAISE; END IF;
+  END;
+  BEGIN
+    TRUNCATE public.roleplay_qa_actor_permissions;
+    RAISE EXCEPTION 'Global grant truncate succeeded';
+  EXCEPTION WHEN check_violation THEN
+    IF SQLERRM<>'QA permission audit history is append-only' THEN RAISE; END IF;
+  END;
+  IF (SELECT count(*) FROM public.roleplay_qa_permission_events)<>initial_count+5 THEN
+    RAISE EXCEPTION 'Rejected history mutation changed event count'; END IF;
+  -- Role demotion uses the same global rotation audit path.
+  INSERT INTO public.roleplay_qa_actor_permissions(actor_id,duty) VALUES('ci-generic','request')
+    RETURNING grant_epoch INTO first_epoch;
+  UPDATE public.rbac_users SET role='HOLDER' WHERE id='ci-generic';
+  SELECT grant_epoch INTO STRICT second_epoch FROM public.roleplay_qa_actor_permissions WHERE actor_id='ci-generic';
+  IF NOT EXISTS(SELECT 1 FROM public.roleplay_qa_permission_events WHERE actor_id='ci-generic' AND operation='rotate'
+    AND before_epoch=first_epoch AND after_epoch=second_epoch AND before_duty='request' AND after_duty='request')
+    THEN RAISE EXCEPTION 'Role demotion rotation not recorded'; END IF;
+END
+$test$;
+ROLLBACK;
+SQL
+[[ "$(db -c 'SELECT count(*) FROM public.roleplay_qa_permission_events')" == "$audit_before" ]]
+[[ "$(db -c "SELECT count(*) FROM public.roleplay_qa_actor_permissions WHERE actor_id='ci-generic'")" == 0 ]]
+echo 'Isolated permission audit integrity and rollback checks passed.'
 # Grant the reviewer candidate scope only after negative scope tests.
 db -c "INSERT INTO public.roleplay_qa_candidate_permissions(actor_id,candidate_id,duty) VALUES('ci-approver',5,'approve')"
 # Review artifact schema: no actual approval or revision writes outside CI.
