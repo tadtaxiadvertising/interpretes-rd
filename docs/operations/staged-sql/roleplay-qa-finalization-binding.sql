@@ -98,11 +98,12 @@ LANGUAGE sql STABLE SECURITY INVOKER SET search_path=pg_catalog,public AS $recei
   JOIN public.qa_scores q ON q.id=v.original_qa_id
   JOIN public.rbac_users u ON u.id=a.approved_by
   JOIN public.roleplay_qa_actor_permissions p ON p.actor_id=u.id
-  WHERE v.request_id=k AND v.session_id=scope_session AND r.candidate_id=scope_candidate
-    AND s.recruitment_candidate_id=scope_candidate
-    AND octet_length(reviewed)=32 AND r.payload_digest=reviewed
+  -- Positional parameters avoid SQL function argument/column shadowing.
+  WHERE v.request_id=$1 AND v.session_id=$2 AND r.candidate_id=$3
+    AND s.recruitment_candidate_id=$3
+    AND octet_length($4)=32 AND r.payload_digest=$4
     AND a.reviewed_digest=r.payload_digest AND a.requested_by=r.requested_by
-    AND a.approved_by=actor_id AND u.role::text='ADMIN' AND p.duty='approve'
+    AND a.approved_by=$5 AND u.role::text='ADMIN' AND p.duty='approve'
     AND q.roleplay_revision_frozen AND q.production_log_id IS NULL
     AND (r.session_id,r.original_qa_id,r.expected_revision+1,r.requested_by,a.approved_by,
          r.reason,r.formula_version,r.before_dimensions,r.before_critical,r.before_total,
