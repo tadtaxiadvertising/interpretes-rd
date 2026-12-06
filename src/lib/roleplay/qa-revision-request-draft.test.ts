@@ -22,7 +22,7 @@ function fixture(){
   const tx={$queryRaw:query};
   const run=vi.fn(async (callback:(value:unknown)=>unknown)=>callback(tx));
   const db={$transaction:run} as unknown as Pick<PrismaClient,'$transaction'>;
-  return {query,tx,run,prepare:(p=proposal,s='s1',c=5)=>prepareAuthenticatedQaCorrectionRequest(db,s,c,p)};
+  return {query,tx,run,prepare:(p:unknown=proposal,s='s1',c=5)=>prepareAuthenticatedQaCorrectionRequest(db,s,c,p)};
 }
 describe('authenticated unsigned correction request',()=>{
   beforeEach(()=>{
@@ -31,9 +31,7 @@ describe('authenticated unsigned correction request',()=>{
   });
   it('derives the actor and history inside a single scoped read transaction',async()=>{
     const f=fixture();
-    // Extra client fields are never authoritative or copied into the draft.
-    const untrusted={...proposal,requestedBy:'spoofed',approvedBy:'fake',candidateId:999};
-    expect(await f.prepare(untrusted)).toEqual({
+    expect(await f.prepare()).toEqual({
       prepared:true,draft:{sessionId:'s1',candidateId:5,originalQaId:7,expectedRevision:0,
         requestId:proposal.requestId,requestedBy:'server-requester',reason:proposal.reason,
         formulaVersion:'roleplay-decimal-v2',before:{dimensions:[800,800,800,800,800],criticalError:false,total:8000},
@@ -44,6 +42,15 @@ describe('authenticated unsigned correction request',()=>{
     expect(f.run).toHaveBeenCalledWith(expect.any(Function),{isolationLevel:'RepeatableRead'});
     expect(f.query).toHaveBeenCalledTimes(3);
     for(const [sql] of f.query.mock.calls) expect(sql.join('')).not.toMatch(/\b(INSERT|UPDATE|DELETE)\b/i);
+  });
+  it('rejects injected identities and server-owned fields before opening a transaction',async()=>{
+    const f=fixture();
+    for(const patch of [{requestedBy:'spoofed'},{approvedBy:'fake'},{candidateId:999},
+      {requesterGrantId:'1'},{payloadDigest:'fake'},{expiresAt:'tomorrow'},{before:{total:0}}]){
+      expect(await f.prepare({...proposal,...patch})).toEqual({prepared:false,reason:'invalid-proposal'});
+    }
+    expect(f.run).not.toHaveBeenCalled();
+    expect(mocks.authorize).not.toHaveBeenCalled();
   });
   it('stops before reading any candidate evidence if the actor lacks the dedicated duty',async()=>{
     mocks.authorize.mockResolvedValueOnce({authorized:false});
