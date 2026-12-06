@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { prepareRoleplayQaRevision, MAX_QA_REVISIONS } from './qa-revision-prepare';
+import { prepareRoleplayQaRevision, prepareRoleplayQaCorrectionRequest, MAX_QA_REVISIONS } from './qa-revision-prepare';
 
 const score=(v:number)=>({dimensions:[v,v,v,v,v],criticalError:false,total:v*10});
 const dimensions=(v:number)=>({protocol:v,interpretation:v,language:v,service:v,technical:v});
@@ -69,5 +69,28 @@ describe('experimental preparation of a QA revision',()=>{
       .toEqual({prepared:false,reason:'invalid-revision'});
     expect(prepareRoleplayQaRevision({...original,frozen:true},Array(MAX_QA_REVISIONS).fill(first),proposal,context,actors))
       .toEqual({prepared:false,reason:'revision-limit'});
+  });
+});
+
+describe('unsigned correction request preparation',()=>{
+  it('preserves exact revision content without inventing approval',()=>{
+    const result=prepareRoleplayQaCorrectionRequest(original,[],proposal,context,'requester');
+    const {approvedBy,revision,...content}=first;
+    expect(result).toEqual({prepared:true,draft:{...content,expectedRevision:revision-1},
+      requiresReconciliation:true,activationAuthorized:false});
+    expect(approvedBy).toBe('approver');
+  });
+  it('uses effective evidence and rejects stale proposals without a reviewer',()=>{
+    const snapshot={...original,frozen:true};
+    expect(prepareRoleplayQaCorrectionRequest(snapshot,[first],nextProposal,context,'requester'))
+      .toMatchObject({prepared:true,draft:{expectedRevision:1,before:score(900),after:score(950)}});
+    expect(prepareRoleplayQaCorrectionRequest(snapshot,[first],{...nextProposal,expectedRevision:0},context,'requester'))
+      .toEqual({prepared:false,reason:'stale-revision'});
+  });
+  it('requires a canonical requester identity',()=>{
+    for(const identity of ['', ' requester ', 'x'.repeat(257)]) {
+      expect(prepareRoleplayQaCorrectionRequest(original,[],proposal,context,identity))
+        .toEqual({prepared:false,reason:'invalid-actors'});
+    }
   });
 });

@@ -1,7 +1,7 @@
 import 'server-only';
 import type { Prisma } from '@prisma/client';
 import { verifyRoleplayQaRevisionEvidence } from './qa-revision-evidence';
-import { MAX_QA_REVISIONS, prepareRoleplayQaRevision } from './qa-revision-prepare';
+import { MAX_QA_REVISIONS, prepareRoleplayQaRevision, prepareRoleplayQaCorrectionRequest } from './qa-revision-prepare';
 
 type Tx = Pick<Prisma.TransactionClient, '$queryRaw'>;
 type Original = Parameters<typeof verifyRoleplayQaRevisionEvidence>[0];
@@ -119,4 +119,18 @@ export async function readAndPrepareRoleplayQaRevision(
   const snapshot = await readVerifiedSnapshot(tx,sessionId,candidateId);
   if (!snapshot.verified) return {prepared:false as const,reason:snapshot.reason};
   return prepareRoleplayQaRevision(snapshot.original,snapshot.revisions,proposal,context,actors);
+}
+
+
+/** Read an unsigned request draft; never manufacture an approver. */
+export async function readAndPrepareRoleplayQaCorrectionRequest(
+  tx:Tx,sessionId:string,candidateId:number,
+  proposal:Parameters<typeof prepareRoleplayQaCorrectionRequest>[2],
+  context:Parameters<typeof prepareRoleplayQaCorrectionRequest>[3],
+  requestedBy:string,
+) {
+  if (proposal.expectedSessionId!==sessionId) return {prepared:false as const,reason:'invalid-identity'};
+  const snapshot=await readVerifiedSnapshot(tx,sessionId,candidateId);
+  if (!snapshot.verified) return {prepared:false as const,reason:snapshot.reason};
+  return prepareRoleplayQaCorrectionRequest(snapshot.original,snapshot.revisions,proposal,context,requestedBy);
 }
