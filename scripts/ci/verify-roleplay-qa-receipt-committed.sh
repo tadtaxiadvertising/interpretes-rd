@@ -1,0 +1,116 @@
+#!/usr/bin/env bash
+# Dedicated second database in the disposable PostgreSQL CI service only.
+set -euo pipefail
+: "${POSTGRES_CONTAINER:?Dedicated PostgreSQL container required}"
+[[ "${CI:-}" == true && "${GITHUB_ACTIONS:-}" == true ]]
+root="$(cd "$(dirname "$0")/../.." && pwd)"
+maintenance() {
+  docker exec -i "$POSTGRES_CONTAINER" psql -X -q -A -t -v ON_ERROR_STOP=1 -U postgres -d roleplay_qa_revision_test "$@"
+}
+db() {
+  docker exec -i "$POSTGRES_CONTAINER" psql -X -q -A -t -v ON_ERROR_STOP=1 -U postgres -d roleplay_qa_receipt_test "$@"
+}
+[[ "$(maintenance -c 'SELECT current_database()')" == roleplay_qa_revision_test ]]
+[[ "$(maintenance -c "SELECT EXISTS(SELECT 1 FROM public.roleplay_qa_revisions WHERE session_id='session-a' AND revision=3)")" == t ]]
+[[ "$(maintenance -c "SELECT NOT EXISTS(SELECT 1 FROM pg_database WHERE datname='roleplay_qa_receipt_test')")" == t ]]
+maintenance -c 'CREATE DATABASE roleplay_qa_receipt_test'
+workdir="$(mktemp -d)"
+writer=''
+cleanup() {
+  if [[ -n "$writer" ]]; then wait "$writer" || true; fi
+  rm -rf "$workdir"
+  maintenance -c 'DROP DATABASE roleplay_qa_receipt_test WITH (FORCE)' >/dev/null
+}
+trap cleanup EXIT
+[[ "$(db -c 'SELECT current_database()')" == roleplay_qa_receipt_test ]]
+[[ "$(db -c "SELECT to_regclass('public.qa_scores') IS NULL")" == t ]]
+db <<'SQL'
+CREATE TABLE public.qa_scores (
+  id integer PRIMARY KEY, production_log_id integer, critical_error boolean,
+  protocol_score numeric(5,2),interpretation_score numeric(5,2),language_score numeric(5,2),
+  service_score numeric(5,2),technical_score numeric(5,2),total_score numeric(5,2)
+);
+CREATE TABLE public.roleplay_sessions (
+  id text PRIMARY KEY,status text NOT NULL,qa_score_id integer UNIQUE REFERENCES public.qa_scores(id) ON DELETE SET NULL,
+  recruitment_candidate_id integer
+);
+CREATE TABLE public.rbac_users(id text PRIMARY KEY,role text NOT NULL);
+INSERT INTO public.rbac_users VALUES ('receipt-requester','ADMIN'),('receipt-approver','ADMIN');
+INSERT INTO public.qa_scores VALUES(1,NULL,false,8,8,8,8,8,80);
+INSERT INTO public.roleplay_sessions VALUES('receipt-session','EVALUATED',1,5);
+SQL
+for name in roleplay-qa-revisions roleplay-qa-actor-permissions roleplay-qa-correction-approvals roleplay-qa-finalization-binding; do
+  python3 - "$root/docs/operations/staged-sql/$name.sql" <<'PY' | db
+import pathlib,sys
+s=pathlib.Path(sys.argv[1]).read_text().rstrip()
+assert s.splitlines().count('BEGIN;')==1 and s.splitlines().count('ROLLBACK;')==1 and s.endswith('ROLLBACK;')
+print(s[:-len('ROLLBACK;')]+'COMMIT;')
+PY
+done
+db <<'SQL'
+INSERT INTO public.roleplay_qa_actor_permissions(actor_id,duty) VALUES ('receipt-requester','request'),('receipt-approver','approve');
+INSERT INTO public.roleplay_qa_correction_requests(request_id,session_id,candidate_id,original_qa_id,expected_revision,
+ requested_by,reason,formula_version,before_dimensions,before_critical,before_total,after_dimensions,after_critical,after_total,payload_digest)
+VALUES('00000000-0000-0000-0000-000000000041','receipt-session',5,1,0,'receipt-requester',
+ 'Synthetic committed receipt','roleplay-decimal-v2',array_fill(800,ARRAY[5]),false,8000,array_fill(900,ARRAY[5]),false,9000,decode(repeat('00',32),'hex'));
+INSERT INTO public.roleplay_qa_correction_approvals(request_id,requested_by,reviewed_digest,approved_by)
+SELECT request_id,requested_by,payload_digest,'receipt-approver' FROM public.roleplay_qa_correction_requests;
+SQL
+key='00000000-0000-0000-0000-000000000041'
+digest="$(db -c "SELECT encode(payload_digest,'hex') FROM public.roleplay_qa_correction_requests WHERE request_id='$key'")"
+[[ "$digest" =~ ^[a-f0-9]{64}$ ]]
+receipt_sql="SELECT row_to_json(r)::text FROM public.read_qa_revision_receipt('$key','receipt-session',5,decode('$digest','hex'),'receipt-approver') r"
+insert_sql="INSERT INTO public.roleplay_qa_revisions(session_id,original_qa_id,revision,request_id,requested_by,approved_by,reason,formula_version,before_dimensions,before_critical,before_total,after_dimensions,after_critical,after_total) SELECT r.session_id,r.original_qa_id,r.expected_revision+1,r.request_id,r.requested_by,a.approved_by,r.reason,r.formula_version,r.before_dimensions,r.before_critical,r.before_total,r.after_dimensions,r.after_critical,r.after_total FROM public.roleplay_qa_correction_requests r JOIN public.roleplay_qa_correction_approvals a USING(request_id) WHERE r.request_id='$key'"
+[[ -z "$(db -c "$receipt_sql")" ]]
+# Rollback across a real connection: neither revision nor freeze may survive.
+db -c "BEGIN; $insert_sql; ROLLBACK;"
+[[ -z "$(db -c "$receipt_sql")" ]]
+[[ "$(db -c 'SELECT NOT roleplay_revision_frozen AND total_score=80 FROM public.qa_scores WHERE id=1')" == t ]]
+# The writer retains its locks while a separate reader must not see an
+# uncommitted receipt. A revocation must wait for the writer's SHARE locks.
+# Synchronize using pg_stat_activity, not an assumed startup duration.
+db >"$workdir/writer" 2>&1 <<SQL &
+BEGIN ISOLATION LEVEL READ COMMITTED;
+SET LOCAL application_name='qa-receipt-writer';
+SET LOCAL statement_timeout='20s';
+$insert_sql;
+SELECT pg_sleep(8);
+COMMIT;
+SQL
+writer=$!
+ready=false
+for _ in $(seq 1 100); do
+  if [[ "$(db -c "SELECT EXISTS(SELECT 1 FROM pg_stat_activity WHERE application_name='qa-receipt-writer' AND wait_event='PgSleep')")" == t ]]; then ready=true; break; fi
+  sleep .05
+done
+[[ "$ready" == true ]]
+[[ -z "$(db -c "$receipt_sql")" ]]
+if db -v VERBOSITY=verbose -c "BEGIN; SET LOCAL lock_timeout='500ms'; UPDATE public.roleplay_qa_actor_permissions SET duty='request' WHERE actor_id='receipt-approver'; COMMIT;" >"$workdir/revocation" 2>&1; then
+  echo 'Concurrent revocation bypassed finalization lock' >&2; exit 1
+fi
+grep -q '55P03' "$workdir/revocation"
+# Discard the writer's response. A fresh connection recovers the durable row.
+wait "$writer"
+writer=''
+first="$(db -c "$receipt_sql")"
+[[ -n "$first" ]]
+python3 - "$first" "$key" <<'PY'
+import json,sys
+r=json.loads(sys.argv[1])
+assert r['request_id']==sys.argv[2] and r['session_id']=='receipt-session'
+assert r['original_qa_id']==1 and r['revision']==1 and r['after_total']==9000
+assert r['created_at']
+PY
+[[ "$(db -c "$receipt_sql")" == "$first" ]]
+# A duplicate finalization is not an implicit success. Recover by read.
+if db -c "$insert_sql" >"$workdir/duplicate" 2>&1; then
+  echo 'Duplicate finalization accepted' >&2; exit 1
+fi
+grep -Eq 'Revision chain or original evidence mismatch|duplicate key value violates unique constraint' "$workdir/duplicate"
+[[ "$(db -c "$receipt_sql")" == "$first" ]]
+[[ "$(db -c 'SELECT count(*) FROM public.roleplay_qa_revisions')" == 1 ]]
+[[ "$(db -c 'SELECT roleplay_revision_frozen AND total_score=80 FROM public.qa_scores WHERE id=1')" == t ]]
+db -c "UPDATE public.roleplay_qa_actor_permissions SET duty='request' WHERE actor_id='receipt-approver'"
+[[ -z "$(db -c "$receipt_sql")" ]]
+[[ "$(db -c 'SELECT count(*) FROM public.roleplay_qa_revisions')" == 1 ]]
+echo 'Isolated committed receipt, rollback, duplicate and entitlement-lock checks passed.'
