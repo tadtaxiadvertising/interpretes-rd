@@ -610,11 +610,21 @@ BEGIN
      WHERE r.request_id=k AND r.original_qa_id=4 AND r.revision=1 AND r.after_total=9000)
     THEN RAISE EXCEPTION 'Committed revision receipt not recovered'; END IF;
   IF EXISTS(SELECT 1 FROM public.read_qa_revision_receipt(k,'session-unrevised',6,d,'ci-approver'))
-    OR EXISTS(SELECT 1 FROM public.read_qa_revision_receipt(k,'session-a',5,d,'ci-approver'))
-    OR EXISTS(SELECT 1 FROM public.read_qa_revision_receipt(k,'session-unrevised',5,decode(repeat('00',32),'hex'),'ci-approver'))
-    OR EXISTS(SELECT 1 FROM public.read_qa_revision_receipt(k,'session-unrevised',5,d,'ci-requester'))
-    OR EXISTS(SELECT 1 FROM public.read_qa_revision_receipt(k,'session-unrevised',5,d,'ci-generic'))
-    THEN RAISE EXCEPTION 'Receipt scope or actor check failed'; END IF;
+    THEN RAISE EXCEPTION 'Receipt accepted wrong candidate'; END IF;
+  IF EXISTS(SELECT 1 FROM public.read_qa_revision_receipt(k,'session-a',5,d,'ci-approver'))
+    THEN RAISE EXCEPTION 'Receipt accepted wrong session'; END IF;
+  IF EXISTS(SELECT 1 FROM public.read_qa_revision_receipt(k,'session-unrevised',5,decode(repeat('00',32),'hex'),'ci-approver'))
+    THEN RAISE EXCEPTION 'Receipt accepted wrong digest'; END IF;
+  IF EXISTS(SELECT 1 FROM public.read_qa_revision_receipt(k,'session-unrevised',5,d,'ci-requester'))
+    THEN RAISE EXCEPTION 'Receipt accepted requester instead of approver'; END IF;
+  IF EXISTS(SELECT 1 FROM public.read_qa_revision_receipt(k,'session-unrevised',5,d,'ci-generic'))
+    THEN RAISE EXCEPTION 'Receipt accepted generic administrator'; END IF;
+  INSERT INTO public.roleplay_qa_actor_permissions(actor_id,duty) VALUES('ci-generic','approve');
+  IF EXISTS(SELECT 1 FROM public.read_qa_revision_receipt(k,'session-unrevised',5,d,'ci-generic'))
+    THEN RAISE EXCEPTION 'Receipt accepted a different entitled approver'; END IF;
+  DELETE FROM public.roleplay_qa_actor_permissions WHERE actor_id='ci-generic';
+  IF EXISTS(SELECT 1 FROM public.read_qa_revision_receipt(k,'session-unrevised',5,d,NULL))
+    THEN RAISE EXCEPTION 'Receipt accepted absent actor'; END IF;
   UPDATE public.roleplay_qa_actor_permissions SET duty='request' WHERE actor_id='ci-approver';
   IF EXISTS(SELECT 1 FROM public.read_qa_revision_receipt(k,'session-unrevised',5,d,'ci-approver'))
     THEN RAISE EXCEPTION 'Revoked approver receipt accepted'; END IF;
