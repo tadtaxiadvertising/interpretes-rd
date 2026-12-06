@@ -541,11 +541,13 @@ db <<'SQL'
 BEGIN;
 DO $test$
 DECLARE first_epoch bigint; second_epoch bigint; initial_count bigint;
+  issued_grant bigint;
 BEGIN
   SELECT count(*) INTO initial_count FROM public.roleplay_qa_permission_events;
   INSERT INTO public.roleplay_qa_actor_permissions(actor_id,duty) VALUES('ci-generic','request')
     RETURNING grant_epoch INTO first_epoch;
-  INSERT INTO public.roleplay_qa_candidate_permissions(actor_id,candidate_id,duty) VALUES('ci-generic',5,'request');
+  INSERT INTO public.roleplay_qa_candidate_permissions(actor_id,candidate_id,duty,grant_id) VALUES('ci-generic',5,'request',1) RETURNING grant_id INTO issued_grant;
+  IF issued_grant=1 THEN RAISE EXCEPTION 'Caller supplied grant identity accepted'; END IF;
   INSERT INTO public.roleplay_qa_candidate_permissions(actor_id,candidate_id,duty) VALUES('ci-generic',5,'request') ON CONFLICT DO NOTHING;
   INSERT INTO public.roleplay_qa_actor_permissions(actor_id,duty) VALUES('ci-generic','request') ON CONFLICT DO NOTHING;
   IF (SELECT count(*) FROM public.roleplay_qa_permission_events)<>initial_count+2 THEN
@@ -571,6 +573,10 @@ BEGIN
       jsonb_build_array('global','rotate',NULL,'request',first_epoch,'approve',second_epoch),
       jsonb_build_array('global','revoke',NULL,'approve',second_epoch,NULL,NULL))
     THEN RAISE EXCEPTION 'Permission event content mismatch'; END IF;
+  IF (SELECT count(*) FROM public.roleplay_qa_permission_events WHERE actor_id='ci-generic' AND scope='candidate'
+    AND ((operation='grant' AND after_grant_id=issued_grant AND before_grant_id IS NULL)
+      OR (operation='revoke' AND before_grant_id=issued_grant AND after_grant_id IS NULL)))<>2
+    THEN RAISE EXCEPTION 'Permission audit grant identity mismatch'; END IF;
   IF EXISTS(SELECT 1 FROM public.roleplay_qa_permission_events WHERE actor_id='ci-generic'
     AND (db_session_role<>session_user::text OR db_effective_role<>current_user::text OR NOT isfinite(recorded_at)))
     THEN RAISE EXCEPTION 'Permission event database identity mismatch'; END IF;
@@ -695,6 +701,20 @@ BEGIN
       VALUES(k,'ci-requester',d,'ci-holder');
     RAISE EXCEPTION 'Nonadmin approver accepted';
   EXCEPTION WHEN check_violation THEN NULL; END;
+  -- Replacing only the candidate grant (without changing the duty) must
+  -- also permanently invalidate the request unless the revocation rolls back.
+  BEGIN
+    DELETE FROM public.roleplay_qa_candidate_permissions WHERE actor_id='ci-requester' AND candidate_id=5;
+    INSERT INTO public.roleplay_qa_candidate_permissions(actor_id,candidate_id,duty) VALUES('ci-requester',5,'request');
+    BEGIN
+      INSERT INTO public.roleplay_qa_correction_approvals(request_id,requested_by,reviewed_digest,approved_by)
+        VALUES(k,'ci-requester',d,'ci-approver');
+      RAISE EXCEPTION 'Replacement candidate-only grant revived request';
+    EXCEPTION WHEN check_violation THEN
+      IF SQLERRM<>'Correction approval entitlement no longer available' THEN RAISE; END IF;
+    END;
+    RAISE SQLSTATE 'P9001' USING MESSAGE='Rollback synthetic candidate-only revocation';
+  EXCEPTION WHEN SQLSTATE 'P9001' THEN NULL; END;
   -- Test revocation and explicit regrant inside a rolled-back subtransaction;
   -- preserve the original authorization for the positive control below.
   BEGIN
