@@ -23,6 +23,7 @@ CREATE TABLE public.roleplay_qa_candidate_permissions (
   duty TEXT NOT NULL CHECK(duty IN ('request','approve')),
   granted_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
   grant_epoch BIGINT NOT NULL CHECK(grant_epoch>0),
+  grant_id BIGINT NOT NULL UNIQUE CHECK(grant_id>0),
   PRIMARY KEY(actor_id,candidate_id,duty,grant_epoch)
 );
 CREATE INDEX roleplay_qa_candidate_permissions_candidate_idx
@@ -61,6 +62,7 @@ BEGIN
   IF NOT FOUND THEN
     RAISE EXCEPTION 'Current QA entitlement unavailable for grant' USING ERRCODE='23514';
   END IF;
+  NEW.grant_id:=nextval('public.roleplay_qa_grant_epoch_seq'::regclass);
   NEW.granted_at:=clock_timestamp();
   RETURN NEW;
 END
