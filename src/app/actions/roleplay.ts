@@ -23,6 +23,7 @@ import { publicRoleplayActionError, roleplayBusinessError } from '@/lib/roleplay
 import { prepareOpeningEvaluation, persistOpeningEvaluation } from '@/lib/roleplay/bilingual-opening-evaluation';
 import { insertOpeningRequiredSession, openingAssignmentEnabled } from '@/lib/roleplay/bilingual-opening-assignment';
 import { inspectLegacyRetryBoundary } from '@/lib/roleplay/legacy-retry-boundary';
+import { lockCandidateRoleplayRecipient, isCurrentCandidateRetrySource } from '@/lib/roleplay/candidate-recipient-lock';
 import { resolveInvitationBaseAudioUrl } from '@/lib/roleplay/invitation-base-audio';
 import { getSignedAudioUrl } from '@/lib/roleplay';
 
@@ -324,12 +325,18 @@ export async function startCandidateRoleplay() {
     let session;
     if (retryingFromReview) {
       const retryResult = await db.$transaction(async (tx) => {
+        if (!await lockCandidateRoleplayRecipient(tx, candidate.id)) {
+          return { success: false as const, requiresReview: true as const };
+        }
         const boundary = await inspectLegacyRetryBoundary(
           tx, previousSession.id, candidate.id, previousSession.status,
           [previousSession.baseAudioUrl, previousSession.baseAudioPath, ...previousSession.scenarios.map(s => s.baseAudioUrl)],
           process.env.ROLEPLAY_BILINGUAL_OPENING_API_ENABLED === 'true',
         );
         if (!boundary.allowed || (boundary.requiresOpening && !openingAssignmentEnabled())) {
+          return { success: false as const, requiresReview: true as const };
+        }
+        if (!await isCurrentCandidateRetrySource(tx, previousSession.id, candidate.id)) {
           return { success: false as const, requiresReview: true as const };
         }
         // The earlier QA read is only a preflight. The boundary holds the
@@ -398,7 +405,7 @@ export async function startCandidateRoleplay() {
           });
         }
         return { success: true as const, session: newSession };
-      });
+      }, { isolationLevel: 'ReadCommitted' });
       if (!retryResult.success) {
         return {
           success: false as const,
