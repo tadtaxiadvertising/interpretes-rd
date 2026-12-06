@@ -16,6 +16,7 @@ CREATE TABLE public.roleplay_qa_correction_requests (
   original_qa_id INTEGER NOT NULL,
   expected_revision INTEGER NOT NULL CHECK(expected_revision BETWEEN 0 AND 999),
   requested_by TEXT NOT NULL REFERENCES public.rbac_users(id) ON DELETE RESTRICT,
+  requester_grant_id BIGINT NOT NULL CHECK(requester_grant_id>0),
   reason TEXT NOT NULL CHECK(length(btrim(reason)) BETWEEN 10 AND 1000 AND reason=btrim(reason)),
   formula_version TEXT NOT NULL CHECK(formula_version='roleplay-decimal-v2'),
   before_dimensions INTEGER[] NOT NULL,
@@ -44,6 +45,7 @@ CREATE TABLE public.roleplay_qa_correction_approvals (
   requested_by TEXT NOT NULL,
   reviewed_digest BYTEA NOT NULL CHECK(octet_length(reviewed_digest)=32),
   approved_by TEXT NOT NULL REFERENCES public.rbac_users(id) ON DELETE RESTRICT,
+  approver_grant_id BIGINT NOT NULL CHECK(approver_grant_id>0),
   approved_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
   FOREIGN KEY(request_id,requested_by,reviewed_digest)
     REFERENCES public.roleplay_qa_correction_requests(request_id,requested_by,payload_digest)
@@ -235,12 +237,13 @@ BEGIN
   IF TG_OP<>'INSERT' THEN
     RAISE EXCEPTION 'Correction request is immutable' USING ERRCODE='23514';
   END IF;
-  IF NOT EXISTS (SELECT 1 FROM public.roleplay_sessions s
+  PERFORM 1 FROM public.roleplay_sessions s
     WHERE s.id=NEW.session_id AND s.recruitment_candidate_id=NEW.candidate_id
-      AND s.qa_score_id=NEW.original_qa_id AND s.status::text='EVALUATED') THEN
+      AND s.qa_score_id=NEW.original_qa_id AND s.status::text='EVALUATED' FOR UPDATE;
+  IF NOT FOUND THEN
     RAISE EXCEPTION 'Correction request session scope unavailable' USING ERRCODE='23514';
   END IF;
-  PERFORM 1 FROM public.rbac_users u JOIN public.roleplay_qa_actor_permissions p ON p.actor_id=u.id
+  SELECT g.grant_id INTO NEW.requester_grant_id FROM public.rbac_users u JOIN public.roleplay_qa_actor_permissions p ON p.actor_id=u.id
     JOIN public.roleplay_qa_candidate_permissions g ON g.actor_id=u.id AND g.duty=p.duty AND g.grant_epoch=p.grant_epoch
     WHERE u.id=NEW.requested_by AND u.role::text='ADMIN' AND p.duty='request'
       AND g.candidate_id=NEW.candidate_id
@@ -254,7 +257,7 @@ BEGIN
   NEW.created_at:=clock_timestamp();
   NEW.expires_at:=NEW.created_at+public.qa_correction_request_lifetime();
   NEW.payload_digest:=sha256(convert_to(jsonb_build_array(
-    'qa-correction-request-v2',extract(epoch FROM NEW.created_at),extract(epoch FROM NEW.expires_at),NEW.request_id,NEW.session_id,NEW.candidate_id,
+    'qa-correction-request-v3',NEW.requester_grant_id,extract(epoch FROM NEW.created_at),extract(epoch FROM NEW.expires_at),NEW.request_id,NEW.session_id,NEW.candidate_id,
     NEW.original_qa_id,NEW.expected_revision,NEW.requested_by,NEW.reason,NEW.formula_version,
     NEW.before_dimensions,NEW.before_critical,NEW.before_total,
     NEW.after_dimensions,NEW.after_critical,NEW.after_total)::text,'UTF8'));
@@ -265,12 +268,17 @@ $guard$;
 CREATE FUNCTION public.guard_qa_correction_approval() RETURNS trigger
 LANGUAGE plpgsql SET search_path=pg_catalog,public AS $guard$
 DECLARE scope_candidate INTEGER;
+  request_actor TEXT;
+  request_grant BIGINT;
+  entitlement RECORD;
+  requester_valid BOOLEAN:=false;
+  reviewer_valid BOOLEAN:=false;
 BEGIN
   IF TG_OP<>'INSERT' THEN
     RAISE EXCEPTION 'Correction approval is immutable' USING ERRCODE='23514';
   END IF;
   -- Lock the current session before the lifecycle and candidate entitlement.
-  SELECT r.candidate_id INTO scope_candidate FROM public.roleplay_qa_correction_requests r
+  SELECT r.candidate_id,r.requested_by,r.requester_grant_id INTO scope_candidate,request_actor,request_grant FROM public.roleplay_qa_correction_requests r
     JOIN public.roleplay_sessions s ON s.id=r.session_id
     WHERE r.request_id=NEW.request_id AND r.candidate_id=s.recruitment_candidate_id
       AND r.original_qa_id=s.qa_score_id AND s.status::text='EVALUATED'
@@ -283,14 +291,26 @@ BEGIN
   IF NOT FOUND THEN
     RAISE EXCEPTION 'Correction request is no longer open' USING ERRCODE='23514';
   END IF;
-  PERFORM 1 FROM public.rbac_users u JOIN public.roleplay_qa_actor_permissions p ON p.actor_id=u.id
+  -- Lock both identities and exact candidate grants in stable actor order.
+  -- The requester's original grant, not merely a replacement, must survive.
+  FOR entitlement IN
+    SELECT u.id AS actor,p.duty,g.grant_id FROM public.rbac_users u
+    JOIN public.roleplay_qa_actor_permissions p ON p.actor_id=u.id
     JOIN public.roleplay_qa_candidate_permissions g ON g.actor_id=u.id AND g.duty=p.duty AND g.grant_epoch=p.grant_epoch
-    WHERE u.id=NEW.approved_by AND u.role::text='ADMIN' AND p.duty='approve'
-      AND g.candidate_id=scope_candidate
+    WHERE u.role::text='ADMIN' AND g.candidate_id=scope_candidate
       AND NOT pg_catalog.row_security_active('public.roleplay_qa_candidate_permissions'::regclass)
-    FOR SHARE OF u,p,g;
-  IF NOT FOUND THEN
-    RAISE EXCEPTION 'Correction approver permission unavailable' USING ERRCODE='23514';
+      AND ((u.id=request_actor AND p.duty='request' AND g.grant_id=request_grant)
+        OR (u.id=NEW.approved_by AND p.duty='approve'))
+    ORDER BY u.id FOR SHARE OF u,p,g
+  LOOP
+    IF entitlement.actor=request_actor AND entitlement.duty='request' THEN requester_valid:=true; END IF;
+    IF entitlement.actor=NEW.approved_by AND entitlement.duty='approve' THEN
+      reviewer_valid:=true;
+      NEW.approver_grant_id:=entitlement.grant_id;
+    END IF;
+  END LOOP;
+  IF NOT requester_valid OR NOT reviewer_valid THEN
+    RAISE EXCEPTION 'Correction approval entitlement no longer available' USING ERRCODE='23514';
   END IF;
   IF NOT EXISTS (SELECT 1 FROM public.roleplay_qa_correction_requests r
     WHERE r.request_id=NEW.request_id AND r.expires_at>clock_timestamp()) THEN
