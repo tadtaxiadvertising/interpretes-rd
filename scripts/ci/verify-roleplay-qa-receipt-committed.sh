@@ -108,7 +108,7 @@ PY
 if db -c "$insert_sql" >"$workdir/duplicate" 2>&1; then
   echo 'Duplicate finalization accepted' >&2; exit 1
 fi
-grep -Eq 'Revision chain or original evidence mismatch|duplicate key value violates unique constraint' "$workdir/duplicate"
+grep -Eq 'Revision chain or original evidence mismatch|duplicate key value violates unique constraint|Correction request is no longer open' "$workdir/duplicate"
 [[ "$(db -c "$receipt_sql")" == "$first" ]]
 [[ "$(db -c 'SELECT count(*) FROM public.roleplay_qa_revisions')" == 1 ]]
 [[ "$(db -c 'SELECT roleplay_revision_frozen AND total_score=80 FROM public.qa_scores WHERE id=1')" == t ]]
@@ -194,4 +194,70 @@ db -c "$reverse_insert"
 [[ "$(db -c "SELECT count(*) FROM public.roleplay_qa_revisions WHERE request_id='$reverse_key'")" == 1 ]]
 [[ "$(db -c 'SELECT roleplay_revision_frozen AND total_score=80 FROM public.qa_scores WHERE id=2')" == t ]]
 [[ "$(db -c "$receipt_sql")" == "$first" ]]
+# Cancellation is a separate immutable event. It may withdraw an approved
+# but unapplied request; a completed request cannot be cancelled.
+db <<'SQL'
+INSERT INTO public.qa_scores(id,production_log_id,critical_error,protocol_score,interpretation_score,language_score,service_score,technical_score,total_score)
+VALUES(3,NULL,false,8,8,8,8,8,80);
+INSERT INTO public.roleplay_sessions VALUES('cancel-session','EVALUATED',3,7);
+INSERT INTO public.roleplay_qa_correction_requests(request_id,session_id,candidate_id,original_qa_id,expected_revision,
+ requested_by,reason,formula_version,before_dimensions,before_critical,before_total,after_dimensions,after_critical,after_total,payload_digest)
+VALUES('00000000-0000-0000-0000-000000000043','cancel-session',7,3,0,'receipt-requester',
+ 'Synthetic cancellation test','roleplay-decimal-v2',array_fill(800,ARRAY[5]),false,8000,array_fill(900,ARRAY[5]),false,9000,decode(repeat('00',32),'hex'));
+INSERT INTO public.roleplay_qa_correction_approvals(request_id,requested_by,reviewed_digest,approved_by)
+SELECT request_id,requested_by,payload_digest,'receipt-approver' FROM public.roleplay_qa_correction_requests WHERE session_id='cancel-session';
+DO $test$
+DECLARE k uuid:='00000000-0000-0000-0000-000000000043'; d bytea;
+BEGIN
+  SELECT payload_digest INTO STRICT d FROM public.roleplay_qa_correction_requests WHERE request_id=k;
+  BEGIN
+    INSERT INTO public.roleplay_qa_correction_cancellations(request_id,requested_by,reviewed_digest,reason)
+      VALUES(k,'receipt-approver',d,'Wrong actor cancellation');
+    RAISE EXCEPTION 'Foreign actor cancelled request';
+  EXCEPTION WHEN check_violation THEN NULL; END;
+  BEGIN
+    INSERT INTO public.roleplay_qa_correction_cancellations(request_id,requested_by,reviewed_digest,reason)
+      VALUES(k,'receipt-requester',decode(repeat('00',32),'hex'),'Wrong digest cancellation');
+    RAISE EXCEPTION 'Wrong digest cancelled request';
+  EXCEPTION WHEN check_violation THEN NULL; END;
+  IF (SELECT state FROM public.roleplay_qa_correction_lifecycle WHERE request_id=k) IS DISTINCT FROM 'open'
+    THEN RAISE EXCEPTION 'Rejected cancellation changed state'; END IF;
+  INSERT INTO public.roleplay_qa_correction_cancellations(request_id,requested_by,reviewed_digest,reason)
+    VALUES(k,'receipt-requester',d,'Synthetic withdrawal reason');
+  IF (SELECT state FROM public.roleplay_qa_correction_lifecycle WHERE request_id=k) IS DISTINCT FROM 'cancelled'
+    THEN RAISE EXCEPTION 'Cancellation state missing'; END IF;
+  BEGIN
+    UPDATE public.roleplay_qa_correction_cancellations SET reason='Changed cancellation reason' WHERE request_id=k;
+    RAISE EXCEPTION 'Cancellation rewritten';
+  EXCEPTION WHEN check_violation THEN NULL; END;
+  BEGIN
+    DELETE FROM public.roleplay_qa_correction_cancellations WHERE request_id=k;
+    RAISE EXCEPTION 'Cancellation deleted';
+  EXCEPTION WHEN check_violation THEN NULL; END;
+  BEGIN
+    INSERT INTO public.roleplay_qa_correction_approvals(request_id,requested_by,reviewed_digest,approved_by)
+      VALUES(k,'receipt-requester',d,'receipt-approver');
+    RAISE EXCEPTION 'Cancelled request approved';
+  EXCEPTION WHEN check_violation THEN NULL; END;
+  BEGIN
+    INSERT INTO public.roleplay_qa_correction_cancellations(request_id,requested_by,reviewed_digest,reason)
+    SELECT request_id,requested_by,payload_digest,'Attempt after finalization'
+    FROM public.roleplay_qa_correction_requests WHERE session_id='receipt-session';
+    RAISE EXCEPTION 'Finalized request cancelled';
+  EXCEPTION WHEN check_violation THEN NULL; END;
+END
+$test$;
+SQL
+cancel_key='00000000-0000-0000-0000-000000000043'
+cancel_insert="$(printf '%s' "$insert_sql" | sed "s/$key/$cancel_key/g")"
+if db -c "$cancel_insert" >"$workdir/cancelled" 2>&1; then
+  echo 'Cancelled request finalized' >&2; exit 1
+fi
+grep -q 'Correction request is no longer open' "$workdir/cancelled"
+[[ "$(db -c "SELECT count(*) FROM public.roleplay_qa_revisions WHERE request_id='$cancel_key'")" == 0 ]]
+[[ "$(db -c 'SELECT NOT roleplay_revision_frozen AND total_score=80 FROM public.qa_scores WHERE id=3')" == t ]]
+[[ "$(db -c "$receipt_sql")" == "$first" ]]
+# Check private lifecycle tables and the durable state of both completed rows.
+[[ "$(db -c "SELECT count(*) FROM public.roleplay_qa_correction_lifecycle WHERE state='finalized'")" == 2 ]]
+[[ "$(db -c "SELECT count(*) FROM public.roleplay_qa_correction_lifecycle WHERE state='cancelled'")" == 1 ]]
 echo 'Isolated committed receipt, rollback, duplicate and entitlement-lock checks passed.'

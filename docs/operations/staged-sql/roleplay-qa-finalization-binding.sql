@@ -41,6 +41,11 @@ BEGIN
   THEN
     RAISE EXCEPTION 'Revision does not match approved request content' USING ERRCODE='23514';
   END IF;
+  PERFORM 1 FROM public.roleplay_qa_correction_lifecycle
+    WHERE request_id=NEW.request_id AND state='open' FOR UPDATE;
+  IF NOT FOUND THEN
+    RAISE EXCEPTION 'Correction request is no longer open' USING ERRCODE='23514';
+  END IF;
   SELECT * INTO approval FROM public.roleplay_qa_correction_approvals WHERE request_id=NEW.request_id;
   IF NOT FOUND OR approval.requested_by IS DISTINCT FROM req.requested_by OR
     approval.reviewed_digest IS DISTINCT FROM req.payload_digest OR
@@ -70,13 +75,29 @@ CREATE TRIGGER qa_revision_approved_content_guard
   BEFORE INSERT ON public.roleplay_qa_revisions
   FOR EACH ROW EXECUTE FUNCTION public.guard_qa_revision_approved_content();
 
-REVOKE ALL ON FUNCTION public.guard_qa_revision_approved_content() FROM PUBLIC;
+-- Mark finalized only after actual insertion; a skipped conflict cannot
+-- consume an open request. The prior guard holds the lifecycle row lock.
+CREATE FUNCTION public.mark_qa_correction_finalized() RETURNS trigger
+LANGUAGE plpgsql SET search_path=pg_catalog,public AS $guard$
+BEGIN
+  UPDATE public.roleplay_qa_correction_lifecycle SET state='finalized'
+    WHERE request_id=NEW.request_id AND state='open';
+  IF NOT FOUND THEN
+    RAISE EXCEPTION 'Correction finalization transition unavailable' USING ERRCODE='23514';
+  END IF;
+  RETURN NULL;
+END
+$guard$;
+CREATE TRIGGER qa_revision_mark_finalized AFTER INSERT ON public.roleplay_qa_revisions
+  FOR EACH ROW EXECUTE FUNCTION public.mark_qa_correction_finalized();
+
+REVOKE ALL ON FUNCTION public.guard_qa_revision_approved_content(),public.mark_qa_correction_finalized() FROM PUBLIC;
 DO $acl$
 DECLARE role_name TEXT;
 BEGIN
   FOREACH role_name IN ARRAY ARRAY['anon','authenticated','service_role'] LOOP
     IF EXISTS(SELECT 1 FROM pg_catalog.pg_roles WHERE rolname=role_name) THEN
-      EXECUTE format('REVOKE ALL ON FUNCTION public.guard_qa_revision_approved_content() FROM %I',role_name);
+      EXECUTE format('REVOKE ALL ON FUNCTION public.guard_qa_revision_approved_content(),public.mark_qa_correction_finalized() FROM %I',role_name);
     END IF;
   END LOOP;
 END
@@ -94,6 +115,7 @@ LANGUAGE sql STABLE SECURITY INVOKER SET search_path=pg_catalog,public AS $recei
   FROM public.roleplay_qa_revisions v
   JOIN public.roleplay_qa_correction_requests r ON r.request_id=v.request_id
   JOIN public.roleplay_qa_correction_approvals a ON a.request_id=r.request_id
+  JOIN public.roleplay_qa_correction_lifecycle l ON l.request_id=r.request_id AND l.state='finalized'
   JOIN public.roleplay_sessions s ON s.id=v.session_id AND s.qa_score_id=v.original_qa_id
   JOIN public.qa_scores q ON q.id=v.original_qa_id
   JOIN public.rbac_users u ON u.id=a.approved_by
@@ -115,6 +137,7 @@ LANGUAGE sql STABLE SECURITY INVOKER SET search_path=pg_catalog,public AS $recei
     AND NOT pg_catalog.row_security_active('public.roleplay_qa_revisions'::regclass)
     AND NOT pg_catalog.row_security_active('public.roleplay_qa_correction_requests'::regclass)
     AND NOT pg_catalog.row_security_active('public.roleplay_qa_correction_approvals'::regclass)
+    AND NOT pg_catalog.row_security_active('public.roleplay_qa_correction_lifecycle'::regclass)
     AND NOT pg_catalog.row_security_active('public.roleplay_sessions'::regclass)
     AND NOT pg_catalog.row_security_active('public.qa_scores'::regclass)
     AND NOT pg_catalog.row_security_active('public.rbac_users'::regclass)
@@ -134,5 +157,5 @@ $acl$;
 
 -- This is a database integrity fence, NOT a finalization API. It does not
 -- authenticate callers or establish candidate eligibility/recipient locks,
--- historical formula parity, cancellation, expiry or effective-score reads.
+-- historical formula parity, expiry or effective-score reads.
 ROLLBACK;
