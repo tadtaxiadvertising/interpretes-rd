@@ -54,14 +54,16 @@ BEGIN
     RAISE EXCEPTION 'Revision approval unavailable or mismatched' USING ERRCODE='23514';
   END IF;
 
-  -- Recheck both live entitlements, holding share locks through the write.
+  -- Recheck the exact original grants, holding share locks through the write.
+  -- A replacement grant cannot revive a pending decision.
   -- Sort immutable actor IDs to reduce lock-order variation between requests.
   PERFORM u.id FROM public.rbac_users u
     JOIN public.roleplay_qa_actor_permissions p ON p.actor_id=u.id
     JOIN public.roleplay_qa_candidate_permissions g ON g.actor_id=u.id AND g.duty=p.duty AND g.grant_epoch=p.grant_epoch
     WHERE u.role::text='ADMIN' AND g.candidate_id=owner_id
       AND NOT pg_catalog.row_security_active('public.roleplay_qa_candidate_permissions'::regclass)
-      AND ((u.id=req.requested_by AND p.duty='request') OR (u.id=approval.approved_by AND p.duty='approve'))
+      AND ((u.id=req.requested_by AND p.duty='request' AND g.grant_id=req.requester_grant_id)
+        OR (u.id=approval.approved_by AND p.duty='approve' AND g.grant_id=approval.approver_grant_id))
     ORDER BY u.id FOR SHARE OF u,p,g;
   GET DIAGNOSTICS actor_count=ROW_COUNT;
   IF actor_count<>2 THEN
@@ -117,6 +119,8 @@ $acl$;
 -- Read-only receipt for the exact completed operation. No retry INSERT, no
 -- candidate summary, and no claim that this is the latest effective grade.
 -- The caller must authenticate actor_id; live candidate scope is checked here.
+-- Historical receipt access may be explicitly reauthorized; this does not
+-- revive an unapplied approval or authorize any new write.
 CREATE FUNCTION public.read_qa_revision_receipt(
   k UUID, scope_session TEXT, scope_candidate INTEGER, reviewed BYTEA, actor_id TEXT
 ) RETURNS TABLE(request_id UUID, session_id TEXT, original_qa_id INTEGER,
