@@ -104,7 +104,7 @@ BEGIN
     RAISE EXCEPTION 'Correction request is no longer open' USING ERRCODE='23514';
   END IF;
   PERFORM 1 FROM public.rbac_users u JOIN public.roleplay_qa_actor_permissions p ON p.actor_id=u.id
-    JOIN public.roleplay_qa_candidate_permissions g ON g.actor_id=u.id AND g.duty=p.duty
+    JOIN public.roleplay_qa_candidate_permissions g ON g.actor_id=u.id AND g.duty=p.duty AND g.grant_epoch=p.grant_epoch
     WHERE u.id=NEW.requested_by AND u.role::text='ADMIN' AND p.duty='request'
       AND g.candidate_id=scope_candidate
       AND NOT pg_catalog.row_security_active('public.roleplay_qa_candidate_permissions'::regclass)
@@ -177,7 +177,7 @@ BEGIN
     RAISE EXCEPTION 'Approved request cannot be rejected' USING ERRCODE='23514';
   END IF;
   PERFORM 1 FROM public.rbac_users u JOIN public.roleplay_qa_actor_permissions p ON p.actor_id=u.id
-    JOIN public.roleplay_qa_candidate_permissions g ON g.actor_id=u.id AND g.duty=p.duty
+    JOIN public.roleplay_qa_candidate_permissions g ON g.actor_id=u.id AND g.duty=p.duty AND g.grant_epoch=p.grant_epoch
     WHERE u.id=NEW.rejected_by AND u.role::text='ADMIN' AND p.duty='approve'
       AND g.candidate_id=scope_candidate
       AND NOT pg_catalog.row_security_active('public.roleplay_qa_candidate_permissions'::regclass)
@@ -241,7 +241,7 @@ BEGIN
     RAISE EXCEPTION 'Correction request session scope unavailable' USING ERRCODE='23514';
   END IF;
   PERFORM 1 FROM public.rbac_users u JOIN public.roleplay_qa_actor_permissions p ON p.actor_id=u.id
-    JOIN public.roleplay_qa_candidate_permissions g ON g.actor_id=u.id AND g.duty=p.duty
+    JOIN public.roleplay_qa_candidate_permissions g ON g.actor_id=u.id AND g.duty=p.duty AND g.grant_epoch=p.grant_epoch
     WHERE u.id=NEW.requested_by AND u.role::text='ADMIN' AND p.duty='request'
       AND g.candidate_id=NEW.candidate_id
       AND NOT pg_catalog.row_security_active('public.roleplay_qa_candidate_permissions'::regclass)
@@ -284,7 +284,7 @@ BEGIN
     RAISE EXCEPTION 'Correction request is no longer open' USING ERRCODE='23514';
   END IF;
   PERFORM 1 FROM public.rbac_users u JOIN public.roleplay_qa_actor_permissions p ON p.actor_id=u.id
-    JOIN public.roleplay_qa_candidate_permissions g ON g.actor_id=u.id AND g.duty=p.duty
+    JOIN public.roleplay_qa_candidate_permissions g ON g.actor_id=u.id AND g.duty=p.duty AND g.grant_epoch=p.grant_epoch
     WHERE u.id=NEW.approved_by AND u.role::text='ADMIN' AND p.duty='approve'
       AND g.candidate_id=scope_candidate
       AND NOT pg_catalog.row_security_active('public.roleplay_qa_candidate_permissions'::regclass)
