@@ -74,6 +74,11 @@ CREATE FUNCTION public.invalidate_qa_epoch_on_role_loss() RETURNS trigger
 LANGUAGE plpgsql SET search_path=pg_catalog,public AS $guard$
 BEGIN
   IF OLD.role::text='ADMIN' AND NEW.role::text IS DISTINCT FROM 'ADMIN' THEN
+    -- A partially visible registry could silently skip invalidation. Fail
+    -- the whole demotion rather than leave a scope that can reactivate.
+    IF pg_catalog.row_security_active('public.roleplay_qa_actor_permissions'::regclass) THEN
+      RAISE EXCEPTION 'QA epoch invalidation visibility unavailable' USING ERRCODE='23514';
+    END IF;
     UPDATE public.roleplay_qa_actor_permissions SET duty=duty WHERE actor_id=OLD.id;
   END IF;
   RETURN NULL;
