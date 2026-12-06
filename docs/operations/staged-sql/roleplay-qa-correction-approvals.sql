@@ -57,7 +57,7 @@ CREATE TABLE public.roleplay_qa_correction_approvals (
 -- repeatable-read transactions; a lock alone would not be sufficient.
 CREATE TABLE public.roleplay_qa_correction_lifecycle (
   request_id UUID PRIMARY KEY REFERENCES public.roleplay_qa_correction_requests(request_id) ON DELETE RESTRICT,
-  state TEXT NOT NULL DEFAULT 'open' CHECK(state IN ('open','cancelled','finalized'))
+  state TEXT NOT NULL DEFAULT 'open' CHECK(state IN ('open','cancelled','rejected','finalized'))
 );
 
 CREATE TABLE public.roleplay_qa_correction_cancellations (
@@ -128,6 +128,94 @@ END
 $guard$;
 CREATE TRIGGER qa_correction_cancellation_mark AFTER INSERT ON public.roleplay_qa_correction_cancellations
   FOR EACH ROW EXECUTE FUNCTION public.mark_qa_correction_cancelled();
+
+-- Rejection is an independent review decision, not an edit or deletion.
+-- Policy: an entitled independent reviewer may reject only an unapproved,
+-- unexpired request. Approved requests use withdrawal by the requester.
+CREATE TABLE public.roleplay_qa_correction_rejections (
+  request_id UUID PRIMARY KEY,
+  requested_by TEXT NOT NULL,
+  reviewed_digest BYTEA NOT NULL CHECK(octet_length(reviewed_digest)=32),
+  rejected_by TEXT NOT NULL REFERENCES public.rbac_users(id) ON DELETE RESTRICT,
+  reason TEXT NOT NULL CHECK(length(btrim(reason)) BETWEEN 10 AND 1000 AND reason=btrim(reason)),
+  rejected_at TIMESTAMPTZ NOT NULL,
+  FOREIGN KEY(request_id,requested_by,reviewed_digest)
+    REFERENCES public.roleplay_qa_correction_requests(request_id,requested_by,payload_digest)
+    ON UPDATE RESTRICT ON DELETE RESTRICT,
+  CHECK(requested_by<>rejected_by)
+);
+
+CREATE FUNCTION public.guard_qa_correction_rejection() RETURNS trigger
+LANGUAGE plpgsql SET search_path=pg_catalog,public AS $guard$
+DECLARE deadline TIMESTAMPTZ;
+BEGIN
+  IF TG_OP<>'INSERT' THEN
+    RAISE EXCEPTION 'Correction rejection is immutable' USING ERRCODE='23514';
+  END IF;
+  SELECT r.expires_at INTO deadline FROM public.roleplay_sessions s
+    JOIN public.roleplay_qa_correction_requests r ON r.session_id=s.id
+    WHERE r.request_id=NEW.request_id AND r.requested_by=NEW.requested_by
+      AND r.payload_digest=NEW.reviewed_digest AND r.candidate_id=s.recruitment_candidate_id
+      AND r.original_qa_id=s.qa_score_id AND s.status::text='EVALUATED'
+    FOR UPDATE OF s;
+  IF NOT FOUND THEN
+    RAISE EXCEPTION 'Rejection request scope unavailable' USING ERRCODE='23514';
+  END IF;
+  PERFORM 1 FROM public.roleplay_qa_correction_lifecycle
+    WHERE request_id=NEW.request_id AND state='open' FOR UPDATE;
+  IF NOT FOUND THEN
+    RAISE EXCEPTION 'Correction request is no longer open' USING ERRCODE='23514';
+  END IF;
+  -- The approval trigger also locks the lifecycle row and versions it
+  -- after successful insertion, fencing stale repeatable-read snapshots.
+  IF EXISTS(SELECT 1 FROM public.roleplay_qa_correction_approvals WHERE request_id=NEW.request_id) THEN
+    RAISE EXCEPTION 'Approved request cannot be rejected' USING ERRCODE='23514';
+  END IF;
+  PERFORM 1 FROM public.rbac_users u JOIN public.roleplay_qa_actor_permissions p ON p.actor_id=u.id
+    WHERE u.id=NEW.rejected_by AND u.role::text='ADMIN' AND p.duty='approve'
+    FOR SHARE OF u,p;
+  IF NOT FOUND THEN
+    RAISE EXCEPTION 'Correction reviewer permission unavailable' USING ERRCODE='23514';
+  END IF;
+  NEW.rejected_at:=clock_timestamp();
+  IF deadline<=NEW.rejected_at THEN
+    RAISE EXCEPTION 'Correction request expired' USING ERRCODE='23514';
+  END IF;
+  RETURN NEW;
+END
+$guard$;
+CREATE TRIGGER qa_correction_rejection_guard BEFORE INSERT OR UPDATE OR DELETE
+  ON public.roleplay_qa_correction_rejections FOR EACH ROW EXECUTE FUNCTION public.guard_qa_correction_rejection();
+
+CREATE FUNCTION public.mark_qa_correction_rejected() RETURNS trigger
+LANGUAGE plpgsql SET search_path=pg_catalog,public AS $guard$
+BEGIN
+  UPDATE public.roleplay_qa_correction_lifecycle SET state='rejected'
+    WHERE request_id=NEW.request_id AND state='open';
+  IF NOT FOUND THEN
+    RAISE EXCEPTION 'Correction rejection transition unavailable' USING ERRCODE='23514';
+  END IF;
+  RETURN NULL;
+END
+$guard$;
+CREATE TRIGGER qa_correction_rejection_mark AFTER INSERT ON public.roleplay_qa_correction_rejections
+  FOR EACH ROW EXECUTE FUNCTION public.mark_qa_correction_rejected();
+
+-- An approval does not close the lifecycle, but must change the row version.
+-- Otherwise a transaction using an older snapshot could miss that approval.
+CREATE FUNCTION public.version_qa_correction_approval() RETURNS trigger
+LANGUAGE plpgsql SET search_path=pg_catalog,public AS $guard$
+BEGIN
+  UPDATE public.roleplay_qa_correction_lifecycle SET state='open'
+    WHERE request_id=NEW.request_id AND state='open';
+  IF NOT FOUND THEN
+    RAISE EXCEPTION 'Correction approval transition unavailable' USING ERRCODE='23514';
+  END IF;
+  RETURN NULL;
+END
+$guard$;
+CREATE TRIGGER qa_correction_approval_version AFTER INSERT ON public.roleplay_qa_correction_approvals
+  FOR EACH ROW EXECUTE FUNCTION public.version_qa_correction_approval();
 
 -- This digest is a DB-issued review token, not a secret or signature.
 -- The client must echo the token from the exact server-rendered request.
@@ -201,15 +289,16 @@ ALTER TABLE public.roleplay_qa_correction_requests ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.roleplay_qa_correction_approvals ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.roleplay_qa_correction_lifecycle ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.roleplay_qa_correction_cancellations ENABLE ROW LEVEL SECURITY;
-REVOKE ALL ON TABLE public.roleplay_qa_correction_requests,public.roleplay_qa_correction_approvals,public.roleplay_qa_correction_lifecycle,public.roleplay_qa_correction_cancellations FROM PUBLIC;
-REVOKE ALL ON FUNCTION public.qa_correction_request_lifetime(),public.guard_qa_correction_request(),public.guard_qa_correction_approval(),public.initialize_qa_correction_lifecycle(),public.guard_qa_correction_cancellation(),public.mark_qa_correction_cancelled() FROM PUBLIC;
+ALTER TABLE public.roleplay_qa_correction_rejections ENABLE ROW LEVEL SECURITY;
+REVOKE ALL ON TABLE public.roleplay_qa_correction_requests,public.roleplay_qa_correction_approvals,public.roleplay_qa_correction_lifecycle,public.roleplay_qa_correction_cancellations,public.roleplay_qa_correction_rejections FROM PUBLIC;
+REVOKE ALL ON FUNCTION public.qa_correction_request_lifetime(),public.guard_qa_correction_request(),public.guard_qa_correction_approval(),public.initialize_qa_correction_lifecycle(),public.guard_qa_correction_cancellation(),public.mark_qa_correction_cancelled(),public.guard_qa_correction_rejection(),public.mark_qa_correction_rejected(),public.version_qa_correction_approval() FROM PUBLIC;
 DO $acl$
 DECLARE role_name TEXT;
 BEGIN
   FOREACH role_name IN ARRAY ARRAY['anon','authenticated','service_role'] LOOP
     IF EXISTS(SELECT 1 FROM pg_catalog.pg_roles WHERE rolname=role_name) THEN
-      EXECUTE format('REVOKE ALL ON TABLE public.roleplay_qa_correction_requests,public.roleplay_qa_correction_approvals,public.roleplay_qa_correction_lifecycle,public.roleplay_qa_correction_cancellations FROM %I',role_name);
-      EXECUTE format('REVOKE ALL ON FUNCTION public.qa_correction_request_lifetime(),public.guard_qa_correction_request(),public.guard_qa_correction_approval(),public.initialize_qa_correction_lifecycle(),public.guard_qa_correction_cancellation(),public.mark_qa_correction_cancelled() FROM %I',role_name);
+      EXECUTE format('REVOKE ALL ON TABLE public.roleplay_qa_correction_requests,public.roleplay_qa_correction_approvals,public.roleplay_qa_correction_lifecycle,public.roleplay_qa_correction_cancellations,public.roleplay_qa_correction_rejections FROM %I',role_name);
+      EXECUTE format('REVOKE ALL ON FUNCTION public.qa_correction_request_lifetime(),public.guard_qa_correction_request(),public.guard_qa_correction_approval(),public.initialize_qa_correction_lifecycle(),public.guard_qa_correction_cancellation(),public.mark_qa_correction_cancelled(),public.guard_qa_correction_rejection(),public.mark_qa_correction_rejected(),public.version_qa_correction_approval() FROM %I',role_name);
     END IF;
   END LOOP;
 END

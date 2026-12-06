@@ -468,4 +468,80 @@ SQL
 [[ "$(db -c "SELECT public.qa_correction_request_lifetime()=interval '24 hours'")" == t ]]
 [[ "$(db -c "$receipt_sql")" == "$first" ]]
 echo 'Isolated request expiry and historical receipt checks passed.'
+# Rejection is terminal, but cannot rewrite an existing approval.
+db <<'SQL'
+INSERT INTO public.qa_scores(id,production_log_id,critical_error,protocol_score,interpretation_score,language_score,service_score,technical_score,total_score)
+VALUES(11,NULL,false,8,8,8,8,8,80),(12,NULL,false,8,8,8,8,8,80);
+INSERT INTO public.roleplay_sessions VALUES('rejection-session','EVALUATED',11,31),('approved-rejection-session','EVALUATED',12,32);
+INSERT INTO public.roleplay_qa_correction_requests(request_id,session_id,candidate_id,original_qa_id,expected_revision,
+ requested_by,reason,formula_version,before_dimensions,before_critical,before_total,after_dimensions,after_critical,after_total,payload_digest)
+VALUES('00000000-0000-0000-0000-000000000051','rejection-session',31,11,0,'receipt-requester',
+ 'Synthetic rejection fixture','roleplay-decimal-v2',array_fill(800,ARRAY[5]),false,8000,array_fill(900,ARRAY[5]),false,9000,decode(repeat('00',32),'hex')),
+ ('00000000-0000-0000-0000-000000000052','approved-rejection-session',32,12,0,'receipt-requester',
+ 'Synthetic approved fixture','roleplay-decimal-v2',array_fill(800,ARRAY[5]),false,8000,array_fill(900,ARRAY[5]),false,9000,decode(repeat('00',32),'hex'));
+INSERT INTO public.roleplay_qa_correction_approvals(request_id,requested_by,reviewed_digest,approved_by)
+SELECT request_id,requested_by,payload_digest,'receipt-approver' FROM public.roleplay_qa_correction_requests WHERE session_id='approved-rejection-session';
+DO $test$
+DECLARE k uuid:='00000000-0000-0000-0000-000000000051';
+  a uuid:='00000000-0000-0000-0000-000000000052'; d bytea;
+BEGIN
+  SELECT payload_digest INTO STRICT d FROM public.roleplay_qa_correction_requests WHERE request_id=k;
+  BEGIN
+    INSERT INTO public.roleplay_qa_correction_rejections(request_id,requested_by,reviewed_digest,rejected_by,reason)
+      VALUES(k,'receipt-requester',d,'receipt-requester','Self rejection attempt');
+    RAISE EXCEPTION 'Requester rejected own request';
+  EXCEPTION WHEN check_violation THEN NULL; END;
+  BEGIN
+    INSERT INTO public.roleplay_qa_correction_rejections(request_id,requested_by,reviewed_digest,rejected_by,reason)
+      VALUES(k,'receipt-requester',decode(repeat('00',32),'hex'),'receipt-approver','Foreign digest rejection');
+    RAISE EXCEPTION 'Wrong digest accepted';
+  EXCEPTION WHEN check_violation THEN NULL; END;
+  BEGIN
+    INSERT INTO public.roleplay_qa_correction_rejections(request_id,requested_by,reviewed_digest,rejected_by,reason)
+      SELECT request_id,requested_by,payload_digest,'receipt-approver','Attempt to reject approved request'
+      FROM public.roleplay_qa_correction_requests WHERE request_id=a;
+    RAISE EXCEPTION 'Approved request rejected';
+  EXCEPTION WHEN check_violation THEN
+    IF SQLERRM<>'Approved request cannot be rejected' THEN RAISE; END IF;
+  END;
+  IF (SELECT count(*) FROM public.roleplay_qa_correction_lifecycle WHERE request_id IN(k,a) AND state='open')<>2
+    THEN RAISE EXCEPTION 'Failed rejection changed lifecycle'; END IF;
+  INSERT INTO public.roleplay_qa_correction_rejections(request_id,requested_by,reviewed_digest,rejected_by,reason,rejected_at)
+    VALUES(k,'receipt-requester',d,'receipt-approver','Synthetic rejection reason',clock_timestamp()-interval '100 days');
+  IF NOT EXISTS(SELECT 1 FROM public.roleplay_qa_correction_rejections x JOIN public.roleplay_qa_correction_requests r USING(request_id)
+    WHERE x.request_id=k AND x.rejected_at>=r.created_at AND x.rejected_at<r.expires_at)
+    THEN RAISE EXCEPTION 'Rejection timestamp not DB owned'; END IF;
+  BEGIN
+    UPDATE public.roleplay_qa_correction_rejections SET reason='Rewritten rejection reason' WHERE request_id=k;
+    RAISE EXCEPTION 'Rejection rewritten';
+  EXCEPTION WHEN check_violation THEN NULL; END;
+  BEGIN
+    DELETE FROM public.roleplay_qa_correction_rejections WHERE request_id=k;
+    RAISE EXCEPTION 'Rejection deleted';
+  EXCEPTION WHEN check_violation THEN NULL; END;
+  BEGIN
+    INSERT INTO public.roleplay_qa_correction_approvals(request_id,requested_by,reviewed_digest,approved_by)
+      VALUES(k,'receipt-requester',d,'receipt-approver');
+    RAISE EXCEPTION 'Rejected request approved';
+  EXCEPTION WHEN check_violation THEN
+    IF SQLERRM<>'Correction request is no longer open' THEN RAISE; END IF;
+  END;
+  BEGIN
+    INSERT INTO public.roleplay_qa_correction_cancellations(request_id,requested_by,reviewed_digest,reason)
+      VALUES(k,'receipt-requester',d,'Cancel rejected request');
+    RAISE EXCEPTION 'Rejected request cancelled';
+  EXCEPTION WHEN check_violation THEN
+    IF SQLERRM<>'Correction request is no longer open' THEN RAISE; END IF;
+  END;
+  IF (SELECT state FROM public.roleplay_qa_correction_lifecycle WHERE request_id=k) IS DISTINCT FROM 'rejected'
+    OR EXISTS(SELECT 1 FROM public.roleplay_qa_correction_approvals WHERE request_id=k)
+    OR EXISTS(SELECT 1 FROM public.roleplay_qa_revisions WHERE request_id=k)
+    OR EXISTS(SELECT 1 FROM public.read_qa_revision_receipt(k,'rejection-session',31,d,'receipt-approver'))
+    OR EXISTS(SELECT 1 FROM public.qa_scores WHERE id IN(11,12) AND (roleplay_revision_frozen OR total_score<>80))
+    THEN RAISE EXCEPTION 'Rejection changed QA or returned a receipt'; END IF;
+END
+$test$;
+SQL
+[[ "$(db -c "$receipt_sql")" == "$first" ]]
+echo 'Isolated rejection and historical receipt checks passed.'
 echo 'Isolated committed receipt, rollback, duplicate and entitlement-lock checks passed.'
