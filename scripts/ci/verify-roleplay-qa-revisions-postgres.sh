@@ -422,7 +422,7 @@ SQL
 # Review artifact schema: no actual approval or revision writes outside CI.
 approval_schema="$root/docs/operations/staged-sql/roleplay-qa-correction-approvals.sql"
 db < "$approval_schema"
-[[ "$(db -c "SELECT to_regclass('public.roleplay_qa_correction_requests') IS NULL AND to_regclass('public.roleplay_qa_correction_approvals') IS NULL")" == t ]]
+[[ "$(db -c "SELECT to_regclass('public.roleplay_qa_correction_requests') IS NULL AND to_regclass('public.roleplay_qa_correction_approvals') IS NULL AND to_regclass('public.roleplay_qa_correction_lifecycle') IS NULL AND to_regclass('public.roleplay_qa_correction_cancellations') IS NULL")" == t ]]
 python3 - "$approval_schema" <<'PY' | db
 import pathlib,sys
 s=pathlib.Path(sys.argv[1]).read_text().rstrip()
@@ -435,7 +435,7 @@ UPDATE public.rbac_users SET role='ADMIN' WHERE id='ci-requester';
 DO $test$
 DECLARE t text; r text;
 BEGIN
-  FOREACH t IN ARRAY ARRAY['roleplay_qa_correction_requests','roleplay_qa_correction_approvals'] LOOP
+  FOREACH t IN ARRAY ARRAY['roleplay_qa_correction_requests','roleplay_qa_correction_approvals','roleplay_qa_correction_lifecycle','roleplay_qa_correction_cancellations'] LOOP
     IF NOT (SELECT relrowsecurity FROM pg_class WHERE oid=to_regclass('public.'||t))
       THEN RAISE EXCEPTION 'Missing RLS for review artifact'; END IF;
     FOREACH r IN ARRAY ARRAY['anon','authenticated','service_role'] LOOP
