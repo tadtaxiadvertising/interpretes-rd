@@ -87,19 +87,94 @@ $guard$;
 CREATE TRIGGER qa_actor_role_loss AFTER UPDATE ON public.rbac_users
   FOR EACH ROW EXECUTE FUNCTION public.invalidate_qa_epoch_on_role_loss();
 
+-- Database-level evidence of effective permission mutations. No foreign
+-- keys to live grants/actors: revocation or later deletion cannot erase
+-- the historical subject identifier. Database roles are NOT app actors.
+CREATE TABLE public.roleplay_qa_permission_events (
+  event_id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  scope TEXT NOT NULL CHECK(scope IN ('global','candidate')),
+  operation TEXT NOT NULL CHECK(operation IN ('grant','rotate','revoke')),
+  actor_id TEXT NOT NULL,
+  candidate_id INTEGER,
+  before_duty TEXT CHECK(before_duty IN ('request','approve')),
+  before_epoch BIGINT CHECK(before_epoch>0),
+  after_duty TEXT CHECK(after_duty IN ('request','approve')),
+  after_epoch BIGINT CHECK(after_epoch>0),
+  recorded_at TIMESTAMPTZ NOT NULL DEFAULT clock_timestamp(),
+  db_session_role TEXT NOT NULL,
+  db_effective_role TEXT NOT NULL,
+  CHECK((scope='global' AND candidate_id IS NULL) OR
+    (scope='candidate' AND candidate_id IS NOT NULL AND candidate_id>0 AND operation<>'rotate')),
+  CHECK((operation='grant' AND before_duty IS NULL AND before_epoch IS NULL
+      AND after_duty IS NOT NULL AND after_epoch IS NOT NULL)
+    OR (operation='revoke' AND before_duty IS NOT NULL AND before_epoch IS NOT NULL
+      AND after_duty IS NULL AND after_epoch IS NULL)
+    OR (operation='rotate' AND before_duty IS NOT NULL AND before_epoch IS NOT NULL
+      AND after_duty IS NOT NULL AND after_epoch IS NOT NULL AND after_epoch<>before_epoch))
+);
+CREATE INDEX roleplay_qa_permission_events_actor_idx ON public.roleplay_qa_permission_events(actor_id,event_id);
+
+CREATE FUNCTION public.record_qa_permission_event() RETURNS trigger
+LANGUAGE plpgsql SET search_path=pg_catalog,public AS $guard$
+DECLARE event_scope TEXT; subject TEXT; candidate INTEGER;
+  old_duty TEXT; new_duty TEXT; old_epoch BIGINT; new_epoch BIGINT; event_operation TEXT;
+BEGIN
+  IF TG_TABLE_SCHEMA<>'public' OR TG_TABLE_NAME NOT IN ('roleplay_qa_actor_permissions','roleplay_qa_candidate_permissions') THEN
+    RAISE EXCEPTION 'Unexpected QA permission audit source' USING ERRCODE='23514';
+  END IF;
+  event_scope:=CASE WHEN TG_TABLE_NAME='roleplay_qa_actor_permissions' THEN 'global' ELSE 'candidate' END;
+  IF TG_OP IN ('UPDATE','DELETE') THEN
+    subject:=OLD.actor_id; old_duty:=OLD.duty; old_epoch:=OLD.grant_epoch;
+    IF event_scope='candidate' THEN candidate:=OLD.candidate_id; END IF;
+  END IF;
+  IF TG_OP IN ('INSERT','UPDATE') THEN
+    subject:=NEW.actor_id; new_duty:=NEW.duty; new_epoch:=NEW.grant_epoch;
+    IF event_scope='candidate' THEN candidate:=NEW.candidate_id; END IF;
+  END IF;
+  event_operation:=CASE TG_OP WHEN 'INSERT' THEN 'grant' WHEN 'UPDATE' THEN 'rotate' WHEN 'DELETE' THEN 'revoke' END;
+  INSERT INTO public.roleplay_qa_permission_events(scope,operation,actor_id,candidate_id,
+    before_duty,before_epoch,after_duty,after_epoch,db_session_role,db_effective_role)
+  VALUES(event_scope,event_operation,subject,candidate,old_duty,old_epoch,new_duty,new_epoch,session_user::text,current_user::text);
+  RETURN NULL;
+END
+$guard$;
+CREATE TRIGGER qa_actor_permission_event AFTER INSERT OR UPDATE OR DELETE ON public.roleplay_qa_actor_permissions
+  FOR EACH ROW EXECUTE FUNCTION public.record_qa_permission_event();
+CREATE TRIGGER qa_candidate_permission_event AFTER INSERT OR UPDATE OR DELETE ON public.roleplay_qa_candidate_permissions
+  FOR EACH ROW EXECUTE FUNCTION public.record_qa_permission_event();
+
+-- An append-only fence for normal DML, not protection from a superuser
+-- or table owner deliberately disabling triggers/altering schema.
+CREATE FUNCTION public.guard_qa_permission_event_history() RETURNS trigger
+LANGUAGE plpgsql SET search_path=pg_catalog,public AS $guard$
+BEGIN
+  RAISE EXCEPTION 'QA permission audit history is append-only' USING ERRCODE='23514';
+END
+$guard$;
+CREATE TRIGGER qa_permission_event_immutable BEFORE UPDATE OR DELETE ON public.roleplay_qa_permission_events
+  FOR EACH ROW EXECUTE FUNCTION public.guard_qa_permission_event_history();
+CREATE TRIGGER qa_permission_event_no_truncate BEFORE TRUNCATE ON public.roleplay_qa_permission_events
+  FOR EACH STATEMENT EXECUTE FUNCTION public.guard_qa_permission_event_history();
+-- TRUNCATE bypasses row events; require recorded row revocations instead.
+CREATE TRIGGER qa_actor_permission_no_truncate BEFORE TRUNCATE ON public.roleplay_qa_actor_permissions
+  FOR EACH STATEMENT EXECUTE FUNCTION public.guard_qa_permission_event_history();
+CREATE TRIGGER qa_candidate_permission_no_truncate BEFORE TRUNCATE ON public.roleplay_qa_candidate_permissions
+  FOR EACH STATEMENT EXECUTE FUNCTION public.guard_qa_permission_event_history();
+
+ALTER TABLE public.roleplay_qa_permission_events ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.roleplay_qa_candidate_permissions ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.roleplay_qa_actor_permissions ENABLE ROW LEVEL SECURITY;
-REVOKE ALL ON TABLE public.roleplay_qa_actor_permissions,public.roleplay_qa_candidate_permissions FROM PUBLIC;
-REVOKE ALL ON SEQUENCE public.roleplay_qa_grant_epoch_seq FROM PUBLIC;
-REVOKE ALL ON FUNCTION public.issue_qa_grant_epoch(),public.bind_qa_candidate_grant_epoch(),public.invalidate_qa_epoch_on_role_loss() FROM PUBLIC;
+REVOKE ALL ON TABLE public.roleplay_qa_actor_permissions,public.roleplay_qa_candidate_permissions,public.roleplay_qa_permission_events FROM PUBLIC;
+REVOKE ALL ON SEQUENCE public.roleplay_qa_grant_epoch_seq,public.roleplay_qa_permission_events_event_id_seq FROM PUBLIC;
+REVOKE ALL ON FUNCTION public.issue_qa_grant_epoch(),public.bind_qa_candidate_grant_epoch(),public.invalidate_qa_epoch_on_role_loss(),public.record_qa_permission_event(),public.guard_qa_permission_event_history() FROM PUBLIC;
 DO $acl$
 DECLARE role_name TEXT;
 BEGIN
   FOREACH role_name IN ARRAY ARRAY['anon','authenticated','service_role'] LOOP
     IF EXISTS(SELECT 1 FROM pg_catalog.pg_roles WHERE rolname=role_name) THEN
-      EXECUTE format('REVOKE ALL ON TABLE public.roleplay_qa_actor_permissions,public.roleplay_qa_candidate_permissions FROM %I',role_name);
-      EXECUTE format('REVOKE ALL ON SEQUENCE public.roleplay_qa_grant_epoch_seq FROM %I',role_name);
-      EXECUTE format('REVOKE ALL ON FUNCTION public.issue_qa_grant_epoch(),public.bind_qa_candidate_grant_epoch(),public.invalidate_qa_epoch_on_role_loss() FROM %I',role_name);
+      EXECUTE format('REVOKE ALL ON TABLE public.roleplay_qa_actor_permissions,public.roleplay_qa_candidate_permissions,public.roleplay_qa_permission_events FROM %I',role_name);
+      EXECUTE format('REVOKE ALL ON SEQUENCE public.roleplay_qa_grant_epoch_seq,public.roleplay_qa_permission_events_event_id_seq FROM %I',role_name);
+      EXECUTE format('REVOKE ALL ON FUNCTION public.issue_qa_grant_epoch(),public.bind_qa_candidate_grant_epoch(),public.invalidate_qa_epoch_on_role_loss(),public.record_qa_permission_event(),public.guard_qa_permission_event_history() FROM %I',role_name);
     END IF;
   END LOOP;
 END
