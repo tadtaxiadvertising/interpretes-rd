@@ -135,6 +135,17 @@ db -c "UPDATE public.roleplay_qa_actor_permissions SET duty='request' WHERE acto
 # Reverse ordering: revocation acquires its lock before finalization.
 db <<'SQL'
 UPDATE public.roleplay_qa_actor_permissions SET duty='approve' WHERE actor_id='receipt-approver';
+-- Restoring the duty is insufficient; the fixture explicitly reissues scope.
+DO $test$
+BEGIN
+  IF EXISTS(SELECT 1 FROM public.roleplay_qa_candidate_permissions g JOIN public.roleplay_qa_actor_permissions p
+    ON p.actor_id=g.actor_id AND p.duty=g.duty AND p.grant_epoch=g.grant_epoch WHERE g.actor_id='receipt-approver')
+    THEN RAISE EXCEPTION 'Restored duty inherited candidate grants'; END IF;
+END
+$test$;
+INSERT INTO public.roleplay_qa_candidate_permissions(actor_id,candidate_id,duty)
+SELECT p.actor_id,c.id,p.duty FROM public.roleplay_qa_actor_permissions p CROSS JOIN public.recruitment_candidates c
+WHERE p.actor_id='receipt-approver';
 INSERT INTO public.qa_scores(id,production_log_id,critical_error,protocol_score,interpretation_score,language_score,service_score,technical_score,total_score)
 VALUES(2,NULL,false,8,8,8,8,8,80);
 INSERT INTO public.roleplay_sessions VALUES('reverse-session','EVALUATED',2,6);
@@ -211,6 +222,13 @@ SQL
   [[ "$(db -c 'SELECT NOT roleplay_revision_frozen AND total_score=80 FROM public.qa_scores WHERE id=2')" == t ]]
   [[ -z "$(db -c "$reverse_receipt")" ]]
   db -c "$restore_sql"
+  # A global-duty or ADMIN restoration needs new explicit scope rows; only
+  # the isolated fixture grants these again. Verify the old scope is inert.
+  if [[ "$race" == approve-duty || "$race" == requester-role ]]; then
+    if [[ "$race" == approve-duty ]]; then restored_actor=receipt-approver; else restored_actor=receipt-requester; fi
+    [[ "$(db -c "SELECT count(*) FROM public.roleplay_qa_candidate_permissions g JOIN public.roleplay_qa_actor_permissions p ON p.actor_id=g.actor_id AND p.duty=g.duty AND p.grant_epoch=g.grant_epoch WHERE g.actor_id='$restored_actor'")" == 0 ]]
+    db -c "INSERT INTO public.roleplay_qa_candidate_permissions(actor_id,candidate_id,duty) SELECT p.actor_id,c.id,p.duty FROM public.roleplay_qa_actor_permissions p CROSS JOIN public.recruitment_candidates c WHERE p.actor_id='$restored_actor'"
+  fi
 done
 # Once permissions are restored in this synthetic fixture, a fresh attempt
 # can finish; neither failed attempt consumed the approval or froze QA.
