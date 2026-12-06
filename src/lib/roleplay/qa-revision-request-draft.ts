@@ -1,12 +1,12 @@
 import 'server-only';
 import type { PrismaClient } from '@prisma/client';
+import { parseQaCorrectionRequestInput } from './qa-revision-request-input';
 import { authorizeQaRevisionActor } from './qa-revision-actor-authorization';
 import { inspectQaCorrectionCandidateScope } from './qa-revision-candidate-scope';
 import { inspectQaRevisionEligibility } from './qa-revision-eligibility';
 import { readAndPrepareRoleplayQaCorrectionRequest } from './qa-revision-read';
 
 type Db = Pick<PrismaClient,'$transaction'>;
-type Proposal = Parameters<typeof readAndPrepareRoleplayQaCorrectionRequest>[3];
 
 /**
  * Experimental authenticated preparation, NOT a route or persistence service.
@@ -15,9 +15,12 @@ type Proposal = Parameters<typeof readAndPrepareRoleplayQaCorrectionRequest>[3];
  * Repeatable read proves a consistent snapshot, not current write eligibility.
  */
 export async function prepareAuthenticatedQaCorrectionRequest(
-  db:Db,sessionId:string,candidateId:number,proposal:Proposal,
+  db:Db,sessionId:string,candidateId:number,input:unknown,
 ) {
-  if (!sessionId.trim() || proposal.expectedSessionId!==sessionId ||
+  const parsed=parseQaCorrectionRequestInput(input);
+  if (!parsed.valid) return {prepared:false as const,reason:parsed.reason};
+  const proposal=parsed.proposal;
+  if (typeof sessionId!=='string' || !sessionId.trim() || proposal.expectedSessionId!==sessionId ||
       !Number.isSafeInteger(candidateId) || candidateId<1 || candidateId>2147483647) {
     return {prepared:false as const,reason:'invalid-identity'};
   }
