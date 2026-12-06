@@ -8,7 +8,7 @@ const scope={actorId:'server-requester',candidateId:5,sessionId:'s1',duty:'reque
 const eligibility={
   sessionId:'s1',openingRequired:'false',laterAttempt:false,bulkReference:false,
   groupActorColumn:false,groupKeyColumn:false,groupLedgerPresent:false,groupActor:null,groupKey:null,
-  sequentialColumn:false,registryPresent:false,
+  sequentialColumn:false,sequentialOwner:null,registryPresent:false,
 };
 const history={sessionId:'s1',qaScoreId:7,status:'EVALUATED',productionLogId:null,evaluatorId:'reviewer',
   evaluatedAt:new Date('2026-11-01T00:00:00Z'),frozen:false,dimensions:[800,800,800,800,800],
