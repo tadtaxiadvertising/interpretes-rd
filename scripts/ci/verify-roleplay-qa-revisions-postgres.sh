@@ -51,6 +51,7 @@ BEGIN
     IF has_table_privilege(r,'public.roleplay_qa_revisions','SELECT,INSERT,UPDATE,DELETE,TRUNCATE')
        OR has_function_privilege(r,'public.roleplay_revision_total(integer[],boolean)','EXECUTE')
        OR has_function_privilege(r,'public.guard_roleplay_revision_original()','EXECUTE')
+       OR has_function_privilege(r,'public.freeze_roleplay_revision_original()','EXECUTE')
        OR has_function_privilege(r,'public.guard_roleplay_qa_revision()','EXECUTE') THEN RAISE EXCEPTION 'Unexpected ACL'; END IF;
   END LOOP;
   IF public.roleplay_revision_total(ARRAY[1,0,0,0,0],false)<>4
@@ -98,6 +99,54 @@ BEGIN
 END
 $test$;
 SELECT pg_temp.add_revision('session-a',1,1,'00000000-0000-0000-0000-000000000001',800,900);
+-- A conflict on a global request UUID must not freeze a different original.
+-- The BEFORE guard accepts this session and first revision, but the actual
+-- INSERT is skipped. Verify no hidden mutation survives the statement.
+INSERT INTO public.qa_scores(id,production_log_id,critical_error,protocol_score,interpretation_score,language_score,service_score,technical_score,total_score)
+VALUES(5,NULL,false,8,8,8,8,8,80);
+INSERT INTO public.roleplay_sessions(id,status,qa_score_id) VALUES('session-conflict','EVALUATED',5);
+DO $test$
+DECLARE inserted integer;
+BEGIN
+  INSERT INTO public.roleplay_qa_revisions(session_id,original_qa_id,revision,request_id,requested_by,approved_by,
+    reason,formula_version,before_dimensions,before_critical,before_total,after_dimensions,after_critical,after_total)
+  VALUES('session-conflict',5,1,'00000000-0000-0000-0000-000000000001','requester','approver',
+    'Synthetic conflict regression','roleplay-decimal-v2',array_fill(800,ARRAY[5]),false,8000,array_fill(900,ARRAY[5]),false,9000)
+  ON CONFLICT(request_id) DO NOTHING;
+  GET DIAGNOSTICS inserted=ROW_COUNT;
+  IF inserted<>0 OR EXISTS(SELECT 1 FROM public.roleplay_qa_revisions WHERE session_id='session-conflict')
+    OR (SELECT NOT roleplay_revision_frozen AND total_score=80 FROM public.qa_scores WHERE id=5) IS DISTINCT FROM true
+    THEN RAISE EXCEPTION 'Skipped insertion changed original QA'; END IF;
+END
+$test$;
+-- Simulate a later BEFORE UPDATE trigger rewriting the proposed freeze.
+-- The final-row guard must detect the change and roll back the revision.
+CREATE FUNCTION public.ci_rewrite_freeze() RETURNS trigger LANGUAGE plpgsql AS $fixture$
+BEGIN
+  IF NEW.id=5 AND NEW.roleplay_revision_frozen AND NOT OLD.roleplay_revision_frozen THEN
+    NEW.total_score:=81;
+  END IF;
+  RETURN NEW;
+END
+$fixture$;
+CREATE TRIGGER zz_ci_rewrite_freeze BEFORE UPDATE ON public.qa_scores
+  FOR EACH ROW EXECUTE FUNCTION public.ci_rewrite_freeze();
+DO $test$
+BEGIN
+  BEGIN
+    PERFORM pg_temp.add_revision('session-conflict',5,1,'00000000-0000-0000-0000-000000000005',800,900);
+    RAISE EXCEPTION 'Freeze with altered original accepted';
+  EXCEPTION WHEN check_violation THEN NULL; END;
+  IF EXISTS(SELECT 1 FROM public.roleplay_qa_revisions WHERE session_id='session-conflict')
+    OR (SELECT NOT roleplay_revision_frozen AND total_score=80 FROM public.qa_scores WHERE id=5) IS DISTINCT FROM true
+    THEN RAISE EXCEPTION 'Failed freeze left partial state'; END IF;
+END
+$test$;
+DROP TRIGGER zz_ci_rewrite_freeze ON public.qa_scores;
+DROP FUNCTION public.ci_rewrite_freeze();
+-- No revision was created; clean up only this synthetic fixture.
+DELETE FROM public.roleplay_sessions WHERE id='session-conflict';
+DELETE FROM public.qa_scores WHERE id=5;
 DO $test$
 BEGIN
   BEGIN
