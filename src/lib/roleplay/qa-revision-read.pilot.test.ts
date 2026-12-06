@@ -69,6 +69,37 @@ describe.skipIf(!enabled)('isolated QA revision reader Prisma pilot', () => {
         expect(await inspectQaRevisionEligibility(tx,'session-a',5)).toMatchObject({eligible:true});
         throw new Error('rollback synthetic staged metadata');
       })).rejects.toThrow('rollback synthetic staged metadata');
+      // Use two separate adapters in the disposable CI database. Confirm
+      // that the helper's key is held against the original admin lock
+      // expression, while a different recipient remains available.
+      const {lockCandidateRoleplayRecipient,isCurrentCandidateRetrySource}=await import('./candidate-recipient-lock');
+      const peer=new PrismaClient({adapter:new PrismaPg({
+        host:'127.0.0.1',port:5432,database:'roleplay_qa_revision_test',
+        user:'postgres',password:'isolated-ci-fixture-only',ssl:false,
+        connectionTimeoutMillis:5000,statement_timeout:10000,max:1,
+      })});
+      try {
+        await expect(db.$transaction(async tx=>{
+          expect(await lockCandidateRoleplayRecipient(tx,5)).toBe(true);
+          expect(await peer.$transaction(async other=>{
+            return other.$queryRaw<{same:boolean;different:boolean}[]>`
+              SELECT pg_try_advisory_xact_lock(hashtextextended('roleplay:candidate:5',0)) AS same,
+                pg_try_advisory_xact_lock(hashtextextended('roleplay:candidate:6',0)) AS different
+            `;
+          })).toEqual([{same:false,different:true}]);
+          expect(await isCurrentCandidateRetrySource(tx,'session-a',5)).toBe(true);
+          expect(await isCurrentCandidateRetrySource(tx,'session-unrevised',5)).toBe(false);
+          await tx.$executeRaw`INSERT INTO public.roleplay_sessions(id,status,recruitment_candidate_id,created_at)
+            VALUES('synthetic-newer-attempt','STARTED',5,'2026-11-03T00:00:00Z')`;
+          expect(await isCurrentCandidateRetrySource(tx,'session-a',5)).toBe(false);
+          await tx.$executeRaw`UPDATE public.roleplay_sessions SET status='CANCELLED' WHERE id='synthetic-newer-attempt'`;
+          expect(await isCurrentCandidateRetrySource(tx,'session-a',5)).toBe(true);
+          await tx.$executeRaw`UPDATE public.roleplay_sessions SET status='STARTED',created_at='2026-11-02T00:00:00Z' WHERE id='synthetic-newer-attempt'`;
+          expect(await isCurrentCandidateRetrySource(tx,'session-a',5)).toBe(false);
+          throw new Error('rollback synthetic retry source');
+        },{isolationLevel:'ReadCommitted',timeout:15000})).rejects.toThrow('rollback synthetic retry source');
+        expect(await peer.$transaction(async other=>lockCandidateRoleplayRecipient(other,5))).toBe(true);
+      } finally { await peer.$disconnect(); }
       // Read-only: the original and revision count must remain unchanged.
       expect(await db.$queryRaw<{ total: number; count: number }[]>`
         SELECT (q.total_score*100)::integer AS total,
