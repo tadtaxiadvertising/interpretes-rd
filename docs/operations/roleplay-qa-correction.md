@@ -203,3 +203,21 @@ Pendiente CI del nuevo head. Son pruebas de PostgreSQL con fixtures sintéticos;
 La caducidad es derivada del reloj, no un estado persistido automáticamente: una solicitud vencida sin aplicar permanece open internamente, pero no puede aprobarse ni finalizarse; el solicitante aún puede cancelarla. Los recibos históricos finalizados se conservan aunque el plazo original haya vencido. El piloto desechable sustituye la función de duración por cinco segundos solo dentro de una transacción revertida y comprueba timestamps de cliente ignorados, aprobación y finalización vencidas, ausencia de efectos parciales, recibo histórico y cancelación. Se conserva el valor de 24 horas al finalizar. Pendiente CI.
 
 Decisión provisional sin política empresarial definitiva: 24 horas desde solicitud. Falta aprobar duración y política de renovación, rechazo, visualización del estado derivado, pruebas de vencimiento mientras se espera un lock y permisos mínimos. No hay migración activa, endpoint ni despliegue. No usar el fixture corto fuera de CI. Mantener freeze.
+
+
+## Rechazo administrativo inmutable
+
+El PR #1538 superó PostgreSQL y calidad estática; el piloto Storage registró un fallo de arranque del servicio local en el trabajo provider, antes de sus pruebas, mientras guarded y group aprobaron. Se solicitó reejecutar el trabajo fallido. Esta rama depende del head 0af09806924456a26b528581d6da2b8bb34cd36c de #1538; no se debe integrar por separado antes de validar e integrar la dependencia.
+
+Se incorpora el estado terminal rejected y un evento inmutable con UUID, digest de solicitud, solicitante, revisor independiente, razón y reloj de DB. Solo el revisor con rol ADMIN y deber approve vigente puede rechazar una solicitud abierta, no aprobada y no vencida, verificando propiedad y QA actuales. El rechazo no modifica nota, solicitud o aprobación original. Una aprobación confirmada no puede sustituirse por rechazo; el solicitante conserva su mecanismo de cancelación antes de finalizar. La aprobación cambia la versión de la fila interna en AFTER INSERT aun si el estado continúa open, para evitar que una transacción REPEATABLE READ con snapshot anterior ignore una aprobación concurrente. Se conserva el orden de locks de sesión/ciclo de vida/permisos cuando corresponde. RLS, revocaciones y pruebas aisladas de identidad, digest, aprobación previa, timestamp, inmutabilidad, estado terminal, ausencia de cambios QA y conservación de recibos.
+
+Política provisional: el rechazo no equivale a cancelar una aprobación ni permite revertir revisiones finalizadas. No se concede al revisor una nueva función de revocación general. Pendiente CI de la rama dependiente y carreras aprobación/rechazo, rechazo/cancelación y vencimiento durante locks; no se ha probado la autorización por candidato ni la autenticación de los actos a través de una API. Sin migraciones activas, nuevos permisos productivos ni despliegue. Mantener freeze.
+
+
+## Integración de rechazo en main y concurrencia de decisiones
+
+#1538 confirmó 5/5 workflows, incluido el piloto Storage reejecutado. #1539 confirmó 2/2 workflows de su rama dependiente y se fusionó en ella, no en main. Se verificó que los cuatro archivos afectados en main d4503b1 eran idénticos a los del head de #1538 y se recuperaron las versiones exactas de #1539 en una rama nueva desde main, sin sobrescribir cambios posteriores. Esta integración sustituye la dependencia entre ramas ya cerradas.
+
+El piloto PostgreSQL reutiliza el gate consultivo y la detección de bloqueos reales para añadir cuatro carreras aprobación/rechazo, en ambos órdenes y con competidor READ COMMITTED o REPEATABLE READ. Se exige 23514 (solicitud cerrada o aprobación existente) o 40001, respectivamente. Verifica una sola decisión, estado open si aprobada o rejected si rechazada, ninguna cancelación, revisión, congelación ni recibo para esas solicitudes, y recibos históricos intactos. El cambio de versión de lifecycle tras aprobación es objeto de la carrera con snapshot antiguo. No se cambia el mecanismo de sincronización ya validado.
+
+Pendiente CI de la integración y las cuatro carreras nuevas. No habilita el servicio de persistencia ni prueba vencimientos durante locks, SERIALIZABLE o autorización de la API. Mantener freeze: sin instalación de esquemas, despliegue, cambios productivos o fusión automática.
