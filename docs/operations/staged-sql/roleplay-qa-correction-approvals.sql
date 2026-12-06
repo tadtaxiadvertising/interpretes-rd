@@ -2,6 +2,13 @@
 -- No production execution, backfill, grants or application writes authorized.
 BEGIN;
 
+-- Provisional 24-hour window, measured by the database clock.
+-- No client-controlled lifetime or extension of an existing request.
+CREATE FUNCTION public.qa_correction_request_lifetime() RETURNS INTERVAL
+LANGUAGE sql IMMUTABLE SET search_path=pg_catalog AS $ttl$
+  SELECT INTERVAL '24 hours'
+$ttl$;
+
 CREATE TABLE public.roleplay_qa_correction_requests (
   request_id UUID PRIMARY KEY,
   session_id TEXT NOT NULL,
@@ -18,7 +25,9 @@ CREATE TABLE public.roleplay_qa_correction_requests (
   after_critical BOOLEAN NOT NULL,
   after_total INTEGER NOT NULL,
   payload_digest BYTEA NOT NULL CHECK(octet_length(payload_digest)=32),
-  created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  created_at TIMESTAMPTZ NOT NULL,
+  expires_at TIMESTAMPTZ NOT NULL CHECK(isfinite(expires_at)),
+  CHECK(isfinite(created_at) AND expires_at>created_at),
   UNIQUE(request_id,requested_by,payload_digest),
   FOREIGN KEY(session_id,original_qa_id) REFERENCES public.roleplay_sessions(id,qa_score_id)
     ON UPDATE RESTRICT ON DELETE RESTRICT,
@@ -141,8 +150,12 @@ BEGIN
   IF NOT FOUND THEN
     RAISE EXCEPTION 'Correction requester permission unavailable' USING ERRCODE='23514';
   END IF;
+  -- Overwrite caller timestamps after permission checks; use epoch values
+  -- in the digest to avoid dependence on the connection's time zone.
+  NEW.created_at:=clock_timestamp();
+  NEW.expires_at:=NEW.created_at+public.qa_correction_request_lifetime();
   NEW.payload_digest:=sha256(convert_to(jsonb_build_array(
-    'qa-correction-request-v1',NEW.request_id,NEW.session_id,NEW.candidate_id,
+    'qa-correction-request-v2',extract(epoch FROM NEW.created_at),extract(epoch FROM NEW.expires_at),NEW.request_id,NEW.session_id,NEW.candidate_id,
     NEW.original_qa_id,NEW.expected_revision,NEW.requested_by,NEW.reason,NEW.formula_version,
     NEW.before_dimensions,NEW.before_critical,NEW.before_total,
     NEW.after_dimensions,NEW.after_critical,NEW.after_total)::text,'UTF8'));
@@ -167,6 +180,15 @@ BEGIN
   IF NOT FOUND THEN
     RAISE EXCEPTION 'Correction approver permission unavailable' USING ERRCODE='23514';
   END IF;
+  IF NOT EXISTS (SELECT 1 FROM public.roleplay_qa_correction_requests r
+    WHERE r.request_id=NEW.request_id AND r.expires_at>clock_timestamp()) THEN
+    RAISE EXCEPTION 'Correction request expired' USING ERRCODE='23514';
+  END IF;
+  NEW.approved_at:=clock_timestamp();
+  IF NOT EXISTS (SELECT 1 FROM public.roleplay_qa_correction_requests r
+    WHERE r.request_id=NEW.request_id AND r.expires_at>NEW.approved_at) THEN
+    RAISE EXCEPTION 'Correction request expired' USING ERRCODE='23514';
+  END IF;
   RETURN NEW;
 END
 $guard$;
@@ -180,14 +202,14 @@ ALTER TABLE public.roleplay_qa_correction_approvals ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.roleplay_qa_correction_lifecycle ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.roleplay_qa_correction_cancellations ENABLE ROW LEVEL SECURITY;
 REVOKE ALL ON TABLE public.roleplay_qa_correction_requests,public.roleplay_qa_correction_approvals,public.roleplay_qa_correction_lifecycle,public.roleplay_qa_correction_cancellations FROM PUBLIC;
-REVOKE ALL ON FUNCTION public.guard_qa_correction_request(),public.guard_qa_correction_approval(),public.initialize_qa_correction_lifecycle(),public.guard_qa_correction_cancellation(),public.mark_qa_correction_cancelled() FROM PUBLIC;
+REVOKE ALL ON FUNCTION public.qa_correction_request_lifetime(),public.guard_qa_correction_request(),public.guard_qa_correction_approval(),public.initialize_qa_correction_lifecycle(),public.guard_qa_correction_cancellation(),public.mark_qa_correction_cancelled() FROM PUBLIC;
 DO $acl$
 DECLARE role_name TEXT;
 BEGIN
   FOREACH role_name IN ARRAY ARRAY['anon','authenticated','service_role'] LOOP
     IF EXISTS(SELECT 1 FROM pg_catalog.pg_roles WHERE rolname=role_name) THEN
       EXECUTE format('REVOKE ALL ON TABLE public.roleplay_qa_correction_requests,public.roleplay_qa_correction_approvals,public.roleplay_qa_correction_lifecycle,public.roleplay_qa_correction_cancellations FROM %I',role_name);
-      EXECUTE format('REVOKE ALL ON FUNCTION public.guard_qa_correction_request(),public.guard_qa_correction_approval(),public.initialize_qa_correction_lifecycle(),public.guard_qa_correction_cancellation(),public.mark_qa_correction_cancelled() FROM %I',role_name);
+      EXECUTE format('REVOKE ALL ON FUNCTION public.qa_correction_request_lifetime(),public.guard_qa_correction_request(),public.guard_qa_correction_approval(),public.initialize_qa_correction_lifecycle(),public.guard_qa_correction_cancellation(),public.mark_qa_correction_cancelled() FROM %I',role_name);
     END IF;
   END LOOP;
 END
