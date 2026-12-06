@@ -102,11 +102,15 @@ CREATE TABLE public.roleplay_qa_permission_events (
   before_epoch BIGINT CHECK(before_epoch>0),
   after_duty TEXT CHECK(after_duty IN ('request','approve')),
   after_epoch BIGINT CHECK(after_epoch>0),
+  before_grant_id BIGINT CHECK(before_grant_id>0),
+  after_grant_id BIGINT CHECK(after_grant_id>0),
   recorded_at TIMESTAMPTZ NOT NULL DEFAULT clock_timestamp(),
   db_session_role TEXT NOT NULL,
   db_effective_role TEXT NOT NULL,
-  CHECK((scope='global' AND candidate_id IS NULL) OR
-    (scope='candidate' AND candidate_id IS NOT NULL AND candidate_id>0 AND operation<>'rotate')),
+  CHECK((scope='global' AND candidate_id IS NULL AND before_grant_id IS NULL AND after_grant_id IS NULL) OR
+    (scope='candidate' AND candidate_id IS NOT NULL AND candidate_id>0 AND operation<>'rotate'
+      AND (before_grant_id IS NOT NULL)=(before_epoch IS NOT NULL)
+      AND (after_grant_id IS NOT NULL)=(after_epoch IS NOT NULL))),
   CHECK((operation='grant' AND before_duty IS NULL AND before_epoch IS NULL
       AND after_duty IS NOT NULL AND after_epoch IS NOT NULL)
     OR (operation='revoke' AND before_duty IS NOT NULL AND before_epoch IS NOT NULL
@@ -120,6 +124,7 @@ CREATE FUNCTION public.record_qa_permission_event() RETURNS trigger
 LANGUAGE plpgsql SET search_path=pg_catalog,public AS $guard$
 DECLARE event_scope TEXT; subject TEXT; candidate INTEGER;
   old_duty TEXT; new_duty TEXT; old_epoch BIGINT; new_epoch BIGINT; event_operation TEXT;
+  old_grant BIGINT; new_grant BIGINT;
 BEGIN
   IF TG_TABLE_SCHEMA<>'public' OR TG_TABLE_NAME NOT IN ('roleplay_qa_actor_permissions','roleplay_qa_candidate_permissions') THEN
     RAISE EXCEPTION 'Unexpected QA permission audit source' USING ERRCODE='23514';
@@ -127,16 +132,16 @@ BEGIN
   event_scope:=CASE WHEN TG_TABLE_NAME='roleplay_qa_actor_permissions' THEN 'global' ELSE 'candidate' END;
   IF TG_OP IN ('UPDATE','DELETE') THEN
     subject:=OLD.actor_id; old_duty:=OLD.duty; old_epoch:=OLD.grant_epoch;
-    IF event_scope='candidate' THEN candidate:=OLD.candidate_id; END IF;
+    IF event_scope='candidate' THEN candidate:=OLD.candidate_id; old_grant:=OLD.grant_id; END IF;
   END IF;
   IF TG_OP IN ('INSERT','UPDATE') THEN
     subject:=NEW.actor_id; new_duty:=NEW.duty; new_epoch:=NEW.grant_epoch;
-    IF event_scope='candidate' THEN candidate:=NEW.candidate_id; END IF;
+    IF event_scope='candidate' THEN candidate:=NEW.candidate_id; new_grant:=NEW.grant_id; END IF;
   END IF;
   event_operation:=CASE TG_OP WHEN 'INSERT' THEN 'grant' WHEN 'UPDATE' THEN 'rotate' WHEN 'DELETE' THEN 'revoke' END;
   INSERT INTO public.roleplay_qa_permission_events(scope,operation,actor_id,candidate_id,
-    before_duty,before_epoch,after_duty,after_epoch,db_session_role,db_effective_role)
-  VALUES(event_scope,event_operation,subject,candidate,old_duty,old_epoch,new_duty,new_epoch,session_user::text,current_user::text);
+    before_duty,before_epoch,after_duty,after_epoch,before_grant_id,after_grant_id,db_session_role,db_effective_role)
+  VALUES(event_scope,event_operation,subject,candidate,old_duty,old_epoch,new_duty,new_epoch,old_grant,new_grant,session_user::text,current_user::text);
   RETURN NULL;
 END
 $guard$;
