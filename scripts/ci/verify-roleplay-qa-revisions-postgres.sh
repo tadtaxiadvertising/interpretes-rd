@@ -337,7 +337,7 @@ INSERT INTO public.rbac_users VALUES ('ci-requester','ADMIN'),('ci-approver','AD
 SQL
 actor_schema="$root/docs/operations/staged-sql/roleplay-qa-actor-permissions.sql"
 db < "$actor_schema"
-[[ "$(db -c "SELECT to_regclass('public.roleplay_qa_actor_permissions') IS NULL AND to_regclass('public.roleplay_qa_candidate_permissions') IS NULL")" == t ]]
+[[ "$(db -c "SELECT to_regclass('public.roleplay_qa_actor_permissions') IS NULL AND to_regclass('public.roleplay_qa_candidate_permissions') IS NULL AND to_regclass('public.roleplay_qa_grant_epoch_seq') IS NULL AND to_regprocedure('public.invalidate_qa_epoch_on_role_loss()') IS NULL")" == t ]]
 python3 - "$actor_schema" <<'PY' | db
 import pathlib,sys
 s=pathlib.Path(sys.argv[1]).read_text().rstrip()
@@ -355,6 +355,11 @@ BEGIN
   FOREACH r IN ARRAY ARRAY['anon','authenticated','service_role'] LOOP
     IF has_table_privilege(r,'public.roleplay_qa_actor_permissions','SELECT,INSERT,UPDATE,DELETE,TRUNCATE')
       THEN RAISE EXCEPTION 'Unexpected entitlement ACL'; END IF;
+    IF has_sequence_privilege(r,'public.roleplay_qa_grant_epoch_seq','USAGE,SELECT,UPDATE')
+      OR has_function_privilege(r,'public.issue_qa_grant_epoch()','EXECUTE')
+      OR has_function_privilege(r,'public.bind_qa_candidate_grant_epoch()','EXECUTE')
+      OR has_function_privilege(r,'public.invalidate_qa_epoch_on_role_loss()','EXECUTE')
+      THEN RAISE EXCEPTION 'Unexpected epoch ACL'; END IF;
   END LOOP;
 END
 $test$;
