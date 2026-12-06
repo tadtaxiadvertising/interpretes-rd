@@ -8,6 +8,7 @@ on:
       - 'docs/operations/staged-sql/roleplay-qa-correction-approvals.sql'
       - 'docs/operations/staged-sql/roleplay-qa-finalization-binding.sql'
       - 'scripts/ci/verify-roleplay-qa-revisions-postgres.sh'
+      - 'scripts/ci/verify-roleplay-qa-receipt-committed.sh'
       - '.github/workflows/roleplay-qa-revisions-postgres.yml'
       - 'src/lib/roleplay/qa-revision-*.ts'
       - 'src/lib/roleplay/decimal-scoring.ts'
@@ -43,6 +44,10 @@ jobs:
         env:
           POSTGRES_CONTAINER: ${{ job.services.postgres.id }}
         run: bash scripts/ci/verify-roleplay-qa-revisions-postgres.sh
+      - name: Verify committed receipt recovery and entitlement locks on separate disposable database
+        env:
+          POSTGRES_CONTAINER: ${{ job.services.postgres.id }}
+        run: bash scripts/ci/verify-roleplay-qa-receipt-committed.sh
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
