@@ -9,9 +9,13 @@ vi.mock('@/lib/api-auth', () => ({
   actorFromBearer: vi.fn(),
 }));
 
+const m=vi.hoisted(()=>({
+  findUnique:vi.fn(),updateMany:vi.fn(),queryRaw:vi.fn(),transaction:vi.fn(),
+}));
 vi.mock('@/lib/prisma', () => ({
   default: {
-    roleplaySession: { findUnique: vi.fn(), updateMany: vi.fn() },
+    roleplaySession: { findUnique: m.findUnique, updateMany: m.updateMany },
+    $transaction: m.transaction,
   },
 }));
 
@@ -40,7 +44,11 @@ describe('PATCH /api/admin/roleplays/[id] (cancel)', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     (validateAction as any).mockResolvedValue(adminAuth);
-    (prisma.roleplaySession.findUnique as any).mockResolvedValue({ id: 'sess-1', status: 'INVITED' });
+    m.findUnique.mockReset().mockResolvedValue({id:'sess-1',status:'INVITED',recruitmentCandidateId:5,interpreterId:null});
+    m.queryRaw.mockReset().mockResolvedValue([{locked:1}]);
+    m.transaction.mockReset().mockImplementation(async cb=>cb({
+      roleplaySession:{findUnique:m.findUnique,updateMany:m.updateMany},$queryRaw:m.queryRaw,
+    }));
     (prisma.roleplaySession.updateMany as any).mockResolvedValue({ count: 1 });
   });
 
@@ -107,12 +115,42 @@ describe('PATCH /api/admin/roleplays/[id] (cancel)', () => {
     expect(res.status).toBe(200);
     expect(body).toEqual({ success: true, data: { sessionId: 'sess-1', status: 'CANCELLED' } });
     expect(prisma.roleplaySession.updateMany).toHaveBeenCalledWith(
-      expect.objectContaining({ where: { id: 'sess-1', status: 'INVITED' }, data: { status: 'CANCELLED' } })
+      expect.objectContaining({ where: { id: 'sess-1', status: 'INVITED', recruitmentCandidateId:5,interpreterId:null }, data: { status: 'CANCELLED' } })
     );
   });
 
+  it('locks the candidate before rereading and updating the session',async()=>{
+    expect((await PATCH(request(),context())).status).toBe(200);
+    expect(m.transaction).toHaveBeenCalledWith(expect.any(Function),{isolationLevel:'ReadCommitted'});
+    expect(m.queryRaw.mock.calls[0][1]).toBe('roleplay:candidate:5');
+    expect(m.findUnique.mock.invocationCallOrder[0]).toBeLessThan(m.queryRaw.mock.invocationCallOrder[0]);
+    expect(m.queryRaw.mock.invocationCallOrder[0]).toBeLessThan(m.findUnique.mock.invocationCallOrder[1]);
+    expect(m.findUnique.mock.invocationCallOrder[1]).toBeLessThan(m.updateMany.mock.invocationCallOrder[0]);
+  });
+  it.each([
+    null,{id:'sess-1',status:'INVITED',recruitmentCandidateId:6,interpreterId:null},
+    {id:'sess-1',status:'INVITED',recruitmentCandidateId:5,interpreterId:9},
+    {id:'sess-1',status:'EVALUATED',recruitmentCandidateId:5,interpreterId:null},
+  ].map(current=>({current})))('rejects a changed session after acquiring the lock %#',async({current})=>{
+    m.findUnique.mockResolvedValueOnce({id:'sess-1',status:'INVITED',recruitmentCandidateId:5,interpreterId:null}).mockResolvedValueOnce(current);
+    expect((await PATCH(request(),context())).status).toBe(409);
+    expect(m.updateMany).not.toHaveBeenCalled();
+  });
+  it('fails closed if the recipient lock result is invalid',async()=>{
+    m.queryRaw.mockResolvedValueOnce([]);
+    expect((await PATCH(request(),context())).status).toBe(409);
+    expect(m.findUnique).toHaveBeenCalledOnce();
+    expect(m.updateMany).not.toHaveBeenCalled();
+  });
+  it('preserves interpreter-only cancellation without taking a candidate lock',async()=>{
+    m.findUnique.mockResolvedValue({id:'sess-1',status:'INVITED',recruitmentCandidateId:null,interpreterId:9});
+    expect((await PATCH(request(),context())).status).toBe(200);
+    expect(m.queryRaw).not.toHaveBeenCalled();
+    expect(m.updateMany).toHaveBeenCalledWith({where:{id:'sess-1',status:'INVITED',recruitmentCandidateId:null,interpreterId:9},data:{status:'CANCELLED'}});
+  });
+
   it('is idempotent for an already cancelled session', async () => {
-    (prisma.roleplaySession.findUnique as any).mockResolvedValue({ id: 'sess-1', status: 'CANCELLED' });
+    (prisma.roleplaySession.findUnique as any).mockResolvedValue({ id: 'sess-1', status: 'CANCELLED', recruitmentCandidateId:5,interpreterId:null });
 
     const res = await PATCH(request(), context());
     const body = await res.json();
@@ -123,7 +161,7 @@ describe('PATCH /api/admin/roleplays/[id] (cancel)', () => {
   });
 
   it('refuses to cancel an expired session', async () => {
-    (prisma.roleplaySession.findUnique as any).mockResolvedValue({ id: 'sess-1', status: 'EXPIRED' });
+    (prisma.roleplaySession.findUnique as any).mockResolvedValue({ id: 'sess-1', status: 'EXPIRED', recruitmentCandidateId:5,interpreterId:null });
 
     const res = await PATCH(request(), context());
 
