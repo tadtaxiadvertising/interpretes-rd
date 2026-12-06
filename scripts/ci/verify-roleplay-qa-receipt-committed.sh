@@ -19,7 +19,13 @@ writer=''
 revoker=''
 controller=''
 cleanup() {
-  if [[ -n "$controller" ]]; then exec 9>&-; wait "$controller" || true; fi
+  if [[ -n "$controller" ]]; then
+    # Release the test gate even if an assertion failed; do not wait on EOF
+    # because the competing subprocesses can inherit the FIFO descriptor.
+    db -c "SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname=current_database() AND application_name='qa-lifecycle-controller' AND pid<>pg_backend_pid()" >/dev/null 2>&1 || true
+    exec 9>&-
+    wait "$controller" || true
+  fi
   if [[ -n "$revoker" ]]; then wait "$revoker" || true; fi
   if [[ -n "$writer" ]]; then wait "$writer" || true; fi
   rm -rf "$workdir"
