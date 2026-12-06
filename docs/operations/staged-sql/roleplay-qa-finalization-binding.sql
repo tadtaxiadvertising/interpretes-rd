@@ -58,7 +58,7 @@ BEGIN
   -- Sort immutable actor IDs to reduce lock-order variation between requests.
   PERFORM u.id FROM public.rbac_users u
     JOIN public.roleplay_qa_actor_permissions p ON p.actor_id=u.id
-    JOIN public.roleplay_qa_candidate_permissions g ON g.actor_id=u.id AND g.duty=p.duty
+    JOIN public.roleplay_qa_candidate_permissions g ON g.actor_id=u.id AND g.duty=p.duty AND g.grant_epoch=p.grant_epoch
     WHERE u.role::text='ADMIN' AND g.candidate_id=owner_id
       AND NOT pg_catalog.row_security_active('public.roleplay_qa_candidate_permissions'::regclass)
       AND ((u.id=req.requested_by AND p.duty='request') OR (u.id=approval.approved_by AND p.duty='approve'))
@@ -131,7 +131,7 @@ LANGUAGE sql STABLE SECURITY INVOKER SET search_path=pg_catalog,public AS $recei
   JOIN public.qa_scores q ON q.id=v.original_qa_id
   JOIN public.rbac_users u ON u.id=a.approved_by
   JOIN public.roleplay_qa_actor_permissions p ON p.actor_id=u.id
-  JOIN public.roleplay_qa_candidate_permissions g ON g.actor_id=u.id AND g.duty=p.duty AND g.candidate_id=r.candidate_id
+  JOIN public.roleplay_qa_candidate_permissions g ON g.actor_id=u.id AND g.duty=p.duty AND g.grant_epoch=p.grant_epoch AND g.candidate_id=r.candidate_id
   -- Positional parameters avoid SQL function argument/column shadowing.
   WHERE v.request_id=$1 AND v.session_id=$2 AND r.candidate_id=$3
     AND s.recruitment_candidate_id=$3

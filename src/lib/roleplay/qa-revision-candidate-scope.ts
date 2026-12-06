@@ -21,7 +21,7 @@ export async function inspectQaCorrectionCandidateScope(
   const rows=await tx.$queryRaw<ScopeRow[]>`
     SELECT g.actor_id AS "actorId",g.candidate_id AS "candidateId",s.id AS "sessionId",g.duty
     FROM public.roleplay_qa_candidate_permissions g
-    JOIN public.roleplay_qa_actor_permissions p ON p.actor_id=g.actor_id AND p.duty=g.duty
+    JOIN public.roleplay_qa_actor_permissions p ON p.actor_id=g.actor_id AND p.duty=g.duty AND g.grant_epoch=p.grant_epoch
     JOIN public.rbac_users u ON u.id=g.actor_id
     JOIN public.recruitment_candidates c ON c.id=g.candidate_id
     JOIN public.roleplay_sessions s ON s.recruitment_candidate_id=c.id
