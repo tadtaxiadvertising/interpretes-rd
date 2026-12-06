@@ -4,6 +4,7 @@ import { prepareAuthenticatedQaCorrectionRequest } from './qa-revision-request-d
 
 const mocks=vi.hoisted(()=>({authorize:vi.fn()}));
 vi.mock('./qa-revision-actor-authorization',()=>({authorizeQaRevisionActor:mocks.authorize}));
+const scope={actorId:'server-requester',candidateId:5,sessionId:'s1',duty:'request'};
 const eligibility={
   sessionId:'s1',openingRequired:'false',laterAttempt:false,bulkReference:false,
   groupActorColumn:false,groupKeyColumn:false,groupLedgerPresent:false,groupActor:null,groupKey:null,
@@ -17,7 +18,7 @@ const proposal={expectedSessionId:'s1',expectedQaScoreId:7,expectedRevision:0,
   dimensions:{protocol:9,interpretation:9,language:9,service:9,technical:9},
   criticalError:false,reason:'Synthetic authenticated correction'};
 function fixture(){
-  const query=vi.fn().mockResolvedValueOnce([eligibility]).mockResolvedValueOnce([history]);
+  const query=vi.fn().mockResolvedValueOnce([scope]).mockResolvedValueOnce([eligibility]).mockResolvedValueOnce([history]);
   const tx={$queryRaw:query};
   const run=vi.fn(async (callback:(value:unknown)=>unknown)=>callback(tx));
   const db={$transaction:run} as unknown as Pick<PrismaClient,'$transaction'>;
@@ -41,7 +42,7 @@ describe('authenticated unsigned correction request',()=>{
     });
     expect(mocks.authorize).toHaveBeenCalledWith(f.tx,'request');
     expect(f.run).toHaveBeenCalledWith(expect.any(Function),{isolationLevel:'RepeatableRead'});
-    expect(f.query).toHaveBeenCalledTimes(2);
+    expect(f.query).toHaveBeenCalledTimes(3);
     for(const [sql] of f.query.mock.calls) expect(sql.join('')).not.toMatch(/\b(INSERT|UPDATE|DELETE)\b/i);
   });
   it('stops before reading any candidate evidence if the actor lacks the dedicated duty',async()=>{
@@ -50,6 +51,14 @@ describe('authenticated unsigned correction request',()=>{
     expect(await f.prepare()).toEqual({prepared:false,reason:'permission-unavailable'});
     expect(f.query).not.toHaveBeenCalled();
   });
+  it.each([{rows:[]},{rows:[{...scope,actorId:'foreign'}]},{rows:[{...scope,candidateId:6}]},{rows:[{...scope,duty:'approve'}]},{rows:[{...scope,sessionId:'other'}]},{rows:[scope,scope]}])(
+    'denies missing, mismatched or ambiguous scope before eligibility/history reads %#',async({rows})=>{
+      const f=fixture();
+      f.query.mockReset().mockResolvedValueOnce(rows);
+      expect(await f.prepare()).toEqual({prepared:false,reason:'candidate-scope-unavailable'});
+      expect(f.query).toHaveBeenCalledOnce();
+    },
+  );
   it('rejects incorrect session or candidate identifiers without opening a transaction',async()=>{
     const f=fixture();
     expect(await f.prepare({...proposal,expectedSessionId:'other'})).toMatchObject({prepared:false});
@@ -58,9 +67,9 @@ describe('authenticated unsigned correction request',()=>{
   });
   it('rejects ineligible context and stale revisions',async()=>{
     const f=fixture();
-    f.query.mockReset().mockResolvedValueOnce([{...eligibility,laterAttempt:true}]);
+    f.query.mockReset().mockResolvedValueOnce([scope]).mockResolvedValueOnce([{...eligibility,laterAttempt:true}]);
     expect(await f.prepare()).toEqual({prepared:false,reason:'unverified-context'});
-    expect(f.query).toHaveBeenCalledOnce();
+    expect(f.query).toHaveBeenCalledTimes(2);
     expect(await fixture().prepare({...proposal,expectedRevision:1})).toEqual({prepared:false,reason:'stale-revision'});
   });
   it('does not bypass failed authentication or unavailable evidence',async()=>{
