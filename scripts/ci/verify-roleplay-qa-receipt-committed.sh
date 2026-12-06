@@ -149,19 +149,28 @@ WHERE p.actor_id='receipt-approver';
 INSERT INTO public.qa_scores(id,production_log_id,critical_error,protocol_score,interpretation_score,language_score,service_score,technical_score,total_score)
 VALUES(2,NULL,false,8,8,8,8,8,80);
 INSERT INTO public.roleplay_sessions VALUES('reverse-session','EVALUATED',2,6);
+SQL
+# Each race uses a new reviewed request. A restored permission cannot
+# authorize a prior decision, so never recycle its UUID or approval.
+prepare_reverse_request() {
+  reverse_key="$1"
+  db <<SQL
 INSERT INTO public.roleplay_qa_correction_requests(request_id,session_id,candidate_id,original_qa_id,expected_revision,
  requested_by,reason,formula_version,before_dimensions,before_critical,before_total,after_dimensions,after_critical,after_total,payload_digest)
-VALUES('00000000-0000-0000-0000-000000000042','reverse-session',6,2,0,'receipt-requester',
+VALUES('$reverse_key','reverse-session',6,2,0,'receipt-requester',
  'Synthetic reverse entitlement race','roleplay-decimal-v2',array_fill(800,ARRAY[5]),false,8000,array_fill(900,ARRAY[5]),false,9000,decode(repeat('00',32),'hex'));
 INSERT INTO public.roleplay_qa_correction_approvals(request_id,requested_by,reviewed_digest,approved_by)
-SELECT request_id,requested_by,payload_digest,'receipt-approver' FROM public.roleplay_qa_correction_requests WHERE session_id='reverse-session';
+SELECT request_id,requested_by,payload_digest,'receipt-approver' FROM public.roleplay_qa_correction_requests WHERE request_id='$reverse_key';
 SQL
-reverse_key='00000000-0000-0000-0000-000000000042'
-reverse_insert="$(printf '%s' "$insert_sql" | sed "s/$key/$reverse_key/g")"
-reverse_digest="$(db -c "SELECT encode(payload_digest,'hex') FROM public.roleplay_qa_correction_requests WHERE request_id='$reverse_key'")"
-[[ "$reverse_digest" =~ ^[a-f0-9]{64}$ ]]
-reverse_receipt="SELECT row_to_json(r)::text FROM public.read_qa_revision_receipt('$reverse_key','reverse-session',6,decode('$reverse_digest','hex'),'receipt-approver') r"
+  reverse_insert="$(printf '%s' "$insert_sql" | sed "s/$key/$reverse_key/g")"
+  reverse_digest="$(db -c "SELECT encode(payload_digest,'hex') FROM public.roleplay_qa_correction_requests WHERE request_id='$reverse_key'")"
+  [[ "$reverse_digest" =~ ^[a-f0-9]{64}$ ]]
+  reverse_receipt="SELECT row_to_json(r)::text FROM public.read_qa_revision_receipt('$reverse_key','reverse-session',6,decode('$reverse_digest','hex'),'receipt-approver') r"
+}
+race_number=60
 for race in approve-duty requester-role reviewer-scope requester-scope; do
+  race_number=$((race_number+1))
+  prepare_reverse_request "$(printf '00000000-0000-0000-0000-%012d' "$race_number")"
   case "$race" in
     approve-duty)
       revoke_sql="UPDATE public.roleplay_qa_actor_permissions SET duty='request' WHERE actor_id='receipt-approver'"
@@ -229,9 +238,16 @@ SQL
     [[ "$(db -c "SELECT count(*) FROM public.roleplay_qa_candidate_permissions g JOIN public.roleplay_qa_actor_permissions p ON p.actor_id=g.actor_id AND p.duty=g.duty AND p.grant_epoch=g.grant_epoch WHERE g.actor_id='$restored_actor'")" == 0 ]]
     db -c "INSERT INTO public.roleplay_qa_candidate_permissions(actor_id,candidate_id,duty) SELECT p.actor_id,c.id,p.duty FROM public.roleplay_qa_actor_permissions p CROSS JOIN public.recruitment_candidates c WHERE p.actor_id='$restored_actor'"
   fi
+  if db -v VERBOSITY=verbose -c "$reverse_insert" >"$workdir/reverse-restored" 2>&1; then
+    echo "Replacement grant revived old approval: $race" >&2; exit 1
+  fi
+  grep -q '23514' "$workdir/reverse-restored"
+  grep -q 'Revision actor entitlement no longer available' "$workdir/reverse-restored"
+  [[ "$(db -c "SELECT count(*) FROM public.roleplay_qa_revisions WHERE request_id='$reverse_key'")" == 0 ]]
+  [[ -z "$(db -c "$reverse_receipt")" ]]
 done
-# Once permissions are restored in this synthetic fixture, a fresh attempt
-# can finish; neither failed attempt consumed the approval or froze QA.
+# Only a fresh request and independently recorded approval can finish.
+prepare_reverse_request '00000000-0000-0000-0000-000000000065'
 db -c "$reverse_insert"
 [[ -n "$(db -c "$reverse_receipt")" ]]
 [[ "$(db -c "SELECT count(*) FROM public.roleplay_qa_revisions WHERE request_id='$reverse_key'")" == 1 ]]
