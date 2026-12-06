@@ -149,6 +149,26 @@ describe('PATCH /api/admin/roleplays/[id] (cancel)', () => {
     expect(m.updateMany).toHaveBeenCalledWith({where:{id:'sess-1',status:'INVITED',recruitmentCandidateId:null,interpreterId:9},data:{status:'CANCELLED'}});
   });
 
+  it('returns idempotent success if another cancellation commits while waiting',async()=>{
+    m.findUnique.mockResolvedValueOnce({id:'sess-1',status:'INVITED',recruitmentCandidateId:5,interpreterId:null})
+      .mockResolvedValueOnce({id:'sess-1',status:'CANCELLED',recruitmentCandidateId:5,interpreterId:null});
+    const res=await PATCH(request(),context());
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({success:true,data:{sessionId:'sess-1',status:'CANCELLED'}});
+    expect(m.updateMany).not.toHaveBeenCalled();
+  });
+  it('does not read or update session after a failed recipient lock',async()=>{
+    m.queryRaw.mockRejectedValueOnce(new Error('Synthetic transaction lock failure'));
+    const log=vi.spyOn(console,'error').mockImplementation(()=>{});
+    try{
+      const res=await PATCH(request(),context());
+      expect(res.status).toBe(500);
+      expect(m.findUnique).toHaveBeenCalledOnce();
+      expect(m.updateMany).not.toHaveBeenCalled();
+      expect(JSON.stringify(await res.json())).not.toContain('Synthetic transaction lock failure');
+    }finally{log.mockRestore();}
+  });
+
   it('is idempotent for an already cancelled session', async () => {
     (prisma.roleplaySession.findUnique as any).mockResolvedValue({ id: 'sess-1', status: 'CANCELLED', recruitmentCandidateId:5,interpreterId:null });
 
