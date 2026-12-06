@@ -695,6 +695,9 @@ BEGIN
       VALUES(k,'ci-requester',d,'ci-holder');
     RAISE EXCEPTION 'Nonadmin approver accepted';
   EXCEPTION WHEN check_violation THEN NULL; END;
+  -- Test revocation and explicit regrant inside a rolled-back subtransaction;
+  -- preserve the original authorization for the positive control below.
+  BEGIN
   -- Even after duty reassignment the original requester cannot approve.
   UPDATE public.roleplay_qa_actor_permissions SET duty='approve' WHERE actor_id='ci-requester';
   BEGIN
@@ -704,6 +707,15 @@ BEGIN
   EXCEPTION WHEN check_violation THEN NULL; END;
   UPDATE public.roleplay_qa_actor_permissions SET duty='request' WHERE actor_id='ci-requester';
   INSERT INTO public.roleplay_qa_candidate_permissions(actor_id,candidate_id,duty) VALUES('ci-requester',5,'request');
+  BEGIN
+    INSERT INTO public.roleplay_qa_correction_approvals(request_id,requested_by,reviewed_digest,approved_by)
+      VALUES(k,'ci-requester',d,'ci-approver');
+    RAISE EXCEPTION 'Replacement requester grant revived request';
+  EXCEPTION WHEN check_violation THEN
+    IF SQLERRM<>'Correction approval entitlement no longer available' THEN RAISE; END IF;
+  END;
+  RAISE SQLSTATE 'P9001' USING MESSAGE='Rollback synthetic entitlement changes';
+  EXCEPTION WHEN SQLSTATE 'P9001' THEN NULL; END;
   INSERT INTO public.roleplay_qa_correction_approvals(request_id,requested_by,reviewed_digest,approved_by)
     VALUES(k,'ci-requester',d,'ci-approver');
   BEGIN
@@ -793,6 +805,7 @@ BEGIN
     RAISE EXCEPTION 'Changed candidate accepted';
   EXCEPTION WHEN check_violation THEN NULL; END;
   UPDATE public.roleplay_sessions SET recruitment_candidate_id=5 WHERE id='session-unrevised';
+  BEGIN
   UPDATE public.rbac_users SET role='HOLDER' WHERE id='ci-approver';
   BEGIN
     PERFORM pg_temp.finalize_correction(k,'ci-approver');
@@ -830,6 +843,14 @@ BEGIN
     OR (SELECT roleplay_revision_frozen FROM public.qa_scores WHERE id=4)
     THEN RAISE EXCEPTION 'Scope failure changed QA'; END IF;
   INSERT INTO public.roleplay_qa_candidate_permissions(actor_id,candidate_id,duty) VALUES('ci-approver',5,'approve');
+  BEGIN
+    PERFORM pg_temp.finalize_correction(k,'ci-approver');
+    RAISE EXCEPTION 'Replacement grants revived pending approval';
+  EXCEPTION WHEN check_violation THEN
+    IF SQLERRM<>'Revision actor entitlement no longer available' THEN RAISE; END IF;
+  END;
+  RAISE SQLSTATE 'P9001' USING MESSAGE='Rollback synthetic entitlement changes';
+  EXCEPTION WHEN SQLSTATE 'P9001' THEN NULL; END;
   PERFORM pg_temp.finalize_correction(k,'ci-approver');
   IF NOT EXISTS(SELECT 1 FROM public.read_qa_revision_receipt(k,'session-unrevised',5,d,'ci-approver') r
      WHERE r.request_id=k AND r.original_qa_id=4 AND r.revision=1 AND r.after_total=9000)
