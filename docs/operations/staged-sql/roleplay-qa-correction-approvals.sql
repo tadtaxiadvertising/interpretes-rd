@@ -84,12 +84,13 @@ CREATE TRIGGER qa_correction_lifecycle_init AFTER INSERT ON public.roleplay_qa_c
 CREATE FUNCTION public.guard_qa_correction_cancellation() RETURNS trigger
 LANGUAGE plpgsql SET search_path=pg_catalog,public AS $guard$
 DECLARE current_state TEXT;
+  scope_candidate INTEGER;
 BEGIN
   IF TG_OP<>'INSERT' THEN
     RAISE EXCEPTION 'Correction cancellation is immutable' USING ERRCODE='23514';
   END IF;
   -- Session first, then lifecycle, then the live requester entitlement.
-  PERFORM 1 FROM public.roleplay_sessions s JOIN public.roleplay_qa_correction_requests r ON r.session_id=s.id
+  SELECT r.candidate_id INTO scope_candidate FROM public.roleplay_sessions s JOIN public.roleplay_qa_correction_requests r ON r.session_id=s.id
     WHERE r.request_id=NEW.request_id AND r.requested_by=NEW.requested_by
       AND r.payload_digest=NEW.reviewed_digest AND r.candidate_id=s.recruitment_candidate_id
       AND r.original_qa_id=s.qa_score_id
@@ -103,8 +104,11 @@ BEGIN
     RAISE EXCEPTION 'Correction request is no longer open' USING ERRCODE='23514';
   END IF;
   PERFORM 1 FROM public.rbac_users u JOIN public.roleplay_qa_actor_permissions p ON p.actor_id=u.id
+    JOIN public.roleplay_qa_candidate_permissions g ON g.actor_id=u.id AND g.duty=p.duty
     WHERE u.id=NEW.requested_by AND u.role::text='ADMIN' AND p.duty='request'
-    FOR SHARE OF u,p;
+      AND g.candidate_id=scope_candidate
+      AND NOT pg_catalog.row_security_active('public.roleplay_qa_candidate_permissions'::regclass)
+    FOR SHARE OF u,p,g;
   IF NOT FOUND THEN
     RAISE EXCEPTION 'Cancellation requester permission unavailable' USING ERRCODE='23514';
   END IF;
@@ -148,11 +152,12 @@ CREATE TABLE public.roleplay_qa_correction_rejections (
 CREATE FUNCTION public.guard_qa_correction_rejection() RETURNS trigger
 LANGUAGE plpgsql SET search_path=pg_catalog,public AS $guard$
 DECLARE deadline TIMESTAMPTZ;
+  scope_candidate INTEGER;
 BEGIN
   IF TG_OP<>'INSERT' THEN
     RAISE EXCEPTION 'Correction rejection is immutable' USING ERRCODE='23514';
   END IF;
-  SELECT r.expires_at INTO deadline FROM public.roleplay_sessions s
+  SELECT r.expires_at,r.candidate_id INTO deadline,scope_candidate FROM public.roleplay_sessions s
     JOIN public.roleplay_qa_correction_requests r ON r.session_id=s.id
     WHERE r.request_id=NEW.request_id AND r.requested_by=NEW.requested_by
       AND r.payload_digest=NEW.reviewed_digest AND r.candidate_id=s.recruitment_candidate_id
@@ -172,8 +177,11 @@ BEGIN
     RAISE EXCEPTION 'Approved request cannot be rejected' USING ERRCODE='23514';
   END IF;
   PERFORM 1 FROM public.rbac_users u JOIN public.roleplay_qa_actor_permissions p ON p.actor_id=u.id
+    JOIN public.roleplay_qa_candidate_permissions g ON g.actor_id=u.id AND g.duty=p.duty
     WHERE u.id=NEW.rejected_by AND u.role::text='ADMIN' AND p.duty='approve'
-    FOR SHARE OF u,p;
+      AND g.candidate_id=scope_candidate
+      AND NOT pg_catalog.row_security_active('public.roleplay_qa_candidate_permissions'::regclass)
+    FOR SHARE OF u,p,g;
   IF NOT FOUND THEN
     RAISE EXCEPTION 'Correction reviewer permission unavailable' USING ERRCODE='23514';
   END IF;
@@ -233,8 +241,11 @@ BEGIN
     RAISE EXCEPTION 'Correction request session scope unavailable' USING ERRCODE='23514';
   END IF;
   PERFORM 1 FROM public.rbac_users u JOIN public.roleplay_qa_actor_permissions p ON p.actor_id=u.id
+    JOIN public.roleplay_qa_candidate_permissions g ON g.actor_id=u.id AND g.duty=p.duty
     WHERE u.id=NEW.requested_by AND u.role::text='ADMIN' AND p.duty='request'
-    FOR SHARE OF u,p;
+      AND g.candidate_id=NEW.candidate_id
+      AND NOT pg_catalog.row_security_active('public.roleplay_qa_candidate_permissions'::regclass)
+    FOR SHARE OF u,p,g;
   IF NOT FOUND THEN
     RAISE EXCEPTION 'Correction requester permission unavailable' USING ERRCODE='23514';
   END IF;
@@ -253,9 +264,19 @@ $guard$;
 
 CREATE FUNCTION public.guard_qa_correction_approval() RETURNS trigger
 LANGUAGE plpgsql SET search_path=pg_catalog,public AS $guard$
+DECLARE scope_candidate INTEGER;
 BEGIN
   IF TG_OP<>'INSERT' THEN
     RAISE EXCEPTION 'Correction approval is immutable' USING ERRCODE='23514';
+  END IF;
+  -- Lock the current session before the lifecycle and candidate entitlement.
+  SELECT r.candidate_id INTO scope_candidate FROM public.roleplay_qa_correction_requests r
+    JOIN public.roleplay_sessions s ON s.id=r.session_id
+    WHERE r.request_id=NEW.request_id AND r.candidate_id=s.recruitment_candidate_id
+      AND r.original_qa_id=s.qa_score_id AND s.status::text='EVALUATED'
+    FOR UPDATE OF s;
+  IF NOT FOUND THEN
+    RAISE EXCEPTION 'Correction approval session scope unavailable' USING ERRCODE='23514';
   END IF;
   PERFORM 1 FROM public.roleplay_qa_correction_lifecycle
     WHERE request_id=NEW.request_id AND state='open' FOR UPDATE;
@@ -263,8 +284,11 @@ BEGIN
     RAISE EXCEPTION 'Correction request is no longer open' USING ERRCODE='23514';
   END IF;
   PERFORM 1 FROM public.rbac_users u JOIN public.roleplay_qa_actor_permissions p ON p.actor_id=u.id
+    JOIN public.roleplay_qa_candidate_permissions g ON g.actor_id=u.id AND g.duty=p.duty
     WHERE u.id=NEW.approved_by AND u.role::text='ADMIN' AND p.duty='approve'
-    FOR SHARE OF u,p;
+      AND g.candidate_id=scope_candidate
+      AND NOT pg_catalog.row_security_active('public.roleplay_qa_candidate_permissions'::regclass)
+    FOR SHARE OF u,p,g;
   IF NOT FOUND THEN
     RAISE EXCEPTION 'Correction approver permission unavailable' USING ERRCODE='23514';
   END IF;
