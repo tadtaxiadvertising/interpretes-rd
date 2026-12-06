@@ -17,7 +17,15 @@ maintenance -c 'CREATE DATABASE roleplay_qa_receipt_test'
 workdir="$(mktemp -d)"
 writer=''
 revoker=''
+controller=''
 cleanup() {
+  if [[ -n "$controller" ]]; then
+    # Release the test gate even if an assertion failed; do not wait on EOF
+    # because the competing subprocesses can inherit the FIFO descriptor.
+    db -c "SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname=current_database() AND application_name='qa-lifecycle-controller' AND pid<>pg_backend_pid()" >/dev/null 2>&1 || true
+    exec 9>&-
+    wait "$controller" || true
+  fi
   if [[ -n "$revoker" ]]; then wait "$revoker" || true; fi
   if [[ -n "$writer" ]]; then wait "$writer" || true; fi
   rm -rf "$workdir"
@@ -260,4 +268,120 @@ grep -q 'Correction request is no longer open' "$workdir/cancelled"
 # Check private lifecycle tables and the durable state of both completed rows.
 [[ "$(db -c "SELECT count(*) FROM public.roleplay_qa_correction_lifecycle WHERE state='finalized'")" == 2 ]]
 [[ "$(db -c "SELECT count(*) FROM public.roleplay_qa_correction_lifecycle WHERE state='cancelled'")" == 1 ]]
+# Cancellation and finalization must be mutually exclusive, including when
+# the competing transaction already holds an older repeatable-read snapshot.
+# Every case has its own approved request and never-revised original.
+for case_id in 4 5 6 7; do
+  case "$case_id" in
+    4) isolation='READ COMMITTED'; winner_state=cancelled ;;
+    5) isolation='READ COMMITTED'; winner_state=finalized ;;
+    6) isolation='REPEATABLE READ'; winner_state=cancelled ;;
+    7) isolation='REPEATABLE READ'; winner_state=finalized ;;
+  esac
+  race_session="lifecycle-race-$case_id"
+  race_key="00000000-0000-0000-0000-00000000004$case_id"
+  candidate=$((case_id+10))
+  db <<SQL
+INSERT INTO public.qa_scores(id,production_log_id,critical_error,protocol_score,interpretation_score,language_score,service_score,technical_score,total_score)
+VALUES($case_id,NULL,false,8,8,8,8,8,80);
+INSERT INTO public.roleplay_sessions VALUES('$race_session','EVALUATED',$case_id,$candidate);
+INSERT INTO public.roleplay_qa_correction_requests(request_id,session_id,candidate_id,original_qa_id,expected_revision,
+ requested_by,reason,formula_version,before_dimensions,before_critical,before_total,after_dimensions,after_critical,after_total,payload_digest)
+VALUES('$race_key','$race_session',$candidate,$case_id,0,'receipt-requester',
+ 'Synthetic lifecycle race','roleplay-decimal-v2',array_fill(800,ARRAY[5]),false,8000,array_fill(900,ARRAY[5]),false,9000,decode(repeat('00',32),'hex'));
+INSERT INTO public.roleplay_qa_correction_approvals(request_id,requested_by,reviewed_digest,approved_by)
+SELECT request_id,requested_by,payload_digest,'receipt-approver' FROM public.roleplay_qa_correction_requests WHERE request_id='$race_key';
+SQL
+  race_digest="$(db -c "SELECT encode(payload_digest,'hex') FROM public.roleplay_qa_correction_requests WHERE request_id='$race_key'")"
+  [[ "$race_digest" =~ ^[a-f0-9]{64}$ ]]
+  race_finalize="$(printf '%s' "$insert_sql" | sed "s/$key/$race_key/g")"
+  race_cancel="INSERT INTO public.roleplay_qa_correction_cancellations(request_id,requested_by,reviewed_digest,reason) VALUES('$race_key','receipt-requester',decode('$race_digest','hex'),'Synthetic concurrent cancellation')"
+  race_receipt="SELECT row_to_json(r)::text FROM public.read_qa_revision_receipt('$race_key','$race_session',$candidate,decode('$race_digest','hex'),'receipt-approver') r"
+  if [[ "$winner_state" == cancelled ]]; then
+    winning_sql="$race_cancel"; losing_sql="$race_finalize"
+    expected_revisions=0; expected_cancellations=1; expected_frozen=f
+  else
+    winning_sql="$race_finalize"; losing_sql="$race_cancel"
+    expected_revisions=1; expected_cancellations=0; expected_frozen=t
+  fi
+  # Use database-observed advisory-lock synchronization rather than sleeping
+  # for a fixed interval and hoping the contender starts before COMMIT.
+  # A controller holds a test-only advisory lock using a separate psql
+  # connection; a transaction that has written waits on it until released.
+  gate=$((64000+case_id))
+  fifo="$workdir/lifecycle-gate-$case_id"
+  mkfifo "$fifo"
+  db >"$workdir/lifecycle-controller" 2>&1 <"$fifo" &
+  controller=$!
+  exec 9>"$fifo"
+  printf "SET application_name='qa-lifecycle-controller'; SET statement_timeout='35s'; SELECT pg_advisory_lock(%s);\n" "$gate" >&9
+  ready=false
+  for _ in $(seq 1 100); do
+    if [[ "$(db -c "SELECT EXISTS(SELECT 1 FROM pg_stat_activity a JOIN pg_locks l ON l.pid=a.pid WHERE a.datname=current_database() AND a.application_name='qa-lifecycle-controller' AND l.locktype='advisory' AND l.granted AND l.objid=$gate)")" == t ]]; then ready=true; break; fi
+    sleep .05
+  done
+  [[ "$ready" == true ]]
+  db -v VERBOSITY=verbose >"$workdir/lifecycle-winner" 2>&1 <<SQL &
+BEGIN ISOLATION LEVEL READ COMMITTED;
+SET LOCAL application_name='qa-lifecycle-winner';
+SET LOCAL statement_timeout='30s';
+$winning_sql;
+SELECT pg_advisory_xact_lock($gate);
+COMMIT;
+SQL
+  writer=$!
+  ready=false
+  for _ in $(seq 1 100); do
+    if [[ "$(db -c "SELECT EXISTS(SELECT 1 FROM pg_stat_activity w JOIN pg_stat_activity c ON c.pid=ANY(pg_blocking_pids(w.pid)) WHERE w.datname=current_database() AND c.datname=current_database() AND w.application_name='qa-lifecycle-winner' AND c.application_name='qa-lifecycle-controller')")" == t ]]; then ready=true; break; fi
+    sleep .05
+  done
+  [[ "$ready" == true ]]
+  [[ "$(db -c "SELECT state FROM public.roleplay_qa_correction_lifecycle WHERE request_id='$race_key'")" == open ]]
+  [[ -z "$(db -c "$race_receipt")" ]]
+  db -v VERBOSITY=verbose >"$workdir/lifecycle-loser" 2>&1 <<SQL &
+BEGIN ISOLATION LEVEL $isolation;
+SET LOCAL application_name='qa-lifecycle-loser';
+SET LOCAL statement_timeout='30s';
+SELECT state FROM public.roleplay_qa_correction_lifecycle WHERE request_id='$race_key';
+$losing_sql;
+COMMIT;
+SQL
+  revoker=$!
+  blocked=false
+  for _ in $(seq 1 100); do
+    if [[ "$(db -c "SELECT EXISTS(SELECT 1 FROM pg_stat_activity l JOIN pg_stat_activity w ON w.pid=ANY(pg_blocking_pids(l.pid)) WHERE l.datname=current_database() AND w.datname=current_database() AND l.application_name='qa-lifecycle-loser' AND w.application_name='qa-lifecycle-winner')")" == t ]]; then blocked=true; break; fi
+    sleep .05
+  done
+  [[ "$blocked" == true ]]
+  printf "SELECT pg_advisory_unlock(%s);\n\\q\n" "$gate" >&9
+  exec 9>&-
+  wait "$controller"
+  controller=''
+  wait "$writer"
+  writer=''
+  if wait "$revoker"; then
+    revoker=''
+    echo "Both lifecycle operations committed: $isolation / $winner_state" >&2; exit 1
+  fi
+  revoker=''
+  if [[ "$isolation" == 'READ COMMITTED' ]]; then
+    grep -q '23514' "$workdir/lifecycle-loser"
+    grep -q 'Correction request is no longer open' "$workdir/lifecycle-loser"
+  else
+    grep -q '40001' "$workdir/lifecycle-loser"
+  fi
+  [[ "$(db -c "SELECT state FROM public.roleplay_qa_correction_lifecycle WHERE request_id='$race_key'")" == "$winner_state" ]]
+  [[ "$(db -c "SELECT count(*) FROM public.roleplay_qa_revisions WHERE request_id='$race_key'")" == "$expected_revisions" ]]
+  [[ "$(db -c "SELECT count(*) FROM public.roleplay_qa_correction_cancellations WHERE request_id='$race_key'")" == "$expected_cancellations" ]]
+  [[ "$(db -c "SELECT roleplay_revision_frozen FROM public.qa_scores WHERE id=$case_id AND total_score=80")" == "$expected_frozen" ]]
+  [[ "$(db -c "SELECT count(*) FROM public.roleplay_qa_correction_approvals WHERE request_id='$race_key'")" == 1 ]]
+  if [[ "$winner_state" == finalized ]]; then
+    durable_receipt="$(db -c "$race_receipt")"
+    [[ -n "$durable_receipt" && "$(db -c "$race_receipt")" == "$durable_receipt" ]]
+  else
+    [[ -z "$(db -c "$race_receipt")" ]]
+  fi
+  [[ "$(db -c "$receipt_sql")" == "$first" ]]
+done
+echo 'Isolated lifecycle cancellation/finalization races passed in both orders and isolation levels.'
 echo 'Isolated committed receipt, rollback, duplicate and entitlement-lock checks passed.'
