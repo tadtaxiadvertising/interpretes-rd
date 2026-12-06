@@ -18,3 +18,21 @@ prepareAuthenticatedQaCorrectionRequest es server-only: autentica al solicitante
 - No habilitar rutas, conceder permisos, ejecutar SQL staged ni desplegar durante el freeze.
 
 Las pruebas añadidas comprueban contenido exacto, identidad derivada del servidor, denegación sin deber específico, ausencia de escrituras, revisión obsoleta, contexto no elegible y propagación de fallos. La nueva composición se valida con mocks; el piloto existente de lectura histórica no demuestra una escritura autenticada.
+
+
+## Ámbito específico de candidato
+
+#1540 y #1541 fusionados; comprobado que main 1f56a00 contiene tanto el registro de rechazos como la preparación autenticada. #1541 pasó sus 4 workflows. La API actual de reclutamiento usa acceso general por rol ADMIN; no se reutiliza ese permiso global como autorización de rectificación QA.
+
+El esquema experimental de actores incorpora roleplay_qa_candidate_permissions, inicialmente vacío, con clave actor/candidato/deber, referencias a las identidades y candidatos existentes, índice de candidato, RLS y revocaciones a roles cliente. No se concede acceso por defecto. inspectQaCorrectionCandidateScope exige coincidencia exacta del actor autenticado, permiso global vigente, permiso explícito del mismo deber, candidato existente y sesión del mismo candidato; deniega visibilidad RLS parcial. La preparación autenticada ejecuta este control antes de leer elegibilidad o historial, dentro del mismo snapshot RepeatableRead. La identidad nunca proviene de la propuesta.
+
+Pruebas unitarias de ámbito ausente, incorrecto y ambiguo, y ejecución del SQL exacto extraído de TypeScript en el harness PostgreSQL: candidato ajeno, sesión incorrecta, actor genérico, democión, cambio de deber, revocación y RLS. Se añaden únicamente tablas sintéticas mínimas a las dos bases desechables. Pendiente CI.
+
+Política provisional: autorización positiva por candidato y deber, sin herencia automática al cambiar de deber. No se cambia el acceso actual a reclutamiento ni se conceden permisos reales. Aún no existe gestión autenticada ni auditoría de concesiones; la eventual reasignación de un deber puede reactivar un permiso de candidato anterior si no se revocó, por lo que se requiere política explícita de revocación y reautorización. El control nuevo se aplica solo a la preparación; las escrituras SQL staged, recuperación de recibos y otros actos todavía necesitan integrar alcance y bloqueos antes de cualquier activación. No constituye un bloqueo de destinatario ni garantiza elegibilidad futura. Mantener freeze; sin migraciones activas o despliegue.
+
+
+### Extensión del ámbito a los actos SQL experimentales
+
+Se amplía el mismo PR #1542 (todavía abierto, Storage del head anterior aprobado, otros workflows en ejecución al iniciar esta revisión). Solicitud, aprobación, rechazo y cancelación exigen ahora el permiso explícito del actor para el candidato y deber correspondiente, junto al rol y permiso global; los guards adquieren FOR SHARE de la fila de concesión y de los permisos existentes. La aprobación también bloquea la sesión actual antes del lifecycle. Finalización revalida y bloquea ambas concesiones en el orden de actores ya establecido. El recibo SQL exige la concesión vigente del aprobador original en la misma consulta; no es una escritura ni un bloqueo para operaciones futuras.
+
+Fixtures exclusivamente sintéticos: permisos explícitos para candidatos del piloto, revocaciones del solicitante/revisor antes de finalizar y del revisor antes de recuperar recibo; carreras de revocación de ámbito contra finalización en ambos órdenes bajo READ COMMITTED. Las pruebas anteriores permanecen. No se cambia la política de concesiones/revocaciones reales. Pendiente CI del nuevo head; faltan carreras por cada acto y autorización del servicio de gestión de grants, validación del rol efectivo y locks de destinatario compartidos por todos los escritores. Los locks de concesiones no sustituyen la revalidación de elegibilidad ni la futura persistencia autenticada. No instalar ni desplegar.

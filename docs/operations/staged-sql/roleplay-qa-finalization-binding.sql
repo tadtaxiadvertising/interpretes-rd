@@ -58,9 +58,11 @@ BEGIN
   -- Sort immutable actor IDs to reduce lock-order variation between requests.
   PERFORM u.id FROM public.rbac_users u
     JOIN public.roleplay_qa_actor_permissions p ON p.actor_id=u.id
-    WHERE u.role::text='ADMIN'
+    JOIN public.roleplay_qa_candidate_permissions g ON g.actor_id=u.id AND g.duty=p.duty
+    WHERE u.role::text='ADMIN' AND g.candidate_id=owner_id
+      AND NOT pg_catalog.row_security_active('public.roleplay_qa_candidate_permissions'::regclass)
       AND ((u.id=req.requested_by AND p.duty='request') OR (u.id=approval.approved_by AND p.duty='approve'))
-    ORDER BY u.id FOR SHARE OF u,p;
+    ORDER BY u.id FOR SHARE OF u,p,g;
   GET DIAGNOSTICS actor_count=ROW_COUNT;
   IF actor_count<>2 THEN
     RAISE EXCEPTION 'Revision actor entitlement no longer available' USING ERRCODE='23514';
@@ -114,7 +116,7 @@ $acl$;
 
 -- Read-only receipt for the exact completed operation. No retry INSERT, no
 -- candidate summary, and no claim that this is the latest effective grade.
--- The caller must authenticate actor_id and independently authorize scope.
+-- The caller must authenticate actor_id; live candidate scope is checked here.
 CREATE FUNCTION public.read_qa_revision_receipt(
   k UUID, scope_session TEXT, scope_candidate INTEGER, reviewed BYTEA, actor_id TEXT
 ) RETURNS TABLE(request_id UUID, session_id TEXT, original_qa_id INTEGER,
@@ -129,6 +131,7 @@ LANGUAGE sql STABLE SECURITY INVOKER SET search_path=pg_catalog,public AS $recei
   JOIN public.qa_scores q ON q.id=v.original_qa_id
   JOIN public.rbac_users u ON u.id=a.approved_by
   JOIN public.roleplay_qa_actor_permissions p ON p.actor_id=u.id
+  JOIN public.roleplay_qa_candidate_permissions g ON g.actor_id=u.id AND g.duty=p.duty AND g.candidate_id=r.candidate_id
   -- Positional parameters avoid SQL function argument/column shadowing.
   WHERE v.request_id=$1 AND v.session_id=$2 AND r.candidate_id=$3
     AND s.recruitment_candidate_id=$3
@@ -151,6 +154,7 @@ LANGUAGE sql STABLE SECURITY INVOKER SET search_path=pg_catalog,public AS $recei
     AND NOT pg_catalog.row_security_active('public.qa_scores'::regclass)
     AND NOT pg_catalog.row_security_active('public.rbac_users'::regclass)
     AND NOT pg_catalog.row_security_active('public.roleplay_qa_actor_permissions'::regclass)
+    AND NOT pg_catalog.row_security_active('public.roleplay_qa_candidate_permissions'::regclass)
 $receipt$;
 REVOKE ALL ON FUNCTION public.read_qa_revision_receipt(UUID,TEXT,INTEGER,BYTEA,TEXT) FROM PUBLIC;
 DO $acl$

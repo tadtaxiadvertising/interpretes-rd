@@ -331,11 +331,13 @@ SQL
 # Independent staged entitlement registry; no real actor or credential.
 db <<'SQL'
 CREATE TABLE public.rbac_users(id text PRIMARY KEY, role text NOT NULL);
+CREATE TABLE public.recruitment_candidates(id integer PRIMARY KEY);
+INSERT INTO public.recruitment_candidates VALUES(5),(6);
 INSERT INTO public.rbac_users VALUES ('ci-requester','ADMIN'),('ci-approver','ADMIN'),('ci-generic','ADMIN'),('ci-holder','HOLDER');
 SQL
 actor_schema="$root/docs/operations/staged-sql/roleplay-qa-actor-permissions.sql"
 db < "$actor_schema"
-[[ "$(db -c "SELECT to_regclass('public.roleplay_qa_actor_permissions') IS NULL")" == t ]]
+[[ "$(db -c "SELECT to_regclass('public.roleplay_qa_actor_permissions') IS NULL AND to_regclass('public.roleplay_qa_candidate_permissions') IS NULL")" == t ]]
 python3 - "$actor_schema" <<'PY' | db
 import pathlib,sys
 s=pathlib.Path(sys.argv[1]).read_text().rstrip()
@@ -419,6 +421,77 @@ END
 $test$;
 RESET ROLE;
 SQL
+# Check the exact application scope query, with candidate/duty/identity
+# mismatches, live revocations, and partially visible RLS.
+python3 - "$root/src/lib/roleplay/qa-revision-candidate-scope.ts" <<'PY' | db
+import pathlib,re,sys
+source=pathlib.Path(sys.argv[1]).read_text()
+matches=re.findall(r'\$queryRaw<ScopeRow\[\]>\x60([\s\S]*?)\x60',source)
+assert len(matches)==1
+params=[]
+def substitute(match):
+    params.append(match.group(1))
+    return chr(36)+str(len(params))
+query=re.sub(r'\$\{([^}]+)\}',substitute,matches[0])
+assert params==['actorId','duty','sessionId','candidateId']
+print('CREATE FUNCTION public.ci_qa_candidate_scope(text,text,text,integer) RETURNS SETOF jsonb LANGUAGE sql SECURITY INVOKER AS $fixture$ SELECT to_jsonb(p) FROM ('+query+') p $fixture$;')
+PY
+db <<'SQL'
+DO $test$
+DECLARE r text;
+BEGIN
+  IF EXISTS(SELECT 1 FROM public.roleplay_qa_candidate_permissions)
+    OR NOT (SELECT relrowsecurity FROM pg_class WHERE oid='public.roleplay_qa_candidate_permissions'::regclass)
+    THEN RAISE EXCEPTION 'Candidate grants must start empty and private'; END IF;
+  FOREACH r IN ARRAY ARRAY['anon','authenticated','service_role'] LOOP
+    IF has_table_privilege(r,'public.roleplay_qa_candidate_permissions','SELECT,INSERT,UPDATE,DELETE,TRUNCATE')
+      THEN RAISE EXCEPTION 'Unexpected candidate grant ACL'; END IF;
+  END LOOP;
+END
+$test$;
+UPDATE public.rbac_users SET role='ADMIN' WHERE id='ci-requester';
+INSERT INTO public.roleplay_qa_candidate_permissions(actor_id,candidate_id,duty)
+VALUES('ci-requester',5,'request'),('ci-holder',5,'approve'),('ci-generic',5,'request');
+DO $test$
+DECLARE result jsonb;
+BEGIN
+  SELECT * INTO STRICT result FROM public.ci_qa_candidate_scope('ci-requester','request','session-a',5);
+  IF result IS DISTINCT FROM '{"actorId":"ci-requester","candidateId":5,"sessionId":"session-a","duty":"request"}'::jsonb
+    THEN RAISE EXCEPTION 'Candidate grant mismatch'; END IF;
+  IF EXISTS(SELECT 1 FROM public.ci_qa_candidate_scope('ci-requester','request','session-b',6))
+    OR EXISTS(SELECT 1 FROM public.ci_qa_candidate_scope('ci-requester','request','session-b',5))
+    OR EXISTS(SELECT 1 FROM public.ci_qa_candidate_scope('ci-requester','approve','session-a',5))
+    OR EXISTS(SELECT 1 FROM public.ci_qa_candidate_scope('ci-approver','approve','session-a',5))
+    OR EXISTS(SELECT 1 FROM public.ci_qa_candidate_scope('ci-holder','approve','session-a',5))
+    OR EXISTS(SELECT 1 FROM public.ci_qa_candidate_scope('ci-generic','request','session-a',5))
+    THEN RAISE EXCEPTION 'Unauthorized candidate scope accepted'; END IF;
+  UPDATE public.roleplay_qa_actor_permissions SET duty='approve' WHERE actor_id='ci-requester';
+  IF EXISTS(SELECT 1 FROM public.ci_qa_candidate_scope('ci-requester','request','session-a',5))
+    OR EXISTS(SELECT 1 FROM public.ci_qa_candidate_scope('ci-requester','approve','session-a',5))
+    THEN RAISE EXCEPTION 'Changed duty inherited candidate scope'; END IF;
+  UPDATE public.roleplay_qa_actor_permissions SET duty='request' WHERE actor_id='ci-requester';
+  DELETE FROM public.roleplay_qa_candidate_permissions WHERE actor_id='ci-requester' AND candidate_id=5;
+  IF EXISTS(SELECT 1 FROM public.ci_qa_candidate_scope('ci-requester','request','session-a',5))
+    THEN RAISE EXCEPTION 'Revoked candidate scope accepted'; END IF;
+  INSERT INTO public.roleplay_qa_candidate_permissions(actor_id,candidate_id,duty) VALUES('ci-requester',5,'request');
+END
+$test$;
+GRANT SELECT ON public.roleplay_qa_candidate_permissions,public.recruitment_candidates TO ci_revision_reader;
+GRANT EXECUTE ON FUNCTION public.ci_qa_candidate_scope(text,text,text,integer) TO ci_revision_reader;
+CREATE POLICY ci_candidate_scope_read ON public.roleplay_qa_candidate_permissions FOR SELECT TO ci_revision_reader USING (true);
+SET ROLE ci_revision_reader;
+DO $test$
+BEGIN
+  IF NOT EXISTS(SELECT 1 FROM public.roleplay_qa_candidate_permissions WHERE actor_id='ci-requester')
+    THEN RAISE EXCEPTION 'Candidate RLS fixture not visible'; END IF;
+  IF EXISTS(SELECT 1 FROM public.ci_qa_candidate_scope('ci-requester','request','session-a',5))
+    THEN RAISE EXCEPTION 'RLS-filtered candidate scope accepted'; END IF;
+END
+$test$;
+RESET ROLE;
+SQL
+# Grant the reviewer candidate scope only after negative scope tests.
+db -c "INSERT INTO public.roleplay_qa_candidate_permissions(actor_id,candidate_id,duty) VALUES('ci-approver',5,'approve')"
 # Review artifact schema: no actual approval or revision writes outside CI.
 approval_schema="$root/docs/operations/staged-sql/roleplay-qa-correction-approvals.sql"
 db < "$approval_schema"
@@ -605,6 +678,25 @@ BEGIN
     THEN RAISE EXCEPTION 'Rejected finalization changed QA'; END IF;
   IF EXISTS(SELECT 1 FROM public.read_qa_revision_receipt(k,'session-unrevised',5,d,'ci-approver'))
     THEN RAISE EXCEPTION 'Approval without finalization returned receipt'; END IF;
+  DELETE FROM public.roleplay_qa_candidate_permissions WHERE actor_id='ci-requester' AND candidate_id=5 AND duty='request';
+  BEGIN
+    PERFORM pg_temp.finalize_correction(k,'ci-approver');
+    RAISE EXCEPTION 'Revoked requester candidate scope accepted';
+  EXCEPTION WHEN check_violation THEN
+    IF SQLERRM<>'Revision actor entitlement no longer available' THEN RAISE; END IF;
+  END;
+  INSERT INTO public.roleplay_qa_candidate_permissions(actor_id,candidate_id,duty) VALUES('ci-requester',5,'request');
+  DELETE FROM public.roleplay_qa_candidate_permissions WHERE actor_id='ci-approver' AND candidate_id=5 AND duty='approve';
+  BEGIN
+    PERFORM pg_temp.finalize_correction(k,'ci-approver');
+    RAISE EXCEPTION 'Revoked reviewer candidate scope accepted';
+  EXCEPTION WHEN check_violation THEN
+    IF SQLERRM<>'Revision actor entitlement no longer available' THEN RAISE; END IF;
+  END;
+  IF EXISTS(SELECT 1 FROM public.roleplay_qa_revisions)
+    OR (SELECT roleplay_revision_frozen FROM public.qa_scores WHERE id=4)
+    THEN RAISE EXCEPTION 'Scope failure changed QA'; END IF;
+  INSERT INTO public.roleplay_qa_candidate_permissions(actor_id,candidate_id,duty) VALUES('ci-approver',5,'approve');
   PERFORM pg_temp.finalize_correction(k,'ci-approver');
   IF NOT EXISTS(SELECT 1 FROM public.read_qa_revision_receipt(k,'session-unrevised',5,d,'ci-approver') r
      WHERE r.request_id=k AND r.original_qa_id=4 AND r.revision=1 AND r.after_total=9000)
@@ -629,6 +721,10 @@ BEGIN
   IF EXISTS(SELECT 1 FROM public.read_qa_revision_receipt(k,'session-unrevised',5,d,'ci-approver'))
     THEN RAISE EXCEPTION 'Revoked approver receipt accepted'; END IF;
   UPDATE public.roleplay_qa_actor_permissions SET duty='approve' WHERE actor_id='ci-approver';
+  DELETE FROM public.roleplay_qa_candidate_permissions WHERE actor_id='ci-approver' AND candidate_id=5 AND duty='approve';
+  IF EXISTS(SELECT 1 FROM public.read_qa_revision_receipt(k,'session-unrevised',5,d,'ci-approver'))
+    THEN RAISE EXCEPTION 'Revoked candidate scope receipt accepted'; END IF;
+  INSERT INTO public.roleplay_qa_candidate_permissions(actor_id,candidate_id,duty) VALUES('ci-approver',5,'approve');
   IF (SELECT to_jsonb(r) FROM public.read_qa_revision_receipt(k,'session-unrevised',5,d,'ci-approver') r)
     IS DISTINCT FROM (SELECT to_jsonb(r) FROM public.read_qa_revision_receipt(k,'session-unrevised',5,d,'ci-approver') r)
     THEN RAISE EXCEPTION 'Receipt changed on retry'; END IF;

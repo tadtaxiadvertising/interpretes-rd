@@ -1,6 +1,7 @@
 import 'server-only';
 import type { PrismaClient } from '@prisma/client';
 import { authorizeQaRevisionActor } from './qa-revision-actor-authorization';
+import { inspectQaCorrectionCandidateScope } from './qa-revision-candidate-scope';
 import { inspectQaRevisionEligibility } from './qa-revision-eligibility';
 import { readAndPrepareRoleplayQaCorrectionRequest } from './qa-revision-read';
 
@@ -9,8 +10,8 @@ type Proposal = Parameters<typeof readAndPrepareRoleplayQaCorrectionRequest>[3];
 
 /**
  * Experimental authenticated preparation, NOT a route or persistence service.
- * The caller must independently authorize the candidate/session scope on
- * the server. No approver or requester identity is accepted from the proposal.
+ * Requires an explicit candidate grant for the authenticated current duty.
+ * No approver or requester identity is accepted from the proposal.
  * Repeatable read proves a consistent snapshot, not current write eligibility.
  */
 export async function prepareAuthenticatedQaCorrectionRequest(
@@ -23,6 +24,8 @@ export async function prepareAuthenticatedQaCorrectionRequest(
   return db.$transaction(async tx=>{
     const actor=await authorizeQaRevisionActor(tx,'request');
     if (!actor.authorized) return {prepared:false as const,reason:'permission-unavailable'};
+    const scope=await inspectQaCorrectionCandidateScope(tx,actor.actorId,'request',sessionId,candidateId);
+    if (!scope.authorized) return {prepared:false as const,reason:scope.reason};
     const eligibility=await inspectQaRevisionEligibility(tx,sessionId,candidateId);
     if (!eligibility.eligible) return {prepared:false as const,reason:'unverified-context'};
     const result=await readAndPrepareRoleplayQaCorrectionRequest(
