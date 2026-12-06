@@ -82,6 +82,56 @@ BEGIN
 END
 $acl$;
 
+-- Read-only receipt for the exact completed operation. No retry INSERT, no
+-- candidate summary, and no claim that this is the latest effective grade.
+-- The caller must authenticate actor_id and independently authorize scope.
+CREATE FUNCTION public.read_qa_revision_receipt(
+  k UUID, scope_session TEXT, scope_candidate INTEGER, reviewed BYTEA, actor_id TEXT
+) RETURNS TABLE(request_id UUID, session_id TEXT, original_qa_id INTEGER,
+  revision INTEGER, after_total INTEGER, created_at TIMESTAMPTZ)
+LANGUAGE sql STABLE SECURITY INVOKER SET search_path=pg_catalog,public AS $receipt$
+  SELECT v.request_id,v.session_id,v.original_qa_id,v.revision,v.after_total,v.created_at
+  FROM public.roleplay_qa_revisions v
+  JOIN public.roleplay_qa_correction_requests r ON r.request_id=v.request_id
+  JOIN public.roleplay_qa_correction_approvals a ON a.request_id=r.request_id
+  JOIN public.roleplay_sessions s ON s.id=v.session_id AND s.qa_score_id=v.original_qa_id
+  JOIN public.qa_scores q ON q.id=v.original_qa_id
+  JOIN public.rbac_users u ON u.id=a.approved_by
+  JOIN public.roleplay_qa_actor_permissions p ON p.actor_id=u.id
+  -- Positional parameters avoid SQL function argument/column shadowing.
+  WHERE v.request_id=$1 AND v.session_id=$2 AND r.candidate_id=$3
+    AND s.recruitment_candidate_id=$3
+    AND octet_length($4)=32 AND r.payload_digest=$4
+    AND a.reviewed_digest=r.payload_digest AND a.requested_by=r.requested_by
+    AND a.approved_by=$5 AND u.role::text='ADMIN' AND p.duty='approve'
+    AND q.roleplay_revision_frozen AND q.production_log_id IS NULL
+    AND (r.session_id,r.original_qa_id,r.expected_revision+1,r.requested_by,a.approved_by,
+         r.reason,r.formula_version,r.before_dimensions,r.before_critical,r.before_total,
+         r.after_dimensions,r.after_critical,r.after_total)
+      IS NOT DISTINCT FROM
+        (v.session_id,v.original_qa_id,v.revision,v.requested_by,v.approved_by,
+         v.reason,v.formula_version,v.before_dimensions,v.before_critical,v.before_total,
+         v.after_dimensions,v.after_critical,v.after_total)
+    AND NOT pg_catalog.row_security_active('public.roleplay_qa_revisions'::regclass)
+    AND NOT pg_catalog.row_security_active('public.roleplay_qa_correction_requests'::regclass)
+    AND NOT pg_catalog.row_security_active('public.roleplay_qa_correction_approvals'::regclass)
+    AND NOT pg_catalog.row_security_active('public.roleplay_sessions'::regclass)
+    AND NOT pg_catalog.row_security_active('public.qa_scores'::regclass)
+    AND NOT pg_catalog.row_security_active('public.rbac_users'::regclass)
+    AND NOT pg_catalog.row_security_active('public.roleplay_qa_actor_permissions'::regclass)
+$receipt$;
+REVOKE ALL ON FUNCTION public.read_qa_revision_receipt(UUID,TEXT,INTEGER,BYTEA,TEXT) FROM PUBLIC;
+DO $acl$
+DECLARE role_name TEXT;
+BEGIN
+  FOREACH role_name IN ARRAY ARRAY['anon','authenticated','service_role'] LOOP
+    IF EXISTS(SELECT 1 FROM pg_catalog.pg_roles WHERE rolname=role_name) THEN
+      EXECUTE format('REVOKE ALL ON FUNCTION public.read_qa_revision_receipt(UUID,TEXT,INTEGER,BYTEA,TEXT) FROM %I',role_name);
+    END IF;
+  END LOOP;
+END
+$acl$;
+
 -- This is a database integrity fence, NOT a finalization API. It does not
 -- authenticate callers or establish candidate eligibility/recipient locks,
 -- historical formula parity, cancellation, expiry or effective-score reads.

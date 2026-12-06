@@ -603,7 +603,39 @@ BEGIN
   IF EXISTS(SELECT 1 FROM public.roleplay_qa_revisions)
     OR (SELECT roleplay_revision_frozen FROM public.qa_scores WHERE id=4)
     THEN RAISE EXCEPTION 'Rejected finalization changed QA'; END IF;
+  IF EXISTS(SELECT 1 FROM public.read_qa_revision_receipt(k,'session-unrevised',5,d,'ci-approver'))
+    THEN RAISE EXCEPTION 'Approval without finalization returned receipt'; END IF;
   PERFORM pg_temp.finalize_correction(k,'ci-approver');
+  IF NOT EXISTS(SELECT 1 FROM public.read_qa_revision_receipt(k,'session-unrevised',5,d,'ci-approver') r
+     WHERE r.request_id=k AND r.original_qa_id=4 AND r.revision=1 AND r.after_total=9000)
+    THEN RAISE EXCEPTION 'Committed revision receipt not recovered'; END IF;
+  IF EXISTS(SELECT 1 FROM public.read_qa_revision_receipt(k,'session-unrevised',6,d,'ci-approver'))
+    THEN RAISE EXCEPTION 'Receipt accepted wrong candidate'; END IF;
+  IF EXISTS(SELECT 1 FROM public.read_qa_revision_receipt(k,'session-a',5,d,'ci-approver'))
+    THEN RAISE EXCEPTION 'Receipt accepted wrong session'; END IF;
+  IF EXISTS(SELECT 1 FROM public.read_qa_revision_receipt(k,'session-unrevised',5,decode(repeat('00',32),'hex'),'ci-approver'))
+    THEN RAISE EXCEPTION 'Receipt accepted wrong digest'; END IF;
+  IF EXISTS(SELECT 1 FROM public.read_qa_revision_receipt(k,'session-unrevised',5,d,'ci-requester'))
+    THEN RAISE EXCEPTION 'Receipt accepted requester instead of approver'; END IF;
+  IF EXISTS(SELECT 1 FROM public.read_qa_revision_receipt(k,'session-unrevised',5,d,'ci-generic'))
+    THEN RAISE EXCEPTION 'Receipt accepted generic administrator'; END IF;
+  INSERT INTO public.roleplay_qa_actor_permissions(actor_id,duty) VALUES('ci-generic','approve');
+  IF EXISTS(SELECT 1 FROM public.read_qa_revision_receipt(k,'session-unrevised',5,d,'ci-generic'))
+    THEN RAISE EXCEPTION 'Receipt accepted a different entitled approver'; END IF;
+  DELETE FROM public.roleplay_qa_actor_permissions WHERE actor_id='ci-generic';
+  IF EXISTS(SELECT 1 FROM public.read_qa_revision_receipt(k,'session-unrevised',5,d,NULL))
+    THEN RAISE EXCEPTION 'Receipt accepted absent actor'; END IF;
+  UPDATE public.roleplay_qa_actor_permissions SET duty='request' WHERE actor_id='ci-approver';
+  IF EXISTS(SELECT 1 FROM public.read_qa_revision_receipt(k,'session-unrevised',5,d,'ci-approver'))
+    THEN RAISE EXCEPTION 'Revoked approver receipt accepted'; END IF;
+  UPDATE public.roleplay_qa_actor_permissions SET duty='approve' WHERE actor_id='ci-approver';
+  IF (SELECT to_jsonb(r) FROM public.read_qa_revision_receipt(k,'session-unrevised',5,d,'ci-approver') r)
+    IS DISTINCT FROM (SELECT to_jsonb(r) FROM public.read_qa_revision_receipt(k,'session-unrevised',5,d,'ci-approver') r)
+    THEN RAISE EXCEPTION 'Receipt changed on retry'; END IF;
+  IF has_function_privilege('anon','public.read_qa_revision_receipt(uuid,text,integer,bytea,text)','EXECUTE')
+    OR has_function_privilege('authenticated','public.read_qa_revision_receipt(uuid,text,integer,bytea,text)','EXECUTE')
+    OR has_function_privilege('service_role','public.read_qa_revision_receipt(uuid,text,integer,bytea,text)','EXECUTE')
+    THEN RAISE EXCEPTION 'Unexpected receipt EXECUTE grant'; END IF;
   IF (SELECT count(*) FROM public.roleplay_qa_revisions WHERE request_id=k)<>1
     OR (SELECT after_total FROM public.roleplay_qa_revisions WHERE request_id=k) IS DISTINCT FROM 9000
     OR (SELECT roleplay_revision_frozen AND total_score=80 FROM public.qa_scores WHERE id=4) IS DISTINCT FROM true
@@ -620,4 +652,5 @@ SQL
 [[ "$(db -c "SELECT count(*) FROM public.roleplay_qa_revisions")" == 3 ]]
 [[ "$(db -c "SELECT NOT roleplay_revision_frozen AND total_score=80 FROM public.qa_scores WHERE id=4")" == t ]]
 [[ "$(db -c "SELECT to_regprocedure('public.guard_qa_revision_approved_content()') IS NULL")" == t ]]
+[[ "$(db -c "SELECT to_regprocedure('public.read_qa_revision_receipt(uuid,text,integer,bytea,text)') IS NULL")" == t ]]
 echo 'Isolated QA revision registry and exact snapshot SQL checks passed.'
