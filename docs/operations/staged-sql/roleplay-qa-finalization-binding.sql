@@ -65,6 +65,9 @@ BEGIN
   IF actor_count<>2 THEN
     RAISE EXCEPTION 'Revision actor entitlement no longer available' USING ERRCODE='23514';
   END IF;
+  IF req.expires_at<=clock_timestamp() THEN
+    RAISE EXCEPTION 'Correction request expired' USING ERRCODE='23514';
+  END IF;
   RETURN NEW;
 END
 $guard$;
@@ -80,6 +83,12 @@ CREATE TRIGGER qa_revision_approved_content_guard
 CREATE FUNCTION public.mark_qa_correction_finalized() RETURNS trigger
 LANGUAGE plpgsql SET search_path=pg_catalog,public AS $guard$
 BEGIN
+  -- Recheck after the original QA guard's locks and the actual insertion.
+  -- Expiry is checked at acceptance of the write, not at a later COMMIT.
+  IF NOT EXISTS(SELECT 1 FROM public.roleplay_qa_correction_requests r
+    WHERE r.request_id=NEW.request_id AND r.expires_at>clock_timestamp()) THEN
+    RAISE EXCEPTION 'Correction request expired' USING ERRCODE='23514';
+  END IF;
   UPDATE public.roleplay_qa_correction_lifecycle SET state='finalized'
     WHERE request_id=NEW.request_id AND state='open';
   IF NOT FOUND THEN
@@ -157,5 +166,5 @@ $acl$;
 
 -- This is a database integrity fence, NOT a finalization API. It does not
 -- authenticate callers or establish candidate eligibility/recipient locks,
--- historical formula parity, expiry or effective-score reads.
+-- historical formula parity or effective-score reads.
 ROLLBACK;
