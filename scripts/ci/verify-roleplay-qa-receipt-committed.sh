@@ -16,7 +16,9 @@ db() {
 maintenance -c 'CREATE DATABASE roleplay_qa_receipt_test'
 workdir="$(mktemp -d)"
 writer=''
+revoker=''
 cleanup() {
+  if [[ -n "$revoker" ]]; then wait "$revoker" || true; fi
   if [[ -n "$writer" ]]; then wait "$writer" || true; fi
   rm -rf "$workdir"
   maintenance -c 'DROP DATABASE roleplay_qa_receipt_test WITH (FORCE)' >/dev/null
@@ -113,4 +115,83 @@ grep -Eq 'Revision chain or original evidence mismatch|duplicate key value viola
 db -c "UPDATE public.roleplay_qa_actor_permissions SET duty='request' WHERE actor_id='receipt-approver'"
 [[ -z "$(db -c "$receipt_sql")" ]]
 [[ "$(db -c 'SELECT count(*) FROM public.roleplay_qa_revisions')" == 1 ]]
+# Reverse ordering: revocation acquires its lock before finalization.
+db <<'SQL'
+UPDATE public.roleplay_qa_actor_permissions SET duty='approve' WHERE actor_id='receipt-approver';
+INSERT INTO public.qa_scores(id,production_log_id,critical_error,protocol_score,interpretation_score,language_score,service_score,technical_score,total_score)
+VALUES(2,NULL,false,8,8,8,8,8,80);
+INSERT INTO public.roleplay_sessions VALUES('reverse-session','EVALUATED',2,6);
+INSERT INTO public.roleplay_qa_correction_requests(request_id,session_id,candidate_id,original_qa_id,expected_revision,
+ requested_by,reason,formula_version,before_dimensions,before_critical,before_total,after_dimensions,after_critical,after_total,payload_digest)
+VALUES('00000000-0000-0000-0000-000000000042','reverse-session',6,2,0,'receipt-requester',
+ 'Synthetic reverse entitlement race','roleplay-decimal-v2',array_fill(800,ARRAY[5]),false,8000,array_fill(900,ARRAY[5]),false,9000,decode(repeat('00',32),'hex'));
+INSERT INTO public.roleplay_qa_correction_approvals(request_id,requested_by,reviewed_digest,approved_by)
+SELECT request_id,requested_by,payload_digest,'receipt-approver' FROM public.roleplay_qa_correction_requests WHERE session_id='reverse-session';
+SQL
+reverse_key='00000000-0000-0000-0000-000000000042'
+reverse_insert="$(printf '%s' "$insert_sql" | sed "s/$key/$reverse_key/g")"
+reverse_digest="$(db -c "SELECT encode(payload_digest,'hex') FROM public.roleplay_qa_correction_requests WHERE request_id='$reverse_key'")"
+[[ "$reverse_digest" =~ ^[a-f0-9]{64}$ ]]
+reverse_receipt="SELECT row_to_json(r)::text FROM public.read_qa_revision_receipt('$reverse_key','reverse-session',6,decode('$reverse_digest','hex'),'receipt-approver') r"
+for race in approve-duty requester-role; do
+  case "$race" in
+    approve-duty)
+      revoke_sql="UPDATE public.roleplay_qa_actor_permissions SET duty='request' WHERE actor_id='receipt-approver'"
+      restore_sql="UPDATE public.roleplay_qa_actor_permissions SET duty='approve' WHERE actor_id='receipt-approver'"
+      ;;
+    requester-role)
+      revoke_sql="UPDATE public.rbac_users SET role='HOLDER' WHERE id='receipt-requester'"
+      restore_sql="UPDATE public.rbac_users SET role='ADMIN' WHERE id='receipt-requester'"
+      ;;
+  esac
+  db >"$workdir/reverse-revoker" 2>&1 <<SQL &
+BEGIN ISOLATION LEVEL READ COMMITTED;
+SET LOCAL application_name='qa-reverse-revoker';
+SET LOCAL statement_timeout='25s';
+$revoke_sql;
+SELECT pg_sleep(10);
+COMMIT;
+SQL
+  revoker=$!
+  ready=false
+  for _ in $(seq 1 100); do
+    if [[ "$(db -c "SELECT EXISTS(SELECT 1 FROM pg_stat_activity WHERE datname=current_database() AND application_name='qa-reverse-revoker' AND wait_event='PgSleep')")" == t ]]; then ready=true; break; fi
+    sleep .05
+  done
+  [[ "$ready" == true ]]
+  db -v VERBOSITY=verbose >"$workdir/reverse-writer" 2>&1 <<SQL &
+BEGIN ISOLATION LEVEL READ COMMITTED;
+SET LOCAL application_name='qa-reverse-writer';
+SET LOCAL statement_timeout='25s';
+$reverse_insert;
+COMMIT;
+SQL
+  writer=$!
+  blocked=false
+  for _ in $(seq 1 100); do
+    if [[ "$(db -c "SELECT EXISTS(SELECT 1 FROM pg_stat_activity w JOIN pg_stat_activity r ON r.pid=ANY(pg_blocking_pids(w.pid)) WHERE w.datname=current_database() AND r.datname=current_database() AND w.application_name='qa-reverse-writer' AND r.application_name='qa-reverse-revoker')")" == t ]]; then blocked=true; break; fi
+    sleep .05
+  done
+  [[ "$blocked" == true ]]
+  wait "$revoker"
+  revoker=''
+  if wait "$writer"; then
+    writer=''
+    echo "Finalization accepted stale entitlement: $race" >&2; exit 1
+  fi
+  writer=''
+  grep -q '23514' "$workdir/reverse-writer"
+  grep -q 'Revision actor entitlement no longer available' "$workdir/reverse-writer"
+  [[ "$(db -c "SELECT count(*) FROM public.roleplay_qa_revisions WHERE request_id='$reverse_key'")" == 0 ]]
+  [[ "$(db -c 'SELECT NOT roleplay_revision_frozen AND total_score=80 FROM public.qa_scores WHERE id=2')" == t ]]
+  [[ -z "$(db -c "$reverse_receipt")" ]]
+  db -c "$restore_sql"
+done
+# Once permissions are restored in this synthetic fixture, a fresh attempt
+# can finish; neither failed attempt consumed the approval or froze QA.
+db -c "$reverse_insert"
+[[ -n "$(db -c "$reverse_receipt")" ]]
+[[ "$(db -c "SELECT count(*) FROM public.roleplay_qa_revisions WHERE request_id='$reverse_key'")" == 1 ]]
+[[ "$(db -c 'SELECT roleplay_revision_frozen AND total_score=80 FROM public.qa_scores WHERE id=2')" == t ]]
+[[ "$(db -c "$receipt_sql")" == "$first" ]]
 echo 'Isolated committed receipt, rollback, duplicate and entitlement-lock checks passed.'
