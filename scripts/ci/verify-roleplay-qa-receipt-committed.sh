@@ -384,4 +384,88 @@ SQL
   [[ "$(db -c "$receipt_sql")" == "$first" ]]
 done
 echo 'Isolated lifecycle cancellation/finalization races passed in both orders and isolation levels.'
+# Verify the actual clock-based guards with a short lifetime ONLY in the
+# disposable database. Never weaken the staged default in application code.
+[[ "$(db -c "SELECT public.qa_correction_request_lifetime()=interval '24 hours'")" == t ]]
+{
+cat <<'SQL'
+BEGIN;
+CREATE OR REPLACE FUNCTION public.qa_correction_request_lifetime() RETURNS INTERVAL
+LANGUAGE sql IMMUTABLE SET search_path=pg_catalog AS $ttl$ SELECT INTERVAL '5 seconds' $ttl$;
+INSERT INTO public.qa_scores(id,production_log_id,critical_error,protocol_score,interpretation_score,language_score,service_score,technical_score,total_score)
+SELECT i,NULL,false,8,8,8,8,8,80 FROM generate_series(8,10) i;
+INSERT INTO public.roleplay_sessions
+SELECT 'expiry-session-'||i,'EVALUATED',i,i+20 FROM generate_series(8,10) i;
+INSERT INTO public.roleplay_qa_correction_requests(request_id,session_id,candidate_id,original_qa_id,expected_revision,
+ requested_by,reason,formula_version,before_dimensions,before_critical,before_total,after_dimensions,after_critical,after_total,payload_digest,created_at,expires_at)
+SELECT ('00000000-0000-0000-0000-0000000000'||(40+i))::uuid,'expiry-session-'||i,i+20,i,0,'receipt-requester',
+ 'Synthetic expiry fixture','roleplay-decimal-v2',array_fill(800,ARRAY[5]),false,8000,array_fill(900,ARRAY[5]),false,9000,
+ decode(repeat('00',32),'hex'),clock_timestamp()-interval '100 days',clock_timestamp()+interval '100 days'
+FROM generate_series(8,10) i;
+DO $test$
+BEGIN
+  IF (SELECT count(*) FROM public.roleplay_qa_correction_requests WHERE session_id LIKE 'expiry-session-%'
+    AND created_at>=transaction_timestamp() AND expires_at-created_at=interval '5 seconds')<>3 THEN
+    RAISE EXCEPTION 'Request accepted client timestamps'; END IF;
+END
+$test$;
+INSERT INTO public.roleplay_qa_correction_approvals(request_id,requested_by,reviewed_digest,approved_by,approved_at)
+SELECT request_id,requested_by,payload_digest,'receipt-approver',clock_timestamp()-interval '100 days'
+FROM public.roleplay_qa_correction_requests WHERE session_id IN ('expiry-session-9','expiry-session-10');
+DO $test$
+BEGIN
+  IF EXISTS(SELECT 1 FROM public.roleplay_qa_correction_approvals a JOIN public.roleplay_qa_correction_requests r USING(request_id)
+    WHERE r.session_id LIKE 'expiry-session-%' AND (a.approved_at<r.created_at OR a.approved_at>=r.expires_at)) THEN
+    RAISE EXCEPTION 'Approval accepted client timestamp'; END IF;
+END
+$test$;
+
+SQL
+  printf '%s;\n' "$(printf '%s' "$insert_sql" | sed "s/$key/00000000-0000-0000-0000-000000000050/g")"
+  cat <<'SQL'
+SELECT pg_sleep(GREATEST(0,extract(epoch FROM ((SELECT max(expires_at) FROM public.roleplay_qa_correction_requests WHERE session_id LIKE 'expiry-session-%')-clock_timestamp())))+0.1);
+DO $test$
+DECLARE pending uuid:='00000000-0000-0000-0000-000000000048';
+  approved uuid:='00000000-0000-0000-0000-000000000049';
+  finished uuid:='00000000-0000-0000-0000-000000000050';
+BEGIN
+  BEGIN
+    INSERT INTO public.roleplay_qa_correction_approvals(request_id,requested_by,reviewed_digest,approved_by)
+    SELECT request_id,requested_by,payload_digest,'receipt-approver' FROM public.roleplay_qa_correction_requests WHERE request_id=pending;
+    RAISE EXCEPTION 'Expired request was approved';
+  EXCEPTION WHEN check_violation THEN
+    IF SQLERRM<>'Correction request expired' THEN RAISE; END IF;
+  END;
+  BEGIN
+    INSERT INTO public.roleplay_qa_revisions(session_id,original_qa_id,revision,request_id,requested_by,approved_by,
+      reason,formula_version,before_dimensions,before_critical,before_total,after_dimensions,after_critical,after_total)
+    SELECT r.session_id,r.original_qa_id,r.expected_revision+1,r.request_id,r.requested_by,a.approved_by,r.reason,r.formula_version,
+      r.before_dimensions,r.before_critical,r.before_total,r.after_dimensions,r.after_critical,r.after_total
+    FROM public.roleplay_qa_correction_requests r JOIN public.roleplay_qa_correction_approvals a USING(request_id) WHERE r.request_id=approved;
+    RAISE EXCEPTION 'Expired approved request finalized';
+  EXCEPTION WHEN check_violation THEN
+    IF SQLERRM<>'Correction request expired' THEN RAISE; END IF;
+  END;
+  IF EXISTS(SELECT 1 FROM public.roleplay_qa_correction_approvals WHERE request_id=pending)
+    OR EXISTS(SELECT 1 FROM public.roleplay_qa_revisions WHERE request_id IN(pending,approved))
+    OR EXISTS(SELECT 1 FROM public.qa_scores WHERE id IN(8,9) AND (roleplay_revision_frozen OR total_score<>80))
+    OR (SELECT count(*) FROM public.roleplay_qa_correction_lifecycle WHERE request_id IN(pending,approved) AND state='open')<>2 THEN
+    RAISE EXCEPTION 'Expired operations left partial state'; END IF;
+  IF NOT EXISTS(SELECT 1 FROM public.read_qa_revision_receipt(finished,'expiry-session-10',30,
+    (SELECT payload_digest FROM public.roleplay_qa_correction_requests WHERE request_id=finished),'receipt-approver')
+    WHERE revision=1 AND after_total=9000) THEN
+    RAISE EXCEPTION 'Expired historical receipt unavailable'; END IF;
+  -- Cancellation remains possible for an expired, unapplied request.
+  INSERT INTO public.roleplay_qa_correction_cancellations(request_id,requested_by,reviewed_digest,reason)
+  SELECT request_id,requested_by,payload_digest,'Withdraw expired request' FROM public.roleplay_qa_correction_requests WHERE request_id=approved;
+  IF (SELECT state FROM public.roleplay_qa_correction_lifecycle WHERE request_id=approved) IS DISTINCT FROM 'cancelled'
+    THEN RAISE EXCEPTION 'Expired cancellation not recorded'; END IF;
+END
+$test$;
+ROLLBACK;
+SQL
+} | db
+[[ "$(db -c "SELECT public.qa_correction_request_lifetime()=interval '24 hours'")" == t ]]
+[[ "$(db -c "$receipt_sql")" == "$first" ]]
+echo 'Isolated request expiry and historical receipt checks passed.'
 echo 'Isolated committed receipt, rollback, duplicate and entitlement-lock checks passed.'
