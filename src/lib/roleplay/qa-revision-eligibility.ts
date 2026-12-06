@@ -17,6 +17,7 @@ type EligibilityRow = {
   groupActor:string|null;
   groupKey:string|null;
   sequentialColumn:boolean;
+  sequentialOwner:string|null;
   registryPresent:boolean;
 };
 
@@ -47,6 +48,7 @@ export async function inspectQaRevisionEligibility(tx:Tx,sessionId:string,candid
       to_jsonb(s)->>'group_actor_user_id' AS "groupActor",
       to_jsonb(s)->>'group_request_key' AS "groupKey",
       to_jsonb(s)?'sequential_owner_key' AS "sequentialColumn",
+      to_jsonb(s)->>'sequential_owner_key' AS "sequentialOwner",
       to_regclass('public.roleplay_project_assignments') IS NOT NULL AS "registryPresent"
     FROM public.roleplay_sessions s
     WHERE s.id=${sessionId} AND s.recruitment_candidate_id=${candidateId}
@@ -63,7 +65,7 @@ export async function inspectQaRevisionEligibility(tx:Tx,sessionId:string,candid
       row.groupActorColumn!==row.groupKeyColumn || row.groupActorColumn!==row.groupLedgerPresent ||
       row.groupActor!==null || row.groupKey!==null ||
       typeof row.sequentialColumn!=='boolean' || typeof row.registryPresent!=='boolean' ||
-      row.sequentialColumn!==row.registryPresent) return denied;
+      row.sequentialColumn!==row.registryPresent || row.sequentialOwner!==null) return denied;
   if (row.registryPresent) {
     const visibility=await tx.$queryRaw<{visible:boolean;linked:boolean}[]>`
       SELECT NOT pg_catalog.row_security_active('public.roleplay_project_assignments'::regclass) AS visible,

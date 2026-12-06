@@ -57,6 +57,18 @@ describe.skipIf(!enabled)('isolated QA revision reader Prisma pilot', () => {
       const olderProposal={...proposal,expectedSessionId:'session-unrevised',expectedQaScoreId:4,expectedRevision:0};
       expect(await prepareScopedQaRevisionPreview(db,'session-unrevised',5,olderProposal,actors))
         .toEqual({prepared:false,reason:'unverified-context'});
+      // Test optional staged metadata in a rolled-back transaction; a
+      // sequential owner marker without a registry entry must still deny.
+      await expect(db.$transaction(async tx=>{
+        await tx.$executeRaw`ALTER TABLE public.roleplay_sessions ADD COLUMN sequential_owner_key TEXT`;
+        await tx.$executeRaw`CREATE TABLE public.roleplay_project_assignments(session_id TEXT PRIMARY KEY)`;
+        await tx.$executeRaw`UPDATE public.roleplay_sessions SET sequential_owner_key='synthetic-orphan' WHERE id='session-a'`;
+        const {inspectQaRevisionEligibility}=await import('./qa-revision-eligibility');
+        expect(await inspectQaRevisionEligibility(tx,'session-a',5)).toEqual({eligible:false});
+        await tx.$executeRaw`UPDATE public.roleplay_sessions SET sequential_owner_key=NULL WHERE id='session-a'`;
+        expect(await inspectQaRevisionEligibility(tx,'session-a',5)).toMatchObject({eligible:true});
+        throw new Error('rollback synthetic staged metadata');
+      })).rejects.toThrow('rollback synthetic staged metadata');
       // Read-only: the original and revision count must remain unchanged.
       expect(await db.$queryRaw<{ total: number; count: number }[]>`
         SELECT (q.total_score*100)::integer AS total,

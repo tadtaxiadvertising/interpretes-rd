@@ -5,7 +5,7 @@ import { inspectQaRevisionEligibility, prepareScopedQaRevisionPreview } from './
 const row={
   sessionId:'s1',openingRequired:'false',laterAttempt:false,bulkReference:false,
   groupActorColumn:false,groupKeyColumn:false,groupLedgerPresent:false,groupActor:null,groupKey:null,
-  sequentialColumn:false,registryPresent:false,
+  sequentialColumn:false,sequentialOwner:null,registryPresent:false,
 };
 const proposal={expectedSessionId:'s1',expectedQaScoreId:7,expectedRevision:0,
   requestId:'00000000-0000-0000-0000-000000000002',
@@ -36,6 +36,8 @@ describe('experimental persisted QA eligibility',()=>{
     {laterAttempt:true},{bulkReference:true},{groupActorColumn:true},
     {groupLedgerPresent:true},{groupActor:'actor'},{groupKey:'request'},
     {registryPresent:true},{sequentialColumn:true},{laterAttempt:null},
+    {sequentialColumn:true,registryPresent:true,sequentialOwner:'orphan-owner'},
+    {sequentialColumn:true,registryPresent:true,sequentialOwner:''},{sequentialOwner:undefined},
   ])('rejects unverified eligibility %j',async patch=>{
     expect(await fixture([{...row,...patch}]).inspect()).toEqual({eligible:false});
   });
