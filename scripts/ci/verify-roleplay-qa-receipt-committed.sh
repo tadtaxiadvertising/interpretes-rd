@@ -46,6 +46,7 @@ CREATE TABLE public.roleplay_sessions (
 );
 CREATE TABLE public.rbac_users(id text PRIMARY KEY,role text NOT NULL);
 CREATE TABLE public.recruitment_candidates(id integer PRIMARY KEY);
+INSERT INTO public.recruitment_candidates SELECT generate_series(5,32);
 INSERT INTO public.rbac_users VALUES ('receipt-requester','ADMIN'),('receipt-approver','ADMIN');
 INSERT INTO public.qa_scores VALUES(1,NULL,false,8,8,8,8,8,80);
 INSERT INTO public.roleplay_sessions VALUES('receipt-session','EVALUATED',1,5);
@@ -60,6 +61,9 @@ PY
 done
 db <<'SQL'
 INSERT INTO public.roleplay_qa_actor_permissions(actor_id,duty) VALUES ('receipt-requester','request'),('receipt-approver','approve');
+-- Explicit grants for the fixed synthetic candidates used by this pilot.
+INSERT INTO public.roleplay_qa_candidate_permissions(actor_id,candidate_id,duty)
+SELECT p.actor_id,c.id,p.duty FROM public.roleplay_qa_actor_permissions p CROSS JOIN public.recruitment_candidates c;
 INSERT INTO public.roleplay_qa_correction_requests(request_id,session_id,candidate_id,original_qa_id,expected_revision,
  requested_by,reason,formula_version,before_dimensions,before_critical,before_total,after_dimensions,after_critical,after_total,payload_digest)
 VALUES('00000000-0000-0000-0000-000000000041','receipt-session',5,1,0,'receipt-requester',
@@ -100,6 +104,10 @@ if db -v VERBOSITY=verbose -c "BEGIN; SET LOCAL lock_timeout='500ms'; UPDATE pub
   echo 'Concurrent revocation bypassed finalization lock' >&2; exit 1
 fi
 grep -q '55P03' "$workdir/revocation"
+if db -v VERBOSITY=verbose -c "BEGIN; SET LOCAL lock_timeout='500ms'; DELETE FROM public.roleplay_qa_candidate_permissions WHERE actor_id='receipt-approver' AND candidate_id=5 AND duty='approve'; COMMIT;" >"$workdir/scope-revocation" 2>&1; then
+  echo 'Concurrent candidate scope revocation bypassed finalization lock' >&2; exit 1
+fi
+grep -q '55P03' "$workdir/scope-revocation"
 # Discard the writer's response. A fresh connection recovers the durable row.
 wait "$writer"
 writer=''
@@ -142,7 +150,7 @@ reverse_insert="$(printf '%s' "$insert_sql" | sed "s/$key/$reverse_key/g")"
 reverse_digest="$(db -c "SELECT encode(payload_digest,'hex') FROM public.roleplay_qa_correction_requests WHERE request_id='$reverse_key'")"
 [[ "$reverse_digest" =~ ^[a-f0-9]{64}$ ]]
 reverse_receipt="SELECT row_to_json(r)::text FROM public.read_qa_revision_receipt('$reverse_key','reverse-session',6,decode('$reverse_digest','hex'),'receipt-approver') r"
-for race in approve-duty requester-role; do
+for race in approve-duty requester-role reviewer-scope requester-scope; do
   case "$race" in
     approve-duty)
       revoke_sql="UPDATE public.roleplay_qa_actor_permissions SET duty='request' WHERE actor_id='receipt-approver'"
@@ -151,6 +159,14 @@ for race in approve-duty requester-role; do
     requester-role)
       revoke_sql="UPDATE public.rbac_users SET role='HOLDER' WHERE id='receipt-requester'"
       restore_sql="UPDATE public.rbac_users SET role='ADMIN' WHERE id='receipt-requester'"
+      ;;
+    reviewer-scope)
+      revoke_sql="DELETE FROM public.roleplay_qa_candidate_permissions WHERE actor_id='receipt-approver' AND candidate_id=6 AND duty='approve'"
+      restore_sql="INSERT INTO public.roleplay_qa_candidate_permissions(actor_id,candidate_id,duty) VALUES('receipt-approver',6,'approve')"
+      ;;
+    requester-scope)
+      revoke_sql="DELETE FROM public.roleplay_qa_candidate_permissions WHERE actor_id='receipt-requester' AND candidate_id=6 AND duty='request'"
+      restore_sql="INSERT INTO public.roleplay_qa_candidate_permissions(actor_id,candidate_id,duty) VALUES('receipt-requester',6,'request')"
       ;;
   esac
   db >"$workdir/reverse-revoker" 2>&1 <<SQL &
