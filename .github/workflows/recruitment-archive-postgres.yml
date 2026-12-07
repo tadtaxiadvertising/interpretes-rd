@@ -9,14 +9,9 @@ on:
       - '.github/workflows/recruitment-archive-postgres.yml'
       - 'prisma/schema.prisma'
 
+  # Release evidence must exist for every main SHA, not just changed paths.
   push:
     branches: [main]
-    paths:
-      - 'docs/operations/staged-sql/recruitment-archive-events.sql'
-      - 'docs/operations/staged-sql/recruitment-archive-request-binding.sql'
-      - 'scripts/ci/verify-recruitment-archive-postgres.sh'
-      - '.github/workflows/recruitment-archive-postgres.yml'
-      - 'prisma/schema.prisma'
 
 permissions:
   contents: read

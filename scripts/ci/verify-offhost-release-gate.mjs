@@ -11,7 +11,7 @@ export const REQUIRED_WORKFLOWS = Object.freeze([
   '.github/workflows/isolated-integration.yml',
 ]);
 
-// Path-filtered workflows are mandatory when observed for this exact push.
+// Both specialized checks run on every main push and are mandatory.
 export const SPECIALIZED_WORKFLOWS = Object.freeze([
   '.github/workflows/recruitment-archive-postgres.yml',
   '.github/workflows/safe-build-log-summary.yml',
@@ -46,10 +46,7 @@ export function assessOffhostApproval({ expectedSha, branchSha, workflowRuns, to
   );
   for (const path of [...REQUIRED_WORKFLOWS, ...SPECIALIZED_WORKFLOWS]) {
     const candidates = exactRuns.filter(run => run.path === path);
-    if (!candidates.length) {
-      if (REQUIRED_WORKFLOWS.includes(path)) return { ok: false, code: 'MISSING_CHECK' };
-      continue;
-    }
+    if (!candidates.length) return { ok: false, code: 'MISSING_CHECK' };
     // If a newer attempt is pending/failing, an older success cannot approve it.
     const latest = candidates.reduce((a, b) => b.id > a.id ? b : a);
     if (latest.status !== 'completed' || latest.conclusion !== 'success') {
