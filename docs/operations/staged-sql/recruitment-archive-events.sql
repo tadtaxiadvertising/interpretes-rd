@@ -43,7 +43,9 @@ CREATE TABLE public.recruitment_archive_permission_events (
   recorded_at TIMESTAMPTZ NOT NULL,
   db_session_role TEXT NOT NULL,
   db_effective_role TEXT NOT NULL,
-  PRIMARY KEY(grant_id,change)
+  PRIMARY KEY(grant_id,change),
+  -- The historical grant can be referenced with its exact subject and duty.
+  UNIQUE(grant_id,change,actor_id,candidate_id,operation)
 );
 CREATE INDEX recruitment_archive_permission_history_scope_idx
   ON public.recruitment_archive_permission_events(actor_id,candidate_id,operation,grant_id);
@@ -104,7 +106,11 @@ CREATE TABLE public.recruitment_archive_events (
   recorded_at TIMESTAMPTZ NOT NULL,
   db_session_role TEXT NOT NULL,
   db_effective_role TEXT NOT NULL,
-  PRIMARY KEY(candidate_id,version)
+  grant_change TEXT GENERATED ALWAYS AS ('grant'::text) STORED,
+  PRIMARY KEY(candidate_id,version),
+  CONSTRAINT recruitment_archive_event_grant_evidence_fk
+    FOREIGN KEY(grant_id,grant_change,actor_id,candidate_id,operation)
+    REFERENCES public.recruitment_archive_permission_events(grant_id,change,actor_id,candidate_id,operation)
 );
 
 CREATE FUNCTION public.guard_recruitment_archive_event() RETURNS trigger
