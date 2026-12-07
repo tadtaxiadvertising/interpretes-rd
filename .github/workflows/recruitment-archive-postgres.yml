@@ -1,0 +1,37 @@
+name: Isolated recruitment archive PostgreSQL
+
+on:
+  pull_request:
+    paths:
+      - 'docs/operations/staged-sql/recruitment-archive-events.sql'
+      - 'scripts/ci/verify-recruitment-archive-postgres.sh'
+      - '.github/workflows/recruitment-archive-postgres.yml'
+      - 'prisma/schema.prisma'
+
+permissions:
+  contents: read
+
+jobs:
+  recruitment-archive:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_DB: recruitment_archive_test
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: isolated-ci-fixture-only
+        options: >-
+          --health-cmd "pg_isready -U postgres -d recruitment_archive_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Verify staged archive journal on disposable PostgreSQL
+        env:
+          POSTGRES_CONTAINER: ${{ job.services.postgres.id }}
+        run: bash scripts/ci/verify-recruitment-archive-postgres.sh

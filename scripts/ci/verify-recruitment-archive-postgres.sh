@@ -1,0 +1,245 @@
+#!/usr/bin/env bash
+# Only the dedicated CI database; no application URL or credentials.
+set -euo pipefail
+[[ "${CI:-}" == true && "${GITHUB_ACTIONS:-}" == true ]]
+: "${POSTGRES_CONTAINER:?Dedicated PostgreSQL container required}"
+root="$(cd "$(dirname "$0")/../.." && pwd)"
+db() {
+  docker exec -i "$POSTGRES_CONTAINER" psql -X -q -A -t -v ON_ERROR_STOP=1 -U postgres -d recruitment_archive_test "$@"
+}
+[[ "$(db -c 'SELECT current_database()')" == recruitment_archive_test ]]
+[[ "$(db -c "SELECT to_regclass('public.recruitment_candidates') IS NULL AND to_regclass('public.recruitment_archive_events') IS NULL")" == t ]]
+db <<'SQL'
+CREATE ROLE anon NOLOGIN;
+CREATE ROLE authenticated NOLOGIN;
+CREATE ROLE service_role NOLOGIN;
+ALTER DEFAULT PRIVILEGES GRANT SELECT,INSERT,UPDATE,DELETE,TRUNCATE ON TABLES TO anon,authenticated,service_role;
+ALTER DEFAULT PRIVILEGES GRANT EXECUTE ON FUNCTIONS TO anon,authenticated,service_role;
+CREATE TABLE public.recruitment_candidates(id integer PRIMARY KEY,result_roleplay integer);
+CREATE TABLE public.rbac_users(id text PRIMARY KEY,role text NOT NULL);
+CREATE TABLE public.recruitment_applications(candidate_id integer PRIMARY KEY REFERENCES public.recruitment_candidates(id),status text NOT NULL);
+CREATE TABLE public.roleplay_sessions(id text PRIMARY KEY,recruitment_candidate_id integer REFERENCES public.recruitment_candidates(id) ON DELETE SET NULL,status text NOT NULL);
+INSERT INTO public.recruitment_candidates VALUES(1,80),(2,NULL),(3,NULL),(4,NULL),(5,NULL),(6,NULL);
+INSERT INTO public.rbac_users VALUES('ci-admin','ADMIN'),('ci-holder','HOLDER');
+INSERT INTO public.recruitment_applications VALUES(1,'REJECTED'),(2,'APPLIED'),(3,'HIRED'),(4,'WITHDRAWN'),(6,'EXPIRED');
+INSERT INTO public.roleplay_sessions VALUES('historic',1,'EVALUATED'),('active',4,'STARTED'),('unknown',6,'UNKNOWN');
+SQL
+schema="$root/docs/operations/staged-sql/recruitment-archive-events.sql"
+db < "$schema"
+[[ "$(db -c "SELECT to_regclass('public.recruitment_archive_events') IS NULL")" == t ]]
+{
+python3 - "$schema" <<'PY'
+import pathlib,sys
+s=pathlib.Path(sys.argv[1]).read_text().rstrip()
+assert s.splitlines().count('BEGIN;')==1
+assert s.splitlines().count('ROLLBACK;')==1 and s.endswith('ROLLBACK;')
+print(s[:-len('ROLLBACK;')])
+PY
+cat <<'SQL'
+CREATE FUNCTION pg_temp.record_archive(c integer,v integer,op text,actor text DEFAULT 'ci-admin',k uuid DEFAULT gen_random_uuid(),why text DEFAULT 'Synthetic archive reason')
+RETURNS void LANGUAGE sql AS $f$
+  INSERT INTO public.recruitment_archive_events(candidate_id,expected_version,version,request_id,operation,actor_id,reason,recorded_at,db_session_role,db_effective_role)
+  VALUES(c,v,999,k,op,actor,why,'2000-01-01T00:00:00Z','forged','forged')
+$f$;
+DO $test$
+DECLARE r text; c integer; k uuid:=gen_random_uuid();
+BEGIN
+  IF NOT (SELECT relrowsecurity FROM pg_class WHERE oid='public.recruitment_archive_events'::regclass) THEN RAISE EXCEPTION 'Missing RLS'; END IF;
+  FOREACH r IN ARRAY ARRAY['anon','authenticated','service_role'] LOOP
+    IF has_table_privilege(r,'public.recruitment_archive_events','SELECT,INSERT,UPDATE,DELETE,TRUNCATE')
+      OR has_function_privilege(r,'public.guard_recruitment_archive_event()','EXECUTE')
+      OR has_function_privilege(r,'public.guard_recruitment_archive_history()','EXECUTE')
+    THEN RAISE EXCEPTION 'Unexpected archive ACL'; END IF;
+  END LOOP;
+  -- Ineligible: open, hired, active roleplay, missing application,
+  -- unknown roleplay status, nonexistent candidate.
+  FOREACH c IN ARRAY ARRAY[2,3,4,5,6,999] LOOP
+    BEGIN
+      PERFORM pg_temp.record_archive(c,0,'archive');
+      RAISE EXCEPTION 'Ineligible archive accepted: %',c;
+    EXCEPTION WHEN check_violation THEN NULL; END;
+  END LOOP;
+  BEGIN
+    PERFORM pg_temp.record_archive(1,0,'archive','ci-holder');
+    RAISE EXCEPTION 'Non-admin accepted';
+  EXCEPTION WHEN check_violation THEN NULL; END;
+  BEGIN
+    PERFORM pg_temp.record_archive(1,0,'restore');
+    RAISE EXCEPTION 'Restore without archive accepted';
+  EXCEPTION WHEN check_violation THEN NULL; END;
+  BEGIN
+    PERFORM pg_temp.record_archive(1,0,'archive','ci-admin',gen_random_uuid(),'short');
+    RAISE EXCEPTION 'Invalid reason accepted';
+  EXCEPTION WHEN check_violation THEN NULL; END;
+
+  PERFORM pg_temp.record_archive(1,0,'archive','ci-admin',k);
+  IF (SELECT version=1 AND expected_version=0 AND operation='archive'
+      AND recorded_at>'2000-01-01T00:00:00Z' AND db_session_role=session_user::text AND db_effective_role=current_user::text
+      FROM public.recruitment_archive_events WHERE request_id=k) IS DISTINCT FROM true
+    THEN RAISE EXCEPTION 'Archive metadata not stamped'; END IF;
+  BEGIN
+    PERFORM pg_temp.record_archive(1,0,'restore');
+    RAISE EXCEPTION 'Stale restore accepted';
+  EXCEPTION WHEN check_violation THEN NULL; END;
+  BEGIN
+    PERFORM pg_temp.record_archive(1,1,'archive');
+    RAISE EXCEPTION 'Repeated archive accepted';
+  EXCEPTION WHEN check_violation THEN NULL; END;
+  BEGIN
+    PERFORM pg_temp.record_archive(1,1,'restore','ci-admin',k);
+    RAISE EXCEPTION 'Reused UUID accepted';
+  EXCEPTION WHEN unique_violation THEN NULL; END;
+  BEGIN
+    UPDATE public.recruitment_archive_events SET reason='Rewritten history';
+    RAISE EXCEPTION 'Archive update accepted';
+  EXCEPTION WHEN check_violation THEN NULL; END;
+  BEGIN
+    DELETE FROM public.recruitment_archive_events;
+    RAISE EXCEPTION 'Archive deletion accepted';
+  EXCEPTION WHEN check_violation THEN NULL; END;
+  BEGIN
+    TRUNCATE public.recruitment_archive_events;
+    RAISE EXCEPTION 'Archive truncate accepted';
+  EXCEPTION WHEN check_violation THEN NULL; END;
+  BEGIN
+    -- Other fixture FKs are removed in this subtransaction to isolate
+    -- the journal's independent deletion fence. Rollback restores them.
+    DELETE FROM public.recruitment_applications WHERE candidate_id=1;
+    DELETE FROM public.roleplay_sessions WHERE recruitment_candidate_id=1;
+    DELETE FROM public.recruitment_candidates WHERE id=1;
+    RAISE EXCEPTION 'Candidate with archive history deleted';
+  EXCEPTION WHEN foreign_key_violation THEN NULL; END;
+  BEGIN
+    PERFORM pg_temp.record_archive(1,1,'restore');
+    RAISE SQLSTATE 'P9001' USING MESSAGE='rollback synthetic restore';
+  EXCEPTION WHEN SQLSTATE 'P9001' THEN NULL; END;
+  IF (SELECT count(*) FROM public.recruitment_archive_events WHERE candidate_id=1)<>1
+    THEN RAISE EXCEPTION 'Rolled-back restore persisted'; END IF;
+  PERFORM pg_temp.record_archive(1,1,'restore');
+  PERFORM pg_temp.record_archive(1,2,'archive');
+  IF (SELECT array_agg(operation ORDER BY version) FROM public.recruitment_archive_events WHERE candidate_id=1)
+      IS DISTINCT FROM ARRAY['archive','restore','archive']
+    THEN RAISE EXCEPTION 'Archive transition chain mismatch'; END IF;
+  IF (SELECT status FROM public.recruitment_applications WHERE candidate_id=1) IS DISTINCT FROM 'REJECTED'
+    OR (SELECT result_roleplay FROM public.recruitment_candidates WHERE id=1) IS DISTINCT FROM 80
+    OR (SELECT recruitment_candidate_id=1 AND status='EVALUATED' FROM public.roleplay_sessions WHERE id='historic') IS DISTINCT FROM true
+    THEN RAISE EXCEPTION 'Archive changed historical evidence'; END IF;
+END
+$test$;
+ROLLBACK;
+SQL
+} | db
+[[ "$(db -c "SELECT to_regclass('public.recruitment_archive_events') IS NULL")" == t ]]
+[[ "$(db -c "SELECT count(*) FROM public.recruitment_candidates")" == 6 ]]
+echo 'Isolated archive journal, transitions, immutability and evidence checks passed.'
+
+
+# Commit only inside the dedicated disposable database for multi-connection
+# tests. The staged source remains rollback-only.
+python3 - "$schema" <<'PY' | db
+import pathlib,sys
+s=pathlib.Path(sys.argv[1]).read_text().rstrip()
+assert s.splitlines().count('BEGIN;')==1
+assert s.splitlines().count('ROLLBACK;')==1 and s.endswith('ROLLBACK;')
+print(s[:-len('ROLLBACK;')]+'COMMIT;')
+PY
+db <<'SQL'
+INSERT INTO public.recruitment_candidates SELECT n,80 FROM generate_series(11,18) n;
+INSERT INTO public.recruitment_applications SELECT n,'REJECTED' FROM generate_series(11,18) n;
+INSERT INTO public.roleplay_sessions VALUES('race-existing',17,'EVALUATED');
+SQL
+record_sql() {
+  printf "INSERT INTO public.recruitment_archive_events(candidate_id,expected_version,request_id,operation,actor_id,reason) VALUES(%s,%s,gen_random_uuid(),'%s','ci-admin','Synthetic concurrent archive reason')" "$1" "$2" "$3"
+}
+db -c "$(record_sql 12 0 archive)"
+db -c "$(record_sql 14 0 archive)"
+workdir="$(mktemp -d)"
+controller=''; writer=''; contender=''
+cleanup() {
+  exec 9>&- || true
+  for pid in "$controller" "$writer" "$contender"; do
+    if [[ -n "$pid" ]]; then kill "$pid" 2>/dev/null || true; wait "$pid" 2>/dev/null || true; fi
+  done
+  rm -rf "$workdir"
+}
+trap cleanup EXIT
+wait_blocked() {
+  local blocked="$1" blocker="$2"
+  for _ in $(seq 1 100); do
+    if [[ "$(db -c "SELECT EXISTS(SELECT 1 FROM pg_stat_activity a JOIN pg_stat_activity b ON b.pid=ANY(pg_blocking_pids(a.pid)) WHERE a.datname=current_database() AND b.datname=current_database() AND a.application_name='$blocked' AND b.application_name='$blocker')")" == t ]]; then return 0; fi
+    sleep .05
+  done
+  echo "Expected lock wait not observed: $blocked / $blocker" >&2
+  return 1
+}
+# Run two transactions with the first suspended after its mutation and
+# prove the second waits for it. No fixed sleep is used as a race assertion.
+race() {
+  local cid="$1" win_sql="$2" lose_sql="$3" finish="$4" expected="$5" message="$6" before="$7" after="$8"
+  local gate=$((71000+cid)) fifo="$workdir/gate-$cid"
+  mkfifo "$fifo"
+  db >"$workdir/controller" 2>&1 <"$fifo" &
+  controller=$!
+  exec 9>"$fifo"
+  printf "SET application_name='archive-controller'; SET statement_timeout='30s'; SELECT pg_advisory_lock(%s);\n" "$gate" >&9
+  local ready=false
+  for _ in $(seq 1 100); do
+    if [[ "$(db -c "SELECT EXISTS(SELECT 1 FROM pg_stat_activity a JOIN pg_locks l ON l.pid=a.pid WHERE a.datname=current_database() AND a.application_name='archive-controller' AND l.locktype='advisory' AND l.granted AND l.objid=$gate)")" == t ]]; then ready=true; break; fi
+    sleep .05
+  done
+  [[ "$ready" == true ]]
+  db -v VERBOSITY=verbose >"$workdir/winner" 2>&1 <<SQL &
+BEGIN ISOLATION LEVEL READ COMMITTED;
+SET LOCAL application_name='archive-winner';
+SET LOCAL statement_timeout='25s';
+$win_sql;
+SELECT pg_advisory_xact_lock($gate);
+$finish;
+SQL
+  writer=$!
+  wait_blocked archive-winner archive-controller
+  [[ "$(db -c "SELECT count(*) FROM public.recruitment_archive_events WHERE candidate_id=$cid")" == "$before" ]]
+  db -v VERBOSITY=verbose >"$workdir/contender" 2>&1 <<SQL &
+BEGIN ISOLATION LEVEL READ COMMITTED;
+SET LOCAL application_name='archive-contender';
+SET LOCAL statement_timeout='25s';
+$lose_sql;
+COMMIT;
+SQL
+  contender=$!
+  wait_blocked archive-contender archive-winner
+  printf "SELECT pg_advisory_unlock(%s);\n\\q\n" "$gate" >&9
+  exec 9>&-
+  wait "$controller"; controller=''
+  wait "$writer"; writer=''
+  if [[ "$expected" == success ]]; then
+    wait "$contender"; contender=''
+  else
+    if wait "$contender"; then
+      contender=''
+      echo "Unexpected concurrent success for fixture $cid" >&2; exit 1
+    fi
+    contender=''
+    grep -Fq '23514' "$workdir/contender"
+    grep -Fq "$message" "$workdir/contender"
+  fi
+  [[ "$(db -c "SELECT count(*) FROM public.recruitment_archive_events WHERE candidate_id=$cid")" == "$after" ]]
+}
+race 11 "$(record_sql 11 0 archive)" "$(record_sql 11 0 archive)" COMMIT conflict 'Archive transition or version conflict' 0 1
+race 12 "$(record_sql 12 1 restore)" "$(record_sql 12 1 restore)" COMMIT conflict 'Archive transition or version conflict' 1 2
+race 13 "$(record_sql 13 0 archive)" "$(record_sql 13 0 archive)" ROLLBACK success '' 0 1
+race 14 "$(record_sql 14 1 restore)" "$(record_sql 14 1 restore)" ROLLBACK success '' 1 2
+# A session writer bypasses the recipient advisory key but takes the FK lock.
+race 15 "INSERT INTO public.roleplay_sessions VALUES('race-insert-first',15,'STARTED')" "$(record_sql 15 0 archive)" COMMIT conflict 'Archive has active or unknown roleplay sessions' 0 0
+race 16 "INSERT INTO public.roleplay_sessions VALUES('race-insert-rollback',16,'STARTED')" "$(record_sql 16 0 archive)" ROLLBACK success '' 0 1
+# Existing row mutation must also be reread after the share lock.
+race 17 "UPDATE public.roleplay_sessions SET status='STARTED' WHERE id='race-existing'" "$(record_sql 17 0 archive)" COMMIT conflict 'Archive has active or unknown roleplay sessions' 0 0
+# Explicit negative control: the journal is NOT an operational fence yet.
+# When archive commits first, a non-cooperating writer can still insert.
+race 18 "$(record_sql 18 0 archive)" "INSERT INTO public.roleplay_sessions VALUES('race-archive-first',18,'STARTED')" COMMIT success '' 0 1
+[[ "$(db -c "SELECT string_agg(candidate_id::text||':'||version::text||':'||operation,',' ORDER BY candidate_id,version) FROM public.recruitment_archive_events")" == '11:1:archive,12:1:archive,12:2:restore,13:1:archive,14:1:archive,14:2:restore,16:1:archive,18:1:archive' ]]
+[[ "$(db -c "SELECT count(*) FROM public.recruitment_candidates WHERE id BETWEEN 11 AND 18 AND result_roleplay=80")" == 8 ]]
+[[ "$(db -c "SELECT count(*) FROM public.recruitment_applications WHERE candidate_id BETWEEN 11 AND 18 AND status='REJECTED'")" == 8 ]]
+[[ "$(db -c "SELECT count(*) FROM public.roleplay_sessions WHERE id='race-archive-first' AND recruitment_candidate_id=18 AND status='STARTED'")" == 1 ]]
+[[ "$(db -c "SELECT count(*) FROM public.roleplay_sessions WHERE id='race-insert-rollback'")" == 0 ]]
+echo 'Isolated archive concurrency checks passed; negative control confirms operational writer fence still required.'
