@@ -1,6 +1,53 @@
 -- DESIGN ONLY: disposable CI pilot, never a production migration.
 BEGIN;
 
+-- Dedicated entitlements, no bootstrap or runtime grants. Separate duties
+-- and exact candidate scope; an ADMIN role alone never grants either duty.
+CREATE SEQUENCE public.recruitment_archive_grant_seq AS BIGINT NO CYCLE;
+CREATE TABLE public.recruitment_archive_permissions (
+  actor_id TEXT NOT NULL REFERENCES public.rbac_users(id) ON DELETE RESTRICT,
+  candidate_id INTEGER NOT NULL REFERENCES public.recruitment_candidates(id) ON DELETE RESTRICT,
+  operation TEXT NOT NULL CHECK(operation IN ('archive','restore')),
+  grant_id BIGINT NOT NULL UNIQUE CHECK(grant_id>0),
+  granted_at TIMESTAMPTZ NOT NULL,
+  PRIMARY KEY(actor_id,candidate_id,operation)
+);
+CREATE FUNCTION public.issue_recruitment_archive_grant() RETURNS trigger
+LANGUAGE plpgsql SET search_path=pg_catalog,public AS $guard$
+BEGIN
+  IF TG_OP<>'INSERT' THEN
+    RAISE EXCEPTION 'Archive entitlement must be revoked and reissued' USING ERRCODE='23514';
+  END IF;
+  IF pg_catalog.row_security_active('public.rbac_users'::regclass) THEN
+    RAISE EXCEPTION 'Archive entitlement visibility unavailable' USING ERRCODE='23514';
+  END IF;
+  PERFORM u.id FROM public.rbac_users u WHERE u.id=NEW.actor_id AND u.role::text='ADMIN' FOR SHARE OF u;
+  IF NOT FOUND THEN RAISE EXCEPTION 'Archive entitlement actor unavailable' USING ERRCODE='23514'; END IF;
+  NEW.grant_id:=nextval('public.recruitment_archive_grant_seq'::regclass);
+  NEW.granted_at:=clock_timestamp();
+  RETURN NEW;
+END
+$guard$;
+CREATE TRIGGER recruitment_archive_grant_guard BEFORE INSERT OR UPDATE ON public.recruitment_archive_permissions
+  FOR EACH ROW EXECUTE FUNCTION public.issue_recruitment_archive_grant();
+
+-- Demotion permanently removes current scopes. Restoring ADMIN does not
+-- restore permissions; new grants must be issued explicitly.
+CREATE FUNCTION public.revoke_archive_grants_on_role_loss() RETURNS trigger
+LANGUAGE plpgsql SET search_path=pg_catalog,public AS $guard$
+BEGIN
+  IF OLD.role::text='ADMIN' AND NEW.role::text IS DISTINCT FROM 'ADMIN' THEN
+    IF pg_catalog.row_security_active('public.recruitment_archive_permissions'::regclass) THEN
+      RAISE EXCEPTION 'Archive entitlement revocation visibility unavailable' USING ERRCODE='23514';
+    END IF;
+    DELETE FROM public.recruitment_archive_permissions WHERE actor_id=OLD.id;
+  END IF;
+  RETURN NULL;
+END
+$guard$;
+CREATE TRIGGER recruitment_archive_role_loss AFTER UPDATE ON public.rbac_users
+  FOR EACH ROW EXECUTE FUNCTION public.revoke_archive_grants_on_role_loss();
+
 -- An archive marker is independent of the recruitment verdict. The latest
 -- event is the administrative marker; no event means unarchived.
 CREATE TABLE public.recruitment_archive_events (
@@ -10,6 +57,7 @@ CREATE TABLE public.recruitment_archive_events (
   request_id UUID NOT NULL UNIQUE,
   operation TEXT NOT NULL CHECK(operation IN ('archive','restore')),
   actor_id TEXT NOT NULL CHECK(length(actor_id) BETWEEN 1 AND 256 AND actor_id=btrim(actor_id)),
+  grant_id BIGINT NOT NULL CHECK(grant_id>0),
   reason TEXT NOT NULL CHECK(length(reason) BETWEEN 10 AND 1000 AND reason=btrim(reason)),
   recorded_at TIMESTAMPTZ NOT NULL,
   db_session_role TEXT NOT NULL,
@@ -24,6 +72,7 @@ BEGIN
   -- Use fresh statements after a lock wait, and reject partial visibility.
   IF current_setting('transaction_isolation')<>'read committed' OR
      pg_catalog.row_security_active('public.recruitment_archive_events'::regclass) OR
+     pg_catalog.row_security_active('public.recruitment_archive_permissions'::regclass) OR
      pg_catalog.row_security_active('public.recruitment_candidates'::regclass) OR
      pg_catalog.row_security_active('public.recruitment_applications'::regclass) OR
      pg_catalog.row_security_active('public.roleplay_sessions'::regclass) OR
@@ -42,8 +91,13 @@ BEGIN
   -- Only a persisted RBAC admin is accepted in this isolated design.
   -- This is NOT authentication: a future server boundary must derive the actor
   -- from the authenticated session. No runtime grant or endpoint is provided.
+  -- Lock the live actor then the exact scope, in the same order as demotion.
   PERFORM u.id FROM public.rbac_users u WHERE u.id=NEW.actor_id AND u.role::text='ADMIN' FOR SHARE OF u;
   IF NOT FOUND THEN RAISE EXCEPTION 'Archive actor unavailable' USING ERRCODE='23514'; END IF;
+  SELECT p.grant_id INTO NEW.grant_id FROM public.recruitment_archive_permissions p
+    WHERE p.actor_id=NEW.actor_id AND p.candidate_id=NEW.candidate_id AND p.operation=NEW.operation
+    FOR SHARE OF p;
+  IF NOT FOUND THEN RAISE EXCEPTION 'Archive operation entitlement unavailable' USING ERRCODE='23514'; END IF;
 
   SELECT e.version,e.operation INTO prior_version,prior_operation
     FROM public.recruitment_archive_events e WHERE e.candidate_id=NEW.candidate_id
@@ -92,6 +146,12 @@ CREATE TRIGGER recruitment_archive_immutable BEFORE UPDATE OR DELETE ON public.r
 CREATE TRIGGER recruitment_archive_no_truncate BEFORE TRUNCATE ON public.recruitment_archive_events
   FOR EACH STATEMENT EXECUTE FUNCTION public.guard_recruitment_archive_history();
 
+CREATE TRIGGER recruitment_archive_permissions_no_truncate BEFORE TRUNCATE ON public.recruitment_archive_permissions
+  FOR EACH STATEMENT EXECUTE FUNCTION public.guard_recruitment_archive_history();
+ALTER TABLE public.recruitment_archive_permissions ENABLE ROW LEVEL SECURITY;
+REVOKE ALL ON TABLE public.recruitment_archive_permissions FROM PUBLIC;
+REVOKE ALL ON SEQUENCE public.recruitment_archive_grant_seq FROM PUBLIC;
+REVOKE ALL ON FUNCTION public.issue_recruitment_archive_grant(),public.revoke_archive_grants_on_role_loss() FROM PUBLIC;
 ALTER TABLE public.recruitment_archive_events ENABLE ROW LEVEL SECURITY;
 REVOKE ALL ON TABLE public.recruitment_archive_events FROM PUBLIC;
 REVOKE ALL ON FUNCTION public.guard_recruitment_archive_event(),public.guard_recruitment_archive_history() FROM PUBLIC;
@@ -100,7 +160,9 @@ DECLARE r TEXT;
 BEGIN
   FOREACH r IN ARRAY ARRAY['anon','authenticated','service_role'] LOOP
     IF EXISTS(SELECT 1 FROM pg_catalog.pg_roles WHERE rolname=r) THEN
-      EXECUTE format('REVOKE ALL ON TABLE public.recruitment_archive_events FROM %I',r);
+      EXECUTE format('REVOKE ALL ON TABLE public.recruitment_archive_events,public.recruitment_archive_permissions FROM %I',r);
+      EXECUTE format('REVOKE ALL ON SEQUENCE public.recruitment_archive_grant_seq FROM %I',r);
+      EXECUTE format('REVOKE ALL ON FUNCTION public.issue_recruitment_archive_grant(),public.revoke_archive_grants_on_role_loss() FROM %I',r);
       EXECUTE format('REVOKE ALL ON FUNCTION public.guard_recruitment_archive_event(),public.guard_recruitment_archive_history() FROM %I',r);
     END IF;
   END LOOP;
