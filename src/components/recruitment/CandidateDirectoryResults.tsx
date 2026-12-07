@@ -14,12 +14,12 @@ export function CandidateDirectoryResults({rows,heading}:{rows:DirectoryRow[];he
       <div>
         <h3 className="text-xl font-bold text-[var(--foreground)]">{heading}</h3>
         <p aria-live="polite" className="mt-1 text-xs text-[var(--text-secondary)]">
-          {visible.length} de {rows.length} expedientes cargados · hasta 50 por vista
+          {visible.length} de {rows.length} expedientes cargados · hasta 50 por página
         </p>
       </div>
       <div className="relative w-full sm:w-72">
         <Search aria-hidden="true" className="absolute left-3 top-1/2 -translate-y-1/2 text-[var(--text-tertiary)]" size={16}/>
-        <input type="search" aria-label="Buscar candidatos" placeholder="Buscar en esta vista..."
+        <input type="search" aria-label="Buscar candidatos" placeholder="Buscar en esta página..."
           value={query} maxLength={150} onChange={event=>setQuery(event.target.value)}
           className="w-full rounded-xl border border-[var(--border)] bg-[var(--theme-panel)] py-2 pl-10 pr-4 text-sm text-[var(--foreground)] placeholder:text-[var(--text-secondary)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600"/>
       </div>
@@ -41,7 +41,7 @@ export function CandidateDirectoryResults({rows,heading}:{rows:DirectoryRow[];he
     {visible.length===0&&(
       <div className="p-6 sm:p-16 text-center">
         <Clock aria-hidden="true" size={40} className="mx-auto text-[var(--text-tertiary)] mb-3"/>
-        <p className="text-[var(--text-secondary)]">{rows.length?'No hay coincidencias en los expedientes cargados.':'No hay expedientes en esta vista.'}</p>
+        <p className="text-[var(--text-secondary)]">{rows.length?'No hay coincidencias en los expedientes cargados.':'No hay expedientes en esta página.'}</p>
         {query&&<button type="button" onClick={()=>setQuery('')} className="mt-3 rounded-lg px-3 py-2 text-sm font-semibold text-[var(--theme-link)] hover:bg-[var(--theme-hover)] focus-visible:outline-2">Limpiar búsqueda</button>}
       </div>
     )}
