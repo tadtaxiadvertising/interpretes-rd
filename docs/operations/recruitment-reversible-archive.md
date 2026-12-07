@@ -1,0 +1,17 @@
+# Archivado administrativo reversible — diseño experimental
+
+## Alcance y política provisional
+
+El piloto de búsqueda PostgreSQL de #1551 (14a7c1a) aprobó; el resto del CI aún estaba en ejecución al iniciar este diseño. Rama independiente de main 80ef20a, sin dependencia de #1551.
+
+No se reutilizan WITHDRAWN ni REJECTED como marcas administrativas. El archivo staged recruitment-archive-events.sql define un diario append-only, donde ausencia de eventos significa sin archivar y el último evento indica archive o restore. Una restauración no elimina el historial, ni vuelve a abrir una postulación, ni restablece accesos. No modifica candidato, puntuaciones, sesiones o aplicación. Se excluyen HIRED, aplicaciones abiertas, candidatos sin aplicación y sesiones activas o de estado desconocido. Solo se considera archivado de REJECTED/WITHDRAWN/EXPIRED con sesiones terminales (o ninguna). La restricción FK ON DELETE RESTRICT preserva el candidato incluso después de restaurar; futura política de anonimización/retención debe tratar esta dependencia expresamente.
+
+Cada evento exige versión previa exacta, UUID único global, motivo 10..1000 y un actor RBAC ADMIN persistido. El trigger estampa versión, fecha y roles DB; los roles DB no son identidad humana. Actor recibido en SQL es un identificador declarado, NO prueba de autenticación. Solo propietario/roles privilegiados del fixture pueden escribir, no se crean grants ni funciones SECURITY DEFINER. El futuro servicio debe derivar actor del contexto autenticado y resolver el contrato de identidad Supabase/Auth.js y permisos específicos. UUID repetido se rechaza; no hay recibo idempotente automático. La protección append-only no impide alteraciones por un propietario/superusuario que deshabilite constraints.
+
+## Concurrencia
+
+READ COMMITTED requerido; denegar RLS activa en las tablas consultadas. Orden de locks: candidato consultivo compartido, fila padre, actor, aplicación y sesiones existentes ordenadas por id. FK efectiva y unicidad de aplicación son precondiciones. Se revalida transición y estado bajo locks. Esta protección solo garantiza la comprobación al registrar el evento; después del commit, escritores que no consulten la marca todavía pueden asignar o cambiar sesiones. No se declara archivado operativo. Antes de activar: inventariar escritores y acceso, bloquear nuevas invitaciones/asignaciones y otros procesos incompatibles bajo protocolo común, definir qué hacer con notificaciones, contratación y reactivación, revisar deadlocks y probar carreras en ambos sentidos. Definir lectura autenticada de marca, recibo e idempotencia, migración y rollback coordinados. Nunca ocultar expedientes en la UI mientras no exista contrato funcional.
+
+## Verificación
+
+SQL termina en ROLLBACK. Workflow dedicado PostgreSQL 16 sin credenciales de producción ni URL de aplicación. Fixture mínimo con roles, candidatos, aplicaciones y sesiones sintéticas. Pruebas de ACL/RLS, candidatos no elegibles, actor no admin, versión obsoleta, restore inicial, motivo, metadata forjada, UUID duplicado, UPDATE/DELETE/TRUNCATE, FK protectora, rollback de restore y secuencia archive/restore/archive preservando estado, puntuación y propiedad. El harness ejecuta todo en una transacción revertida y verifica ausencia de tabla al finalizar. Pendiente CI. No es prueba de carga, concurrencia entre conexiones, autenticación real ni esquema productivo. No hay interfaz, servicio de escritura o migración activa. Mantener freeze.
