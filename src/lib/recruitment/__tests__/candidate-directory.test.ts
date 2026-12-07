@@ -1,5 +1,5 @@
 import { describe,it,expect } from 'vitest';
-import { candidateDirectoryWhere,parseDirectoryView,matchesDirectorySearch } from '@/lib/recruitment/candidate-directory';
+import { candidateDirectoryWhere,parseDirectoryView,matchesDirectorySearch,parseDirectoryPage,directoryPageHref } from '@/lib/recruitment/candidate-directory';
 import { TERMINAL_STATUSES } from '@/services/recruitment/funnel';
 
 describe('recruitment directory read-only views',()=>{
@@ -19,4 +19,13 @@ describe('recruitment directory read-only views',()=>{
     for(const query of ['MARIA perez','péRez maria','example.test','809555','republica pendiente','  ']) expect(matchesDirectorySearch(text,query)).toBe(true);
     expect(matchesDirectorySearch(text,'Maria contratado')).toBe(false);
   });
+  it('bounds untrusted page offsets and preserves only canonical view parameters',()=>{
+    for(const value of [undefined,null,0,2,'0','-1','1.5','1e3','1001','9999999999999999',['2','3'],' 2',''])expect(parseDirectoryPage(value)).toBe(1);
+    expect(parseDirectoryPage('2')).toBe(2);
+    expect(parseDirectoryPage('1000')).toBe(1000);
+    expect(directoryPageHref('closed',3)).toBe('/recruitment?view=closed&page=3');
+    expect(directoryPageHref('closed',1)).toBe('/recruitment?view=closed');
+    expect(directoryPageHref('all',1)).toBe('/recruitment');
+  });
+
 });
