@@ -13,3 +13,8 @@ La búsqueda local por nombre, contacto, país o etiqueta de estado se aplica a 
 Pruebas de filtros Prisma, parámetros inválidos, estados terminales, búsqueda normalizada, interacción de búsqueda/limpieza, estado vacío y fallo de consulta. Pendiente CI y comprobación visual en navegador.
 
 Este cambio de presentación no archiva activamente un candidato, no revoca accesos, no altera el estado de aplicación ni impide asignaciones. El archivado real requiere una decisión de retención y un contrato separado (motivo, autor autenticado, fecha, restauración explícita, auditoría y comprobación de dependencias), así como coordinación con los escritores de asignación, invitación, contratación y notificaciones. No usar WITHDRAWN como sustituto automático de un archivado; por ejemplo, HIRING solo permite HIRED y OFFER_SENT no admite WITHDRAWN en la máquina de estados actual. No se cambia la política de eliminación del PR #1549. Rama independiente basada en main, sin migraciones ni despliegue.
+
+
+## Corrección de CI
+
+El head 6c70636 de #1550 falló los tres workflows. El build Next.js rechazó el parámetro opcional/default de la página (unión con undefined incompatible con PageProps); se usa ahora searchParams Promise requerido y se adaptan las invocaciones de prueba. Los tests específicos de directorio y búsqueda sí pasaron, pero workspace-light-theme.test.ts buscaba el region accesible en el archivo anterior de la página; se actualiza la ruta del mismo guard al componente que contiene la tabla, sin eliminar la exigencia de nombre accesible, tabIndex y scroll. Nuevo head pendiente CI. #1549 ya integrado con 4/4 checks; no se modifica su política ni se introducen escrituras de archivado.
