@@ -107,10 +107,24 @@ BEGIN
     DELETE FROM public.recruitment_archive_permission_events;
     RAISE EXCEPTION 'Permission audit deleted';
   EXCEPTION WHEN check_violation THEN NULL; END;
+  -- PostgreSQL checks incoming FKs before invoking BEFORE TRUNCATE.
+  -- Test both the native restriction and the trigger when all referencing
+  -- tables are included (an explicit attempt to bypass the native check).
   BEGIN
     TRUNCATE public.recruitment_archive_permission_events;
     RAISE EXCEPTION 'Permission audit truncated';
-  EXCEPTION WHEN check_violation THEN NULL; END;
+  EXCEPTION WHEN feature_not_supported THEN
+    IF SQLERRM<>'cannot truncate a table referenced in a foreign key constraint' THEN RAISE; END IF;
+  END;
+  BEGIN
+    TRUNCATE public.recruitment_archive_permission_events,public.recruitment_archive_events;
+    RAISE EXCEPTION 'Permission audit and archive truncated together';
+  EXCEPTION WHEN check_violation THEN
+    IF SQLERRM<>'Recruitment archive history is append-only' THEN RAISE; END IF;
+  END;
+  IF (SELECT count(*) FROM public.recruitment_archive_permission_events)<>audit_before+2 THEN
+    RAISE EXCEPTION 'Permission history changed after rejected truncation';
+  END IF;
   -- Fault injection: a privileged fixture suppresses the audit trigger.
   -- Even a valid live grant must not produce an archive without exact evidence.
   -- Roll back the trigger change and all synthetic rows together.
