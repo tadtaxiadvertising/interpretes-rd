@@ -30,3 +30,8 @@ Mientras Easypanel y SSH no estén verificados, **no construir imágenes dentro 
 ## Limitación crítica
 
 El workflow **no resuelve un VPS caído**. Con la protección activa y el SSH perdido, la única vía de recuperación del panel y la máquina es el proveedor/console fuera de banda o soporte. Tampoco existe confirmación desde aquí de que Easypanel haya desactivado su Auto Deploy nativo. No activar el workflow ni configurar una publicación nueva mientras esa incertidumbre persista. Los PR de endurecimiento posteriores deben quedar en borrador hasta verificar el Auto Deploy externo.
+
+
+## Validación de entradas públicas
+
+Antes de consultar la aprobación o invocar Docker, el builder frontend valida localmente los formatos: orígenes HTTPS sin usuario, contraseña, query, fragmento o rutas distintas de `/`; clave Supabase `sb_publishable_` o JWT legacy con formato canónico, HS256 y claim `role=anon`; rol público opcional limitado a un identificador corto. Rechaza claves privadas reconocibles, JWT privilegiados y entradas malformadas sin reproducir valores. No verifica firma del JWT, titularidad del origen ni validez de la clave; estos requisitos siguen siendo responsabilidad del operador. Un valor público sintácticamente válido no autoriza un despliegue. Las pruebas usan exclusivamente datos sintéticos. La congelación permanece activa.
