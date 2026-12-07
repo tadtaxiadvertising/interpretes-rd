@@ -132,3 +132,114 @@ SQL
 [[ "$(db -c "SELECT to_regclass('public.recruitment_archive_events') IS NULL")" == t ]]
 [[ "$(db -c "SELECT count(*) FROM public.recruitment_candidates")" == 6 ]]
 echo 'Isolated archive journal, transitions, immutability and evidence checks passed.'
+
+
+# Commit only inside the dedicated disposable database for multi-connection
+# tests. The staged source remains rollback-only.
+python3 - "$schema" <<'PY' | db
+import pathlib,sys
+s=pathlib.Path(sys.argv[1]).read_text().rstrip()
+assert s.splitlines().count('BEGIN;')==1
+assert s.splitlines().count('ROLLBACK;')==1 and s.endswith('ROLLBACK;')
+print(s[:-len('ROLLBACK;')]+'COMMIT;')
+PY
+db <<'SQL'
+INSERT INTO public.recruitment_candidates SELECT n,80 FROM generate_series(11,18) n;
+INSERT INTO public.recruitment_applications SELECT n,'REJECTED' FROM generate_series(11,18) n;
+INSERT INTO public.roleplay_sessions VALUES('race-existing',17,'EVALUATED');
+SQL
+record_sql() {
+  printf "INSERT INTO public.recruitment_archive_events(candidate_id,expected_version,request_id,operation,actor_id,reason) VALUES(%s,%s,gen_random_uuid(),'%s','ci-admin','Synthetic concurrent archive reason')" "$1" "$2" "$3"
+}
+db -c "$(record_sql 12 0 archive)"
+db -c "$(record_sql 14 0 archive)"
+workdir="$(mktemp -d)"
+controller=''; writer=''; contender=''
+cleanup() {
+  exec 9>&- || true
+  for pid in "$controller" "$writer" "$contender"; do
+    if [[ -n "$pid" ]]; then kill "$pid" 2>/dev/null || true; wait "$pid" 2>/dev/null || true; fi
+  done
+  rm -rf "$workdir"
+}
+trap cleanup EXIT
+wait_blocked() {
+  local blocked="$1" blocker="$2"
+  for _ in $(seq 1 100); do
+    if [[ "$(db -c "SELECT EXISTS(SELECT 1 FROM pg_stat_activity a JOIN pg_stat_activity b ON b.pid=ANY(pg_blocking_pids(a.pid)) WHERE a.datname=current_database() AND b.datname=current_database() AND a.application_name='$blocked' AND b.application_name='$blocker')")" == t ]]; then return 0; fi
+    sleep .05
+  done
+  echo "Expected lock wait not observed: $blocked / $blocker" >&2
+  return 1
+}
+# Run two transactions with the first suspended after its mutation and
+# prove the second waits for it. No fixed sleep is used as a race assertion.
+race() {
+  local cid="$1" win_sql="$2" lose_sql="$3" finish="$4" expected="$5" message="$6" before="$7" after="$8"
+  local gate=$((71000+cid)) fifo="$workdir/gate-$cid"
+  mkfifo "$fifo"
+  db >"$workdir/controller" 2>&1 <"$fifo" &
+  controller=$!
+  exec 9>"$fifo"
+  printf "SET application_name='archive-controller'; SET statement_timeout='30s'; SELECT pg_advisory_lock(%s);\n" "$gate" >&9
+  local ready=false
+  for _ in $(seq 1 100); do
+    if [[ "$(db -c "SELECT EXISTS(SELECT 1 FROM pg_stat_activity a JOIN pg_locks l ON l.pid=a.pid WHERE a.datname=current_database() AND a.application_name='archive-controller' AND l.locktype='advisory' AND l.granted AND l.objid=$gate)")" == t ]]; then ready=true; break; fi
+    sleep .05
+  done
+  [[ "$ready" == true ]]
+  db -v VERBOSITY=verbose >"$workdir/winner" 2>&1 <<SQL &
+BEGIN ISOLATION LEVEL READ COMMITTED;
+SET LOCAL application_name='archive-winner';
+SET LOCAL statement_timeout='25s';
+$win_sql;
+SELECT pg_advisory_xact_lock($gate);
+$finish;
+SQL
+  writer=$!
+  wait_blocked archive-winner archive-controller
+  [[ "$(db -c "SELECT count(*) FROM public.recruitment_archive_events WHERE candidate_id=$cid")" == "$before" ]]
+  db -v VERBOSITY=verbose >"$workdir/contender" 2>&1 <<SQL &
+BEGIN ISOLATION LEVEL READ COMMITTED;
+SET LOCAL application_name='archive-contender';
+SET LOCAL statement_timeout='25s';
+$lose_sql;
+COMMIT;
+SQL
+  contender=$!
+  wait_blocked archive-contender archive-winner
+  printf "SELECT pg_advisory_unlock(%s);\n\\q\n" "$gate" >&9
+  exec 9>&-
+  wait "$controller"; controller=''
+  wait "$writer"; writer=''
+  if [[ "$expected" == success ]]; then
+    wait "$contender"; contender=''
+  else
+    if wait "$contender"; then
+      contender=''
+      echo "Unexpected concurrent success for fixture $cid" >&2; exit 1
+    fi
+    contender=''
+    grep -Fq '23514' "$workdir/contender"
+    grep -Fq "$message" "$workdir/contender"
+  fi
+  [[ "$(db -c "SELECT count(*) FROM public.recruitment_archive_events WHERE candidate_id=$cid")" == "$after" ]]
+}
+race 11 "$(record_sql 11 0 archive)" "$(record_sql 11 0 archive)" COMMIT conflict 'Archive transition or version conflict' 0 1
+race 12 "$(record_sql 12 1 restore)" "$(record_sql 12 1 restore)" COMMIT conflict 'Archive transition or version conflict' 1 2
+race 13 "$(record_sql 13 0 archive)" "$(record_sql 13 0 archive)" ROLLBACK success '' 0 1
+race 14 "$(record_sql 14 1 restore)" "$(record_sql 14 1 restore)" ROLLBACK success '' 1 2
+# A session writer bypasses the recipient advisory key but takes the FK lock.
+race 15 "INSERT INTO public.roleplay_sessions VALUES('race-insert-first',15,'STARTED')" "$(record_sql 15 0 archive)" COMMIT conflict 'Archive has active or unknown roleplay sessions' 0 0
+race 16 "INSERT INTO public.roleplay_sessions VALUES('race-insert-rollback',16,'STARTED')" "$(record_sql 16 0 archive)" ROLLBACK success '' 0 1
+# Existing row mutation must also be reread after the share lock.
+race 17 "UPDATE public.roleplay_sessions SET status='STARTED' WHERE id='race-existing'" "$(record_sql 17 0 archive)" COMMIT conflict 'Archive has active or unknown roleplay sessions' 0 0
+# Explicit negative control: the journal is NOT an operational fence yet.
+# When archive commits first, a non-cooperating writer can still insert.
+race 18 "$(record_sql 18 0 archive)" "INSERT INTO public.roleplay_sessions VALUES('race-archive-first',18,'STARTED')" COMMIT success '' 0 1
+[[ "$(db -c "SELECT string_agg(candidate_id::text||':'||version::text||':'||operation,',' ORDER BY candidate_id,version) FROM public.recruitment_archive_events")" == '11:1:archive,12:1:archive,12:2:restore,13:1:archive,14:1:archive,14:2:restore,16:1:archive,18:1:archive' ]]
+[[ "$(db -c "SELECT count(*) FROM public.recruitment_candidates WHERE id BETWEEN 11 AND 18 AND result_roleplay=80")" == 8 ]]
+[[ "$(db -c "SELECT count(*) FROM public.recruitment_applications WHERE candidate_id BETWEEN 11 AND 18 AND status='REJECTED'")" == 8 ]]
+[[ "$(db -c "SELECT count(*) FROM public.roleplay_sessions WHERE id='race-archive-first' AND recruitment_candidate_id=18 AND status='STARTED'")" == 1 ]]
+[[ "$(db -c "SELECT count(*) FROM public.roleplay_sessions WHERE id='race-insert-rollback'")" == 0 ]]
+echo 'Isolated archive concurrency checks passed; negative control confirms operational writer fence still required.'
