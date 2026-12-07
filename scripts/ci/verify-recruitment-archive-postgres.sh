@@ -41,8 +41,8 @@ SELECT 'ci-admin',c.id,o.operation FROM public.recruitment_candidates c CROSS JO
 INSERT INTO public.recruitment_archive_permissions(actor_id,candidate_id,operation) VALUES('ci-archive-only',1,'archive');
 CREATE FUNCTION pg_temp.record_archive(c integer,v integer,op text,actor text DEFAULT 'ci-admin',k uuid DEFAULT gen_random_uuid(),why text DEFAULT 'Synthetic archive reason')
 RETURNS void LANGUAGE sql AS $f$
-  INSERT INTO public.recruitment_archive_events(candidate_id,expected_version,version,request_id,operation,actor_id,reason,recorded_at,db_session_role,db_effective_role)
-  VALUES(c,v,999,k,op,actor,why,'2000-01-01T00:00:00Z','forged','forged')
+  INSERT INTO public.recruitment_archive_events(candidate_id,expected_version,version,request_id,operation,actor_id,grant_id,reason,recorded_at,db_session_role,db_effective_role)
+  VALUES(c,v,999,k,op,actor,999999,why,'2000-01-01T00:00:00Z','forged','forged')
 $f$;
 DO $test$
 DECLARE r text; c integer; k uuid:=gen_random_uuid();
@@ -265,11 +265,13 @@ assert s.splitlines().count('ROLLBACK;')==1 and s.endswith('ROLLBACK;')
 print(s[:-len('ROLLBACK;')]+'COMMIT;')
 PY
 db <<'SQL'
-INSERT INTO public.recruitment_candidates SELECT n,80 FROM generate_series(11,30) n;
-INSERT INTO public.recruitment_applications SELECT n,'REJECTED' FROM generate_series(11,30) n;
+INSERT INTO public.recruitment_candidates SELECT n,80 FROM generate_series(11,34) n;
+INSERT INTO public.recruitment_applications SELECT n,'REJECTED' FROM generate_series(11,34) n;
 INSERT INTO public.roleplay_sessions VALUES('race-existing',17,'EVALUATED'),('race-reassign-source',25,'EVALUATED'),('race-delete-first',26,'EVALUATED'),('race-delete-rollback',27,'EVALUATED'),('race-archive-delete',28,'EVALUATED');
 INSERT INTO public.recruitment_archive_permissions(actor_id,candidate_id,operation)
 SELECT 'ci-admin',c.id,o.operation FROM public.recruitment_candidates c CROSS JOIN (VALUES('archive'),('restore')) o(operation);
+INSERT INTO public.rbac_users VALUES('ci-race-demotion','ADMIN');
+INSERT INTO public.recruitment_archive_permissions(actor_id,candidate_id,operation) VALUES('ci-race-demotion',34,'archive');
 SQL
 record_sql() {
   printf "INSERT INTO public.recruitment_archive_events(candidate_id,expected_version,request_id,operation,actor_id,reason) VALUES(%s,%s,gen_random_uuid(),'%s','ci-admin','Synthetic concurrent archive reason')" "$1" "$2" "$3"
@@ -385,12 +387,20 @@ race 27 "DELETE FROM public.roleplay_sessions WHERE id='race-delete-rollback'" "
 race 28 "$(record_sql 28 0 archive)" "DELETE FROM public.roleplay_sessions WHERE id='race-archive-delete'" COMMIT conflict 'Archived candidate forbids historical child deletion' 0 1
 race 29 "DELETE FROM public.recruitment_applications WHERE candidate_id=29" "$(record_sql 29 0 archive)" COMMIT conflict 'Archive requires a closed non-hired application' 0 0
 race 30 "DELETE FROM public.recruitment_applications WHERE candidate_id=30" "$(record_sql 30 0 archive)" ROLLBACK success '' 0 1
+# Permission rows and live role are locked until the event commits.
+race 31 "$(record_sql 31 0 archive)" "DELETE FROM public.recruitment_archive_permissions WHERE actor_id='ci-admin' AND candidate_id=31 AND operation='archive'" COMMIT success '' 0 1
+race 32 "DELETE FROM public.recruitment_archive_permissions WHERE actor_id='ci-admin' AND candidate_id=32 AND operation='archive'" "$(record_sql 32 0 archive)" COMMIT conflict 'Archive operation entitlement unavailable' 0 0
+race 33 "DELETE FROM public.recruitment_archive_permissions WHERE actor_id='ci-admin' AND candidate_id=33 AND operation='archive'" "$(record_sql 33 0 archive)" ROLLBACK success '' 0 1
+race 34 "UPDATE public.rbac_users SET role='HOLDER' WHERE id='ci-race-demotion'" "INSERT INTO public.recruitment_archive_events(candidate_id,expected_version,request_id,operation,actor_id,reason) VALUES(34,0,gen_random_uuid(),'archive','ci-race-demotion','Synthetic concurrent demotion')" COMMIT conflict 'Archive actor unavailable' 0 0
+[[ "$(db -c "SELECT count(*) FROM public.recruitment_archive_permissions WHERE actor_id='ci-admin' AND candidate_id IN(31,32) AND operation='archive'")" == 0 ]]
+[[ "$(db -c "SELECT count(*) FROM public.recruitment_archive_events WHERE candidate_id=31 AND grant_id>0")" == 1 ]]
+[[ "$(db -c "SELECT count(*) FROM public.recruitment_archive_permissions WHERE actor_id='ci-race-demotion'")" == 0 ]]
 [[ "$(db -c "SELECT count(*) FROM public.roleplay_sessions WHERE id='race-delete-first'")" == 0 ]]
 [[ "$(db -c "SELECT count(*) FROM public.roleplay_sessions WHERE id IN('race-delete-rollback','race-archive-delete') AND status='EVALUATED'")" == 2 ]]
 [[ "$(db -c "SELECT count(*) FROM public.recruitment_applications WHERE candidate_id=29")" == 0 ]]
-[[ "$(db -c "SELECT string_agg(candidate_id::text||':'||version::text||':'||operation,',' ORDER BY candidate_id,version) FROM public.recruitment_archive_events")" == '11:1:archive,12:1:archive,12:2:restore,13:1:archive,14:1:archive,14:2:restore,16:1:archive,18:1:archive,20:1:archive,20:2:restore,21:1:archive,24:1:archive,26:1:archive,27:1:archive,28:1:archive,30:1:archive' ]]
-[[ "$(db -c "SELECT count(*) FROM public.recruitment_candidates WHERE id BETWEEN 11 AND 30 AND result_roleplay=80")" == 20 ]]
-[[ "$(db -c "SELECT count(*) FROM public.recruitment_applications WHERE candidate_id BETWEEN 11 AND 30 AND status='REJECTED'")" == 18 ]]
+[[ "$(db -c "SELECT string_agg(candidate_id::text||':'||version::text||':'||operation,',' ORDER BY candidate_id,version) FROM public.recruitment_archive_events")" == '11:1:archive,12:1:archive,12:2:restore,13:1:archive,14:1:archive,14:2:restore,16:1:archive,18:1:archive,20:1:archive,20:2:restore,21:1:archive,24:1:archive,26:1:archive,27:1:archive,28:1:archive,30:1:archive,31:1:archive,33:1:archive' ]]
+[[ "$(db -c "SELECT count(*) FROM public.recruitment_candidates WHERE id BETWEEN 11 AND 34 AND result_roleplay=80")" == 24 ]]
+[[ "$(db -c "SELECT count(*) FROM public.recruitment_applications WHERE candidate_id BETWEEN 11 AND 34 AND status='REJECTED'")" == 22 ]]
 [[ "$(db -c "SELECT count(*) FROM public.recruitment_applications WHERE candidate_id=23 AND status='APPLIED'")" == 1 ]]
 [[ "$(db -c "SELECT count(*) FROM public.roleplay_sessions WHERE id IN('race-archive-first','race-insert-rollback','race-restore-rollback')")" == 0 ]]
 [[ "$(db -c "SELECT count(*) FROM public.roleplay_sessions WHERE (id='race-archive-rollback' AND recruitment_candidate_id=19 AND status='STARTED') OR (id='race-restore-first' AND recruitment_candidate_id=20 AND status='DRAFT') OR (id='race-reassign-source' AND recruitment_candidate_id=25 AND status='EVALUATED')")" == 3 ]]
