@@ -168,7 +168,7 @@ describe.skipIf(!enabled)('isolated QA revision reader Prisma pilot', () => {
     `;
     expect(identity).toEqual([{name:'roleplay_qa_revision_test',port:5432}]);
     try{
-      await writer.$executeRaw`INSERT INTO public.recruitment_candidates(id,result_roleplay) VALUES(74,NULL),(75,NULL)`;
+      await writer.$executeRaw`INSERT INTO public.recruitment_candidates(id,result_roleplay) VALUES(74,NULL),(75,NULL),(76,NULL),(77,NULL)`;
       const otherPid=await pid(competitor);
 
       // Insertion first: hold the FK KEY SHARE lock without taking the
@@ -206,17 +206,59 @@ describe.skipIf(!enabled)('isolated QA revision reader Prisma pilot', () => {
       try{
         expect(await deleteCandidateWithoutRoleplayHistory(heldDb,75)).toEqual({outcome:'deleted'});
         const result=await creation;
-        expect(result).toMatchObject({ok:false,error:{code:'P2010',meta:{code:'23503'}}});
+        // Prisma's pinned pg adapter nests the original SQLSTATE in cause.
+        // Check the exact FK too: unrelated constraint failures are not proof.
+        expect(result).toMatchObject({ok:false,error:{code:'P2010',meta:{driverAdapterError:{
+          cause:{kind:'ForeignKeyConstraintViolation',originalCode:'23503',constraint:{index:'ci_roleplay_candidate_fk'}},
+        }}}});
       }finally{if(creation)await creation;}
       expect(await writer.$queryRaw<{id:number}[]>`SELECT id FROM public.recruitment_candidates WHERE id=75`).toEqual([]);
       expect(await writer.$queryRaw<{id:string}[]>`
         SELECT id FROM public.roleplay_sessions WHERE id='synthetic-delete-race-delete-first'
       `).toEqual([]);
+      // Insertion rolls back: deletion must see no committed history.
+      let afterAbortedInsert:ReturnType<typeof settle<Awaited<ReturnType<typeof deleteCandidateWithoutRoleplayHistory>>>>|undefined;
+      try{
+        await expect(writer.$transaction(async tx=>{
+          await insert(tx,76,'synthetic-delete-race-insert-rollback');
+          afterAbortedInsert=settle(deleteCandidateWithoutRoleplayHistory(competitor,76));
+          await observe(tx,otherPid,await pid(tx));
+          throw new Error('rollback synthetic insertion');
+        },{isolationLevel:'ReadCommitted',timeout:10000})).rejects.toThrow('rollback synthetic insertion');
+        expect(await afterAbortedInsert).toEqual({ok:true,value:{outcome:'deleted'}});
+      }finally{if(afterAbortedInsert)await afterAbortedInsert;}
+      expect(await writer.$queryRaw<{id:number}[]>`SELECT id FROM public.recruitment_candidates WHERE id=76`).toEqual([]);
+      expect(await writer.$queryRaw<{id:string}[]>`
+        SELECT id FROM public.roleplay_sessions WHERE id='synthetic-delete-race-insert-rollback'
+      `).toEqual([]);
+
+      // Deletion rolls back: the waiting FK-backed INSERT must succeed,
+      // preserving the restored parent and its new session ownership.
+      let afterAbortedDelete:ReturnType<typeof settle<void>>|undefined;
+      const rollbackDb={
+        $transaction:async (callback:(tx:Tx)=>Promise<unknown>)=>writer.$transaction(async tx=>{
+          expect(await callback(tx)).toEqual({outcome:'deleted'});
+          afterAbortedDelete=settle(competitor.$transaction(other=>insert(other,77,'synthetic-delete-race-delete-rollback'),
+            {isolationLevel:'ReadCommitted',timeout:10000}));
+          await observe(tx,otherPid,await pid(tx));
+          throw new Error('rollback synthetic deletion');
+        },{isolationLevel:'ReadCommitted',timeout:10000}),
+      } as unknown as Pick<PrismaClient,'$transaction'>;
+      try{
+        await expect(deleteCandidateWithoutRoleplayHistory(rollbackDb,77)).rejects.toThrow('rollback synthetic deletion');
+        expect(await afterAbortedDelete).toEqual({ok:true,value:undefined});
+      }finally{if(afterAbortedDelete)await afterAbortedDelete;}
+      expect(await writer.$queryRaw<{id:number}[]>`SELECT id FROM public.recruitment_candidates WHERE id=77`).toEqual([{id:77}]);
+      expect(await writer.$queryRaw<{owner:number}[]>`
+        SELECT recruitment_candidate_id AS owner FROM public.roleplay_sessions
+        WHERE id='synthetic-delete-race-delete-rollback'
+      `).toEqual([{owner:77}]);
+      expect(await deleteCandidateWithoutRoleplayHistory(writer,77)).toEqual({outcome:'protected'});
     }finally{
       // Only the synthetic IDs introduced above, in the isolated CI DB.
       try{
-        await writer.$executeRaw`DELETE FROM public.roleplay_sessions WHERE id IN('synthetic-delete-race-insert-first','synthetic-delete-race-delete-first')`;
-        await writer.$executeRaw`DELETE FROM public.recruitment_candidates WHERE id IN(74,75)`;
+        await writer.$executeRaw`DELETE FROM public.roleplay_sessions WHERE id IN('synthetic-delete-race-insert-first','synthetic-delete-race-delete-first','synthetic-delete-race-insert-rollback','synthetic-delete-race-delete-rollback')`;
+        await writer.$executeRaw`DELETE FROM public.recruitment_candidates WHERE id IN(74,75,76,77)`;
       }finally{await Promise.all([writer.$disconnect(),competitor.$disconnect()]);}
     }
   },30000);
