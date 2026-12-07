@@ -314,8 +314,9 @@ race 24 "$(record_sql 24 0 archive)" "UPDATE public.roleplay_sessions SET recrui
 # Deletion first: archive must wait for the candidate lock and re-read.
 race 26 "DELETE FROM public.roleplay_sessions WHERE id='race-delete-first'" "$(record_sql 26 0 archive)" COMMIT success '' 0 1
 race 27 "DELETE FROM public.roleplay_sessions WHERE id='race-delete-rollback'" "$(record_sql 27 0 archive)" ROLLBACK success '' 0 1
-# Archive first: a child deletion already holds its row lock and must fail NOWAIT.
-race 28 "$(record_sql 28 0 archive)" "DELETE FROM public.roleplay_sessions WHERE id='race-archive-delete'" COMMIT nowait '' 0 1
+# Archive first: the archive holds a SHARE lock on the existing session.
+# DELETE waits on that row before its trigger can run and must re-read the marker.
+race 28 "$(record_sql 28 0 archive)" "DELETE FROM public.roleplay_sessions WHERE id='race-archive-delete'" COMMIT conflict 'Archived candidate forbids historical child deletion' 0 1
 race 29 "DELETE FROM public.recruitment_applications WHERE candidate_id=29" "$(record_sql 29 0 archive)" COMMIT conflict 'Archive requires a closed non-hired application' 0 0
 race 30 "DELETE FROM public.recruitment_applications WHERE candidate_id=30" "$(record_sql 30 0 archive)" ROLLBACK success '' 0 1
 [[ "$(db -c "SELECT count(*) FROM public.roleplay_sessions WHERE id='race-delete-first'")" == 0 ]]
