@@ -25,6 +25,7 @@ import {
 import type { RecruitmentApplicationStatus } from '@/lib/prisma-types';
 import { inviteCandidateAuthUser } from '@/lib/supabase/auth-users';
 import { safeServerErrorCategory } from '@/lib/security/safe-server-error';
+import { deleteCandidateWithoutRoleplayHistory } from '@/lib/recruitment/delete-candidate-without-roleplay-history';
 
 const db = prisma;
 
@@ -632,39 +633,24 @@ export async function updateRecruitmentCandidateAction(input: unknown): Promise<
 
 /**
  * ACTION: Delete Candidate (admin).
- *
- * Active roleplay sessions are cancelled in the same transaction so a
- * deleted candidate can no longer be resumable/submittable through a stale
- * `roleplay_session` cookie.
+ * Preserve linked roleplay evidence and legacy QA scores. Both deletion
+ * surfaces share the same candidate transaction boundary.
  */
 export async function deleteCandidate(id: number): Promise<ActionResult> {
   const auth = await validateAction('admin');
   if ('error' in auth) return { success: false, error: auth.error, code: auth.code };
 
   try {
-    await db.$transaction(async (tx) => {
-      await tx.roleplaySession.updateMany({
-        where: {
-          recruitmentCandidateId: id,
-          status: { notIn: ['CANCELLED', 'EXPIRED'] },
-        },
-        data: { status: 'CANCELLED' },
-      });
-      await tx.recruitmentCandidate.delete({
-        where: { id },
-        select: { id: true },
-      });
-    });
-
+    const result=await deleteCandidateWithoutRoleplayHistory(db,id);
+    if(result.outcome==='invalid') return {success:false,error:'Invalid candidate id',code:'BAD_REQUEST'};
+    if(result.outcome==='missing') return {success:false,error:'Candidate not found',code:'NOT_FOUND'};
+    if(result.outcome==='protected') return {success:false,error:'No se puede eliminar un candidato con historial de roleplay.',code:'CONFLICT'};
+    if(result.outcome!=='deleted') return {success:false,error:'El expediente cambió durante la operación. Inténtalo nuevamente.',code:'CONFLICT'};
     revalidatePath('/recruitment');
     return { success: true };
   } catch (error) {
-    console.error('Error in deleteCandidate action:', error);
-    return {
-      success: false,
-      error: 'Failed to delete candidate',
-      code: 'INTERNAL_ERROR',
-    };
+    console.error('Error in deleteCandidate action:', safeServerErrorCategory(error));
+    return {success:false,error:'Failed to delete candidate',code:'INTERNAL_ERROR'};
   }
 }
 
