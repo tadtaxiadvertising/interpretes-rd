@@ -9,6 +9,7 @@ import {
   XCircle
 } from 'lucide-react';
 import prisma from '@/lib/prisma';
+import { validateAction } from '@/lib/auth/actions';
 import { cn } from '@/lib/utils';
 import {
   candidateStatusDisplay,
@@ -23,6 +24,8 @@ import { ExportCandidatesButton } from '@/components/ExportCandidatesButton';
 import { CandidateActions } from '@/components/CandidateActions';
 import { CandidateDirectoryResults } from '@/components/recruitment/CandidateDirectoryResults';
 import Link from 'next/link';
+import { CandidateGlobalSearch } from '@/components/recruitment/CandidateGlobalSearch';
+import { parseFocusedCandidate } from '@/lib/recruitment/candidate-global-search';
 import { DIRECTORY_VIEWS, DIRECTORY_PAGE_SIZE, DIRECTORY_MAX_PAGE, candidateDirectoryWhere, parseDirectoryView, parseDirectoryPage, directoryPageHref, type DirectoryView } from '@/lib/recruitment/candidate-directory';
 
 interface Candidate {
@@ -47,13 +50,21 @@ interface Stat {
 
 export const dynamic = 'force-dynamic';
 
-async function getCandidates(view:DirectoryView,page:number): Promise<{rows:Candidate[];hasNext:boolean} | null> {
+async function getCandidates(view:DirectoryView,page:number,focusedId:number|null): Promise<{rows:Candidate[];hasNext:boolean} | null> {
   try {
+    // A focused identifier is a new direct lookup surface; verify the
+    // administrator independently of the parent layout before reading it.
+    if(focusedId!==null){
+      const auth=await validateAction('admin');
+      if('error' in auth||auth.user.role!=='admin'||!auth.user.profileId)return null;
+      const profile=await prisma.userProfile.findUnique({where:{id:auth.user.profileId},select:{id:true,role:true}});
+      if(!profile||profile.id!==auth.user.profileId||profile.role!=='admin')return null;
+    }
     const candidates = await prisma.recruitmentCandidate.findMany({
-      where: candidateDirectoryWhere(view),
+      where: focusedId===null?candidateDirectoryWhere(view):{id:focusedId},
       orderBy: [{ createdAt: 'desc' },{ id:'desc' }],
-      skip:(page-1)*DIRECTORY_PAGE_SIZE,
-      take:DIRECTORY_PAGE_SIZE+1,
+      skip:focusedId===null?(page-1)*DIRECTORY_PAGE_SIZE:0,
+      take:focusedId===null?DIRECTORY_PAGE_SIZE+1:1,
       include: {
         applications: { select: { status: true }, take: 1, orderBy: { createdAt: 'desc' as const } },
       },
@@ -71,13 +82,16 @@ async function getCandidates(view:DirectoryView,page:number): Promise<{rows:Cand
   }
 }
 
-export default async function RecruitmentPage({searchParams}: {searchParams:Promise<{view?:string|string[];page?:string|string[]}>}) {
+export default async function RecruitmentPage({searchParams}: {searchParams:Promise<{view?:string|string[];page?:string|string[];candidate?:string|string[]}>}) {
   const params=await searchParams;
-  const view=parseDirectoryView(params.view);
-  const page=parseDirectoryPage(params.page);
-  const result=await getCandidates(view,page);
+  const focusedId=parseFocusedCandidate(params.candidate);
+  const invalidFocus=params.candidate!==undefined&&focusedId===null;
+  const focused=focusedId!==null;
+  const view=focused?'all':parseDirectoryView(params.view);
+  const page=focused?1:parseDirectoryPage(params.page);
+  const result=invalidFocus?null:await getCandidates(view,page,focusedId);
   const candidates=result?.rows??[];
-  const heading=DIRECTORY_VIEWS.find(item=>item.key===view)!.heading;
+  const heading=focused?'Expediente localizado':DIRECTORY_VIEWS.find(item=>item.key===view)!.heading;
 
   const inInterviewCount = candidates.filter((c) => isInInterview(c.applicationStatus)).length;
   const hiredCount = candidates.filter((c) => isHired(c.applicationStatus)).length;
@@ -119,20 +133,22 @@ export default async function RecruitmentPage({searchParams}: {searchParams:Prom
         ))}
       </div>}
 
+      <CandidateGlobalSearch/>
       {/* Candidates List */}
       <div className="glass rounded-3xl overflow-visible">
         <nav aria-label="Vistas del directorio" className="flex flex-wrap gap-2 border-b border-[var(--border)] p-4 sm:px-6">
           {DIRECTORY_VIEWS.map(item=>(
             <Link key={item.key} href={directoryPageHref(item.key,1)}
-              aria-current={view===item.key?'page':undefined}
+              aria-current={!focused&&view===item.key?'page':undefined}
               className={cn('rounded-xl px-4 py-2 text-sm font-semibold transition-colors focus-visible:outline-2 focus-visible:outline-offset-2',
                 view===item.key?'bg-[var(--theme-hover)] text-[var(--foreground)] border border-[var(--border)]':'text-[var(--text-secondary)] hover:bg-[var(--theme-hover)]')}>
               {item.label}
             </Link>
           ))}
         </nav>
-        {result===null?<p role="alert" className="p-6 text-sm text-[var(--theme-danger)]">No se pudo cargar el directorio. Actualiza la página para reintentar.</p>:
-          <><CandidateDirectoryResults key={view+':'+page} heading={heading} rows={candidates.map(candidate=>{
+        {focused&&<div className="border-b border-[var(--border)] px-6 py-3"><Link href="/recruitment" className="text-sm font-semibold text-[var(--theme-link)] focus-visible:outline-2">Volver al directorio</Link></div>}
+        {invalidFocus?<p role="alert" className="p-6 text-sm text-[var(--theme-danger)]">Identificador de expediente inválido.</p>:result===null?<p role="alert" className="p-6 text-sm text-[var(--theme-danger)]">No se pudo cargar el directorio. Actualiza la página para reintentar.</p>:
+          <><CandidateDirectoryResults key={focused?'candidate:'+focusedId:view+':'+page} heading={heading} rows={candidates.map(candidate=>{
             const display=candidateStatusDisplay(candidate.applicationStatus);
             return {id:candidate.id,searchText:[candidate.name,candidate.email,candidate.telefono,candidate.pais,display.label].filter(Boolean).join(' '),content:<>
                 <td className="py-6 px-8">
@@ -194,7 +210,7 @@ export default async function RecruitmentPage({searchParams}: {searchParams:Prom
                 </td>
             </>};
           })}/>
-          <nav aria-label="Paginación de candidatos" className="flex flex-wrap items-center justify-between gap-3 border-t border-[var(--border)] p-4 sm:px-6">
+          {!focused&&<nav aria-label="Paginación de candidatos" className="flex flex-wrap items-center justify-between gap-3 border-t border-[var(--border)] p-4 sm:px-6">
             <p className="text-sm text-[var(--text-secondary)]">Página {page} · {candidates.length} expedientes</p>
             <div className="flex flex-wrap items-center gap-2">
               {page>1&&<Link href={directoryPageHref(view,1)} className="theme-action-secondary rounded-xl px-3 py-2 text-sm">Primera</Link>}
@@ -202,7 +218,7 @@ export default async function RecruitmentPage({searchParams}: {searchParams:Prom
               {result.hasNext&&page<DIRECTORY_MAX_PAGE?<Link href={directoryPageHref(view,page+1)} className="theme-action-primary rounded-xl px-3 py-2 text-sm">Siguiente</Link>:<span aria-disabled="true" className="px-3 py-2 text-sm text-[var(--text-tertiary)]">Siguiente</span>}
             </div>
             {result.hasNext&&page===DIRECTORY_MAX_PAGE&&<p className="w-full text-xs text-[var(--text-secondary)]">Límite de navegación alcanzado. Selecciona una vista más específica.</p>}
-          </nav></>}
+          </nav>}</>}
       </div>
     </div>
   );

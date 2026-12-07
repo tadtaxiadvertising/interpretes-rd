@@ -1,9 +1,11 @@
 import { renderToStaticMarkup } from 'react-dom/server';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-const m = vi.hoisted(() => ({ candidates: vi.fn() }));
+const m = vi.hoisted(() => ({ candidates: vi.fn(),auth:vi.fn(),profile:vi.fn() }));
+vi.mock('@/lib/auth/actions',()=>({validateAction:m.auth}));
+vi.mock('@/components/recruitment/CandidateGlobalSearch',()=>({CandidateGlobalSearch:()=> <div>Buscar en todo el directorio</div>}));
 vi.mock('@/lib/prisma', () => ({
-  default: { recruitmentCandidate: { findMany: m.candidates } },
+  default: { recruitmentCandidate: { findMany: m.candidates },userProfile:{findUnique:m.profile} },
 }));
 vi.mock('@/components/AddCandidateButton', () => ({
   AddCandidateButton: () => <button type="button">Agregar</button>,
@@ -17,7 +19,11 @@ vi.mock('@/components/CandidateActions', () => ({
 import RecruitmentPage from './page';
 
 describe('Recruitment administration theme layout', () => {
-  beforeEach(() => m.candidates.mockReset());
+  beforeEach(()=>{
+    vi.resetAllMocks();
+    m.auth.mockResolvedValue({user:{role:'admin',profileId:'profile-1'}});
+    m.profile.mockResolvedValue({id:'profile-1',role:'admin'});
+  });
 
   it('fits the candidate list in a horizontally scrollable region without changing data', async () => {
     m.candidates.mockResolvedValue([{
@@ -77,6 +83,32 @@ describe('Recruitment administration theme layout', () => {
     expect(html).toContain('/recruitment?view=active&amp;page=2');
     expect(html).toContain('Primera');
     expect(html).not.toContain('page=4');
+  });
+
+  it('opens one authorized candidate without scanning another directory page',async()=>{
+    m.candidates.mockResolvedValue([{id:42,name:'Located candidate',email:'example@test.invalid',telefono:null,pais:null,resultRoleplay:null,applications:[{status:'HIRED'}]}]);
+    const html=renderToStaticMarkup(await RecruitmentPage({searchParams:Promise.resolve({candidate:'42',page:'99',view:'active'})}));
+    expect(m.auth).toHaveBeenCalledWith('admin');
+    expect(m.profile).toHaveBeenCalledWith({where:{id:'profile-1'},select:{id:true,role:true}});
+    expect(m.candidates).toHaveBeenCalledWith(expect.objectContaining({where:{id:42},skip:0,take:1}));
+    expect(html).toContain('Expediente localizado');
+    expect(html).toContain('Located candidate');
+    expect(html).toContain('Volver al directorio');
+    expect(html).not.toContain('Paginación de candidatos');
+  });
+  it('does not perform a broad query on malformed or repeated focus identifiers',async()=>{
+    for(const candidate of ['0','abc',['1','2']]){
+      const html=renderToStaticMarkup(await RecruitmentPage({searchParams:Promise.resolve({candidate})}));
+      expect(html).toContain('Identificador de expediente inválido.');
+    }
+    expect(m.candidates).not.toHaveBeenCalled();
+  });
+  it('denies focused candidate reads without an authorized linked admin profile',async()=>{
+    m.profile.mockResolvedValue({id:'profile-1',role:'candidate'});
+    const html=renderToStaticMarkup(await RecruitmentPage({searchParams:Promise.resolve({candidate:'42'})}));
+    expect(html).toContain('No se pudo cargar el directorio.');
+    expect(m.candidates).not.toHaveBeenCalled();
+    expect(html).not.toContain('Exportar');
   });
 
 });
