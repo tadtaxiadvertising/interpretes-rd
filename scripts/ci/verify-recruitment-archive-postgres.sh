@@ -544,14 +544,17 @@ SQL
 [[ "$(db -c "SELECT to_regclass('public.recruitment_archive_events') IS NULL AND to_regclass('public.recruitment_archive_requests') IS NULL")" == t ]]
 echo 'Isolated prepared request binding checks passed.'
 
-# Commit only inside the dedicated disposable database for multi-connection
-# tests. The staged source remains rollback-only.
-python3 - "$schema" <<'PY' | db
+# Commit both designs only inside the dedicated disposable database.
+# Every multi-connection event below must use an already committed request.
+python3 - "$schema" "$binding" <<'PY' | db
 import pathlib,sys
-s=pathlib.Path(sys.argv[1]).read_text().rstrip()
-assert s.splitlines().count('BEGIN;')==1
-assert s.splitlines().count('ROLLBACK;')==1 and s.endswith('ROLLBACK;')
-print(s[:-len('ROLLBACK;')]+'COMMIT;')
+print('BEGIN;')
+for path in sys.argv[1:]:
+    s=pathlib.Path(path).read_text().splitlines()
+    assert s.count('BEGIN;')==1 and s.count('ROLLBACK;')==1
+    assert s[-1]=='ROLLBACK;'
+    print('\n'.join(line for line in s if line not in ('BEGIN;','ROLLBACK;')))
+print('COMMIT;')
 PY
 db <<'SQL'
 INSERT INTO public.recruitment_candidates SELECT n,80 FROM generate_series(11,34) n;
@@ -563,10 +566,13 @@ INSERT INTO public.rbac_users VALUES('ci-race-demotion','ADMIN');
 INSERT INTO public.recruitment_archive_permissions(actor_id,candidate_id,operation) VALUES('ci-race-demotion',34,'archive');
 SQL
 record_sql() {
-  local prepared
-  prepared="$(db -c "SELECT grant_id FROM public.recruitment_archive_permissions WHERE actor_id='ci-admin' AND candidate_id=$1 AND operation='$3'")"
-  [[ "$prepared" =~ ^[1-9][0-9]*$ ]] || return 1
-  printf "INSERT INTO public.recruitment_archive_events(candidate_id,expected_version,request_id,operation,actor_id,expected_grant_id,reason) VALUES(%s,%s,gen_random_uuid(),'%s','ci-admin',%s,'Synthetic concurrent archive reason')" "$1" "$2" "$3" "$prepared"
+  local prepared actor="${4:-ci-admin}"
+  # Only synthetic fixture values. Preparation commits before either contender
+  # starts; execution uses exactly the persisted payload, never the live grant.
+  [[ "$1" =~ ^[1-9][0-9]*$ && "$2" =~ ^[0-9]+$ && "$3" =~ ^(archive|restore)$ && "$actor" =~ ^(ci-admin|ci-race-demotion)$ ]] || return 1
+  prepared="$(db -c "INSERT INTO public.recruitment_archive_requests(request_id,candidate_id,expected_version,operation,actor_id,reason) VALUES(gen_random_uuid(),$1,$2,'$3','$actor','Synthetic concurrent archive reason') RETURNING request_id")" || return 1
+  [[ "$prepared" =~ ^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$ ]] || return 1
+  printf "INSERT INTO public.recruitment_archive_events(candidate_id,expected_version,request_id,operation,actor_id,expected_grant_id,reason) SELECT candidate_id,expected_version,request_id,operation,actor_id,expected_grant_id,reason FROM public.recruitment_archive_requests WHERE request_id='%s'::uuid" "$prepared"
 }
 db -c "$(record_sql 12 0 archive)"
 db -c "$(record_sql 14 0 archive)"
@@ -595,6 +601,7 @@ wait_blocked() {
 # prove the second waits for it. No fixed sleep is used as a race assertion.
 race() {
   local cid="$1" win_sql="$2" lose_sql="$3" finish="$4" expected="$5" message="$6" before="$7" after="$8"
+  [[ -n "$win_sql" && -n "$lose_sql" ]] || { echo 'Missing prepared race statement' >&2; return 1; }
   local gate=$((71000+cid)) fifo="$workdir/gate-$cid"
   mkfifo "$fifo"
   db >"$workdir/controller" 2>&1 <"$fifo" &
@@ -683,9 +690,7 @@ race 30 "DELETE FROM public.recruitment_applications WHERE candidate_id=30" "$(r
 race 31 "$(record_sql 31 0 archive)" "DELETE FROM public.recruitment_archive_permissions WHERE actor_id='ci-admin' AND candidate_id=31 AND operation='archive'" COMMIT success '' 0 1
 race 32 "DELETE FROM public.recruitment_archive_permissions WHERE actor_id='ci-admin' AND candidate_id=32 AND operation='archive'" "$(record_sql 32 0 archive)" COMMIT conflict 'Archive operation entitlement unavailable' 0 0
 race 33 "DELETE FROM public.recruitment_archive_permissions WHERE actor_id='ci-admin' AND candidate_id=33 AND operation='archive'" "$(record_sql 33 0 archive)" ROLLBACK success '' 0 1
-demotion_grant="$(db -c "SELECT grant_id FROM public.recruitment_archive_permissions WHERE actor_id='ci-race-demotion' AND candidate_id=34 AND operation='archive'")"
-[[ "$demotion_grant" =~ ^[1-9][0-9]*$ ]]
-race 34 "UPDATE public.rbac_users SET role='HOLDER' WHERE id='ci-race-demotion'" "INSERT INTO public.recruitment_archive_events(candidate_id,expected_version,request_id,operation,actor_id,expected_grant_id,reason) VALUES(34,0,gen_random_uuid(),'archive','ci-race-demotion',$demotion_grant,'Synthetic concurrent demotion')" COMMIT conflict 'Archive actor unavailable' 0 0
+race 34 "UPDATE public.rbac_users SET role='HOLDER' WHERE id='ci-race-demotion'" "$(record_sql 34 0 archive ci-race-demotion)" COMMIT conflict 'Archive actor unavailable' 0 0
 [[ "$(db -c "SELECT count(*) FROM public.recruitment_archive_permissions WHERE actor_id='ci-admin' AND candidate_id IN(31,32) AND operation='archive'")" == 0 ]]
 [[ "$(db -c "SELECT count(*) FROM public.recruitment_archive_events WHERE candidate_id=31 AND grant_id>0")" == 1 ]]
 [[ "$(db -c "SELECT count(*) FROM public.recruitment_archive_permissions WHERE actor_id='ci-race-demotion'")" == 0 ]]
@@ -716,4 +721,25 @@ grep -Fq 'Archive writer visibility unavailable' "$workdir/repeatable-read"
 [[ "$(db -c "SELECT count(*) FROM public.recruitment_archive_permission_events WHERE actor_id='ci-race-demotion' AND candidate_id=34 AND operation='archive' AND change='revoke'")" == 1 ]]
 [[ "$(db -c "SELECT count(*) FROM public.recruitment_archive_events e WHERE NOT EXISTS(SELECT 1 FROM public.recruitment_archive_permission_events g WHERE g.grant_id=e.grant_id AND g.change='grant' AND g.actor_id=e.actor_id AND g.candidate_id=e.candidate_id AND g.operation=e.operation)")" == 0 ]]
 [[ "$(db -c "SELECT count(*) FROM public.recruitment_archive_events WHERE expected_grant_id IS DISTINCT FROM grant_id")" == 0 ]]
-echo 'Isolated archive concurrency, writer fence and entitlement audit checks passed.'
+# All original race events must match committed requests. The original 22
+# races use 4 initial requests plus 26 contender/winner requests.
+[[ "$(db -c "SELECT count(*) FROM public.recruitment_archive_requests")" == 30 ]]
+[[ "$(db -c "SELECT count(*) FROM public.recruitment_archive_events e LEFT JOIN public.recruitment_archive_requests q USING(request_id) WHERE q.request_id IS NULL OR ROW(e.candidate_id,e.expected_version,e.operation,e.actor_id,e.expected_grant_id,e.reason) IS DISTINCT FROM ROW(q.candidate_id,q.expected_version,q.operation,q.actor_id,q.expected_grant_id,q.reason)")" == 0 ]]
+# Same-request replay, with the exact same UUID and payload, not merely a
+# competing request for the same version. A committed event consumes it;
+# a rolled-back event leaves the request available for the other connection.
+db <<'SQL'
+INSERT INTO public.recruitment_candidates VALUES(35,80),(36,80);
+INSERT INTO public.recruitment_applications VALUES(35,'REJECTED'),(36,'REJECTED');
+INSERT INTO public.recruitment_archive_permissions(actor_id,candidate_id,operation)
+VALUES('ci-admin',35,'archive'),('ci-admin',36,'archive');
+SQL
+same_commit="$(record_sql 35 0 archive)"
+same_rollback="$(record_sql 36 0 archive)"
+race 35 "$same_commit" "$same_commit" COMMIT conflict 'Archive transition or version conflict' 0 1
+race 36 "$same_rollback" "$same_rollback" ROLLBACK success '' 0 1
+[[ "$(db -c "SELECT count(*) FROM public.recruitment_archive_requests WHERE candidate_id IN(35,36)")" == 2 ]]
+[[ "$(db -c "SELECT count(*) FROM public.recruitment_archive_events e JOIN public.recruitment_archive_requests q USING(request_id) WHERE e.candidate_id IN(35,36) AND e.candidate_id=q.candidate_id AND e.expected_version=q.expected_version AND e.expected_grant_id=q.expected_grant_id AND e.reason=q.reason")" == 2 ]]
+[[ "$(db -c "SELECT count(*) FROM public.recruitment_archive_events")" == 20 ]]
+[[ "$(db -c "SELECT count(*) FROM public.recruitment_archive_requests")" == 32 ]]
+echo 'Isolated bound archive concurrency, same-request replay, writer fence and entitlement audit checks passed.'
