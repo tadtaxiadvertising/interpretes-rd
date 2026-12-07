@@ -45,9 +45,11 @@ RETURNS void LANGUAGE sql AS $f$
   VALUES(c,v,999,k,op,actor,999999,why,'2000-01-01T00:00:00Z','forged','forged')
 $f$;
 DO $test$
-DECLARE r text; c integer; k uuid:=gen_random_uuid();
+DECLARE r text; c integer; k uuid:=gen_random_uuid(); audit_before bigint; old_grant bigint; new_grant bigint;
 BEGIN
   IF NOT (SELECT relrowsecurity FROM pg_class WHERE oid='public.recruitment_archive_events'::regclass) THEN RAISE EXCEPTION 'Missing RLS'; END IF;
+  IF NOT (SELECT relrowsecurity FROM pg_class WHERE oid='public.recruitment_archive_permission_events'::regclass)
+    THEN RAISE EXCEPTION 'Missing archive audit RLS'; END IF;
   FOREACH r IN ARRAY ARRAY['anon','authenticated','service_role'] LOOP
     IF has_table_privilege(r,'public.recruitment_archive_events','SELECT,INSERT,UPDATE,DELETE,TRUNCATE')
       OR has_function_privilege(r,'public.guard_recruitment_archive_event()','EXECUTE')
@@ -57,8 +59,58 @@ BEGIN
       OR has_sequence_privilege(r,'public.recruitment_archive_grant_seq','USAGE,SELECT,UPDATE')
       OR has_function_privilege(r,'public.issue_recruitment_archive_grant()','EXECUTE')
       OR has_function_privilege(r,'public.revoke_archive_grants_on_role_loss()','EXECUTE')
+      OR has_table_privilege(r,'public.recruitment_archive_permission_events','SELECT,INSERT,UPDATE,DELETE,TRUNCATE')
+      OR has_function_privilege(r,'public.record_recruitment_archive_permission_event()','EXECUTE')
     THEN RAISE EXCEPTION 'Unexpected archive ACL'; END IF;
   END LOOP;
+  -- Verify effective grants, no-op INSERTs, rollback and immutable history.
+  SELECT count(*) INTO audit_before FROM public.recruitment_archive_permission_events;
+  IF audit_before<>13 OR EXISTS(
+    SELECT 1 FROM public.recruitment_archive_permissions p
+    WHERE NOT EXISTS(SELECT 1 FROM public.recruitment_archive_permission_events e
+      WHERE e.grant_id=p.grant_id AND e.change='grant' AND e.actor_id=p.actor_id
+        AND e.candidate_id=p.candidate_id AND e.operation=p.operation AND e.granted_at=p.granted_at
+        AND e.db_session_role=session_user::text AND e.db_effective_role=current_user::text)
+  ) THEN RAISE EXCEPTION 'Initial grant audit mismatch'; END IF;
+  INSERT INTO public.recruitment_archive_permissions(actor_id,candidate_id,operation)
+    VALUES('ci-archive-only',1,'archive') ON CONFLICT DO NOTHING;
+  IF (SELECT count(*) FROM public.recruitment_archive_permission_events)<>audit_before THEN
+    RAISE EXCEPTION 'No-op grant recorded';
+  END IF;
+  BEGIN
+    INSERT INTO public.recruitment_archive_permissions(actor_id,candidate_id,operation)
+      VALUES('ci-ungranted',1,'archive');
+    RAISE SQLSTATE 'P9001' USING MESSAGE='rollback synthetic grant';
+  EXCEPTION WHEN SQLSTATE 'P9001' THEN NULL; END;
+  BEGIN
+    DELETE FROM public.recruitment_archive_permissions WHERE actor_id='ci-archive-only';
+    RAISE SQLSTATE 'P9001' USING MESSAGE='rollback synthetic revocation';
+  EXCEPTION WHEN SQLSTATE 'P9001' THEN NULL; END;
+  IF (SELECT count(*) FROM public.recruitment_archive_permission_events)<>audit_before OR
+    NOT EXISTS(SELECT 1 FROM public.recruitment_archive_permissions WHERE actor_id='ci-archive-only')
+    THEN RAISE EXCEPTION 'Rolled-back entitlement audit persisted'; END IF;
+  SELECT grant_id INTO old_grant FROM public.recruitment_archive_permissions WHERE actor_id='ci-archive-only';
+  DELETE FROM public.recruitment_archive_permissions WHERE actor_id='ci-archive-only';
+  INSERT INTO public.recruitment_archive_permissions(actor_id,candidate_id,operation)
+    VALUES('ci-archive-only',1,'archive') RETURNING grant_id INTO new_grant;
+  IF new_grant<=old_grant OR (SELECT count(*) FROM public.recruitment_archive_permission_events)<>audit_before+2 OR
+    NOT EXISTS(SELECT 1 FROM public.recruitment_archive_permission_events g
+      JOIN public.recruitment_archive_permission_events r USING(grant_id,actor_id,candidate_id,operation,granted_at)
+      WHERE g.grant_id=old_grant AND g.change='grant' AND r.change='revoke') OR
+    NOT EXISTS(SELECT 1 FROM public.recruitment_archive_permission_events WHERE grant_id=new_grant AND change='grant')
+    THEN RAISE EXCEPTION 'Reissued grant audit mismatch'; END IF;
+  BEGIN
+    UPDATE public.recruitment_archive_permission_events SET actor_id='forged';
+    RAISE EXCEPTION 'Permission audit rewritten';
+  EXCEPTION WHEN check_violation THEN NULL; END;
+  BEGIN
+    DELETE FROM public.recruitment_archive_permission_events;
+    RAISE EXCEPTION 'Permission audit deleted';
+  EXCEPTION WHEN check_violation THEN NULL; END;
+  BEGIN
+    TRUNCATE public.recruitment_archive_permission_events;
+    RAISE EXCEPTION 'Permission audit truncated';
+  EXCEPTION WHEN check_violation THEN NULL; END;
   -- Ineligible: open, hired, active roleplay, missing application,
   -- unknown roleplay status, nonexistent candidate.
   FOREACH c IN ARRAY ARRAY[2,3,4,5,6,999] LOOP
@@ -118,6 +170,8 @@ BEGIN
   END;
   BEGIN
     UPDATE public.rbac_users SET role='HOLDER' WHERE id='ci-admin';
+    IF (SELECT count(*) FROM public.recruitment_archive_permission_events WHERE actor_id='ci-admin' AND change='revoke')<>12
+      THEN RAISE EXCEPTION 'Demotion revocation audit incomplete'; END IF;
     IF EXISTS(SELECT 1 FROM public.recruitment_archive_permissions WHERE actor_id='ci-admin') THEN
       RAISE EXCEPTION 'Demotion retained grants';
     END IF;
@@ -137,6 +191,8 @@ BEGIN
     PERFORM pg_temp.record_archive(1,1,'restore');
     RAISE SQLSTATE 'P9001' USING MESSAGE='rollback grant fixture';
   EXCEPTION WHEN SQLSTATE 'P9001' THEN NULL; END;
+  IF EXISTS(SELECT 1 FROM public.recruitment_archive_permission_events WHERE actor_id='ci-admin' AND change='revoke')
+    THEN RAISE EXCEPTION 'Rolled-back demotion audit persisted'; END IF;
   -- Ordinary state/ownership writes cannot bypass an archived marker.
   BEGIN
     INSERT INTO public.roleplay_sessions VALUES('blocked-new',1,'DRAFT');
@@ -414,4 +470,11 @@ then echo 'Stale-snapshot writer accepted' >&2; exit 1; fi
 grep -Fq '23514' "$workdir/repeatable-read"
 grep -Fq 'Archive writer visibility unavailable' "$workdir/repeatable-read"
 [[ "$(db -c "SELECT count(*) FROM public.roleplay_sessions WHERE id='race-repeatable-read'")" == 0 ]]
-echo 'Isolated archive concurrency and staged state/ownership writer fence checks passed.'
+# The committed race evidence must agree with the actual permission state.
+[[ "$(db -c "SELECT count(*) FROM public.recruitment_archive_permission_events WHERE change='grant'")" == 61 ]]
+[[ "$(db -c "SELECT count(*) FROM public.recruitment_archive_permission_events WHERE change='revoke'")" == 3 ]]
+[[ "$(db -c "SELECT count(*) FROM public.recruitment_archive_permission_events WHERE actor_id='ci-admin' AND candidate_id IN(31,32) AND operation='archive' AND change='revoke'")" == 2 ]]
+[[ "$(db -c "SELECT count(*) FROM public.recruitment_archive_permission_events WHERE actor_id='ci-admin' AND candidate_id=33 AND operation='archive' AND change='revoke'")" == 0 ]]
+[[ "$(db -c "SELECT count(*) FROM public.recruitment_archive_permission_events WHERE actor_id='ci-race-demotion' AND candidate_id=34 AND operation='archive' AND change='revoke'")" == 1 ]]
+[[ "$(db -c "SELECT count(*) FROM public.recruitment_archive_events e WHERE NOT EXISTS(SELECT 1 FROM public.recruitment_archive_permission_events g WHERE g.grant_id=e.grant_id AND g.change='grant' AND g.actor_id=e.actor_id AND g.candidate_id=e.candidate_id AND g.operation=e.operation)")" == 0 ]]
+echo 'Isolated archive concurrency, writer fence and entitlement audit checks passed.'
