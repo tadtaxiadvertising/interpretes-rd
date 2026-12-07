@@ -8,14 +8,16 @@ const goodRun = (path, id) => ({
   id, path, event: 'push', head_sha: sha, head_branch: 'main',
   status: 'completed', conclusion: 'success',
 });
-const passes = REQUIRED_WORKFLOWS.map((path, index) => goodRun(path, index + 10));
+const allRequired = [...REQUIRED_WORKFLOWS, ...SPECIALIZED_WORKFLOWS];
+const passes = allRequired.map((path, index) => goodRun(path, index + 10));
 const evidence = (overrides = {}) => ({
   expectedSha: sha, branchSha: sha, workflowRuns: passes, totalCount: passes.length, ...overrides,
 });
 
-test('approves the current main SHA only when three exact push workflows are green', () => {
+test('approves the current main SHA only when all five exact push workflows are green', () => {
   assert.deepEqual(assessOffhostApproval(evidence()), { ok: true, code: 'APPROVED' });
-  for (const required of REQUIRED_WORKFLOWS) {
+  assert.equal(allRequired.length, 5);
+  for (const required of allRequired) {
     assert.equal(assessOffhostApproval(evidence({
       workflowRuns: passes.filter(run => run.path !== required),
       totalCount: passes.length - 1,
@@ -30,7 +32,7 @@ test('does not treat pending or failed newer attempt as an earlier success', () 
       status: conclusion === null ? 'in_progress' : 'completed',
     };
     assert.equal(assessOffhostApproval(evidence({
-      workflowRuns: [...passes, newer], totalCount: 4,
+      workflowRuns: [...passes, newer], totalCount: passes.length + 1,
     })).code, 'CHECK_NOT_GREEN');
   }
 });
@@ -38,9 +40,11 @@ test('does not treat pending or failed newer attempt as an earlier success', () 
 test('blocks pending or failed specialized checks for the exact main SHA', () => {
   for (const path of SPECIALIZED_WORKFLOWS) {
     const green = goodRun(path, 100);
+    const others = passes.filter(run => run.path !== path);
     const makeEvidence = (...extra) => evidence({
-      workflowRuns: [...passes, ...extra], totalCount: passes.length + extra.length,
+      workflowRuns: [...others, ...extra], totalCount: others.length + extra.length,
     });
+    assert.equal(assessOffhostApproval(makeEvidence()).code, 'MISSING_CHECK');
     assert.equal(assessOffhostApproval(makeEvidence(green)).code, 'APPROVED');
     for (const conclusion of ['failure', 'cancelled', 'skipped', null]) {
       const newer = { ...green, id: 101, conclusion,
@@ -55,7 +59,7 @@ test('blocks pending or failed specialized checks for the exact main SHA', () =>
       { ...failed, head_branch: 'feature' },
       { ...failed, head_sha: 'b'.repeat(40) },
     ]) {
-      assert.equal(assessOffhostApproval(makeEvidence(unrelated)).code, 'APPROVED');
+      assert.equal(assessOffhostApproval(makeEvidence(unrelated)).code, 'MISSING_CHECK');
       assert.equal(assessOffhostApproval(makeEvidence({ ...unrelated, id: 99, conclusion: 'success' }, failed)).code, 'CHECK_NOT_GREEN');
     }
   }
@@ -126,4 +130,16 @@ test('builder verifies checks before Docker and publisher rechecks before regist
   const push = workflow.indexOf('docker push "$OFFHOST_IMAGE"');
   assert.ok(recheck > 0 && login > recheck && push > login);
   assert.doesNotMatch(workflow, /^  (push|schedule|pull_request):/m);
+});
+
+// Guard the scheduling contract as well as the result evaluator.
+test('specialized checks run on every main push, with no path or commit-message filter in the push block', () => {
+  for (const path of SPECIALIZED_WORKFLOWS) {
+    const source = readFileSync(path, 'utf8');
+    const push = source.match(/^  push:\n([\s\S]*?)(?=^\S)/m)?.[1];
+    assert.ok(push, path);
+    assert.equal(push.trim(), 'branches: [main]', path);
+    assert.match(source, /^  pull_request:\n    paths:/m);
+    assert.doesNotMatch(source, /^\s+if:/m);
+  }
 });
