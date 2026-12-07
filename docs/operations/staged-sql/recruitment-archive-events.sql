@@ -114,20 +114,22 @@ $acl$;
 -- to avoid waiting in reverse order against the archive transaction.
 CREATE FUNCTION public.guard_recruitment_archived_child_write() RETURNS trigger
 LANGUAGE plpgsql SET search_path=pg_catalog,public AS $guard$
-DECLARE old_candidate INTEGER; new_candidate INTEGER; scope_id INTEGER; latest_operation TEXT;
+DECLARE old_candidate INTEGER; new_candidate INTEGER; scope_id INTEGER; latest_operation TEXT; parent_found BOOLEAN;
 BEGIN
   IF TG_TABLE_SCHEMA<>'public' OR TG_TABLE_NAME NOT IN ('roleplay_sessions','recruitment_applications')
-     OR TG_OP NOT IN ('INSERT','UPDATE') THEN
+     OR TG_OP NOT IN ('INSERT','UPDATE','DELETE') THEN
     RAISE EXCEPTION 'Unexpected archive writer guard source' USING ERRCODE='23514';
   END IF;
   IF TG_TABLE_NAME='roleplay_sessions' THEN
-    new_candidate:=NEW.recruitment_candidate_id;
-    IF TG_OP='UPDATE' THEN old_candidate:=OLD.recruitment_candidate_id; END IF;
+    IF TG_OP<>'DELETE' THEN new_candidate:=NEW.recruitment_candidate_id; END IF;
+    IF TG_OP<>'INSERT' THEN old_candidate:=OLD.recruitment_candidate_id; END IF;
   ELSE
-    new_candidate:=NEW.candidate_id;
-    IF TG_OP='UPDATE' THEN old_candidate:=OLD.candidate_id; END IF;
+    IF TG_OP<>'DELETE' THEN new_candidate:=NEW.candidate_id; END IF;
+    IF TG_OP<>'INSERT' THEN old_candidate:=OLD.candidate_id; END IF;
   END IF;
-  IF old_candidate IS NULL AND new_candidate IS NULL THEN RETURN NEW; END IF;
+  IF old_candidate IS NULL AND new_candidate IS NULL THEN
+    IF TG_OP='DELETE' THEN RETURN OLD; ELSE RETURN NEW; END IF;
+  END IF;
   IF TG_OP='UPDATE' AND old_candidate IS NOT DISTINCT FROM new_candidate
      AND OLD.status IS NOT DISTINCT FROM NEW.status THEN RETURN NEW; END IF;
 
@@ -147,23 +149,42 @@ BEGIN
     ELSE
       PERFORM c.id FROM public.recruitment_candidates c WHERE c.id=scope_id FOR KEY SHARE OF c NOWAIT;
     END IF;
-    IF NOT FOUND THEN RAISE EXCEPTION 'Archive writer candidate unavailable' USING ERRCODE='23514'; END IF;
+    parent_found:=FOUND;
     -- Separate volatile statement, fresh READ COMMITTED snapshot after lock.
     SELECT e.operation INTO latest_operation FROM public.recruitment_archive_events e
       WHERE e.candidate_id=scope_id ORDER BY e.version DESC LIMIT 1;
     IF FOUND AND latest_operation='archive' THEN
+      IF TG_OP='DELETE' THEN
+        RAISE EXCEPTION 'Archived candidate forbids historical child deletion' USING ERRCODE='23514';
+      END IF;
       RAISE EXCEPTION 'Archived candidate forbids state or ownership write' USING ERRCODE='23514';
     END IF;
+    IF NOT parent_found THEN
+      -- Preserve ordinary FK CASCADE / SET NULL when the parent has already
+      -- been deleted by this transaction. A validated RESTRICT journal FK
+      -- means a removed parent cannot have ANY archive history.
+      IF latest_operation IS NOT NULL OR scope_id IS DISTINCT FROM old_candidate OR
+         NOT (TG_OP='DELETE' OR (TG_OP='UPDATE' AND TG_TABLE_NAME='roleplay_sessions' AND new_candidate IS NULL)) THEN
+        RAISE EXCEPTION 'Archive writer candidate unavailable' USING ERRCODE='23514';
+      END IF;
+    END IF;
   END LOOP;
+  IF TG_OP='DELETE' THEN RETURN OLD; END IF;
   RETURN NEW;
 END
 $guard$;
 CREATE TRIGGER recruitment_archive_roleplay_write_guard
-  BEFORE INSERT OR UPDATE OF recruitment_candidate_id,status ON public.roleplay_sessions
+  BEFORE INSERT OR DELETE OR UPDATE OF recruitment_candidate_id,status ON public.roleplay_sessions
   FOR EACH ROW EXECUTE FUNCTION public.guard_recruitment_archived_child_write();
 CREATE TRIGGER recruitment_archive_application_write_guard
-  BEFORE INSERT OR UPDATE OF candidate_id,status ON public.recruitment_applications
+  BEFORE INSERT OR DELETE OR UPDATE OF candidate_id,status ON public.recruitment_applications
   FOR EACH ROW EXECUTE FUNCTION public.guard_recruitment_archived_child_write();
+-- TRUNCATE skips row triggers. Do not permit it as ordinary maintenance
+-- while this staged retention contract is installed, even with no markers.
+CREATE TRIGGER recruitment_archive_roleplay_no_truncate BEFORE TRUNCATE ON public.roleplay_sessions
+  FOR EACH STATEMENT EXECUTE FUNCTION public.guard_recruitment_archive_history();
+CREATE TRIGGER recruitment_archive_application_no_truncate BEFORE TRUNCATE ON public.recruitment_applications
+  FOR EACH STATEMENT EXECUTE FUNCTION public.guard_recruitment_archive_history();
 REVOKE ALL ON FUNCTION public.guard_recruitment_archived_child_write() FROM PUBLIC;
 DO $writer_acl$
 DECLARE r TEXT;
