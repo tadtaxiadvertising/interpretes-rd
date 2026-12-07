@@ -10,7 +10,10 @@ type ContextRow={candidateId:number;version:number;operation:string|null;history
   applicationCount:string;applicationStatus:string|null;activeSession:boolean;requestUsed:boolean};
 const denied={prepared:false as const,reason:'permission-unavailable' as const};
 function validGrantId(value:unknown):value is string {
-  return typeof value==='string'&&/^[1-9][0-9]{0,18}$/.test(value)&&BigInt(value)<=9223372036854775807n;
+  // Canonical positive decimal IDs: equal-length ASCII digits sort numerically.
+  // Preserve exact PostgreSQL bigint bounds without ES2020 literal syntax.
+  return typeof value==='string'&&/^[1-9][0-9]{0,18}$/.test(value)&&!/[\D]/.test(value)&&
+    (value.length<19||value<='9223372036854775807');
 }
 
 /** Experimental read-only composer. No route, action, persistence or activation.
