@@ -1,8 +1,10 @@
 // @vitest-environment node
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
+const m=vi.hoisted(()=>({transaction:vi.fn(),queryRaw:vi.fn()}));
 vi.mock('@/lib/prisma', () => ({
   default: {
+    $transaction:m.transaction,
     recruitmentCandidate: {
       findUnique: vi.fn(),
       update: vi.fn(),
@@ -38,6 +40,12 @@ describe('/api/v1/recruitment/[id] private candidate records', () => {
       id: 7, name: 'New Name',
     } as never);
     vi.mocked(prisma.recruitmentCandidate.delete).mockResolvedValue({ id: 7 } as never);
+    m.queryRaw.mockReset().mockImplementation((sql:TemplateStringsArray)=>Promise.resolve(
+      sql.join('').includes('pg_advisory_xact_lock')?[{locked:1}]:
+      sql.join('').includes('FOR UPDATE OF c')?[{id:7,legacyScore:null,visible:true}]:[{linked:false}],
+    ));
+    m.transaction.mockReset().mockImplementation(async cb=>cb({$queryRaw:m.queryRaw,recruitmentCandidate:prisma.recruitmentCandidate}));
+
   });
 
   it('does not query private candidate data for an unauthenticated request', async () => {
@@ -95,6 +103,34 @@ describe('/api/v1/recruitment/[id] private candidate records', () => {
     expect(valid.status).toBe(200);
     expect(valid.headers.get('Cache-Control')).toBe('private, no-store');
     expect(prisma.recruitmentCandidate.update).toHaveBeenCalled();
+  });
+
+  it('deletes only after the candidate lock and evidence checks',async()=>{
+    expect((await DELETE(makeDelete(),context)).status).toBe(200);
+    expect(m.transaction).toHaveBeenCalledWith(expect.any(Function),{isolationLevel:'ReadCommitted'});
+    expect(m.queryRaw.mock.calls[0][1]).toBe('roleplay:candidate:7');
+    expect(m.queryRaw.mock.calls[1][0].join('')).toContain('FOR UPDATE OF c');
+    expect(m.queryRaw.mock.calls[2][0].join('')).toContain('FROM public.roleplay_sessions');
+    expect(m.queryRaw.mock.invocationCallOrder[2]).toBeLessThan(vi.mocked(prisma.recruitmentCandidate.delete).mock.invocationCallOrder[0]);
+    expect(prisma.recruitmentCandidate.delete).toHaveBeenCalledWith({where:{id:7},select:{id:true}});
+  });
+  it('protects any linked roleplay, even if the session has been cancelled',async()=>{
+    m.queryRaw.mockResolvedValueOnce([{locked:1}]).mockResolvedValueOnce([{id:7,legacyScore:null,visible:true}]).mockResolvedValueOnce([{linked:true}]);
+    const res=await DELETE(makeDelete(),context);
+    expect(res.status).toBe(409);
+    expect(res.headers.get('Cache-Control')).toBe('private, no-store');
+    expect(prisma.recruitmentCandidate.delete).not.toHaveBeenCalled();
+  });
+  it('protects a historical score without requiring an attached session',async()=>{
+    m.queryRaw.mockResolvedValueOnce([{locked:1}]).mockResolvedValueOnce([{id:7,legacyScore:0,visible:true}]);
+    expect((await DELETE(makeDelete(),context)).status).toBe(409);
+    expect(m.queryRaw).toHaveBeenCalledTimes(2);
+    expect(prisma.recruitmentCandidate.delete).not.toHaveBeenCalled();
+  });
+  it('denies unauthorized deletion without starting a transaction',async()=>{
+    vi.mocked(guardApiAuth).mockResolvedValueOnce(Response.json({success:false},{status:403}) as never);
+    expect((await DELETE(makeDelete(),context)).status).toBe(403);
+    expect(m.transaction).not.toHaveBeenCalled();
   });
 
   it('never returns or logs Prisma errors during candidate deletion', async () => {

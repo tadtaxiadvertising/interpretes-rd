@@ -5,6 +5,7 @@ import { apiError, numericIdParamSchema, parseJsonBody } from '@/lib/api-respons
 import { guardApiAuth } from '@/lib/api-auth';
 import { corsHeaders } from '@/lib/cors';
 import { safeServerErrorCategory } from '@/lib/security/safe-server-error';
+import { deleteCandidateWithoutRoleplayHistory } from '@/lib/recruitment/delete-candidate-without-roleplay-history';
 
 const METHODS = 'GET, PATCH, DELETE, OPTIONS';
 
@@ -98,9 +99,11 @@ export async function DELETE(
 
     const { id } = numericIdParamSchema.parse(await params);
 
-    await prisma.recruitmentCandidate.delete({
-      where: { id },
-    });
+    const result=await deleteCandidateWithoutRoleplayHistory(prisma,id);
+    if(result.outcome==='invalid') return privateCandidateJson({success:false,error:'Invalid candidate id'},{status:400});
+    if(result.outcome==='missing') return privateCandidateJson({success:false,error:'Candidate not found'},{status:404});
+    if(result.outcome==='protected') return privateCandidateJson({success:false,error:'Candidate has roleplay history and cannot be deleted'},{status:409});
+    if(result.outcome!=='deleted') return privateCandidateJson({success:false,error:'Candidate changed during deletion; reload and retry'},{status:409});
 
     return privateCandidateJson({ success: true, message: 'Candidate deleted successfully' }, {
       headers: corsHeaders(request, METHODS),
