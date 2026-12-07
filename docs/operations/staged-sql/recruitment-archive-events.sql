@@ -106,4 +106,74 @@ BEGIN
   END LOOP;
 END
 $acl$;
+
+-- State/ownership write fence, still DESIGN ONLY. The parent row is the
+-- serialization point: archive/restore take FOR UPDATE and cooperating or
+-- non-cooperating child INSERTs take FOR KEY SHARE before reading the journal.
+-- Existing-row UPDATEs already hold a child lock; use NOWAIT on the parent
+-- to avoid waiting in reverse order against the archive transaction.
+CREATE FUNCTION public.guard_recruitment_archived_child_write() RETURNS trigger
+LANGUAGE plpgsql SET search_path=pg_catalog,public AS $guard$
+DECLARE old_candidate INTEGER; new_candidate INTEGER; scope_id INTEGER; latest_operation TEXT;
+BEGIN
+  IF TG_TABLE_SCHEMA<>'public' OR TG_TABLE_NAME NOT IN ('roleplay_sessions','recruitment_applications')
+     OR TG_OP NOT IN ('INSERT','UPDATE') THEN
+    RAISE EXCEPTION 'Unexpected archive writer guard source' USING ERRCODE='23514';
+  END IF;
+  IF TG_TABLE_NAME='roleplay_sessions' THEN
+    new_candidate:=NEW.recruitment_candidate_id;
+    IF TG_OP='UPDATE' THEN old_candidate:=OLD.recruitment_candidate_id; END IF;
+  ELSE
+    new_candidate:=NEW.candidate_id;
+    IF TG_OP='UPDATE' THEN old_candidate:=OLD.candidate_id; END IF;
+  END IF;
+  IF old_candidate IS NULL AND new_candidate IS NULL THEN RETURN NEW; END IF;
+  IF TG_OP='UPDATE' AND old_candidate IS NOT DISTINCT FROM new_candidate
+     AND OLD.status IS NOT DISTINCT FROM NEW.status THEN RETURN NEW; END IF;
+
+  -- REPEATABLE READ could retain a pre-archive snapshot even after waiting
+  -- on the unchanged parent row. Fail closed rather than infer freshness.
+  IF current_setting('transaction_isolation')<>'read committed' OR
+     pg_catalog.row_security_active('public.recruitment_candidates'::regclass) OR
+     pg_catalog.row_security_active('public.recruitment_archive_events'::regclass) THEN
+    RAISE EXCEPTION 'Archive writer visibility unavailable' USING ERRCODE='23514';
+  END IF;
+  FOR scope_id IN SELECT DISTINCT scope FROM unnest(ARRAY[old_candidate,new_candidate]) AS ids(scope)
+    WHERE scope IS NOT NULL ORDER BY scope
+  LOOP
+    IF scope_id<1 THEN RAISE EXCEPTION 'Invalid archive writer candidate' USING ERRCODE='23514'; END IF;
+    IF TG_OP='INSERT' THEN
+      PERFORM c.id FROM public.recruitment_candidates c WHERE c.id=scope_id FOR KEY SHARE OF c;
+    ELSE
+      PERFORM c.id FROM public.recruitment_candidates c WHERE c.id=scope_id FOR KEY SHARE OF c NOWAIT;
+    END IF;
+    IF NOT FOUND THEN RAISE EXCEPTION 'Archive writer candidate unavailable' USING ERRCODE='23514'; END IF;
+    -- Separate volatile statement, fresh READ COMMITTED snapshot after lock.
+    SELECT e.operation INTO latest_operation FROM public.recruitment_archive_events e
+      WHERE e.candidate_id=scope_id ORDER BY e.version DESC LIMIT 1;
+    IF FOUND AND latest_operation='archive' THEN
+      RAISE EXCEPTION 'Archived candidate forbids state or ownership write' USING ERRCODE='23514';
+    END IF;
+  END LOOP;
+  RETURN NEW;
+END
+$guard$;
+CREATE TRIGGER recruitment_archive_roleplay_write_guard
+  BEFORE INSERT OR UPDATE OF recruitment_candidate_id,status ON public.roleplay_sessions
+  FOR EACH ROW EXECUTE FUNCTION public.guard_recruitment_archived_child_write();
+CREATE TRIGGER recruitment_archive_application_write_guard
+  BEFORE INSERT OR UPDATE OF candidate_id,status ON public.recruitment_applications
+  FOR EACH ROW EXECUTE FUNCTION public.guard_recruitment_archived_child_write();
+REVOKE ALL ON FUNCTION public.guard_recruitment_archived_child_write() FROM PUBLIC;
+DO $writer_acl$
+DECLARE r TEXT;
+BEGIN
+  FOREACH r IN ARRAY ARRAY['anon','authenticated','service_role'] LOOP
+    IF EXISTS(SELECT 1 FROM pg_catalog.pg_roles WHERE rolname=r) THEN
+      EXECUTE format('REVOKE ALL ON FUNCTION public.guard_recruitment_archived_child_write() FROM %I',r);
+    END IF;
+  END LOOP;
+END
+$writer_acl$;
+
 ROLLBACK;
