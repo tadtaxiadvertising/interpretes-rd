@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { assessOffhostApproval, REQUIRED_WORKFLOWS, verifyReleaseGate } from './verify-offhost-release-gate.mjs';
+import { assessOffhostApproval, REQUIRED_WORKFLOWS, SPECIALIZED_WORKFLOWS, verifyReleaseGate } from './verify-offhost-release-gate.mjs';
 
 const sha = 'a'.repeat(40);
 const goodRun = (path, id) => ({
@@ -32,6 +32,32 @@ test('does not treat pending or failed newer attempt as an earlier success', () 
     assert.equal(assessOffhostApproval(evidence({
       workflowRuns: [...passes, newer], totalCount: 4,
     })).code, 'CHECK_NOT_GREEN');
+  }
+});
+
+test('blocks pending or failed specialized checks for the exact main SHA', () => {
+  for (const path of SPECIALIZED_WORKFLOWS) {
+    const green = goodRun(path, 100);
+    const makeEvidence = (...extra) => evidence({
+      workflowRuns: [...passes, ...extra], totalCount: passes.length + extra.length,
+    });
+    assert.equal(assessOffhostApproval(makeEvidence(green)).code, 'APPROVED');
+    for (const conclusion of ['failure', 'cancelled', 'skipped', null]) {
+      const newer = { ...green, id: 101, conclusion,
+        status: conclusion === null ? 'in_progress' : 'completed' };
+      assert.equal(assessOffhostApproval(makeEvidence(green, newer)).code, 'CHECK_NOT_GREEN');
+      assert.equal(assessOffhostApproval(makeEvidence(newer, green)).code, 'CHECK_NOT_GREEN');
+      assert.equal(assessOffhostApproval(makeEvidence(newer, { ...green, id: 102 })).code, 'APPROVED');
+    }
+    const failed = { ...green, conclusion: 'failure' };
+    for (const unrelated of [
+      { ...failed, event: 'pull_request' },
+      { ...failed, head_branch: 'feature' },
+      { ...failed, head_sha: 'b'.repeat(40) },
+    ]) {
+      assert.equal(assessOffhostApproval(makeEvidence(unrelated)).code, 'APPROVED');
+      assert.equal(assessOffhostApproval(makeEvidence({ ...unrelated, id: 99, conclusion: 'success' }, failed)).code, 'CHECK_NOT_GREEN');
+    }
   }
 });
 
