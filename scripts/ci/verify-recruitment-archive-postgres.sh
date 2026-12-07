@@ -45,7 +45,7 @@ RETURNS void LANGUAGE sql AS $f$
   VALUES(c,v,999,k,op,actor,999999,why,'2000-01-01T00:00:00Z','forged','forged')
 $f$;
 DO $test$
-DECLARE r text; c integer; k uuid:=gen_random_uuid(); audit_before bigint; old_grant bigint; new_grant bigint;
+DECLARE r text; c integer; k uuid:=gen_random_uuid(); audit_before bigint; old_grant bigint; new_grant bigint; constraint_hit text;
 BEGIN
   IF NOT (SELECT relrowsecurity FROM pg_class WHERE oid='public.recruitment_archive_events'::regclass) THEN RAISE EXCEPTION 'Missing RLS'; END IF;
   IF NOT (SELECT relrowsecurity FROM pg_class WHERE oid='public.recruitment_archive_permission_events'::regclass)
@@ -111,6 +111,40 @@ BEGIN
     TRUNCATE public.recruitment_archive_permission_events;
     RAISE EXCEPTION 'Permission audit truncated';
   EXCEPTION WHEN check_violation THEN NULL; END;
+  -- Fault injection: a privileged fixture suppresses the audit trigger.
+  -- Even a valid live grant must not produce an archive without exact evidence.
+  -- Roll back the trigger change and all synthetic rows together.
+  BEGIN
+    ALTER TABLE public.recruitment_archive_permissions DISABLE TRIGGER recruitment_archive_permission_audit;
+    INSERT INTO public.recruitment_archive_permissions(actor_id,candidate_id,operation)
+      VALUES('ci-ungranted',1,'archive') RETURNING grant_id INTO new_grant;
+    BEGIN
+      PERFORM pg_temp.record_archive(1,0,'archive','ci-ungranted');
+      RAISE EXCEPTION 'Archive accepted missing grant evidence';
+    EXCEPTION WHEN foreign_key_violation THEN
+      GET STACKED DIAGNOSTICS constraint_hit=CONSTRAINT_NAME;
+      IF constraint_hit IS DISTINCT FROM 'recruitment_archive_event_grant_evidence_fk' THEN RAISE; END IF;
+    END;
+    INSERT INTO public.recruitment_archive_permission_events
+      (grant_id,change,actor_id,candidate_id,operation,granted_at,recorded_at,db_session_role,db_effective_role)
+      SELECT grant_id,'grant',actor_id,candidate_id,'restore',granted_at,clock_timestamp(),session_user::text,current_user::text
+      FROM public.recruitment_archive_permissions WHERE grant_id=new_grant;
+    BEGIN
+      PERFORM pg_temp.record_archive(1,0,'archive','ci-ungranted');
+      RAISE EXCEPTION 'Archive accepted mismatched historical duty';
+    EXCEPTION WHEN foreign_key_violation THEN
+      GET STACKED DIAGNOSTICS constraint_hit=CONSTRAINT_NAME;
+      IF constraint_hit IS DISTINCT FROM 'recruitment_archive_event_grant_evidence_fk' THEN RAISE; END IF;
+    END;
+    RAISE SQLSTATE 'P9001' USING MESSAGE='rollback synthetic evidence faults';
+  EXCEPTION WHEN SQLSTATE 'P9001' THEN NULL; END;
+  IF EXISTS(SELECT 1 FROM public.recruitment_archive_permissions WHERE actor_id='ci-ungranted') OR
+     EXISTS(SELECT 1 FROM public.recruitment_archive_permission_events WHERE actor_id='ci-ungranted') OR
+     EXISTS(SELECT 1 FROM public.recruitment_archive_events WHERE actor_id='ci-ungranted') OR
+     NOT EXISTS(SELECT 1 FROM pg_trigger WHERE tgrelid='public.recruitment_archive_permissions'::regclass
+       AND tgname='recruitment_archive_permission_audit' AND tgenabled='O') THEN
+    RAISE EXCEPTION 'Evidence fault fixture leaked state';
+  END IF;
   -- Ineligible: open, hired, active roleplay, missing application,
   -- unknown roleplay status, nonexistent candidate.
   FOREACH c IN ARRAY ARRAY[2,3,4,5,6,999] LOOP
