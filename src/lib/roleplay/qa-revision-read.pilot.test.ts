@@ -100,6 +100,29 @@ describe.skipIf(!enabled)('isolated QA revision reader Prisma pilot', () => {
         },{isolationLevel:'ReadCommitted',timeout:15000})).rejects.toThrow('rollback synthetic retry source');
         expect(await peer.$transaction(async other=>lockCandidateRoleplayRecipient(other,5))).toBe(true);
       } finally { await peer.$disconnect(); }
+      // The same deletion service used by both admin surfaces must
+      // preserve candidate ownership even for cancelled sessions and
+      // legacy score-only records. These IDs exist only in the CI fixture.
+      const {deleteCandidateWithoutRoleplayHistory}=await import('../recruitment/delete-candidate-without-roleplay-history');
+      await db.$executeRaw`INSERT INTO public.recruitment_candidates(id,result_roleplay)
+        VALUES(71,NULL),(72,NULL),(73,0)`;
+      await db.$executeRaw`INSERT INTO public.roleplay_sessions(id,status,recruitment_candidate_id,created_at)
+        VALUES('synthetic-delete-cancelled','CANCELLED',72,'2026-11-04T00:00:00Z')`;
+      expect(await deleteCandidateWithoutRoleplayHistory(db,5)).toEqual({outcome:'protected'});
+      expect(await deleteCandidateWithoutRoleplayHistory(db,72)).toEqual({outcome:'protected'});
+      expect(await deleteCandidateWithoutRoleplayHistory(db,73)).toEqual({outcome:'protected'});
+      expect(await deleteCandidateWithoutRoleplayHistory(db,71)).toEqual({outcome:'deleted'});
+      expect(await deleteCandidateWithoutRoleplayHistory(db,71)).toEqual({outcome:'missing'});
+      expect(await db.$queryRaw<{id:number}[]>`
+        SELECT id FROM public.recruitment_candidates WHERE id IN(71,72,73) ORDER BY id
+      `).toEqual([{id:72},{id:73}]);
+      expect(await db.$queryRaw<{owner:number;status:string}[]>`
+        SELECT recruitment_candidate_id AS owner,status FROM public.roleplay_sessions
+        WHERE id='synthetic-delete-cancelled'
+      `).toEqual([{owner:72,status:'CANCELLED'}]);
+      // Cleanup is limited to synthetic rows in the disposable database.
+      await db.$executeRaw`DELETE FROM public.roleplay_sessions WHERE id='synthetic-delete-cancelled'`;
+      await db.$executeRaw`DELETE FROM public.recruitment_candidates WHERE id IN(72,73)`;
       // Read-only: the original and revision count must remain unchanged.
       expect(await db.$queryRaw<{ total: number; count: number }[]>`
         SELECT (q.total_score*100)::integer AS total,
