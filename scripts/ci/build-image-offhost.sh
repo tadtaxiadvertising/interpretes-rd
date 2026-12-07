@@ -27,6 +27,8 @@ case "$component" in
         exit 78
       fi
     done
+    # Fail before approval/API or Docker calls when public inputs are malformed.
+    node scripts/ci/validate-public-build-inputs.mjs
     ;;
   api) dockerfile="Dockerfile.api" ;;
   worker) dockerfile="Dockerfile.worker" ;;
