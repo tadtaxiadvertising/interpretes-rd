@@ -26,7 +26,7 @@ describe('Recruitment administration theme layout', () => {
       resultRoleplay: 80,
       applications: [{ status: 'INTERVIEW_PENDING' }],
     }]);
-    const html = renderToStaticMarkup(await RecruitmentPage());
+    const html = renderToStaticMarkup(await RecruitmentPage({searchParams:Promise.resolve({})}));
     expect(html).toContain('min-w-[850px]');
     expect(html).toContain('max-w-full overflow-x-auto');
     expect(html).toContain('aria-label="Buscar candidatos"');
@@ -34,4 +34,49 @@ describe('Recruitment administration theme layout', () => {
     expect(html).toContain('candidate@example.test');
     expect(html).toContain('80%');
   });
+  it.each([
+    ['active',{applications:{some:{status:{notIn:['HIRED','REJECTED','WITHDRAWN','EXPIRED']}}}},'Candidaturas en proceso'],
+    ['closed',{applications:{some:{status:{in:['HIRED','REJECTED','WITHDRAWN','EXPIRED']}}}},'Expedientes cerrados'],
+    ['untracked',{applications:{none:{}}},'Candidatos sin postulación registrada'],
+  ] as const)('filters %s in the database before fetching a page of 50',async(view,where,heading)=>{
+    m.candidates.mockResolvedValue([]);
+    const html=renderToStaticMarkup(await RecruitmentPage({searchParams:Promise.resolve({view})}));
+    expect(m.candidates).toHaveBeenCalledWith(expect.objectContaining({where,skip:0,take:51,orderBy:[{createdAt:'desc'},{id:'desc'}]}));
+    expect(html).toContain(heading);
+    expect(html).toContain('No hay expedientes en esta página.');
+    expect(html).toContain('aria-current="page"');
+  });
+  it('distinguishes a failed database read from an empty directory',async()=>{
+    m.candidates.mockRejectedValueOnce(new Error('synthetic database failure'));
+    const log=vi.spyOn(console,'error').mockImplementation(()=>{});
+    try{
+      const html=renderToStaticMarkup(await RecruitmentPage({searchParams:Promise.resolve({})}));
+      expect(html).toContain('No se pudo cargar el directorio.');
+      expect(html).not.toContain('No hay expedientes en esta página.');
+      expect(html).not.toContain('Exportar');
+      expect(log).toHaveBeenCalledWith('Error fetching candidates from DB:','Error');
+    }finally{log.mockRestore();}
+  });
+
+  it('preserves the view across pages and never renders the lookahead row',async()=>{
+    m.candidates.mockResolvedValue(Array.from({length:51},(_,i)=>({
+      id:100-i,name:i===50?'Lookahead private record':'Candidate '+i,email:'synthetic@example.test',
+      telefono:null,pais:null,resultRoleplay:null,applications:[{status:'REJECTED'}],
+    })));
+    const html=renderToStaticMarkup(await RecruitmentPage({searchParams:Promise.resolve({view:'closed',page:'2'})}));
+    expect(m.candidates).toHaveBeenCalledWith(expect.objectContaining({skip:50,take:51,where:{applications:{some:{status:{in:['HIRED','REJECTED','WITHDRAWN','EXPIRED']}}}}}));
+    expect(html).toContain('Página 2');
+    expect(html).toContain('/recruitment?view=closed&amp;page=3');
+    expect(html).toContain('CSV de la página cargada');
+    expect(html).not.toContain('Lookahead private record');
+  });
+  it('offers recovery navigation on an empty later page',async()=>{
+    m.candidates.mockResolvedValue([]);
+    const html=renderToStaticMarkup(await RecruitmentPage({searchParams:Promise.resolve({view:'active',page:'3'})}));
+    expect(m.candidates).toHaveBeenCalledWith(expect.objectContaining({skip:100,take:51}));
+    expect(html).toContain('/recruitment?view=active&amp;page=2');
+    expect(html).toContain('Primera');
+    expect(html).not.toContain('page=4');
+  });
+
 });

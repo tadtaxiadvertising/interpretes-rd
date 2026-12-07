@@ -360,7 +360,7 @@ describe('accessible operational tables', () => {
   it.each([
     'src/app/admin/accounts/page.tsx',
     'src/app/admin/assignments/page.tsx',
-    'src/app/recruitment/page.tsx',
+    'src/components/recruitment/CandidateDirectoryResults.tsx',
     'src/app/production/page.tsx',
     'src/app/dashboard/earnings/page.tsx',
   ])('provides a named keyboard-scrollable region in %s', path => {

@@ -1,15 +1,12 @@
 import React from 'react';
 import { 
   Users, 
-  Search, 
-  Filter, 
   Mail,
   Phone,
   Globe,
   Calendar,
   CheckCircle2,
-  XCircle,
-  Clock
+  XCircle
 } from 'lucide-react';
 import prisma from '@/lib/prisma';
 import { cn } from '@/lib/utils';
@@ -24,6 +21,9 @@ import {
 import { AddCandidateButton } from '@/components/AddCandidateButton';
 import { ExportCandidatesButton } from '@/components/ExportCandidatesButton';
 import { CandidateActions } from '@/components/CandidateActions';
+import { CandidateDirectoryResults } from '@/components/recruitment/CandidateDirectoryResults';
+import Link from 'next/link';
+import { DIRECTORY_VIEWS, DIRECTORY_PAGE_SIZE, DIRECTORY_MAX_PAGE, candidateDirectoryWhere, parseDirectoryView, parseDirectoryPage, directoryPageHref, type DirectoryView } from '@/lib/recruitment/candidate-directory';
 
 interface Candidate {
   id: number;
@@ -47,30 +47,37 @@ interface Stat {
 
 export const dynamic = 'force-dynamic';
 
-async function getCandidates(): Promise<Candidate[]> {
+async function getCandidates(view:DirectoryView,page:number): Promise<{rows:Candidate[];hasNext:boolean} | null> {
   try {
     const candidates = await prisma.recruitmentCandidate.findMany({
-      orderBy: { createdAt: 'desc' },
-      take: 50,
+      where: candidateDirectoryWhere(view),
+      orderBy: [{ createdAt: 'desc' },{ id:'desc' }],
+      skip:(page-1)*DIRECTORY_PAGE_SIZE,
+      take:DIRECTORY_PAGE_SIZE+1,
       include: {
         applications: { select: { status: true }, take: 1, orderBy: { createdAt: 'desc' as const } },
       },
     });
-    return candidates.map((candidate) => {
+    return {hasNext:candidates.length>DIRECTORY_PAGE_SIZE,rows:candidates.slice(0,DIRECTORY_PAGE_SIZE).map((candidate) => {
       const { applications, ...rest } = candidate;
       return {
         ...(rest as Omit<Candidate, 'applicationStatus'>),
         applicationStatus: applications[0]?.status ?? null,
       };
-    });
+    })};
   } catch (error) {
-    console.error('Error fetching candidates from DB:', error);
-    return [];
+    console.error('Error fetching candidates from DB:', error instanceof Error ? 'Error' : 'UnknownError');
+    return null;
   }
 }
 
-export default async function RecruitmentPage() {
-  const candidates: Candidate[] = await getCandidates();
+export default async function RecruitmentPage({searchParams}: {searchParams:Promise<{view?:string|string[];page?:string|string[]}>}) {
+  const params=await searchParams;
+  const view=parseDirectoryView(params.view);
+  const page=parseDirectoryPage(params.page);
+  const result=await getCandidates(view,page);
+  const candidates=result?.rows??[];
+  const heading=DIRECTORY_VIEWS.find(item=>item.key===view)!.heading;
 
   const inInterviewCount = candidates.filter((c) => isInInterview(c.applicationStatus)).length;
   const hiredCount = candidates.filter((c) => isHired(c.applicationStatus)).length;
@@ -84,19 +91,19 @@ export default async function RecruitmentPage() {
           <p className="text-[var(--text-secondary)]">Consulta y administra las postulaciones y sus etapas de selección.</p>
         </div>
         <div className="flex flex-wrap gap-3">
-          <ExportCandidatesButton data={candidates as any} />
+          {result!==null&&<div className="space-y-1"><ExportCandidatesButton data={candidates as any}/><p className="text-xs text-[var(--text-secondary)]">CSV de la página cargada</p></div>}
           <AddCandidateButton />
         </div>
       </header>
 
 
-      {/* Pipeline Summary */}
-      <div className="grid grid-cols-1 md:grid-cols-4 gap-6">
+      {/* Counts refer only to the loaded view, not global/monthly totals. */}
+      {result!==null&&<div className="grid grid-cols-1 md:grid-cols-4 gap-6">
         {[
-          { label: 'Postulaciones recibidas', count: candidates.length, icon: Users, color: 'text-[var(--theme-link)]' },
-          { label: 'En evaluación', count: inInterviewCount, icon: Calendar, color: 'text-[var(--theme-purple)]' },
-          { label: 'Incorporaciones del mes', count: hiredCount, icon: CheckCircle2, color: 'text-[var(--theme-success)]' },
-          { label: 'Tasa de no selección', count: candidates.length > 0 ? `${Math.round((rejectedCount / candidates.length) * 100)}%` : '0%', icon: XCircle, color: 'text-[var(--theme-danger)]' },
+          { label: 'Expedientes cargados', count: candidates.length, icon: Users, color: 'text-[var(--theme-link)]' },
+          { label: 'En entrevista', count: inInterviewCount, icon: Calendar, color: 'text-[var(--theme-purple)]' },
+          { label: 'Contratados en la página', count: hiredCount, icon: CheckCircle2, color: 'text-[var(--theme-success)]' },
+          { label: 'Cerrados sin contratación', count: rejectedCount, icon: XCircle, color: 'text-[var(--theme-danger)]' },
         ].map((stat: Stat, i: number) => (
           <div key={i} className="glass p-6 rounded-3xl border border-[var(--border)]">
             <div className="flex justify-between items-start">
@@ -110,44 +117,24 @@ export default async function RecruitmentPage() {
             </div>
           </div>
         ))}
-      </div>
+      </div>}
 
       {/* Candidates List */}
       <div className="glass rounded-3xl overflow-visible">
-        <div className="p-6 border-b border-[var(--border)] flex flex-wrap gap-4 items-center justify-between">
-          <h3 className="text-xl font-bold text-[var(--foreground)]">Candidatos en proceso</h3>
-          <div className="flex w-full flex-wrap gap-2 sm:w-auto">
-             <div className="relative min-w-0 flex-1 sm:flex-none">
-              <Search className="absolute left-3 top-1/2 -translate-y-1/2 text-[var(--text-tertiary)]" size={16} />
-              <input 
-                type="text" 
-                aria-label="Buscar candidatos"
-                placeholder="Buscar candidatos..." 
-                className="w-full rounded-xl border border-[var(--border)] bg-[var(--theme-panel)] py-2 pl-10 pr-4 text-sm text-[var(--foreground)] placeholder:text-[var(--text-secondary)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600 transition-colors"
-              />
-            </div>
-            <button className="rounded-xl border border-[var(--border)] bg-[var(--theme-panel)] p-2 text-[var(--text-secondary)] hover:bg-[var(--theme-hover)] hover:text-[var(--foreground)] transition-colors">
-              <Filter size={18} />
-            </button>
-          </div>
-        </div>
-
-        <div role="region" aria-label="Tabla de candidatos" tabIndex={0} className="max-w-full overflow-x-auto">
-          <table className="w-full min-w-[850px] text-left">
-          <thead className="bg-[var(--theme-surface-muted)]">
-            <tr className="text-[var(--text-tertiary)] text-xs uppercase tracking-wider border-b border-[var(--border)]">
-              <th className="py-6 px-8">Candidato</th>
-              <th className="py-6 px-4">Contacto</th>
-              <th className="py-6 px-4">Estado</th>
-              <th className="py-6 px-4">Simulación</th>
-              <th className="py-6 px-4 text-right">Acciones</th>
-            </tr>
-          </thead>
-          <tbody className="divide-y divide-[var(--border)]">
-            {candidates.map((candidate: Candidate) => {
-              const display = candidateStatusDisplay(candidate.applicationStatus);
-              return (
-              <tr key={candidate.id} className="group hover:bg-[var(--theme-hover)] transition-colors">
+        <nav aria-label="Vistas del directorio" className="flex flex-wrap gap-2 border-b border-[var(--border)] p-4 sm:px-6">
+          {DIRECTORY_VIEWS.map(item=>(
+            <Link key={item.key} href={directoryPageHref(item.key,1)}
+              aria-current={view===item.key?'page':undefined}
+              className={cn('rounded-xl px-4 py-2 text-sm font-semibold transition-colors focus-visible:outline-2 focus-visible:outline-offset-2',
+                view===item.key?'bg-[var(--theme-hover)] text-[var(--foreground)] border border-[var(--border)]':'text-[var(--text-secondary)] hover:bg-[var(--theme-hover)]')}>
+              {item.label}
+            </Link>
+          ))}
+        </nav>
+        {result===null?<p role="alert" className="p-6 text-sm text-[var(--theme-danger)]">No se pudo cargar el directorio. Actualiza la página para reintentar.</p>:
+          <><CandidateDirectoryResults key={view+':'+page} heading={heading} rows={candidates.map(candidate=>{
+            const display=candidateStatusDisplay(candidate.applicationStatus);
+            return {id:candidate.id,searchText:[candidate.name,candidate.email,candidate.telefono,candidate.pais,display.label].filter(Boolean).join(' '),content:<>
                 <td className="py-6 px-8">
                   <div className="flex items-center gap-4">
                     <div className="w-10 h-10 rounded-xl bg-gradient-to-br from-blue-500/10 to-purple-500/10 flex items-center justify-center text-[var(--theme-link)] font-bold border border-[var(--border)]">
@@ -205,19 +192,17 @@ export default async function RecruitmentPage() {
                 <td className="py-6 px-4 text-right">
                   <CandidateActions candidate={candidate} />
                 </td>
-              </tr>
-              );
-            })}
-          </tbody>
-          </table>
-        </div>
-
-        {candidates.length === 0 && (
-          <div className="p-6 sm:p-20 text-center">
-            <Clock size={48} className="mx-auto text-[var(--text-tertiary)] mb-4" />
-            <p className="text-[var(--text-tertiary)]">Todavía no hay candidatos en el proceso de selección.</p>
-          </div>
-        )}
+            </>};
+          })}/>
+          <nav aria-label="Paginación de candidatos" className="flex flex-wrap items-center justify-between gap-3 border-t border-[var(--border)] p-4 sm:px-6">
+            <p className="text-sm text-[var(--text-secondary)]">Página {page} · {candidates.length} expedientes</p>
+            <div className="flex flex-wrap items-center gap-2">
+              {page>1&&<Link href={directoryPageHref(view,1)} className="theme-action-secondary rounded-xl px-3 py-2 text-sm">Primera</Link>}
+              {page>1?<Link href={directoryPageHref(view,page-1)} className="theme-action-secondary rounded-xl px-3 py-2 text-sm">Anterior</Link>:<span aria-disabled="true" className="px-3 py-2 text-sm text-[var(--text-tertiary)]">Anterior</span>}
+              {result.hasNext&&page<DIRECTORY_MAX_PAGE?<Link href={directoryPageHref(view,page+1)} className="theme-action-primary rounded-xl px-3 py-2 text-sm">Siguiente</Link>:<span aria-disabled="true" className="px-3 py-2 text-sm text-[var(--text-tertiary)]">Siguiente</span>}
+            </div>
+            {result.hasNext&&page===DIRECTORY_MAX_PAGE&&<p className="w-full text-xs text-[var(--text-secondary)]">Límite de navegación alcanzado. Selecciona una vista más específica.</p>}
+          </nav></>}
       </div>
     </div>
   );
