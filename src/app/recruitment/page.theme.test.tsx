@@ -26,7 +26,7 @@ describe('Recruitment administration theme layout', () => {
       resultRoleplay: 80,
       applications: [{ status: 'INTERVIEW_PENDING' }],
     }]);
-    const html = renderToStaticMarkup(await RecruitmentPage());
+    const html = renderToStaticMarkup(await RecruitmentPage({searchParams:Promise.resolve({})}));
     expect(html).toContain('min-w-[850px]');
     expect(html).toContain('max-w-full overflow-x-auto');
     expect(html).toContain('aria-label="Buscar candidatos"');
@@ -50,7 +50,7 @@ describe('Recruitment administration theme layout', () => {
     m.candidates.mockRejectedValueOnce(new Error('synthetic database failure'));
     const log=vi.spyOn(console,'error').mockImplementation(()=>{});
     try{
-      const html=renderToStaticMarkup(await RecruitmentPage());
+      const html=renderToStaticMarkup(await RecruitmentPage({searchParams:Promise.resolve({})}));
       expect(html).toContain('No se pudo cargar el directorio.');
       expect(html).not.toContain('No hay expedientes en esta vista.');
       expect(html).not.toContain('Exportar');
