@@ -9,6 +9,7 @@ import {
   XCircle
 } from 'lucide-react';
 import prisma from '@/lib/prisma';
+import { validateAction } from '@/lib/auth/actions';
 import { cn } from '@/lib/utils';
 import {
   candidateStatusDisplay,
@@ -51,6 +52,14 @@ export const dynamic = 'force-dynamic';
 
 async function getCandidates(view:DirectoryView,page:number,focusedId:number|null): Promise<{rows:Candidate[];hasNext:boolean} | null> {
   try {
+    // A focused identifier is a new direct lookup surface; verify the
+    // administrator independently of the parent layout before reading it.
+    if(focusedId!==null){
+      const auth=await validateAction('admin');
+      if('error' in auth||auth.user.role!=='admin'||!auth.user.profileId)return null;
+      const profile=await prisma.userProfile.findUnique({where:{id:auth.user.profileId},select:{id:true,role:true}});
+      if(!profile||profile.id!==auth.user.profileId||profile.role!=='admin')return null;
+    }
     const candidates = await prisma.recruitmentCandidate.findMany({
       where: focusedId===null?candidateDirectoryWhere(view):{id:focusedId},
       orderBy: [{ createdAt: 'desc' },{ id:'desc' }],
