@@ -85,7 +85,8 @@ describe.skipIf(!enabled)('global candidate search with actual Prisma PostgreSQL
     expect(await db.$queryRaw<{value:string}[]>`SELECT current_setting('statement_timeout') AS value`).toEqual([{value:'10s'}]);
   });
   it('keeps stable tie-break ordering and excludes lookahead from returned records',async()=>{
-    const pages=await Promise.all([1,2,3].map(async page=>await searchCandidateDirectory({query:'Synthetic pagination',page})));
+    const pages=[];
+    for(const page of [1,2,3])pages.push(await searchCandidateDirectory({query:'Synthetic pagination',page}));
     expect(pages.map(result=>result.ok?{page:result.page,count:result.rows.length,next:result.hasNext}:result)).toEqual([
       {page:1,count:20,next:true},{page:2,count:20,next:true},{page:3,count:5,next:false},
     ]);
@@ -95,6 +96,25 @@ describe.skipIf(!enabled)('global candidate search with actual Prisma PostgreSQL
       {id:7,name:"María O'Neil",email:'accent@example.test',telefono:'8095550100',pais:'La Vega',applicationStatus:'REJECTED'},
     ]});
   });
+  it('fails safely under a real database lock and recovers after release',async()=>{
+    const blocker=new PrismaClient({adapter:new PrismaPg({
+      host:'127.0.0.1',port:5432,database:'recruitment_search_test',
+      user:'postgres',password:'isolated-ci-fixture-only',ssl:false,
+      connectionTimeoutMillis:5000,statement_timeout:10000,max:1,
+    })});
+    const log=vi.spyOn(console,'error').mockImplementation(()=>{});
+    try{
+      expect(await ids('ab%cd')).toEqual([1]);
+      await blocker.$transaction(async tx=>{
+        await tx.$executeRaw`LOCK TABLE public.recruitment_candidates IN ACCESS EXCLUSIVE MODE`;
+        // The lock remains held until the action returns. The search must
+        // fail closed rather than return an empty success or wait forever.
+        expect(await searchCandidateDirectory({query:'ab%cd',page:1})).toEqual({ok:false,reason:'unavailable'});
+        expect(log).toHaveBeenCalledWith('[recruitment] Candidate directory search failed:','Error');
+      },{timeout:10000});
+      expect(await ids('ab%cd')).toEqual([1]);
+    }finally{log.mockRestore();await blocker.$disconnect();}
+  },15000);
   it('denies search when the actual linked profile is demoted or absent',async()=>{
     await db.$executeRaw`UPDATE public.user_profiles SET role='candidate' WHERE id=${profileId}::uuid`;
     try{
