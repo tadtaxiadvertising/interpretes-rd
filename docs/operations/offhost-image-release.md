@@ -35,3 +35,8 @@ El workflow **no resuelve un VPS caído**. Con la protección activa y el SSH pe
 ## Validación de entradas públicas
 
 Antes de consultar la aprobación o invocar Docker, el builder frontend valida localmente los formatos: orígenes HTTPS sin usuario, contraseña, query, fragmento o rutas distintas de `/`; clave Supabase `sb_publishable_` o JWT legacy con formato canónico, HS256 y claim `role=anon`; rol público opcional limitado a un identificador corto. Rechaza claves privadas reconocibles, JWT privilegiados y entradas malformadas sin reproducir valores. No verifica firma del JWT, titularidad del origen ni validez de la clave; estos requisitos siguen siendo responsabilidad del operador. Un valor público sintácticamente válido no autoriza un despliegue. Las pruebas usan exclusivamente datos sintéticos. La congelación permanece activa.
+
+
+## Comprobaciones especializadas en la aprobación
+
+Además de los tres workflows obligatorios para cada SHA de main, la barrera de aprobación exige `completed/success` del último resultado de `recruitment-archive-postgres.yml` y `safe-build-log-summary.yml` cuando GitHub devuelve ejecuciones push de esos workflows para el SHA y rama exactos. Un resultado pendiente, fallido, cancelado u omitido de una ejecución presente bloquea la compilación o publicación; no se sustituye por éxitos anteriores ni resultados de PR. Los workflows especializados conservan sus filtros por rutas: la ausencia de una ejecución no demuestra que no fuera necesaria y el gate no calcula cambios de rutas ni certifica cobertura completa. Se conserva la congelación y no se modifica la configuración de Easypanel. No usar este gate para declarar credenciales rotadas o despliegue autorizado.
