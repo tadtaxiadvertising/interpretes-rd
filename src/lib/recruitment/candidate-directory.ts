@@ -19,6 +19,22 @@ export function candidateDirectoryWhere(view:DirectoryView):Prisma.RecruitmentCa
     default:return {};
   }
 }
+export const DIRECTORY_PAGE_SIZE=50;
+// Bound offset cost for untrusted query parameters; larger directories
+// should use keyset pagination or indexed global search.
+export const DIRECTORY_MAX_PAGE=1000;
+export function parseDirectoryPage(value:unknown):number {
+  if(typeof value!=='string'||!/^\d{1,4}$/.test(value))return 1;
+  const page=Number(value);
+  return Number.isSafeInteger(page)&&page>=1&&page<=DIRECTORY_MAX_PAGE?page:1;
+}
+export function directoryPageHref(view:DirectoryView,page:number) {
+  const params=new URLSearchParams();
+  if(view!=='all')params.set('view',view);
+  if(page>1)params.set('page',String(page));
+  const query=params.toString();
+  return query?'/recruitment?'+query:'/recruitment';
+}
 /** Search only the displayed slice in the browser, never put candidate PII in URLs. */
 export function normalizeDirectorySearch(value:string) {
   return value.normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLocaleLowerCase('es').trim();
