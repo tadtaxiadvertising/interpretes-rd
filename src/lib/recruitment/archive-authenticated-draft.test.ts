@@ -49,6 +49,17 @@ describe('authenticated archive proposal preparation',()=>{
       expect(f.query).toHaveBeenCalledTimes(1);
     }
   });
+  it('preserves exact positive bigint boundaries under the ES2017 target',async()=>{
+    for(const grantId of ['1','9007199254740993','999999999999999999','9223372036854775806','9223372036854775807']){
+      const f=fixture([{...scope,grantId}]);
+      expect(await f.prepare()).toMatchObject({prepared:true,draft:{expectedGrantId:grantId}});
+    }
+    for(const grantId of ['00','01','-1','+1','1e3',' 1','1\n','9223372036854775808','10000000000000000000']){
+      const f=fixture([{...scope,grantId}]);
+      expect(await f.prepare()).toEqual({prepared:false,reason:'permission-unavailable'});
+      expect(f.query).toHaveBeenCalledTimes(1);
+    }
+  });
   it('rejects stale versions, reused request keys and repeated operations',async()=>{
     for(const ctx of [{...context,requestUsed:true},{...context,version:1,operation:'archive',historyCount:'1'}]){
       expect(await fixture([scope],[ctx]).prepare()).toEqual({prepared:false,reason:'transition-conflict'});
