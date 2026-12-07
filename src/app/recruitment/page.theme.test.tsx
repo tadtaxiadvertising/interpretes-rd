@@ -34,4 +34,28 @@ describe('Recruitment administration theme layout', () => {
     expect(html).toContain('candidate@example.test');
     expect(html).toContain('80%');
   });
+  it.each([
+    ['active',{applications:{some:{status:{notIn:['HIRED','REJECTED','WITHDRAWN','EXPIRED']}}}},'Candidaturas en proceso'],
+    ['closed',{applications:{some:{status:{in:['HIRED','REJECTED','WITHDRAWN','EXPIRED']}}}},'Expedientes cerrados'],
+    ['untracked',{applications:{none:{}}},'Candidatos sin postulación registrada'],
+  ] as const)('filters %s in the database before taking the latest 50',async(view,where,heading)=>{
+    m.candidates.mockResolvedValue([]);
+    const html=renderToStaticMarkup(await RecruitmentPage({searchParams:Promise.resolve({view})}));
+    expect(m.candidates).toHaveBeenCalledWith(expect.objectContaining({where,take:50,orderBy:[{createdAt:'desc'},{id:'desc'}]}));
+    expect(html).toContain(heading);
+    expect(html).toContain('No hay expedientes en esta vista.');
+    expect(html).toContain('aria-current="page"');
+  });
+  it('distinguishes a failed database read from an empty directory',async()=>{
+    m.candidates.mockRejectedValueOnce(new Error('synthetic database failure'));
+    const log=vi.spyOn(console,'error').mockImplementation(()=>{});
+    try{
+      const html=renderToStaticMarkup(await RecruitmentPage());
+      expect(html).toContain('No se pudo cargar el directorio.');
+      expect(html).not.toContain('No hay expedientes en esta vista.');
+      expect(html).not.toContain('Exportar');
+      expect(log).toHaveBeenCalledWith('Error fetching candidates from DB:','Error');
+    }finally{log.mockRestore();}
+  });
+
 });
