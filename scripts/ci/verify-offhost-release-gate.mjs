@@ -11,6 +11,12 @@ export const REQUIRED_WORKFLOWS = Object.freeze([
   '.github/workflows/isolated-integration.yml',
 ]);
 
+// Path-filtered workflows are mandatory when observed for this exact push.
+export const SPECIALIZED_WORKFLOWS = Object.freeze([
+  '.github/workflows/recruitment-archive-postgres.yml',
+  '.github/workflows/safe-build-log-summary.yml',
+]);
+
 const shaPattern = /^[0-9a-f]{40}$/i;
 const repoPattern = /^[a-zA-Z0-9_.-]+\/[a-zA-Z0-9_.-]+$/;
 
@@ -34,13 +40,16 @@ export function assessOffhostApproval({ expectedSha, branchSha, workflowRuns, to
     }
     ids.add(run.id);
   }
-  for (const path of REQUIRED_WORKFLOWS) {
-    const candidates = workflowRuns.filter(run =>
-      run && run.path === path && run.event === 'push' &&
-      run.head_branch === 'main' && run.head_sha?.toLowerCase() === expectedSha.toLowerCase() &&
-      Number.isSafeInteger(run.id) && run.id > 0
-    );
-    if (!candidates.length) return { ok: false, code: 'MISSING_CHECK' };
+  const exactRuns = workflowRuns.filter(run =>
+    run.event === 'push' && run.head_branch === 'main' &&
+    run.head_sha.toLowerCase() === expectedSha.toLowerCase()
+  );
+  for (const path of [...REQUIRED_WORKFLOWS, ...SPECIALIZED_WORKFLOWS]) {
+    const candidates = exactRuns.filter(run => run.path === path);
+    if (!candidates.length) {
+      if (REQUIRED_WORKFLOWS.includes(path)) return { ok: false, code: 'MISSING_CHECK' };
+      continue;
+    }
     // If a newer attempt is pending/failing, an older success cannot approve it.
     const latest = candidates.reduce((a, b) => b.id > a.id ? b : a);
     if (latest.status !== 'completed' || latest.conclusion !== 'success') {
