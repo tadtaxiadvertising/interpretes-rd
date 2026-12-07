@@ -200,6 +200,75 @@ CREATE TRIGGER recruitment_archive_immutable BEFORE UPDATE OR DELETE ON public.r
 CREATE TRIGGER recruitment_archive_no_truncate BEFORE TRUNCATE ON public.recruitment_archive_events
   FOR EACH STATEMENT EXECUTE FUNCTION public.guard_recruitment_archive_history();
 
+-- Prepared requests are a separate experimental journal. No runtime endpoint
+-- or mandatory event binding in this phase. Historical identity survives
+-- revocation; retaining a proposal does not by itself authorize execution.
+CREATE TABLE public.recruitment_archive_requests (
+  request_id UUID PRIMARY KEY,
+  candidate_id INTEGER NOT NULL CHECK(candidate_id>0),
+  expected_version INTEGER NOT NULL CHECK(expected_version>=0 AND expected_version<2147483647),
+  operation TEXT NOT NULL CHECK(operation IN ('archive','restore')),
+  actor_id TEXT NOT NULL CHECK(length(actor_id) BETWEEN 1 AND 256 AND actor_id=btrim(actor_id)),
+  expected_grant_id BIGINT NOT NULL CHECK(expected_grant_id>0),
+  reason TEXT NOT NULL CHECK(length(reason) BETWEEN 10 AND 1000 AND reason=btrim(reason)),
+  prepared_at TIMESTAMPTZ NOT NULL,
+  db_session_role TEXT NOT NULL,
+  db_effective_role TEXT NOT NULL,
+  grant_change TEXT GENERATED ALWAYS AS ('grant'::text) STORED,
+  CONSTRAINT recruitment_archive_request_grant_evidence_fk
+    FOREIGN KEY(expected_grant_id,grant_change,actor_id,candidate_id,operation)
+    REFERENCES public.recruitment_archive_permission_events(grant_id,change,actor_id,candidate_id,operation)
+);
+CREATE FUNCTION public.guard_recruitment_archive_request() RETURNS trigger
+LANGUAGE plpgsql SET search_path=pg_catalog,public AS $guard$
+DECLARE prior_version INTEGER; prior_operation TEXT;
+BEGIN
+  IF current_setting('transaction_isolation')<>'read committed' OR
+     pg_catalog.row_security_active('public.recruitment_archive_requests'::regclass) OR
+     pg_catalog.row_security_active('public.recruitment_archive_events'::regclass) OR
+     pg_catalog.row_security_active('public.recruitment_archive_permissions'::regclass) OR
+     pg_catalog.row_security_active('public.recruitment_candidates'::regclass) OR
+     pg_catalog.row_security_active('public.rbac_users'::regclass) THEN
+    RAISE EXCEPTION 'Archive preparation visibility unavailable' USING ERRCODE='23514';
+  END IF;
+  IF NEW.candidate_id IS NULL OR NEW.candidate_id<1 OR NEW.expected_version IS NULL OR
+     NEW.expected_version<0 OR NEW.expected_version>=2147483647 OR
+     NEW.operation IS NULL OR NEW.operation NOT IN ('archive','restore') THEN
+    RAISE EXCEPTION 'Invalid archive preparation scope' USING ERRCODE='23514';
+  END IF;
+  -- Same lock ordering as execution; capture a fresh version and live grant.
+  PERFORM pg_advisory_xact_lock(hashtextextended('roleplay:candidate:'||NEW.candidate_id::text,0));
+  PERFORM c.id FROM public.recruitment_candidates c WHERE c.id=NEW.candidate_id FOR UPDATE OF c;
+  IF NOT FOUND THEN RAISE EXCEPTION 'Archive preparation candidate unavailable' USING ERRCODE='23514'; END IF;
+  PERFORM u.id FROM public.rbac_users u WHERE u.id=NEW.actor_id AND u.role::text='ADMIN' FOR SHARE OF u;
+  IF NOT FOUND THEN RAISE EXCEPTION 'Archive preparation actor unavailable' USING ERRCODE='23514'; END IF;
+  SELECT p.grant_id INTO NEW.expected_grant_id FROM public.recruitment_archive_permissions p
+    WHERE p.actor_id=NEW.actor_id AND p.candidate_id=NEW.candidate_id AND p.operation=NEW.operation
+    FOR SHARE OF p;
+  IF NOT FOUND THEN RAISE EXCEPTION 'Archive preparation entitlement unavailable' USING ERRCODE='23514'; END IF;
+  SELECT e.version,e.operation INTO prior_version,prior_operation
+    FROM public.recruitment_archive_events e WHERE e.candidate_id=NEW.candidate_id
+    ORDER BY e.version DESC LIMIT 1;
+  IF NOT FOUND THEN prior_version:=0; prior_operation:='restore'; END IF;
+  IF NEW.expected_version<>prior_version OR NEW.operation=prior_operation THEN
+    RAISE EXCEPTION 'Archive preparation transition or version conflict' USING ERRCODE='23514';
+  END IF;
+  NEW.prepared_at:=clock_timestamp();
+  NEW.db_session_role:=session_user::text;
+  NEW.db_effective_role:=current_user::text;
+  RETURN NEW;
+END
+$guard$;
+CREATE TRIGGER recruitment_archive_request_guard BEFORE INSERT ON public.recruitment_archive_requests
+  FOR EACH ROW EXECUTE FUNCTION public.guard_recruitment_archive_request();
+CREATE TRIGGER recruitment_archive_request_immutable BEFORE UPDATE OR DELETE ON public.recruitment_archive_requests
+  FOR EACH ROW EXECUTE FUNCTION public.guard_recruitment_archive_history();
+CREATE TRIGGER recruitment_archive_request_no_truncate BEFORE TRUNCATE ON public.recruitment_archive_requests
+  FOR EACH STATEMENT EXECUTE FUNCTION public.guard_recruitment_archive_history();
+ALTER TABLE public.recruitment_archive_requests ENABLE ROW LEVEL SECURITY;
+REVOKE ALL ON TABLE public.recruitment_archive_requests FROM PUBLIC;
+REVOKE ALL ON FUNCTION public.guard_recruitment_archive_request() FROM PUBLIC;
+
 CREATE TRIGGER recruitment_archive_permission_events_immutable BEFORE UPDATE OR DELETE ON public.recruitment_archive_permission_events
   FOR EACH ROW EXECUTE FUNCTION public.guard_recruitment_archive_history();
 CREATE TRIGGER recruitment_archive_permission_events_no_truncate BEFORE TRUNCATE ON public.recruitment_archive_permission_events
@@ -222,10 +291,10 @@ DECLARE r TEXT;
 BEGIN
   FOREACH r IN ARRAY ARRAY['anon','authenticated','service_role'] LOOP
     IF EXISTS(SELECT 1 FROM pg_catalog.pg_roles WHERE rolname=r) THEN
-      EXECUTE format('REVOKE ALL ON TABLE public.recruitment_archive_events,public.recruitment_archive_permissions,public.recruitment_archive_permission_events FROM %I',r);
+      EXECUTE format('REVOKE ALL ON TABLE public.recruitment_archive_events,public.recruitment_archive_permissions,public.recruitment_archive_permission_events,public.recruitment_archive_requests FROM %I',r);
       EXECUTE format('REVOKE ALL ON SEQUENCE public.recruitment_archive_grant_seq FROM %I',r);
       EXECUTE format('REVOKE ALL ON FUNCTION public.issue_recruitment_archive_grant(),public.revoke_archive_grants_on_role_loss(),public.record_recruitment_archive_permission_event() FROM %I',r);
-      EXECUTE format('REVOKE ALL ON FUNCTION public.guard_recruitment_archive_event(),public.guard_recruitment_archive_history() FROM %I',r);
+      EXECUTE format('REVOKE ALL ON FUNCTION public.guard_recruitment_archive_event(),public.guard_recruitment_archive_history(),public.guard_recruitment_archive_request() FROM %I',r);
     END IF;
   END LOOP;
 END
