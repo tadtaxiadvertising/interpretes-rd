@@ -1,0 +1,30 @@
+name: Safe build log summary (isolated)
+
+on:
+  pull_request:
+    paths:
+      - 'scripts/ci/summarize-build-log.mjs'
+      - 'scripts/ci/summarize-build-log.test.mjs'
+      - '.github/workflows/safe-build-log-summary.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'scripts/ci/summarize-build-log.mjs'
+      - 'scripts/ci/summarize-build-log.test.mjs'
+      - '.github/workflows/safe-build-log-summary.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  synthetic-only:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: node --test scripts/ci/summarize-build-log.test.mjs
