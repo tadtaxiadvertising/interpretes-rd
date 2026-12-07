@@ -43,7 +43,9 @@ CREATE TABLE public.recruitment_archive_permission_events (
   recorded_at TIMESTAMPTZ NOT NULL,
   db_session_role TEXT NOT NULL,
   db_effective_role TEXT NOT NULL,
-  PRIMARY KEY(grant_id,change)
+  PRIMARY KEY(grant_id,change),
+  -- The historical grant can be referenced with its exact subject and duty.
+  UNIQUE(grant_id,change,actor_id,candidate_id,operation)
 );
 CREATE INDEX recruitment_archive_permission_history_scope_idx
   ON public.recruitment_archive_permission_events(actor_id,candidate_id,operation,grant_id);
@@ -99,12 +101,17 @@ CREATE TABLE public.recruitment_archive_events (
   request_id UUID NOT NULL UNIQUE,
   operation TEXT NOT NULL CHECK(operation IN ('archive','restore')),
   actor_id TEXT NOT NULL CHECK(length(actor_id) BETWEEN 1 AND 256 AND actor_id=btrim(actor_id)),
-  grant_id BIGINT NOT NULL CHECK(grant_id>0),
+  expected_grant_id BIGINT NOT NULL CHECK(expected_grant_id>0),
+  grant_id BIGINT NOT NULL CHECK(grant_id>0 AND grant_id=expected_grant_id),
   reason TEXT NOT NULL CHECK(length(reason) BETWEEN 10 AND 1000 AND reason=btrim(reason)),
   recorded_at TIMESTAMPTZ NOT NULL,
   db_session_role TEXT NOT NULL,
   db_effective_role TEXT NOT NULL,
-  PRIMARY KEY(candidate_id,version)
+  grant_change TEXT GENERATED ALWAYS AS ('grant'::text) STORED,
+  PRIMARY KEY(candidate_id,version),
+  CONSTRAINT recruitment_archive_event_grant_evidence_fk
+    FOREIGN KEY(grant_id,grant_change,actor_id,candidate_id,operation)
+    REFERENCES public.recruitment_archive_permission_events(grant_id,change,actor_id,candidate_id,operation)
 );
 
 CREATE FUNCTION public.guard_recruitment_archive_event() RETURNS trigger
@@ -140,6 +147,11 @@ BEGIN
     WHERE p.actor_id=NEW.actor_id AND p.candidate_id=NEW.candidate_id AND p.operation=NEW.operation
     FOR SHARE OF p;
   IF NOT FOUND THEN RAISE EXCEPTION 'Archive operation entitlement unavailable' USING ERRCODE='23514'; END IF;
+  -- The trusted preparation boundary must retain the original grant ID.
+  -- A new grant must never silently authorize an old prepared request.
+  IF NEW.expected_grant_id IS NULL OR NEW.expected_grant_id IS DISTINCT FROM NEW.grant_id THEN
+    RAISE EXCEPTION 'Archive request entitlement changed' USING ERRCODE='23514';
+  END IF;
 
   SELECT e.version,e.operation INTO prior_version,prior_operation
     FROM public.recruitment_archive_events e WHERE e.candidate_id=NEW.candidate_id

@@ -39,13 +39,13 @@ cat <<'SQL'
 INSERT INTO public.recruitment_archive_permissions(actor_id,candidate_id,operation)
 SELECT 'ci-admin',c.id,o.operation FROM public.recruitment_candidates c CROSS JOIN (VALUES('archive'),('restore')) o(operation);
 INSERT INTO public.recruitment_archive_permissions(actor_id,candidate_id,operation) VALUES('ci-archive-only',1,'archive');
-CREATE FUNCTION pg_temp.record_archive(c integer,v integer,op text,actor text DEFAULT 'ci-admin',k uuid DEFAULT gen_random_uuid(),why text DEFAULT 'Synthetic archive reason')
+CREATE FUNCTION pg_temp.record_archive(c integer,v integer,op text,actor text DEFAULT 'ci-admin',k uuid DEFAULT gen_random_uuid(),why text DEFAULT 'Synthetic archive reason',prepared_grant bigint DEFAULT NULL)
 RETURNS void LANGUAGE sql AS $f$
-  INSERT INTO public.recruitment_archive_events(candidate_id,expected_version,version,request_id,operation,actor_id,grant_id,reason,recorded_at,db_session_role,db_effective_role)
-  VALUES(c,v,999,k,op,actor,999999,why,'2000-01-01T00:00:00Z','forged','forged')
+  INSERT INTO public.recruitment_archive_events(candidate_id,expected_version,version,request_id,operation,actor_id,expected_grant_id,grant_id,reason,recorded_at,db_session_role,db_effective_role)
+  VALUES(c,v,999,k,op,actor,COALESCE(prepared_grant,(SELECT p.grant_id FROM public.recruitment_archive_permissions p WHERE p.actor_id=actor AND p.candidate_id=c AND p.operation=op)),999999,why,'2000-01-01T00:00:00Z','forged','forged')
 $f$;
 DO $test$
-DECLARE r text; c integer; k uuid:=gen_random_uuid(); audit_before bigint; old_grant bigint; new_grant bigint;
+DECLARE r text; c integer; k uuid:=gen_random_uuid(); audit_before bigint; old_grant bigint; new_grant bigint; constraint_hit text;
 BEGIN
   IF NOT (SELECT relrowsecurity FROM pg_class WHERE oid='public.recruitment_archive_events'::regclass) THEN RAISE EXCEPTION 'Missing RLS'; END IF;
   IF NOT (SELECT relrowsecurity FROM pg_class WHERE oid='public.recruitment_archive_permission_events'::regclass)
@@ -99,6 +99,44 @@ BEGIN
       WHERE g.grant_id=old_grant AND g.change='grant' AND r.change='revoke') OR
     NOT EXISTS(SELECT 1 FROM public.recruitment_archive_permission_events WHERE grant_id=new_grant AND change='grant')
     THEN RAISE EXCEPTION 'Reissued grant audit mismatch'; END IF;
+  -- Previously prepared requests cannot borrow a later grant of the same scope.
+  BEGIN
+    PERFORM pg_temp.record_archive(1,0,'archive','ci-archive-only',gen_random_uuid(),'Synthetic stale archive',old_grant);
+    RAISE EXCEPTION 'Old archive grant accepted';
+  EXCEPTION WHEN check_violation THEN
+    IF SQLERRM<>'Archive request entitlement changed' THEN RAISE; END IF;
+  END;
+  BEGIN
+    INSERT INTO public.recruitment_archive_events(candidate_id,expected_version,request_id,operation,actor_id,reason)
+      VALUES(1,0,gen_random_uuid(),'archive','ci-archive-only','Synthetic missing grant');
+    RAISE EXCEPTION 'Missing expected grant accepted';
+  EXCEPTION WHEN check_violation THEN
+    IF SQLERRM<>'Archive request entitlement changed' THEN RAISE; END IF;
+  END;
+  BEGIN
+    PERFORM pg_temp.record_archive(1,0,'archive','ci-archive-only',gen_random_uuid(),'Synthetic fresh archive',new_grant);
+    IF NOT EXISTS(SELECT 1 FROM public.recruitment_archive_events WHERE candidate_id=1 AND expected_grant_id=new_grant AND grant_id=new_grant) THEN
+      RAISE EXCEPTION 'Fresh archive grant binding missing';
+    END IF;
+    SELECT grant_id INTO old_grant FROM public.recruitment_archive_permissions WHERE actor_id='ci-admin' AND candidate_id=1 AND operation='restore';
+    DELETE FROM public.recruitment_archive_permissions WHERE actor_id='ci-admin' AND candidate_id=1 AND operation='restore';
+    INSERT INTO public.recruitment_archive_permissions(actor_id,candidate_id,operation) VALUES('ci-admin',1,'restore') RETURNING grant_id INTO new_grant;
+    BEGIN
+      PERFORM pg_temp.record_archive(1,1,'restore','ci-admin',gen_random_uuid(),'Synthetic stale restore',old_grant);
+      RAISE EXCEPTION 'Old restore grant accepted';
+    EXCEPTION WHEN check_violation THEN
+      IF SQLERRM<>'Archive request entitlement changed' THEN RAISE; END IF;
+    END;
+    PERFORM pg_temp.record_archive(1,1,'restore','ci-admin',gen_random_uuid(),'Synthetic fresh restore',new_grant);
+    IF NOT EXISTS(SELECT 1 FROM public.recruitment_archive_events WHERE candidate_id=1 AND version=2 AND expected_grant_id=new_grant AND grant_id=new_grant) THEN
+      RAISE EXCEPTION 'Fresh restore grant binding missing';
+    END IF;
+    RAISE SQLSTATE 'P9001' USING MESSAGE='rollback synthetic grant binding';
+  EXCEPTION WHEN SQLSTATE 'P9001' THEN NULL; END;
+  IF EXISTS(SELECT 1 FROM public.recruitment_archive_events) OR
+     (SELECT count(*) FROM public.recruitment_archive_permission_events)<>audit_before+2 THEN
+    RAISE EXCEPTION 'Grant binding fixture leaked evidence';
+  END IF;
   BEGIN
     UPDATE public.recruitment_archive_permission_events SET actor_id='forged';
     RAISE EXCEPTION 'Permission audit rewritten';
@@ -107,10 +145,58 @@ BEGIN
     DELETE FROM public.recruitment_archive_permission_events;
     RAISE EXCEPTION 'Permission audit deleted';
   EXCEPTION WHEN check_violation THEN NULL; END;
+  -- PostgreSQL checks incoming FKs before invoking BEFORE TRUNCATE.
+  -- Test both the native restriction and the trigger when all referencing
+  -- tables are included (an explicit attempt to bypass the native check).
   BEGIN
     TRUNCATE public.recruitment_archive_permission_events;
     RAISE EXCEPTION 'Permission audit truncated';
-  EXCEPTION WHEN check_violation THEN NULL; END;
+  EXCEPTION WHEN feature_not_supported THEN
+    IF SQLERRM<>'cannot truncate a table referenced in a foreign key constraint' THEN RAISE; END IF;
+  END;
+  BEGIN
+    TRUNCATE public.recruitment_archive_permission_events,public.recruitment_archive_events;
+    RAISE EXCEPTION 'Permission audit and archive truncated together';
+  EXCEPTION WHEN check_violation THEN
+    IF SQLERRM<>'Recruitment archive history is append-only' THEN RAISE; END IF;
+  END;
+  IF (SELECT count(*) FROM public.recruitment_archive_permission_events)<>audit_before+2 THEN
+    RAISE EXCEPTION 'Permission history changed after rejected truncation';
+  END IF;
+  -- Fault injection: a privileged fixture suppresses the audit trigger.
+  -- Even a valid live grant must not produce an archive without exact evidence.
+  -- Roll back the trigger change and all synthetic rows together.
+  BEGIN
+    ALTER TABLE public.recruitment_archive_permissions DISABLE TRIGGER recruitment_archive_permission_audit;
+    INSERT INTO public.recruitment_archive_permissions(actor_id,candidate_id,operation)
+      VALUES('ci-ungranted',1,'archive') RETURNING grant_id INTO new_grant;
+    BEGIN
+      PERFORM pg_temp.record_archive(1,0,'archive','ci-ungranted');
+      RAISE EXCEPTION 'Archive accepted missing grant evidence';
+    EXCEPTION WHEN foreign_key_violation THEN
+      GET STACKED DIAGNOSTICS constraint_hit=CONSTRAINT_NAME;
+      IF constraint_hit IS DISTINCT FROM 'recruitment_archive_event_grant_evidence_fk' THEN RAISE; END IF;
+    END;
+    INSERT INTO public.recruitment_archive_permission_events
+      (grant_id,change,actor_id,candidate_id,operation,granted_at,recorded_at,db_session_role,db_effective_role)
+      SELECT grant_id,'grant',actor_id,candidate_id,'restore',granted_at,clock_timestamp(),session_user::text,current_user::text
+      FROM public.recruitment_archive_permissions WHERE grant_id=new_grant;
+    BEGIN
+      PERFORM pg_temp.record_archive(1,0,'archive','ci-ungranted');
+      RAISE EXCEPTION 'Archive accepted mismatched historical duty';
+    EXCEPTION WHEN foreign_key_violation THEN
+      GET STACKED DIAGNOSTICS constraint_hit=CONSTRAINT_NAME;
+      IF constraint_hit IS DISTINCT FROM 'recruitment_archive_event_grant_evidence_fk' THEN RAISE; END IF;
+    END;
+    RAISE SQLSTATE 'P9001' USING MESSAGE='rollback synthetic evidence faults';
+  EXCEPTION WHEN SQLSTATE 'P9001' THEN NULL; END;
+  IF EXISTS(SELECT 1 FROM public.recruitment_archive_permissions WHERE actor_id='ci-ungranted') OR
+     EXISTS(SELECT 1 FROM public.recruitment_archive_permission_events WHERE actor_id='ci-ungranted') OR
+     EXISTS(SELECT 1 FROM public.recruitment_archive_events WHERE actor_id='ci-ungranted') OR
+     NOT EXISTS(SELECT 1 FROM pg_trigger WHERE tgrelid='public.recruitment_archive_permissions'::regclass
+       AND tgname='recruitment_archive_permission_audit' AND tgenabled='O') THEN
+    RAISE EXCEPTION 'Evidence fault fixture leaked state';
+  END IF;
   -- Ineligible: open, hired, active roleplay, missing application,
   -- unknown roleplay status, nonexistent candidate.
   FOREACH c IN ARRAY ARRAY[2,3,4,5,6,999] LOOP
@@ -330,7 +416,10 @@ INSERT INTO public.rbac_users VALUES('ci-race-demotion','ADMIN');
 INSERT INTO public.recruitment_archive_permissions(actor_id,candidate_id,operation) VALUES('ci-race-demotion',34,'archive');
 SQL
 record_sql() {
-  printf "INSERT INTO public.recruitment_archive_events(candidate_id,expected_version,request_id,operation,actor_id,reason) VALUES(%s,%s,gen_random_uuid(),'%s','ci-admin','Synthetic concurrent archive reason')" "$1" "$2" "$3"
+  local prepared
+  prepared="$(db -c "SELECT grant_id FROM public.recruitment_archive_permissions WHERE actor_id='ci-admin' AND candidate_id=$1 AND operation='$3'")"
+  [[ "$prepared" =~ ^[1-9][0-9]*$ ]] || return 1
+  printf "INSERT INTO public.recruitment_archive_events(candidate_id,expected_version,request_id,operation,actor_id,expected_grant_id,reason) VALUES(%s,%s,gen_random_uuid(),'%s','ci-admin',%s,'Synthetic concurrent archive reason')" "$1" "$2" "$3" "$prepared"
 }
 db -c "$(record_sql 12 0 archive)"
 db -c "$(record_sql 14 0 archive)"
@@ -447,7 +536,9 @@ race 30 "DELETE FROM public.recruitment_applications WHERE candidate_id=30" "$(r
 race 31 "$(record_sql 31 0 archive)" "DELETE FROM public.recruitment_archive_permissions WHERE actor_id='ci-admin' AND candidate_id=31 AND operation='archive'" COMMIT success '' 0 1
 race 32 "DELETE FROM public.recruitment_archive_permissions WHERE actor_id='ci-admin' AND candidate_id=32 AND operation='archive'" "$(record_sql 32 0 archive)" COMMIT conflict 'Archive operation entitlement unavailable' 0 0
 race 33 "DELETE FROM public.recruitment_archive_permissions WHERE actor_id='ci-admin' AND candidate_id=33 AND operation='archive'" "$(record_sql 33 0 archive)" ROLLBACK success '' 0 1
-race 34 "UPDATE public.rbac_users SET role='HOLDER' WHERE id='ci-race-demotion'" "INSERT INTO public.recruitment_archive_events(candidate_id,expected_version,request_id,operation,actor_id,reason) VALUES(34,0,gen_random_uuid(),'archive','ci-race-demotion','Synthetic concurrent demotion')" COMMIT conflict 'Archive actor unavailable' 0 0
+demotion_grant="$(db -c "SELECT grant_id FROM public.recruitment_archive_permissions WHERE actor_id='ci-race-demotion' AND candidate_id=34 AND operation='archive'")"
+[[ "$demotion_grant" =~ ^[1-9][0-9]*$ ]]
+race 34 "UPDATE public.rbac_users SET role='HOLDER' WHERE id='ci-race-demotion'" "INSERT INTO public.recruitment_archive_events(candidate_id,expected_version,request_id,operation,actor_id,expected_grant_id,reason) VALUES(34,0,gen_random_uuid(),'archive','ci-race-demotion',$demotion_grant,'Synthetic concurrent demotion')" COMMIT conflict 'Archive actor unavailable' 0 0
 [[ "$(db -c "SELECT count(*) FROM public.recruitment_archive_permissions WHERE actor_id='ci-admin' AND candidate_id IN(31,32) AND operation='archive'")" == 0 ]]
 [[ "$(db -c "SELECT count(*) FROM public.recruitment_archive_events WHERE candidate_id=31 AND grant_id>0")" == 1 ]]
 [[ "$(db -c "SELECT count(*) FROM public.recruitment_archive_permissions WHERE actor_id='ci-race-demotion'")" == 0 ]]
@@ -477,4 +568,5 @@ grep -Fq 'Archive writer visibility unavailable' "$workdir/repeatable-read"
 [[ "$(db -c "SELECT count(*) FROM public.recruitment_archive_permission_events WHERE actor_id='ci-admin' AND candidate_id=33 AND operation='archive' AND change='revoke'")" == 0 ]]
 [[ "$(db -c "SELECT count(*) FROM public.recruitment_archive_permission_events WHERE actor_id='ci-race-demotion' AND candidate_id=34 AND operation='archive' AND change='revoke'")" == 1 ]]
 [[ "$(db -c "SELECT count(*) FROM public.recruitment_archive_events e WHERE NOT EXISTS(SELECT 1 FROM public.recruitment_archive_permission_events g WHERE g.grant_id=e.grant_id AND g.change='grant' AND g.actor_id=e.actor_id AND g.candidate_id=e.candidate_id AND g.operation=e.operation)")" == 0 ]]
+[[ "$(db -c "SELECT count(*) FROM public.recruitment_archive_events WHERE expected_grant_id IS DISTINCT FROM grant_id")" == 0 ]]
 echo 'Isolated archive concurrency, writer fence and entitlement audit checks passed.'
