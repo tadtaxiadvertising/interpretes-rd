@@ -49,6 +49,7 @@ BEGIN
     IF has_table_privilege(r,'public.recruitment_archive_events','SELECT,INSERT,UPDATE,DELETE,TRUNCATE')
       OR has_function_privilege(r,'public.guard_recruitment_archive_event()','EXECUTE')
       OR has_function_privilege(r,'public.guard_recruitment_archive_history()','EXECUTE')
+      OR has_function_privilege(r,'public.guard_recruitment_archived_child_write()','EXECUTE')
     THEN RAISE EXCEPTION 'Unexpected archive ACL'; END IF;
   END LOOP;
   -- Ineligible: open, hired, active roleplay, missing application,
@@ -73,6 +74,35 @@ BEGIN
   EXCEPTION WHEN check_violation THEN NULL; END;
 
   PERFORM pg_temp.record_archive(1,0,'archive','ci-admin',k);
+  -- Ordinary state/ownership writes cannot bypass an archived marker.
+  BEGIN
+    INSERT INTO public.roleplay_sessions VALUES('blocked-new',1,'DRAFT');
+    RAISE EXCEPTION 'New archived session accepted';
+  EXCEPTION WHEN check_violation THEN NULL; END;
+  BEGIN
+    UPDATE public.roleplay_sessions SET status='STARTED' WHERE id='historic';
+    RAISE EXCEPTION 'Archived session reopened';
+  EXCEPTION WHEN check_violation THEN NULL; END;
+  BEGIN
+    UPDATE public.roleplay_sessions SET recruitment_candidate_id=NULL WHERE id='historic';
+    RAISE EXCEPTION 'Archived ownership detached';
+  EXCEPTION WHEN check_violation THEN NULL; END;
+  BEGIN
+    UPDATE public.roleplay_sessions SET recruitment_candidate_id=1 WHERE id='active';
+    RAISE EXCEPTION 'Reassignment to archived candidate accepted';
+  EXCEPTION WHEN check_violation THEN NULL; END;
+  BEGIN
+    UPDATE public.recruitment_applications SET status='APPLIED' WHERE candidate_id=1;
+    RAISE EXCEPTION 'Archived application reopened';
+  EXCEPTION WHEN check_violation THEN NULL; END;
+  BEGIN
+    UPDATE public.recruitment_applications SET candidate_id=5 WHERE candidate_id=1;
+    RAISE EXCEPTION 'Archived application ownership changed';
+  EXCEPTION WHEN check_violation THEN NULL; END;
+  -- A no-op state update and a non-candidate session remain compatible.
+  UPDATE public.roleplay_sessions SET status=status WHERE id='historic';
+  INSERT INTO public.roleplay_sessions VALUES('interpreter-only',NULL,'STARTED');
+  DELETE FROM public.roleplay_sessions WHERE id='interpreter-only';
   IF (SELECT version=1 AND expected_version=0 AND operation='archive'
       AND recorded_at>'2000-01-01T00:00:00Z' AND db_session_role=session_user::text AND db_effective_role=current_user::text
       FROM public.recruitment_archive_events WHERE request_id=k) IS DISTINCT FROM true
@@ -144,15 +174,17 @@ assert s.splitlines().count('ROLLBACK;')==1 and s.endswith('ROLLBACK;')
 print(s[:-len('ROLLBACK;')]+'COMMIT;')
 PY
 db <<'SQL'
-INSERT INTO public.recruitment_candidates SELECT n,80 FROM generate_series(11,18) n;
-INSERT INTO public.recruitment_applications SELECT n,'REJECTED' FROM generate_series(11,18) n;
-INSERT INTO public.roleplay_sessions VALUES('race-existing',17,'EVALUATED');
+INSERT INTO public.recruitment_candidates SELECT n,80 FROM generate_series(11,25) n;
+INSERT INTO public.recruitment_applications SELECT n,'REJECTED' FROM generate_series(11,25) n;
+INSERT INTO public.roleplay_sessions VALUES('race-existing',17,'EVALUATED'),('race-reassign-source',25,'EVALUATED');
 SQL
 record_sql() {
   printf "INSERT INTO public.recruitment_archive_events(candidate_id,expected_version,request_id,operation,actor_id,reason) VALUES(%s,%s,gen_random_uuid(),'%s','ci-admin','Synthetic concurrent archive reason')" "$1" "$2" "$3"
 }
 db -c "$(record_sql 12 0 archive)"
 db -c "$(record_sql 14 0 archive)"
+db -c "$(record_sql 20 0 archive)"
+db -c "$(record_sql 21 0 archive)"
 workdir="$(mktemp -d)"
 controller=''; writer=''; contender=''
 cleanup() {
@@ -207,12 +239,20 @@ $lose_sql;
 COMMIT;
 SQL
   contender=$!
-  wait_blocked archive-contender archive-winner
+  if [[ "$expected" == nowait ]]; then
+    if wait "$contender"; then contender=''; echo 'Expected NOWAIT conflict' >&2; exit 1; fi
+    contender=''
+    grep -Fq '55P03' "$workdir/contender"
+  else
+    wait_blocked archive-contender archive-winner
+  fi
   printf "SELECT pg_advisory_unlock(%s);\n\\q\n" "$gate" >&9
   exec 9>&-
   wait "$controller"; controller=''
   wait "$writer"; writer=''
-  if [[ "$expected" == success ]]; then
+  if [[ "$expected" == nowait ]]; then
+    : # contender already verified before releasing the winner
+  elif [[ "$expected" == success ]]; then
     wait "$contender"; contender=''
   else
     if wait "$contender"; then
@@ -234,12 +274,30 @@ race 15 "INSERT INTO public.roleplay_sessions VALUES('race-insert-first',15,'STA
 race 16 "INSERT INTO public.roleplay_sessions VALUES('race-insert-rollback',16,'STARTED')" "$(record_sql 16 0 archive)" ROLLBACK success '' 0 1
 # Existing row mutation must also be reread after the share lock.
 race 17 "UPDATE public.roleplay_sessions SET status='STARTED' WHERE id='race-existing'" "$(record_sql 17 0 archive)" COMMIT conflict 'Archive has active or unknown roleplay sessions' 0 0
-# Explicit negative control: the journal is NOT an operational fence yet.
-# When archive commits first, a non-cooperating writer can still insert.
-race 18 "$(record_sql 18 0 archive)" "INSERT INTO public.roleplay_sessions VALUES('race-archive-first',18,'STARTED')" COMMIT success '' 0 1
-[[ "$(db -c "SELECT string_agg(candidate_id::text||':'||version::text||':'||operation,',' ORDER BY candidate_id,version) FROM public.recruitment_archive_events")" == '11:1:archive,12:1:archive,12:2:restore,13:1:archive,14:1:archive,14:2:restore,16:1:archive,18:1:archive' ]]
-[[ "$(db -c "SELECT count(*) FROM public.recruitment_candidates WHERE id BETWEEN 11 AND 18 AND result_roleplay=80")" == 8 ]]
-[[ "$(db -c "SELECT count(*) FROM public.recruitment_applications WHERE candidate_id BETWEEN 11 AND 18 AND status='REJECTED'")" == 8 ]]
-[[ "$(db -c "SELECT count(*) FROM public.roleplay_sessions WHERE id='race-archive-first' AND recruitment_candidate_id=18 AND status='STARTED'")" == 1 ]]
-[[ "$(db -c "SELECT count(*) FROM public.roleplay_sessions WHERE id='race-insert-rollback'")" == 0 ]]
-echo 'Isolated archive concurrency checks passed; negative control confirms operational writer fence still required.'
+# Both orders are now protected, including a writer that omits the
+# application advisory lock. Restoration changes the marker, not the verdict.
+race 18 "$(record_sql 18 0 archive)" "INSERT INTO public.roleplay_sessions VALUES('race-archive-first',18,'STARTED')" COMMIT conflict 'Archived candidate forbids state or ownership write' 0 1
+race 19 "$(record_sql 19 0 archive)" "INSERT INTO public.roleplay_sessions VALUES('race-archive-rollback',19,'STARTED')" ROLLBACK success '' 0 0
+race 20 "$(record_sql 20 1 restore)" "INSERT INTO public.roleplay_sessions VALUES('race-restore-first',20,'DRAFT')" COMMIT success '' 1 2
+race 21 "$(record_sql 21 1 restore)" "INSERT INTO public.roleplay_sessions VALUES('race-restore-rollback',21,'DRAFT')" ROLLBACK conflict 'Archived candidate forbids state or ownership write' 1 1
+race 23 "UPDATE public.recruitment_applications SET status='APPLIED' WHERE candidate_id=23" "$(record_sql 23 0 archive)" COMMIT conflict 'Archive requires a closed non-hired application' 0 0
+# A cross-candidate reassignment already holds the child row. The archived
+# destination lock must fail immediately rather than introduce a lock cycle.
+race 24 "$(record_sql 24 0 archive)" "UPDATE public.roleplay_sessions SET recruitment_candidate_id=24 WHERE id='race-reassign-source'" COMMIT nowait '' 0 1
+[[ "$(db -c "SELECT string_agg(candidate_id::text||':'||version::text||':'||operation,',' ORDER BY candidate_id,version) FROM public.recruitment_archive_events")" == '11:1:archive,12:1:archive,12:2:restore,13:1:archive,14:1:archive,14:2:restore,16:1:archive,18:1:archive,20:1:archive,20:2:restore,21:1:archive,24:1:archive' ]]
+[[ "$(db -c "SELECT count(*) FROM public.recruitment_candidates WHERE id BETWEEN 11 AND 25 AND result_roleplay=80")" == 15 ]]
+[[ "$(db -c "SELECT count(*) FROM public.recruitment_applications WHERE candidate_id BETWEEN 11 AND 25 AND status='REJECTED'")" == 14 ]]
+[[ "$(db -c "SELECT count(*) FROM public.recruitment_applications WHERE candidate_id=23 AND status='APPLIED'")" == 1 ]]
+[[ "$(db -c "SELECT count(*) FROM public.roleplay_sessions WHERE id IN('race-archive-first','race-insert-rollback','race-restore-rollback')")" == 0 ]]
+[[ "$(db -c "SELECT count(*) FROM public.roleplay_sessions WHERE (id='race-archive-rollback' AND recruitment_candidate_id=19 AND status='STARTED') OR (id='race-restore-first' AND recruitment_candidate_id=20 AND status='DRAFT') OR (id='race-reassign-source' AND recruitment_candidate_id=25 AND status='EVALUATED')")" == 3 ]]
+# A stronger isolation level cannot reuse an old journal snapshot.
+if db -v VERBOSITY=verbose >"$workdir/repeatable-read" 2>&1 <<'SQL'
+BEGIN ISOLATION LEVEL REPEATABLE READ;
+INSERT INTO public.roleplay_sessions VALUES('race-repeatable-read',22,'STARTED');
+COMMIT;
+SQL
+then echo 'Stale-snapshot writer accepted' >&2; exit 1; fi
+grep -Fq '23514' "$workdir/repeatable-read"
+grep -Fq 'Archive writer visibility unavailable' "$workdir/repeatable-read"
+[[ "$(db -c "SELECT count(*) FROM public.roleplay_sessions WHERE id='race-repeatable-read'")" == 0 ]]
+echo 'Isolated archive concurrency and staged state/ownership writer fence checks passed.'
