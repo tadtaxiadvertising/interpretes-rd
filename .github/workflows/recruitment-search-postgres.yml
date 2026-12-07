@@ -1,0 +1,48 @@
+name: Isolated recruitment search PostgreSQL
+
+on:
+  pull_request:
+    paths:
+      - 'src/app/actions/recruitment-directory-search*.ts'
+      - 'src/lib/recruitment/candidate-global-search.ts'
+      - 'src/lib/recruitment/__tests__/candidate-global-search*.ts'
+      - '.github/workflows/recruitment-search-postgres.yml'
+      - 'prisma/schema.prisma'
+      - 'package-lock.json'
+
+permissions:
+  contents: read
+
+jobs:
+  recruitment-search:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_DB: recruitment_search_test
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: isolated-ci-fixture-only
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd "pg_isready -U postgres -d recruitment_search_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+      - name: Install pinned dependencies and generate Prisma client
+        run: |
+          npm ci --legacy-peer-deps
+          npx prisma generate
+      - name: Verify actual global search on disposable PostgreSQL
+        env:
+          RECRUITMENT_ISOLATED_SEARCH_PILOT: 'true'
+        run: npx vitest run src/lib/recruitment/__tests__/candidate-global-search.pilot.test.ts
