@@ -1,6 +1,6 @@
 // @vitest-environment node
 import { describe, expect, it } from 'vitest';
-import { PrismaClient } from '@prisma/client';
+import { PrismaClient, type Prisma } from '@prisma/client';
 import { PrismaPg } from '@prisma/adapter-pg';
 import { readRoleplayQaRevisionEvidence, readAndPrepareRoleplayQaRevision } from './qa-revision-read';
 
@@ -133,4 +133,91 @@ describe.skipIf(!enabled)('isolated QA revision reader Prisma pilot', () => {
       await db.$disconnect();
     }
   }, 30000);
+
+  it('serializes hard deletion against even a non-cooperating FK-backed session insertion',async()=>{
+    const connect=()=>new PrismaClient({adapter:new PrismaPg({
+      host:'127.0.0.1',port:5432,database:'roleplay_qa_revision_test',
+      user:'postgres',password:'isolated-ci-fixture-only',ssl:false,
+      connectionTimeoutMillis:5000,statement_timeout:10000,max:1,
+    })});
+    const writer=connect(), competitor=connect();
+    const {deleteCandidateWithoutRoleplayHistory}=await import('../recruitment/delete-candidate-without-roleplay-history');
+    type Tx=Prisma.TransactionClient;
+    const observe=async(tx:Tx,blocked:number,blocker:number)=>{
+      // A real lock wait, not a timing assumption based on sleep.
+      for(let attempt=0;attempt<50;attempt++){
+        const rows=await tx.$queryRaw<{waiting:boolean}[]>`
+          SELECT ${blocker}::integer=ANY(pg_blocking_pids(${blocked}::integer)) AS waiting
+        `;
+        if(rows[0]?.waiting===true)return;
+        await new Promise(resolve=>setTimeout(resolve,40));
+      }
+      throw new Error('Expected PostgreSQL lock wait was not observed');
+    };
+    const pid=async(db:Pick<Tx,'$queryRaw'>)=>{
+      const rows=await db.$queryRaw<{pid:number}[]>`SELECT pg_backend_pid() AS pid`;
+      return rows[0].pid;
+    };
+    const settle=<T,>(promise:Promise<T>)=>promise.then(value=>({ok:true as const,value}),error=>({ok:false as const,error}));
+    const insert=async(tx:Tx,id:number,sessionId:string)=>{
+      await tx.$executeRaw`INSERT INTO public.roleplay_sessions(id,status,recruitment_candidate_id,created_at)
+        VALUES(${sessionId},'STARTED',${id},'2026-11-05T00:00:00Z')`;
+    };
+    const identity=await writer.$queryRaw<{name:string;port:number}[]>`
+      SELECT current_database() AS name,inet_server_port() AS port
+    `;
+    expect(identity).toEqual([{name:'roleplay_qa_revision_test',port:5432}]);
+    try{
+      await writer.$executeRaw`INSERT INTO public.recruitment_candidates(id,result_roleplay) VALUES(74,NULL),(75,NULL)`;
+      const otherPid=await pid(competitor);
+
+      // Insertion first: hold the FK KEY SHARE lock without taking the
+      // advisory recipient lock. The real deletion helper must wait on the
+      // parent row, then see the newly committed session in a fresh statement.
+      let deletion:ReturnType<typeof settle<Awaited<ReturnType<typeof deleteCandidateWithoutRoleplayHistory>>>>|undefined;
+      try{
+        await writer.$transaction(async tx=>{
+          await insert(tx,74,'synthetic-delete-race-insert-first');
+          deletion=settle(deleteCandidateWithoutRoleplayHistory(competitor,74));
+          await observe(tx,otherPid,await pid(tx));
+        },{isolationLevel:'ReadCommitted',timeout:10000});
+        expect(await deletion).toEqual({ok:true,value:{outcome:'protected'}});
+      }finally{if(deletion)await deletion;}
+      expect(await writer.$queryRaw<{owner:number}[]>`
+        SELECT recruitment_candidate_id AS owner FROM public.roleplay_sessions
+        WHERE id='synthetic-delete-race-insert-first'
+      `).toEqual([{owner:74}]);
+      expect(await writer.$queryRaw<{id:number}[]>`SELECT id FROM public.recruitment_candidates WHERE id=74`).toEqual([{id:74}]);
+
+      // Deletion first: keep the real helper's transaction open just after
+      // its DELETE. A writer that ignores advisory locks still waits on the
+      // parent FK and fails with 23503 after deletion commits.
+      let creation:ReturnType<typeof settle<void>>|undefined;
+      const heldDb={
+        $transaction:async (callback:(tx:Tx)=>Promise<unknown>)=>writer.$transaction(async tx=>{
+          const result=await callback(tx);
+          expect(result).toEqual({outcome:'deleted'});
+          creation=settle(competitor.$transaction(other=>insert(other,75,'synthetic-delete-race-delete-first'),
+            {isolationLevel:'ReadCommitted',timeout:10000}));
+          await observe(tx,otherPid,await pid(tx));
+          return result;
+        },{isolationLevel:'ReadCommitted',timeout:10000}),
+      } as unknown as Pick<PrismaClient,'$transaction'>;
+      try{
+        expect(await deleteCandidateWithoutRoleplayHistory(heldDb,75)).toEqual({outcome:'deleted'});
+        const result=await creation;
+        expect(result).toMatchObject({ok:false,error:{code:'P2010',meta:{code:'23503'}}});
+      }finally{if(creation)await creation;}
+      expect(await writer.$queryRaw<{id:number}[]>`SELECT id FROM public.recruitment_candidates WHERE id=75`).toEqual([]);
+      expect(await writer.$queryRaw<{id:string}[]>`
+        SELECT id FROM public.roleplay_sessions WHERE id='synthetic-delete-race-delete-first'
+      `).toEqual([]);
+    }finally{
+      // Only the synthetic IDs introduced above, in the isolated CI DB.
+      try{
+        await writer.$executeRaw`DELETE FROM public.roleplay_sessions WHERE id IN('synthetic-delete-race-insert-first','synthetic-delete-race-delete-first')`;
+        await writer.$executeRaw`DELETE FROM public.recruitment_candidates WHERE id IN(74,75)`;
+      }finally{await Promise.all([writer.$disconnect(),competitor.$disconnect()]);}
+    }
+  },30000);
 });
