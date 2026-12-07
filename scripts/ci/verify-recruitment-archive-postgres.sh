@@ -20,7 +20,7 @@ CREATE TABLE public.rbac_users(id text PRIMARY KEY,role text NOT NULL);
 CREATE TABLE public.recruitment_applications(candidate_id integer PRIMARY KEY REFERENCES public.recruitment_candidates(id) ON DELETE CASCADE,status text NOT NULL);
 CREATE TABLE public.roleplay_sessions(id text PRIMARY KEY,recruitment_candidate_id integer REFERENCES public.recruitment_candidates(id) ON DELETE SET NULL,status text NOT NULL);
 INSERT INTO public.recruitment_candidates VALUES(1,80),(2,NULL),(3,NULL),(4,NULL),(5,NULL),(6,NULL);
-INSERT INTO public.rbac_users VALUES('ci-admin','ADMIN'),('ci-holder','HOLDER');
+INSERT INTO public.rbac_users VALUES('ci-admin','ADMIN'),('ci-holder','HOLDER'),('ci-ungranted','ADMIN'),('ci-archive-only','ADMIN');
 INSERT INTO public.recruitment_applications VALUES(1,'REJECTED'),(2,'APPLIED'),(3,'HIRED'),(4,'WITHDRAWN'),(6,'EXPIRED');
 INSERT INTO public.roleplay_sessions VALUES('historic',1,'EVALUATED'),('active',4,'STARTED'),('unknown',6,'UNKNOWN');
 SQL
@@ -36,6 +36,9 @@ assert s.splitlines().count('ROLLBACK;')==1 and s.endswith('ROLLBACK;')
 print(s[:-len('ROLLBACK;')])
 PY
 cat <<'SQL'
+INSERT INTO public.recruitment_archive_permissions(actor_id,candidate_id,operation)
+SELECT 'ci-admin',c.id,o.operation FROM public.recruitment_candidates c CROSS JOIN (VALUES('archive'),('restore')) o(operation);
+INSERT INTO public.recruitment_archive_permissions(actor_id,candidate_id,operation) VALUES('ci-archive-only',1,'archive');
 CREATE FUNCTION pg_temp.record_archive(c integer,v integer,op text,actor text DEFAULT 'ci-admin',k uuid DEFAULT gen_random_uuid(),why text DEFAULT 'Synthetic archive reason')
 RETURNS void LANGUAGE sql AS $f$
   INSERT INTO public.recruitment_archive_events(candidate_id,expected_version,version,request_id,operation,actor_id,reason,recorded_at,db_session_role,db_effective_role)
@@ -50,6 +53,10 @@ BEGIN
       OR has_function_privilege(r,'public.guard_recruitment_archive_event()','EXECUTE')
       OR has_function_privilege(r,'public.guard_recruitment_archive_history()','EXECUTE')
       OR has_function_privilege(r,'public.guard_recruitment_archived_child_write()','EXECUTE')
+      OR has_table_privilege(r,'public.recruitment_archive_permissions','SELECT,INSERT,UPDATE,DELETE,TRUNCATE')
+      OR has_sequence_privilege(r,'public.recruitment_archive_grant_seq','USAGE,SELECT,UPDATE')
+      OR has_function_privilege(r,'public.issue_recruitment_archive_grant()','EXECUTE')
+      OR has_function_privilege(r,'public.revoke_archive_grants_on_role_loss()','EXECUTE')
     THEN RAISE EXCEPTION 'Unexpected archive ACL'; END IF;
   END LOOP;
   -- Ineligible: open, hired, active roleplay, missing application,
@@ -73,7 +80,63 @@ BEGIN
     RAISE EXCEPTION 'Invalid reason accepted';
   EXCEPTION WHEN check_violation THEN NULL; END;
 
+  -- Admin alone, a foreign candidate and the wrong duty must be denied.
+  BEGIN
+    PERFORM pg_temp.record_archive(1,0,'archive','ci-ungranted');
+    RAISE EXCEPTION 'Admin without grant accepted';
+  EXCEPTION WHEN check_violation THEN
+    IF SQLERRM<>'Archive operation entitlement unavailable' THEN RAISE; END IF;
+  END;
+  BEGIN
+    PERFORM pg_temp.record_archive(2,0,'archive','ci-archive-only');
+    RAISE EXCEPTION 'Foreign candidate grant accepted';
+  EXCEPTION WHEN check_violation THEN
+    IF SQLERRM<>'Archive operation entitlement unavailable' THEN RAISE; END IF;
+  END;
+  BEGIN
+    INSERT INTO public.recruitment_archive_permissions(actor_id,candidate_id,operation) VALUES('ci-holder',1,'archive');
+    RAISE EXCEPTION 'Non-admin grant accepted';
+  EXCEPTION WHEN check_violation THEN NULL; END;
+  BEGIN
+    UPDATE public.recruitment_archive_permissions SET operation='restore' WHERE actor_id='ci-archive-only';
+    RAISE EXCEPTION 'Mutable grant accepted';
+  EXCEPTION WHEN check_violation THEN NULL; END;
+  BEGIN
+    TRUNCATE public.recruitment_archive_permissions;
+    RAISE EXCEPTION 'Grant truncate accepted';
+  EXCEPTION WHEN check_violation THEN NULL; END;
+
   PERFORM pg_temp.record_archive(1,0,'archive','ci-admin',k);
+  IF (SELECT e.grant_id=p.grant_id FROM public.recruitment_archive_events e
+      JOIN public.recruitment_archive_permissions p ON p.actor_id=e.actor_id AND p.candidate_id=e.candidate_id AND p.operation=e.operation
+      WHERE e.request_id=k) IS DISTINCT FROM true THEN RAISE EXCEPTION 'Wrong historical grant stamped'; END IF;
+  BEGIN
+    PERFORM pg_temp.record_archive(1,1,'restore','ci-archive-only');
+    RAISE EXCEPTION 'Archive-only grant restored candidate';
+  EXCEPTION WHEN check_violation THEN
+    IF SQLERRM<>'Archive operation entitlement unavailable' THEN RAISE; END IF;
+  END;
+  BEGIN
+    UPDATE public.rbac_users SET role='HOLDER' WHERE id='ci-admin';
+    IF EXISTS(SELECT 1 FROM public.recruitment_archive_permissions WHERE actor_id='ci-admin') THEN
+      RAISE EXCEPTION 'Demotion retained grants';
+    END IF;
+    UPDATE public.rbac_users SET role='ADMIN' WHERE id='ci-admin';
+    BEGIN
+      PERFORM pg_temp.record_archive(1,1,'restore');
+      RAISE EXCEPTION 'Restored role revived grant';
+    EXCEPTION WHEN check_violation THEN
+      IF SQLERRM<>'Archive operation entitlement unavailable' THEN RAISE; END IF;
+    END;
+    INSERT INTO public.recruitment_archive_permissions(actor_id,candidate_id,operation,grant_id,granted_at)
+      VALUES('ci-admin',1,'restore',999999,'2000-01-01');
+    IF (SELECT grant_id<>999999 AND granted_at>'2000-01-01' FROM public.recruitment_archive_permissions
+       WHERE actor_id='ci-admin' AND candidate_id=1 AND operation='restore') IS DISTINCT FROM true THEN
+      RAISE EXCEPTION 'Forged grant metadata accepted';
+    END IF;
+    PERFORM pg_temp.record_archive(1,1,'restore');
+    RAISE SQLSTATE 'P9001' USING MESSAGE='rollback grant fixture';
+  EXCEPTION WHEN SQLSTATE 'P9001' THEN NULL; END;
   -- Ordinary state/ownership writes cannot bypass an archived marker.
   BEGIN
     INSERT INTO public.roleplay_sessions VALUES('blocked-new',1,'DRAFT');
@@ -161,6 +224,7 @@ BEGIN
     -- Restore first, then remove children to isolate the journal's
     -- independent RESTRICT FK. The whole subtransaction rolls back.
     PERFORM pg_temp.record_archive(1,1,'restore');
+    DELETE FROM public.recruitment_archive_permissions WHERE candidate_id=1;
     DELETE FROM public.recruitment_applications WHERE candidate_id=1;
     DELETE FROM public.roleplay_sessions WHERE recruitment_candidate_id=1;
     DELETE FROM public.recruitment_candidates WHERE id=1;
@@ -204,6 +268,8 @@ db <<'SQL'
 INSERT INTO public.recruitment_candidates SELECT n,80 FROM generate_series(11,30) n;
 INSERT INTO public.recruitment_applications SELECT n,'REJECTED' FROM generate_series(11,30) n;
 INSERT INTO public.roleplay_sessions VALUES('race-existing',17,'EVALUATED'),('race-reassign-source',25,'EVALUATED'),('race-delete-first',26,'EVALUATED'),('race-delete-rollback',27,'EVALUATED'),('race-archive-delete',28,'EVALUATED');
+INSERT INTO public.recruitment_archive_permissions(actor_id,candidate_id,operation)
+SELECT 'ci-admin',c.id,o.operation FROM public.recruitment_candidates c CROSS JOIN (VALUES('archive'),('restore')) o(operation);
 SQL
 record_sql() {
   printf "INSERT INTO public.recruitment_archive_events(candidate_id,expected_version,request_id,operation,actor_id,reason) VALUES(%s,%s,gen_random_uuid(),'%s','ci-admin','Synthetic concurrent archive reason')" "$1" "$2" "$3"
