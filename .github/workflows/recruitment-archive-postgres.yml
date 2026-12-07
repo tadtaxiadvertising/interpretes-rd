@@ -8,6 +8,7 @@ on:
       - 'scripts/ci/verify-recruitment-archive-postgres.sh'
       - '.github/workflows/recruitment-archive-postgres.yml'
       - 'prisma/schema.prisma'
+      - 'scripts/ci/verify-assignment-extension-relocation.sql'
 
   # Release evidence must exist for every main SHA, not just changed paths.
   push:
@@ -40,3 +41,30 @@ jobs:
         env:
           POSTGRES_CONTAINER: ${{ job.services.postgres.id }}
         run: bash scripts/ci/verify-recruitment-archive-postgres.sh
+
+  assignment-extension-relocation:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_DB: assignment_extension_test
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: isolated-assignment-fixture-only
+        options: >-
+          --health-cmd "pg_isready -U postgres -d assignment_extension_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Verify assignment exclusion constraint survives extension relocation
+        env:
+          POSTGRES_CONTAINER: ${{ job.services.postgres.id }}
+        run: |
+          set -euo pipefail
+          : "${POSTGRES_CONTAINER:?Missing isolated PostgreSQL service}"
+          docker exec -i "$POSTGRES_CONTAINER" psql -X -v ON_ERROR_STOP=1 -U postgres -d assignment_extension_test < scripts/ci/verify-assignment-extension-relocation.sql
