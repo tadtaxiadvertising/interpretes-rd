@@ -31,6 +31,48 @@ $guard$;
 CREATE TRIGGER recruitment_archive_grant_guard BEFORE INSERT OR UPDATE ON public.recruitment_archive_permissions
   FOR EACH ROW EXECUTE FUNCTION public.issue_recruitment_archive_grant();
 
+-- Historical grant identities survive revocation and removal of the
+-- subject. No FK to a mutable actor, candidate or live entitlement.
+CREATE TABLE public.recruitment_archive_permission_events (
+  grant_id BIGINT NOT NULL CHECK(grant_id>0),
+  change TEXT NOT NULL CHECK(change IN ('grant','revoke')),
+  actor_id TEXT NOT NULL,
+  candidate_id INTEGER NOT NULL CHECK(candidate_id>0),
+  operation TEXT NOT NULL CHECK(operation IN ('archive','restore')),
+  granted_at TIMESTAMPTZ NOT NULL,
+  recorded_at TIMESTAMPTZ NOT NULL,
+  db_session_role TEXT NOT NULL,
+  db_effective_role TEXT NOT NULL,
+  PRIMARY KEY(grant_id,change)
+);
+CREATE INDEX recruitment_archive_permission_history_scope_idx
+  ON public.recruitment_archive_permission_events(actor_id,candidate_id,operation,grant_id);
+
+CREATE FUNCTION public.record_recruitment_archive_permission_event() RETURNS trigger
+LANGUAGE plpgsql SET search_path=pg_catalog,public AS $guard$
+DECLARE grant_row public.recruitment_archive_permissions%ROWTYPE; event_change TEXT;
+BEGIN
+  IF TG_TABLE_SCHEMA<>'public' OR TG_TABLE_NAME<>'recruitment_archive_permissions'
+     OR TG_OP NOT IN ('INSERT','DELETE') THEN
+    RAISE EXCEPTION 'Unexpected archive permission audit source' USING ERRCODE='23514';
+  END IF;
+  IF pg_catalog.row_security_active('public.recruitment_archive_permission_events'::regclass) THEN
+    RAISE EXCEPTION 'Archive permission audit visibility unavailable' USING ERRCODE='23514';
+  END IF;
+  IF TG_OP='INSERT' THEN grant_row:=NEW; event_change:='grant';
+  ELSE grant_row:=OLD; event_change:='revoke'; END IF;
+  -- Audit only effective mutations, in the same transaction. A failed
+  -- statement, ON CONFLICT DO NOTHING or rollback cannot record a grant.
+  INSERT INTO public.recruitment_archive_permission_events
+    (grant_id,change,actor_id,candidate_id,operation,granted_at,recorded_at,db_session_role,db_effective_role)
+  VALUES(grant_row.grant_id,event_change,grant_row.actor_id,grant_row.candidate_id,
+    grant_row.operation,grant_row.granted_at,clock_timestamp(),session_user::text,current_user::text);
+  RETURN NULL;
+END
+$guard$;
+CREATE TRIGGER recruitment_archive_permission_audit AFTER INSERT OR DELETE ON public.recruitment_archive_permissions
+  FOR EACH ROW EXECUTE FUNCTION public.record_recruitment_archive_permission_event();
+
 -- Demotion permanently removes current scopes. Restoring ADMIN does not
 -- restore permissions; new grants must be issued explicitly.
 CREATE FUNCTION public.revoke_archive_grants_on_role_loss() RETURNS trigger
@@ -146,6 +188,14 @@ CREATE TRIGGER recruitment_archive_immutable BEFORE UPDATE OR DELETE ON public.r
 CREATE TRIGGER recruitment_archive_no_truncate BEFORE TRUNCATE ON public.recruitment_archive_events
   FOR EACH STATEMENT EXECUTE FUNCTION public.guard_recruitment_archive_history();
 
+CREATE TRIGGER recruitment_archive_permission_events_immutable BEFORE UPDATE OR DELETE ON public.recruitment_archive_permission_events
+  FOR EACH ROW EXECUTE FUNCTION public.guard_recruitment_archive_history();
+CREATE TRIGGER recruitment_archive_permission_events_no_truncate BEFORE TRUNCATE ON public.recruitment_archive_permission_events
+  FOR EACH STATEMENT EXECUTE FUNCTION public.guard_recruitment_archive_history();
+ALTER TABLE public.recruitment_archive_permission_events ENABLE ROW LEVEL SECURITY;
+REVOKE ALL ON TABLE public.recruitment_archive_permission_events FROM PUBLIC;
+REVOKE ALL ON FUNCTION public.record_recruitment_archive_permission_event() FROM PUBLIC;
+
 CREATE TRIGGER recruitment_archive_permissions_no_truncate BEFORE TRUNCATE ON public.recruitment_archive_permissions
   FOR EACH STATEMENT EXECUTE FUNCTION public.guard_recruitment_archive_history();
 ALTER TABLE public.recruitment_archive_permissions ENABLE ROW LEVEL SECURITY;
@@ -160,9 +210,9 @@ DECLARE r TEXT;
 BEGIN
   FOREACH r IN ARRAY ARRAY['anon','authenticated','service_role'] LOOP
     IF EXISTS(SELECT 1 FROM pg_catalog.pg_roles WHERE rolname=r) THEN
-      EXECUTE format('REVOKE ALL ON TABLE public.recruitment_archive_events,public.recruitment_archive_permissions FROM %I',r);
+      EXECUTE format('REVOKE ALL ON TABLE public.recruitment_archive_events,public.recruitment_archive_permissions,public.recruitment_archive_permission_events FROM %I',r);
       EXECUTE format('REVOKE ALL ON SEQUENCE public.recruitment_archive_grant_seq FROM %I',r);
-      EXECUTE format('REVOKE ALL ON FUNCTION public.issue_recruitment_archive_grant(),public.revoke_archive_grants_on_role_loss() FROM %I',r);
+      EXECUTE format('REVOKE ALL ON FUNCTION public.issue_recruitment_archive_grant(),public.revoke_archive_grants_on_role_loss(),public.record_recruitment_archive_permission_event() FROM %I',r);
       EXECUTE format('REVOKE ALL ON FUNCTION public.guard_recruitment_archive_event(),public.guard_recruitment_archive_history() FROM %I',r);
     END IF;
   END LOOP;
