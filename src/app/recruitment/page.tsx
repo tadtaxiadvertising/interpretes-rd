@@ -23,7 +23,7 @@ import { ExportCandidatesButton } from '@/components/ExportCandidatesButton';
 import { CandidateActions } from '@/components/CandidateActions';
 import { CandidateDirectoryResults } from '@/components/recruitment/CandidateDirectoryResults';
 import Link from 'next/link';
-import { DIRECTORY_VIEWS, candidateDirectoryWhere, parseDirectoryView, type DirectoryView } from '@/lib/recruitment/candidate-directory';
+import { DIRECTORY_VIEWS, DIRECTORY_PAGE_SIZE, DIRECTORY_MAX_PAGE, candidateDirectoryWhere, parseDirectoryView, parseDirectoryPage, directoryPageHref, type DirectoryView } from '@/lib/recruitment/candidate-directory';
 
 interface Candidate {
   id: number;
@@ -47,33 +47,36 @@ interface Stat {
 
 export const dynamic = 'force-dynamic';
 
-async function getCandidates(view:DirectoryView): Promise<Candidate[] | null> {
+async function getCandidates(view:DirectoryView,page:number): Promise<{rows:Candidate[];hasNext:boolean} | null> {
   try {
     const candidates = await prisma.recruitmentCandidate.findMany({
       where: candidateDirectoryWhere(view),
       orderBy: [{ createdAt: 'desc' },{ id:'desc' }],
-      take: 50,
+      skip:(page-1)*DIRECTORY_PAGE_SIZE,
+      take:DIRECTORY_PAGE_SIZE+1,
       include: {
         applications: { select: { status: true }, take: 1, orderBy: { createdAt: 'desc' as const } },
       },
     });
-    return candidates.map((candidate) => {
+    return {hasNext:candidates.length>DIRECTORY_PAGE_SIZE,rows:candidates.slice(0,DIRECTORY_PAGE_SIZE).map((candidate) => {
       const { applications, ...rest } = candidate;
       return {
         ...(rest as Omit<Candidate, 'applicationStatus'>),
         applicationStatus: applications[0]?.status ?? null,
       };
-    });
+    })};
   } catch (error) {
     console.error('Error fetching candidates from DB:', error instanceof Error ? 'Error' : 'UnknownError');
     return null;
   }
 }
 
-export default async function RecruitmentPage({searchParams}: {searchParams:Promise<{view?:string|string[]}>}) {
-  const view=parseDirectoryView((await searchParams).view);
-  const result=await getCandidates(view);
-  const candidates=result??[];
+export default async function RecruitmentPage({searchParams}: {searchParams:Promise<{view?:string|string[];page?:string|string[]}>}) {
+  const params=await searchParams;
+  const view=parseDirectoryView(params.view);
+  const page=parseDirectoryPage(params.page);
+  const result=await getCandidates(view,page);
+  const candidates=result?.rows??[];
   const heading=DIRECTORY_VIEWS.find(item=>item.key===view)!.heading;
 
   const inInterviewCount = candidates.filter((c) => isInInterview(c.applicationStatus)).length;
@@ -88,7 +91,7 @@ export default async function RecruitmentPage({searchParams}: {searchParams:Prom
           <p className="text-[var(--text-secondary)]">Consulta y administra las postulaciones y sus etapas de selección.</p>
         </div>
         <div className="flex flex-wrap gap-3">
-          {result!==null&&<ExportCandidatesButton data={candidates as any} />}
+          {result!==null&&<div className="space-y-1"><ExportCandidatesButton data={candidates as any}/><p className="text-xs text-[var(--text-secondary)]">CSV de la página cargada</p></div>}
           <AddCandidateButton />
         </div>
       </header>
@@ -99,7 +102,7 @@ export default async function RecruitmentPage({searchParams}: {searchParams:Prom
         {[
           { label: 'Expedientes cargados', count: candidates.length, icon: Users, color: 'text-[var(--theme-link)]' },
           { label: 'En entrevista', count: inInterviewCount, icon: Calendar, color: 'text-[var(--theme-purple)]' },
-          { label: 'Contratados en la vista', count: hiredCount, icon: CheckCircle2, color: 'text-[var(--theme-success)]' },
+          { label: 'Contratados en la página', count: hiredCount, icon: CheckCircle2, color: 'text-[var(--theme-success)]' },
           { label: 'Cerrados sin contratación', count: rejectedCount, icon: XCircle, color: 'text-[var(--theme-danger)]' },
         ].map((stat: Stat, i: number) => (
           <div key={i} className="glass p-6 rounded-3xl border border-[var(--border)]">
@@ -120,7 +123,7 @@ export default async function RecruitmentPage({searchParams}: {searchParams:Prom
       <div className="glass rounded-3xl overflow-visible">
         <nav aria-label="Vistas del directorio" className="flex flex-wrap gap-2 border-b border-[var(--border)] p-4 sm:px-6">
           {DIRECTORY_VIEWS.map(item=>(
-            <Link key={item.key} href={item.key==='all'?'/recruitment':'/recruitment?view='+item.key}
+            <Link key={item.key} href={directoryPageHref(item.key,1)}
               aria-current={view===item.key?'page':undefined}
               className={cn('rounded-xl px-4 py-2 text-sm font-semibold transition-colors focus-visible:outline-2 focus-visible:outline-offset-2',
                 view===item.key?'bg-[var(--theme-hover)] text-[var(--foreground)] border border-[var(--border)]':'text-[var(--text-secondary)] hover:bg-[var(--theme-hover)]')}>
@@ -129,7 +132,7 @@ export default async function RecruitmentPage({searchParams}: {searchParams:Prom
           ))}
         </nav>
         {result===null?<p role="alert" className="p-6 text-sm text-[var(--theme-danger)]">No se pudo cargar el directorio. Actualiza la página para reintentar.</p>:
-          <CandidateDirectoryResults key={view} heading={heading} rows={candidates.map(candidate=>{
+          <><CandidateDirectoryResults key={view+':'+page} heading={heading} rows={candidates.map(candidate=>{
             const display=candidateStatusDisplay(candidate.applicationStatus);
             return {id:candidate.id,searchText:[candidate.name,candidate.email,candidate.telefono,candidate.pais,display.label].filter(Boolean).join(' '),content:<>
                 <td className="py-6 px-8">
@@ -190,7 +193,16 @@ export default async function RecruitmentPage({searchParams}: {searchParams:Prom
                   <CandidateActions candidate={candidate} />
                 </td>
             </>};
-          })}/>}
+          })}/>
+          <nav aria-label="Paginación de candidatos" className="flex flex-wrap items-center justify-between gap-3 border-t border-[var(--border)] p-4 sm:px-6">
+            <p className="text-sm text-[var(--text-secondary)]">Página {page} · {candidates.length} expedientes</p>
+            <div className="flex flex-wrap items-center gap-2">
+              {page>1&&<Link href={directoryPageHref(view,1)} className="theme-action-secondary rounded-xl px-3 py-2 text-sm">Primera</Link>}
+              {page>1?<Link href={directoryPageHref(view,page-1)} className="theme-action-secondary rounded-xl px-3 py-2 text-sm">Anterior</Link>:<span aria-disabled="true" className="px-3 py-2 text-sm text-[var(--text-tertiary)]">Anterior</span>}
+              {result.hasNext&&page<DIRECTORY_MAX_PAGE?<Link href={directoryPageHref(view,page+1)} className="theme-action-primary rounded-xl px-3 py-2 text-sm">Siguiente</Link>:<span aria-disabled="true" className="px-3 py-2 text-sm text-[var(--text-tertiary)]">Siguiente</span>}
+            </div>
+            {result.hasNext&&page===DIRECTORY_MAX_PAGE&&<p className="w-full text-xs text-[var(--text-secondary)]">Límite de navegación alcanzado. Selecciona una vista más específica.</p>}
+          </nav></>}
       </div>
     </div>
   );
