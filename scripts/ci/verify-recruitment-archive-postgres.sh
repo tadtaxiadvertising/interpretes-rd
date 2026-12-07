@@ -453,6 +453,97 @@ SQL
 echo 'Isolated archive journal, transitions, immutability and evidence checks passed.'
 
 
+# Phase 2: install both rollback-only designs in one disposable transaction.
+# Keep the legacy 22-race fixture below intact until every writer is adapted.
+binding="$root/docs/operations/staged-sql/recruitment-archive-request-binding.sql"
+{
+python3 - "$schema" "$binding" <<'PY'
+import pathlib,sys
+print('BEGIN;')
+for path in sys.argv[1:]:
+    s=pathlib.Path(path).read_text().splitlines()
+    assert s.count('BEGIN;')==1 and s.count('ROLLBACK;')==1
+    assert s[-1]=='ROLLBACK;'
+    print('\n'.join(line for line in s if line not in ('BEGIN;','ROLLBACK;')))
+PY
+cat <<'SQL'
+INSERT INTO public.recruitment_archive_permissions(actor_id,candidate_id,operation)
+VALUES('ci-admin',1,'archive'),('ci-admin',1,'restore'),('ci-archive-only',1,'archive');
+DO $binding_test$
+DECLARE q uuid:=gen_random_uuid(); q2 uuid:=gen_random_uuid(); restored uuid:=gen_random_uuid();
+  fresh uuid:=gen_random_uuid(); original_grant bigint; current_grant bigint; alternate_grant bigint; restore_grant bigint; r text;
+BEGIN
+  FOREACH r IN ARRAY ARRAY['anon','authenticated','service_role'] LOOP
+    IF has_function_privilege(r,'public.guard_recruitment_archive_prepared_binding()','EXECUTE') THEN
+      RAISE EXCEPTION 'Unexpected prepared binding ACL';
+    END IF;
+  END LOOP;
+  INSERT INTO public.recruitment_archive_requests(request_id,candidate_id,expected_version,operation,actor_id,reason)
+    VALUES(q,1,0,'archive','ci-admin','Synthetic prepared reason') RETURNING expected_grant_id INTO original_grant;
+  SELECT grant_id INTO alternate_grant FROM public.recruitment_archive_permissions
+    WHERE actor_id='ci-archive-only' AND candidate_id=1 AND operation='archive';
+  BEGIN
+    INSERT INTO public.recruitment_archive_events(request_id,candidate_id,expected_version,operation,actor_id,expected_grant_id,reason)
+      VALUES(gen_random_uuid(),1,0,'archive','ci-admin',original_grant,'Synthetic prepared reason');
+    RAISE EXCEPTION 'Unprepared event accepted';
+  EXCEPTION WHEN check_violation THEN IF SQLERRM<>'Prepared archive request unavailable' THEN RAISE; END IF; END;
+  BEGIN
+    INSERT INTO public.recruitment_archive_events(request_id,candidate_id,expected_version,operation,actor_id,expected_grant_id,reason)
+      VALUES(q,1,0,'archive','ci-admin',original_grant,'Synthetic substituted reason');
+    RAISE EXCEPTION 'Substituted reason accepted';
+  EXCEPTION WHEN check_violation THEN IF SQLERRM<>'Archive event differs from prepared request' THEN RAISE; END IF; END;
+  BEGIN
+    INSERT INTO public.recruitment_archive_events(request_id,candidate_id,expected_version,operation,actor_id,expected_grant_id,reason)
+      VALUES(q,1,0,'archive','ci-archive-only',alternate_grant,'Synthetic prepared reason');
+    RAISE EXCEPTION 'Substituted actor accepted';
+  EXCEPTION WHEN check_violation THEN IF SQLERRM<>'Archive event differs from prepared request' THEN RAISE; END IF; END;
+  DELETE FROM public.recruitment_archive_permissions WHERE actor_id='ci-admin' AND candidate_id=1 AND operation='archive';
+  INSERT INTO public.recruitment_archive_permissions(actor_id,candidate_id,operation)
+    VALUES('ci-admin',1,'archive') RETURNING grant_id INTO current_grant;
+  BEGIN
+    INSERT INTO public.recruitment_archive_events(request_id,candidate_id,expected_version,operation,actor_id,expected_grant_id,reason)
+      VALUES(q,1,0,'archive','ci-admin',current_grant,'Synthetic prepared reason');
+    RAISE EXCEPTION 'Substituted new grant accepted';
+  EXCEPTION WHEN check_violation THEN IF SQLERRM<>'Archive event differs from prepared request' THEN RAISE; END IF; END;
+  IF EXISTS(SELECT 1 FROM public.recruitment_archive_events) THEN RAISE EXCEPTION 'Rejected event persisted'; END IF;
+  INSERT INTO public.recruitment_archive_requests(request_id,candidate_id,expected_version,operation,actor_id,reason)
+    VALUES(q2,1,0,'archive','ci-admin','Synthetic fresh request') RETURNING expected_grant_id INTO current_grant;
+  BEGIN
+    INSERT INTO public.recruitment_archive_events(request_id,candidate_id,expected_version,operation,actor_id,expected_grant_id,reason)
+      VALUES(q2,1,0,'archive','ci-admin',current_grant,'Synthetic fresh request');
+    RAISE SQLSTATE 'P9001' USING MESSAGE='rollback bound event';
+  EXCEPTION WHEN SQLSTATE 'P9001' THEN NULL; END;
+  IF EXISTS(SELECT 1 FROM public.recruitment_archive_events) OR NOT EXISTS(SELECT 1 FROM public.recruitment_archive_requests WHERE request_id=q2) THEN
+    RAISE EXCEPTION 'Bound event rollback consumed request';
+  END IF;
+  INSERT INTO public.recruitment_archive_events(request_id,candidate_id,expected_version,operation,actor_id,expected_grant_id,reason)
+    VALUES(q2,1,0,'archive','ci-admin',current_grant,'Synthetic fresh request');
+  INSERT INTO public.recruitment_archive_requests(request_id,candidate_id,expected_version,operation,actor_id,reason)
+    VALUES(restored,1,1,'restore','ci-admin','Synthetic restore request') RETURNING expected_grant_id INTO restore_grant;
+  INSERT INTO public.recruitment_archive_events(request_id,candidate_id,expected_version,operation,actor_id,expected_grant_id,reason)
+    VALUES(restored,1,1,'restore','ci-admin',restore_grant,'Synthetic restore request');
+  BEGIN
+    INSERT INTO public.recruitment_archive_events(request_id,candidate_id,expected_version,operation,actor_id,expected_grant_id,reason)
+      VALUES(q2,1,2,'archive','ci-admin',current_grant,'Synthetic fresh request');
+    RAISE EXCEPTION 'Consumed request reused with new version';
+  EXCEPTION WHEN check_violation THEN IF SQLERRM<>'Archive event differs from prepared request' THEN RAISE; END IF; END;
+  INSERT INTO public.recruitment_archive_requests(request_id,candidate_id,expected_version,operation,actor_id,reason)
+    VALUES(fresh,1,2,'archive','ci-admin','Synthetic second archive') RETURNING expected_grant_id INTO current_grant;
+  INSERT INTO public.recruitment_archive_events(request_id,candidate_id,expected_version,operation,actor_id,expected_grant_id,reason)
+    VALUES(fresh,1,2,'archive','ci-admin',current_grant,'Synthetic second archive');
+  IF (SELECT count(*) FROM public.recruitment_archive_events)<>3 OR EXISTS(
+    SELECT 1 FROM public.recruitment_archive_events e JOIN public.recruitment_archive_requests qrow USING(request_id)
+    WHERE ROW(e.candidate_id,e.expected_version,e.operation,e.actor_id,e.expected_grant_id,e.reason)
+      IS DISTINCT FROM ROW(qrow.candidate_id,qrow.expected_version,qrow.operation,qrow.actor_id,qrow.expected_grant_id,qrow.reason)
+  ) THEN RAISE EXCEPTION 'Bound event chain mismatch'; END IF;
+END
+$binding_test$;
+ROLLBACK;
+SQL
+} | db
+[[ "$(db -c "SELECT to_regclass('public.recruitment_archive_events') IS NULL AND to_regclass('public.recruitment_archive_requests') IS NULL")" == t ]]
+echo 'Isolated prepared request binding checks passed.'
+
 # Commit only inside the dedicated disposable database for multi-connection
 # tests. The staged source remains rollback-only.
 python3 - "$schema" <<'PY' | db
