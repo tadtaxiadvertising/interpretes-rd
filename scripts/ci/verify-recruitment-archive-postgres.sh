@@ -17,7 +17,7 @@ ALTER DEFAULT PRIVILEGES GRANT SELECT,INSERT,UPDATE,DELETE,TRUNCATE ON TABLES TO
 ALTER DEFAULT PRIVILEGES GRANT EXECUTE ON FUNCTIONS TO anon,authenticated,service_role;
 CREATE TABLE public.recruitment_candidates(id integer PRIMARY KEY,result_roleplay integer);
 CREATE TABLE public.rbac_users(id text PRIMARY KEY,role text NOT NULL);
-CREATE TABLE public.recruitment_applications(candidate_id integer PRIMARY KEY REFERENCES public.recruitment_candidates(id),status text NOT NULL);
+CREATE TABLE public.recruitment_applications(candidate_id integer PRIMARY KEY REFERENCES public.recruitment_candidates(id) ON DELETE CASCADE,status text NOT NULL);
 CREATE TABLE public.roleplay_sessions(id text PRIMARY KEY,recruitment_candidate_id integer REFERENCES public.recruitment_candidates(id) ON DELETE SET NULL,status text NOT NULL);
 INSERT INTO public.recruitment_candidates VALUES(1,80),(2,NULL),(3,NULL),(4,NULL),(5,NULL),(6,NULL);
 INSERT INTO public.rbac_users VALUES('ci-admin','ADMIN'),('ci-holder','HOLDER');
@@ -99,6 +99,32 @@ BEGIN
     UPDATE public.recruitment_applications SET candidate_id=5 WHERE candidate_id=1;
     RAISE EXCEPTION 'Archived application ownership changed';
   EXCEPTION WHEN check_violation THEN NULL; END;
+  BEGIN
+    DELETE FROM public.roleplay_sessions WHERE id='historic';
+    RAISE EXCEPTION 'Archived historical session deleted';
+  EXCEPTION WHEN check_violation THEN NULL; END;
+  BEGIN
+    DELETE FROM public.recruitment_applications WHERE candidate_id=1;
+    RAISE EXCEPTION 'Archived application deleted';
+  EXCEPTION WHEN check_violation THEN NULL; END;
+  BEGIN
+    TRUNCATE public.roleplay_sessions;
+    RAISE EXCEPTION 'Session truncate accepted';
+  EXCEPTION WHEN check_violation THEN NULL; END;
+  BEGIN
+    TRUNCATE public.recruitment_applications;
+    RAISE EXCEPTION 'Application truncate accepted';
+  EXCEPTION WHEN check_violation THEN NULL; END;
+  -- Check ordinary parent-delete FK compatibility with a candidate that
+  -- has never been archived. The application cascades and the session detaches.
+  INSERT INTO public.recruitment_candidates VALUES(7,NULL);
+  INSERT INTO public.recruitment_applications VALUES(7,'APPLIED');
+  INSERT INTO public.roleplay_sessions VALUES('cascade-compatible',7,'DRAFT');
+  DELETE FROM public.recruitment_candidates WHERE id=7;
+  IF EXISTS(SELECT 1 FROM public.recruitment_applications WHERE candidate_id=7) OR
+    (SELECT recruitment_candidate_id IS NULL FROM public.roleplay_sessions WHERE id='cascade-compatible') IS DISTINCT FROM true
+    THEN RAISE EXCEPTION 'Ordinary FK cascade compatibility lost'; END IF;
+  DELETE FROM public.roleplay_sessions WHERE id='cascade-compatible';
   -- A no-op state update and a non-candidate session remain compatible.
   UPDATE public.roleplay_sessions SET status=status WHERE id='historic';
   INSERT INTO public.roleplay_sessions VALUES('interpreter-only',NULL,'STARTED');
@@ -132,8 +158,9 @@ BEGIN
     RAISE EXCEPTION 'Archive truncate accepted';
   EXCEPTION WHEN check_violation THEN NULL; END;
   BEGIN
-    -- Other fixture FKs are removed in this subtransaction to isolate
-    -- the journal's independent deletion fence. Rollback restores them.
+    -- Restore first, then remove children to isolate the journal's
+    -- independent RESTRICT FK. The whole subtransaction rolls back.
+    PERFORM pg_temp.record_archive(1,1,'restore');
     DELETE FROM public.recruitment_applications WHERE candidate_id=1;
     DELETE FROM public.roleplay_sessions WHERE recruitment_candidate_id=1;
     DELETE FROM public.recruitment_candidates WHERE id=1;
@@ -174,9 +201,9 @@ assert s.splitlines().count('ROLLBACK;')==1 and s.endswith('ROLLBACK;')
 print(s[:-len('ROLLBACK;')]+'COMMIT;')
 PY
 db <<'SQL'
-INSERT INTO public.recruitment_candidates SELECT n,80 FROM generate_series(11,25) n;
-INSERT INTO public.recruitment_applications SELECT n,'REJECTED' FROM generate_series(11,25) n;
-INSERT INTO public.roleplay_sessions VALUES('race-existing',17,'EVALUATED'),('race-reassign-source',25,'EVALUATED');
+INSERT INTO public.recruitment_candidates SELECT n,80 FROM generate_series(11,30) n;
+INSERT INTO public.recruitment_applications SELECT n,'REJECTED' FROM generate_series(11,30) n;
+INSERT INTO public.roleplay_sessions VALUES('race-existing',17,'EVALUATED'),('race-reassign-source',25,'EVALUATED'),('race-delete-first',26,'EVALUATED'),('race-delete-rollback',27,'EVALUATED'),('race-archive-delete',28,'EVALUATED');
 SQL
 record_sql() {
   printf "INSERT INTO public.recruitment_archive_events(candidate_id,expected_version,request_id,operation,actor_id,reason) VALUES(%s,%s,gen_random_uuid(),'%s','ci-admin','Synthetic concurrent archive reason')" "$1" "$2" "$3"
@@ -284,9 +311,19 @@ race 23 "UPDATE public.recruitment_applications SET status='APPLIED' WHERE candi
 # A cross-candidate reassignment already holds the child row. The archived
 # destination lock must fail immediately rather than introduce a lock cycle.
 race 24 "$(record_sql 24 0 archive)" "UPDATE public.roleplay_sessions SET recruitment_candidate_id=24 WHERE id='race-reassign-source'" COMMIT nowait '' 0 1
-[[ "$(db -c "SELECT string_agg(candidate_id::text||':'||version::text||':'||operation,',' ORDER BY candidate_id,version) FROM public.recruitment_archive_events")" == '11:1:archive,12:1:archive,12:2:restore,13:1:archive,14:1:archive,14:2:restore,16:1:archive,18:1:archive,20:1:archive,20:2:restore,21:1:archive,24:1:archive' ]]
-[[ "$(db -c "SELECT count(*) FROM public.recruitment_candidates WHERE id BETWEEN 11 AND 25 AND result_roleplay=80")" == 15 ]]
-[[ "$(db -c "SELECT count(*) FROM public.recruitment_applications WHERE candidate_id BETWEEN 11 AND 25 AND status='REJECTED'")" == 14 ]]
+# Deletion first: archive must wait for the candidate lock and re-read.
+race 26 "DELETE FROM public.roleplay_sessions WHERE id='race-delete-first'" "$(record_sql 26 0 archive)" COMMIT success '' 0 1
+race 27 "DELETE FROM public.roleplay_sessions WHERE id='race-delete-rollback'" "$(record_sql 27 0 archive)" ROLLBACK success '' 0 1
+# Archive first: a child deletion already holds its row lock and must fail NOWAIT.
+race 28 "$(record_sql 28 0 archive)" "DELETE FROM public.roleplay_sessions WHERE id='race-archive-delete'" COMMIT nowait '' 0 1
+race 29 "DELETE FROM public.recruitment_applications WHERE candidate_id=29" "$(record_sql 29 0 archive)" COMMIT conflict 'Archive requires a closed non-hired application' 0 0
+race 30 "DELETE FROM public.recruitment_applications WHERE candidate_id=30" "$(record_sql 30 0 archive)" ROLLBACK success '' 0 1
+[[ "$(db -c "SELECT count(*) FROM public.roleplay_sessions WHERE id='race-delete-first'")" == 0 ]]
+[[ "$(db -c "SELECT count(*) FROM public.roleplay_sessions WHERE id IN('race-delete-rollback','race-archive-delete') AND status='EVALUATED'")" == 2 ]]
+[[ "$(db -c "SELECT count(*) FROM public.recruitment_applications WHERE candidate_id=29")" == 0 ]]
+[[ "$(db -c "SELECT string_agg(candidate_id::text||':'||version::text||':'||operation,',' ORDER BY candidate_id,version) FROM public.recruitment_archive_events")" == '11:1:archive,12:1:archive,12:2:restore,13:1:archive,14:1:archive,14:2:restore,16:1:archive,18:1:archive,20:1:archive,20:2:restore,21:1:archive,24:1:archive,26:1:archive,27:1:archive,28:1:archive,30:1:archive' ]]
+[[ "$(db -c "SELECT count(*) FROM public.recruitment_candidates WHERE id BETWEEN 11 AND 30 AND result_roleplay=80")" == 20 ]]
+[[ "$(db -c "SELECT count(*) FROM public.recruitment_applications WHERE candidate_id BETWEEN 11 AND 30 AND status='REJECTED'")" == 18 ]]
 [[ "$(db -c "SELECT count(*) FROM public.recruitment_applications WHERE candidate_id=23 AND status='APPLIED'")" == 1 ]]
 [[ "$(db -c "SELECT count(*) FROM public.roleplay_sessions WHERE id IN('race-archive-first','race-insert-rollback','race-restore-rollback')")" == 0 ]]
 [[ "$(db -c "SELECT count(*) FROM public.roleplay_sessions WHERE (id='race-archive-rollback' AND recruitment_candidate_id=19 AND status='STARTED') OR (id='race-restore-first' AND recruitment_candidate_id=20 AND status='DRAFT') OR (id='race-reassign-source' AND recruitment_candidate_id=25 AND status='EVALUATED')")" == 3 ]]
