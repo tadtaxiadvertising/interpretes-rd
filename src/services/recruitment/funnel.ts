@@ -23,7 +23,7 @@ export const ROLEPLAY_SUBMITTED_STATUSES = [
   'FAILED',
 ] as const;
 
-const TERMINAL_STATUSES: readonly RecruitmentApplicationStatus[] = [
+export const TERMINAL_STATUSES: readonly RecruitmentApplicationStatus[] = [
   'HIRED',
   'REJECTED',
   'WITHDRAWN',
