@@ -70,8 +70,8 @@ async function getCandidates(view:DirectoryView): Promise<Candidate[] | null> {
   }
 }
 
-export default async function RecruitmentPage({searchParams}: {searchParams?:Promise<{view?:string|string[]}>} = {}) {
-  const view=parseDirectoryView((await searchParams)?.view);
+export default async function RecruitmentPage({searchParams}: {searchParams:Promise<{view?:string|string[]}>}) {
+  const view=parseDirectoryView((await searchParams).view);
   const result=await getCandidates(view);
   const candidates=result??[];
   const heading=DIRECTORY_VIEWS.find(item=>item.key===view)!.heading;
