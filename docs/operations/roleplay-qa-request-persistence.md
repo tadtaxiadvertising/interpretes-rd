@@ -115,3 +115,10 @@ Se amplía el PR #1549 mientras continúa abierto. El piloto PostgreSQL del head
 - Eliminación primero: se mantiene abierta la transacción del servicio real después de DELETE, mediante un adaptador de prueba que únicamente controla el momento del commit. El INSERT concurrente espera por la FK y, tras el commit, debe fallar con violación de FK 23503. Se exige ausencia de candidato y de sesión huérfana.
 
 Ambas operaciones usan READ COMMITTED; las pruebas comprueban resultados finales y solo crean/limpian identificadores sintéticos en CI. Nuevo head pendiente de validación. Esto no garantiza protección si falta la FK efectiva, si se deshabilitan constraints, si se reasigna historial preexistente antes de la comprobación, ni cubre otras relaciones de reclutamiento o rutas no auditadas. Mantener freeze y no ejecutar eliminaciones ni migraciones productivas.
+
+
+### Corrección de la aserción y carreras de rollback
+
+Head d7d0e90: 3/4 workflows aprobados; el job PostgreSQL 146306608529 pasó instalación staged, recibos y locks SQL, pero falló una aserción del piloto Prisma. El registro CI confirma P2010 con meta.driverAdapterError.cause.kind=ForeignKeyConstraintViolation, originalCode=23503 y constraint.index=ci_roleplay_candidate_fk, no meta.code. El fallo observado fue de estructura esperada del error, no ausencia de bloqueo referencial. Se comprueba ahora la ruta exacta y el nombre de FK, sin aceptar errores genéricos. La verificación de ambos estados finales permanece.
+
+Se añaden dos carreras de rollback bajo READ COMMITTED: una inserción revertida libera el lock y permite eliminar el candidato sin historial confirmado; una eliminación revertida permite que el INSERT bloqueado se confirme con su propietario intacto, y una eliminación posterior resulta protected. Se comprueba la espera real y se limpian únicamente IDs sintéticos 74..77 en la base CI desechable. Nuevo head pendiente CI; no se cambia el servicio, la política de retención ni el esquema productivo. No integrar ni desplegar durante freeze.
