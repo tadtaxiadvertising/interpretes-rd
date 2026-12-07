@@ -18,3 +18,12 @@ Este cambio de presentación no archiva activamente un candidato, no revoca acce
 ## Corrección de CI
 
 El head 6c70636 de #1550 falló los tres workflows. El build Next.js rechazó el parámetro opcional/default de la página (unión con undefined incompatible con PageProps); se usa ahora searchParams Promise requerido y se adaptan las invocaciones de prueba. Los tests específicos de directorio y búsqueda sí pasaron, pero workspace-light-theme.test.ts buscaba el region accesible en el archivo anterior de la página; se actualiza la ruta del mismo guard al componente que contiene la tabla, sin eliminar la exigencia de nombre accesible, tabIndex y scroll. Nuevo head pendiente CI. #1549 ya integrado con 4/4 checks; no se modifica su política ni se introducen escrituras de archivado.
+
+
+## Paginación y sincronización con main
+
+Los workflows Static Quality y Unit and Browser E2E de 5de97ce aprobaron; el pipeline aún estaba en ejecución en la comprobación inicial. Se sincronizó la rama con main 4b4fdb1 mediante commit de merge ccf68b9, comprobando los árboles completos: los 8 archivos de main y los 9 archivos del directorio no se solapan y conservaron sus blobs exactos. Se actualizó exclusivamente la rama de trabajo, sin force push.
+
+Cada vista consulta 51 filas con orden existente (createdAt descendente, id descendente), offset validado y filtro antes del límite. Se presentan/exportan únicamente 50; la fila adicional solo determina si existe una página siguiente. Enlaces Primera/Anterior/Siguiente preservan la vista; cambiar de vista vuelve a página 1. La búsqueda se reinicia entre páginas y opera localmente sin PII en URL. Los indicadores y CSV corresponden a la página cargada, no al conjunto total ni al filtro local. Se limita el parámetro a páginas 1..1000 (50.000 filas por vista) para acotar el coste del offset; los parámetros inválidos se interpretan como página 1. El límite se comunica si aún existen filas. No es paginación por snapshot: altas, bajas o cambios de estado concurrentes pueden mover resultados entre páginas. Para directorios mayores o búsqueda global se requiere un mecanismo indexado y paginación por cursor.
+
+Pruebas de parámetros inválidos, preservación de vista, offset, ausencia de la fila adicional en el render y recuperación desde página vacía. Nuevo head pendiente CI y verificación visual. No cambia el archivado, la autorización ni los datos productivos.
