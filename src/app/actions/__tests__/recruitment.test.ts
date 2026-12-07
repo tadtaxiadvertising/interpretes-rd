@@ -58,6 +58,7 @@ import {
   acknowledgeInductionAction,
   markApplicationReadyAction,
   hireCandidate,
+  deleteCandidate,
 } from '@/app/actions/recruitment';
 import { createApplicationRef, APPLICATION_REF_COOKIE } from '@/lib/recruitment/application-ref';
 
@@ -761,5 +762,53 @@ describe('admin activation actions (transactional state machine)', () => {
     expect(result.code).toBe('SERVICE_UNAVAILABLE');
     expect(tx.interpreter.create).not.toHaveBeenCalled();
     expect(tx.recruitmentApplication.updateMany).not.toHaveBeenCalled();
+  });
+});
+
+
+describe('deleteCandidate shared history guard',()=>{
+  function fixture(){
+    const query=vi.fn().mockResolvedValueOnce([{locked:1}]).mockResolvedValueOnce([{id:7,legacyScore:null,visible:true}]).mockResolvedValueOnce([{linked:false}]);
+    const remove=vi.fn().mockResolvedValue({id:7});
+    const cancel=vi.fn();
+    mockPrisma.$transaction.mockReset().mockImplementation(async(cb:any)=>cb({
+      $queryRaw:query,recruitmentCandidate:{delete:remove},roleplaySession:{updateMany:cancel},
+    }));
+    return {query,remove,cancel};
+  }
+  beforeEach(()=>{
+    vi.clearAllMocks();
+    m.actor={userId:'admin-1',role:'admin'};
+  });
+  it('does not cancel or detach historical sessions',async()=>{
+    const f=fixture();
+    f.query.mockReset().mockResolvedValueOnce([{locked:1}]).mockResolvedValueOnce([{id:7,legacyScore:null,visible:true}]).mockResolvedValueOnce([{linked:true}]);
+    expect(await deleteCandidate(7)).toMatchObject({success:false,code:'CONFLICT'});
+    expect(f.remove).not.toHaveBeenCalled();
+    expect(f.cancel).not.toHaveBeenCalled();
+  });
+  it('preserves deletion of an eligible candidate without a roleplay history',async()=>{
+    const f=fixture();
+    expect(await deleteCandidate(7)).toEqual({success:true});
+    expect(f.query.mock.calls[0][1]).toBe('roleplay:candidate:7');
+    expect(f.remove).toHaveBeenCalledExactlyOnceWith({where:{id:7},select:{id:true}});
+    expect(f.cancel).not.toHaveBeenCalled();
+  });
+  it('fails closed on incomplete visibility or missing recipient',async()=>{
+    for(const rows of [[],[{id:7,legacyScore:null,visible:false}]]){
+      const f=fixture();
+      f.query.mockReset().mockResolvedValueOnce([{locked:1}]).mockResolvedValueOnce(rows);
+      expect(await deleteCandidate(7)).toMatchObject({success:false});
+      expect(f.remove).not.toHaveBeenCalled();
+      expect(f.cancel).not.toHaveBeenCalled();
+    }
+  });
+  it('does not touch the database if unauthorized or invalid',async()=>{
+    const f=fixture();
+    expect(await deleteCandidate(0)).toMatchObject({success:false,code:'BAD_REQUEST'});
+    m.actor=null;
+    expect(await deleteCandidate(7)).toMatchObject({success:false,code:'UNAUTHORIZED'});
+    expect(mockPrisma.$transaction).not.toHaveBeenCalled();
+    expect(f.query).not.toHaveBeenCalled();
   });
 });

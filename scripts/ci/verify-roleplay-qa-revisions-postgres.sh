@@ -331,8 +331,12 @@ SQL
 # Independent staged entitlement registry; no real actor or credential.
 db <<'SQL'
 CREATE TABLE public.rbac_users(id text PRIMARY KEY, role text NOT NULL);
-CREATE TABLE public.recruitment_candidates(id integer PRIMARY KEY);
-INSERT INTO public.recruitment_candidates VALUES(5),(6);
+CREATE TABLE public.recruitment_candidates(id integer PRIMARY KEY,result_roleplay integer);
+INSERT INTO public.recruitment_candidates(id) VALUES(5),(6);
+-- Mirror the production schema's SET NULL candidate relation in this
+-- disposable fixture so the deletion guard is exercised against a real FK.
+ALTER TABLE public.roleplay_sessions ADD CONSTRAINT ci_roleplay_candidate_fk
+  FOREIGN KEY(recruitment_candidate_id) REFERENCES public.recruitment_candidates(id) ON DELETE SET NULL;
 INSERT INTO public.rbac_users VALUES ('ci-requester','ADMIN'),('ci-approver','ADMIN'),('ci-generic','ADMIN'),('ci-holder','HOLDER');
 SQL
 actor_schema="$root/docs/operations/staged-sql/roleplay-qa-actor-permissions.sql"
