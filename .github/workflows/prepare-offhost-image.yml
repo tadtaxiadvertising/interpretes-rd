@@ -46,6 +46,14 @@ jobs:
       contents: read
       actions: read
     steps:
+      - name: Require explicit incident recovery approval for this SHA
+        env:
+          OFFHOST_RECOVERY_APPROVED: ${{ vars.OFFHOST_RECOVERY_APPROVED_SHA == github.sha }}
+        run: |
+          if [[ "${OFFHOST_RECOVERY_APPROVED:-}" != true ]]; then
+            echo '::error::Off-host operation blocked: incident recovery approval missing for this revision.'
+            exit 78
+          fi
       - name: Checkout reviewed main
         uses: actions/checkout@v4
         with:
@@ -71,6 +79,14 @@ jobs:
       actions: read
       packages: write
     steps:
+      - name: Require explicit incident recovery approval for this SHA
+        env:
+          OFFHOST_RECOVERY_APPROVED: ${{ vars.OFFHOST_RECOVERY_APPROVED_SHA == github.sha }}
+        run: |
+          if [[ "${OFFHOST_RECOVERY_APPROVED:-}" != true ]]; then
+            echo '::error::Off-host operation blocked: incident recovery approval missing for this revision.'
+            exit 78
+          fi
       - name: Checkout reviewed main
         uses: actions/checkout@v4
         with:
