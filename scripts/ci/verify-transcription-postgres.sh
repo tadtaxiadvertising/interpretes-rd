@@ -165,3 +165,93 @@ END
 $check$;
 SQL
 echo 'Transcription migration and privilege checks passed.'
+
+# Exercise the actual migrated credential and selection tables with synthetic
+# revisions only. This does not rotate a real token or invoke a provider.
+(
+  set -euo pipefail
+  [[ "${CI:-}" == true && "${GITHUB_ACTIONS:-}" == true && "${RUNNER_ENVIRONMENT:-}" == github-hosted ]]
+  db() {
+    docker exec -i -e "PGAPPNAME=${APP_NAME:-groq-rotation-observer}" "$POSTGRES_CONTAINER" \
+      psql -X -q -A -t -v ON_ERROR_STOP=1 -U postgres -d transcription_test "$@"
+  }
+  [[ "$(db -c 'SELECT current_database()')" == transcription_test ]]
+  [[ "$(db -c 'SELECT NOT EXISTS(SELECT 1 FROM transcription_private.provider_credentials) AND NOT EXISTS(SELECT 1 FROM transcription_private.provider_selection)')" == t ]]
+  # Keep the fixture data available for the subsequent Studio E2E, unchanged.
+  snapshot() {
+    db -c "SELECT md5(COALESCE((SELECT jsonb_agg(to_jsonb(q) ORDER BY to_jsonb(q)::text)::text FROM transcription_private.quota_reservations q),'[]') || COALESCE((SELECT jsonb_agg(to_jsonb(q) ORDER BY to_jsonb(q)::text)::text FROM transcription_private.text_quota_reservations q),'[]') || COALESCE((SELECT jsonb_agg(to_jsonb(q) ORDER BY to_jsonb(q)::text)::text FROM transcription_private.jobs q),'[]') || COALESCE((SELECT jsonb_agg(to_jsonb(q) ORDER BY to_jsonb(q)::text)::text FROM transcription_private.batches q),'[]') || COALESCE((SELECT jsonb_agg(to_jsonb(q) ORDER BY to_jsonb(q)::text)::text FROM transcription_private.fragments q),'[]'))"
+  }
+  before="$(snapshot)"
+  old='aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa'
+  new='bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb'
+  # Mirror the existing selection CTE and conditional update. Values are
+  # fixed fixtures; these strings are never populated from runtime secrets.
+  select_sql="WITH current_credential AS (SELECT provider,revision FROM transcription_private.provider_credentials WHERE provider='groq' AND revision='$old'::uuid AND sealed_key='synthetic-old' FOR UPDATE), selected AS (INSERT INTO transcription_private.provider_selection(provider,credential_revision,verified_model) SELECT provider,revision,'whisper-large-v3-turbo' FROM current_credential ON CONFLICT(provider) DO UPDATE SET credential_revision=EXCLUDED.credential_revision,verified_model=EXCLUDED.verified_model,verified_at=statement_timestamp() WHERE transcription_private.provider_selection.credential_revision=EXCLUDED.credential_revision RETURNING 1) SELECT count(*) FROM selected"
+  rotate_sql="WITH changed AS (UPDATE transcription_private.provider_credentials SET revision='$new'::uuid,sealed_key='synthetic-new' WHERE provider='groq' AND revision='$old'::uuid AND sealed_key='synthetic-old' RETURNING 1) SELECT count(*) FROM changed"
+  invalidate_sql="DELETE FROM transcription_private.provider_selection WHERE provider='groq'"
+  tmp="$(mktemp -d)"
+  first_pid=''
+  second_pid=''
+  cleanup() {
+    if [[ -n "$first_pid" ]]; then kill "$first_pid" 2>/dev/null || true; fi
+    if [[ -n "$second_pid" ]]; then kill "$second_pid" 2>/dev/null || true; fi
+    rm -rf -- "$tmp"
+  }
+  trap cleanup EXIT
+  run_race() {
+    local first="$1" finish="$2" expected_second="$3" final_revision="$4" final_selection="$5"
+    db -c "DELETE FROM transcription_private.provider_selection; DELETE FROM transcription_private.provider_credentials; INSERT INTO transcription_private.provider_credentials(provider,revision,sealed_key) VALUES ('groq','$old','synthetic-old')" >/dev/null
+    mkfifo "$tmp/commands"
+    exec 3<>"$tmp/commands"
+    (export APP_NAME=groq-rotation-first; db <"$tmp/commands" >"$tmp/first.log" 2>&1) &
+    first_pid=$!
+    printf '%s\n' "BEGIN ISOLATION LEVEL READ COMMITTED;" "SET LOCAL statement_timeout='20s';" "SET LOCAL idle_in_transaction_session_timeout='25s';" >&3
+    if [[ "$first" == rotate ]]; then
+      printf '%s\n' "$rotate_sql;" "$invalidate_sql;" >&3
+    else
+      printf '%s\n' "$select_sql;" >&3
+    fi
+    printf '%s\n' '\echo FIRST_READY' >&3
+    local ready=false
+    for ((i=0;i<100;i++)); do
+      if grep -qx FIRST_READY "$tmp/first.log"; then ready=true; break; fi
+      sleep .1
+    done
+    [[ "$ready" == true ]] && grep -qx 1 "$tmp/first.log"
+    if [[ "$first" == rotate ]]; then
+      (export APP_NAME=groq-rotation-second; printf '%s\n' "SET statement_timeout='20s';" "$select_sql;" | db >"$tmp/second.log" 2>&1) &
+    else
+      # Gate invalidation on the successful conditional update, exactly as
+      # the application transaction does; both statements are atomic here.
+      (export APP_NAME=groq-rotation-second; printf '%s\n' "BEGIN ISOLATION LEVEL READ COMMITTED;" "SET LOCAL statement_timeout='20s';" "$rotate_sql \\gset" '\if :count' "$invalidate_sql;" '\endif' 'SELECT :count;' 'COMMIT;' | db >"$tmp/second.log" 2>&1) &
+    fi
+    second_pid=$!
+    local blocked=false
+    for ((i=0;i<80;i++)); do
+      if [[ "$(db -c "SELECT EXISTS(SELECT 1 FROM pg_stat_activity s JOIN pg_stat_activity f ON f.pid=ANY(pg_blocking_pids(s.pid)) WHERE s.application_name='groq-rotation-second' AND f.application_name='groq-rotation-first')")" == t ]]; then
+        blocked=true; break
+      fi
+      sleep .1
+    done
+    [[ "$blocked" == true ]]
+    printf '%s\n' "$finish;" '\q' >&3
+    wait "$first_pid"; first_pid=''
+    exec 3>&-
+    wait "$second_pid"; second_pid=''
+    [[ "$(cat "$tmp/second.log")" == "$expected_second" ]]
+    [[ "$(db -c "SELECT count(*) FROM transcription_private.provider_credentials WHERE provider='groq' AND revision='$final_revision'::uuid AND sealed_key=CASE WHEN revision='$old'::uuid THEN 'synthetic-old' ELSE 'synthetic-new' END")" == 1 ]]
+    [[ "$(db -c 'SELECT count(*) FROM transcription_private.provider_selection')" == "$final_selection" ]]
+    [[ "$(db -c "SELECT count(*) FROM transcription_private.provider_selection s JOIN transcription_private.provider_credentials c ON c.provider=s.provider AND c.revision=s.credential_revision WHERE s.verified_model='whisper-large-v3-turbo'")" == "$final_selection" ]]
+    rm -f "$tmp/commands" "$tmp/first.log" "$tmp/second.log"
+  }
+  run_race rotate COMMIT 0 "$new" 0
+  run_race rotate ROLLBACK 1 "$old" 1
+  run_race select COMMIT 1 "$new" 0
+  # A stale rotation must not erase an independently verified selection.
+  db -c "INSERT INTO transcription_private.provider_selection(provider,credential_revision,verified_model) VALUES ('groq','$new','whisper-large-v3-turbo')" >/dev/null
+  [[ "$(db -c "$rotate_sql")" == 0 ]]
+  [[ "$(db -c "SELECT count(*) FROM transcription_private.provider_selection WHERE credential_revision='$new'::uuid")" == 1 ]]
+  db -c "DELETE FROM transcription_private.provider_selection; DELETE FROM transcription_private.provider_credentials" >/dev/null
+  [[ "$(snapshot)" == "$before" ]]
+  echo 'Synthetic Groq rotation/selection commit and rollback races, stale CAS and ledger preservation verified.'
+)
