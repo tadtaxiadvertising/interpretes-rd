@@ -3,9 +3,18 @@
 .github
 node_modules
 .next
-.env
-.env.local
-.env*.local
+# Dotenv files at every depth, including production/staging variants.
+.env*
+**/.env*
+# Private key / keystore formats. Public pinned CA .crt remains available.
+*.pem
+**/*.pem
+*.key
+**/*.key
+*.p12
+**/*.p12
+*.pfx
+**/*.pfx
 *.md
 docs/
 README.md
