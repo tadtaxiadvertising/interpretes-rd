@@ -206,3 +206,116 @@ END $topic_check$;
 SQL
 check_readiness fixture_owner owner
 echo 'Isolated editorial topics SQL checks passed'
+
+# Rehearse fingerprint-keyed metadata preservation against both actual schemas.
+# Never run this phase outside the hosted disposable database fixture.
+[[ "${CI:-}" == true && "${GITHUB_ACTIONS:-}" == true && "${RUNNER_ENVIRONMENT:-}" == github-hosted ]]
+psql_ci <<'SQL'
+DO $$ BEGIN
+  IF current_database() <> 'roleplay_topics_test'
+    OR to_regclass('public.roleplay_library_archives') IS NOT NULL
+    OR (SELECT count(*) FROM public.roleplay_library_topics) <> 1
+    OR NOT EXISTS (SELECT 1 FROM public.roleplay_library_topics
+      WHERE fingerprint=repeat('a',64) AND topic='medical' AND subtopic='pharmacy') THEN
+    RAISE EXCEPTION 'Unexpected disposable metadata fixture';
+  END IF;
+END $$;
+SQL
+psql_ci < prisma/migrations/20261112220000_roleplay_library_archives/migration.sql
+psql_ci <<'SQL'
+BEGIN;
+SET LOCAL lock_timeout = '5s';
+SET LOCAL statement_timeout = '20s';
+-- Fixtures: archived, restored, topic-only, archive-only, absent metadata,
+-- and an unrelated catalog record. Keys are entirely synthetic.
+INSERT INTO public.roleplay_library_archives(fingerprint,archived_at,archived_by) VALUES
+  (repeat('a',64),'2026-01-02 03:04:05.123456+00','fixture-actor'),
+  (repeat('b',64),NULL,'fixture-restored'),
+  (repeat('d',64),'2026-01-03 00:00:00+00',NULL),
+  (repeat('f',64),'2026-01-04 00:00:00+00','fixture-unrelated');
+UPDATE public.roleplay_library_topics SET updated_at='2026-01-01 00:00:00.123456+00'
+  WHERE fingerprint=repeat('a',64);
+INSERT INTO public.roleplay_library_topics(fingerprint,topic,subtopic,updated_at) VALUES
+  (repeat('b',64),'finance','banking','2026-01-05 00:00:00.654321+00'),
+  (repeat('c',64),'medical','emergency','2026-01-06 00:00:00+00'),
+  (repeat('f',64),'medical','pediatrics','2026-01-07 00:00:00+00');
+
+CREATE TEMP TABLE fixture_mapping (
+  previous varchar(64) PRIMARY KEY,
+  replacement varchar(64) UNIQUE NOT NULL,
+  CHECK(previous<>replacement)
+) ON COMMIT DROP;
+INSERT INTO fixture_mapping VALUES
+  (repeat('a',64),repeat('1',64)),
+  (repeat('b',64),repeat('2',64)),
+  (repeat('c',64),repeat('3',64)),
+  (repeat('d',64),repeat('4',64)),
+  (repeat('e',64),repeat('5',64));
+CREATE TEMP TABLE expected_archives ON COMMIT DROP AS
+  SELECT coalesce(m.replacement,a.fingerprint) AS fingerprint,a.archived_at,a.archived_by
+  FROM public.roleplay_library_archives a LEFT JOIN fixture_mapping m ON m.previous=a.fingerprint;
+CREATE TEMP TABLE expected_topics ON COMMIT DROP AS
+  SELECT coalesce(m.replacement,t.fingerprint) AS fingerprint,t.topic,t.subtopic,t.updated_at
+  FROM public.roleplay_library_topics t LEFT JOIN fixture_mapping m ON m.previous=t.fingerprint;
+CREATE TEMP TABLE original_archives ON COMMIT DROP AS SELECT * FROM public.roleplay_library_archives;
+CREATE TEMP TABLE original_topics ON COMMIT DROP AS SELECT * FROM public.roleplay_library_topics;
+
+-- Late collision in the second table must undo the first table's change.
+-- This is a synthetic subtransaction, not a production transfer routine.
+INSERT INTO public.roleplay_library_topics(fingerprint,topic,subtopic)
+  VALUES(repeat('1',64),'finance','credit');
+DO $$ BEGIN
+  BEGIN
+    UPDATE public.roleplay_library_archives SET fingerprint=repeat('1',64) WHERE fingerprint=repeat('a',64);
+    UPDATE public.roleplay_library_topics SET fingerprint=repeat('1',64) WHERE fingerprint=repeat('a',64);
+    RAISE EXCEPTION 'Expected destination collision';
+  EXCEPTION WHEN unique_violation THEN NULL;
+  END;
+  IF EXISTS (SELECT * FROM public.roleplay_library_archives EXCEPT ALL SELECT * FROM original_archives)
+     OR EXISTS (SELECT * FROM original_archives EXCEPT ALL SELECT * FROM public.roleplay_library_archives)
+     OR NOT EXISTS (SELECT 1 FROM public.roleplay_library_topics WHERE fingerprint=repeat('1',64) AND topic='finance' AND subtopic='credit')
+  THEN RAISE EXCEPTION 'Collision did not preserve original archive/destination'; END IF;
+END $$;
+DELETE FROM public.roleplay_library_topics WHERE fingerprint=repeat('1',64);
+DO $$ BEGIN
+  IF EXISTS (SELECT * FROM public.roleplay_library_topics EXCEPT ALL SELECT * FROM original_topics)
+     OR EXISTS (SELECT * FROM original_topics EXCEPT ALL SELECT * FROM public.roleplay_library_topics)
+  THEN RAISE EXCEPTION 'Collision changed source topic'; END IF;
+END $$;
+
+-- Model only the metadata component of a future coordinated transaction.
+-- No catalog sessions or object bytes are present in this database.
+DO $$
+DECLARE archive_count integer; topic_count integer;
+BEGIN
+  IF EXISTS (SELECT 1 FROM fixture_mapping m WHERE EXISTS
+    (SELECT 1 FROM public.roleplay_library_archives a WHERE a.fingerprint=m.replacement)
+    OR EXISTS (SELECT 1 FROM public.roleplay_library_topics t WHERE t.fingerprint=m.replacement)) THEN
+    RAISE EXCEPTION 'Occupied fixture destination';
+  END IF;
+  UPDATE public.roleplay_library_archives a SET fingerprint=m.replacement
+    FROM fixture_mapping m WHERE a.fingerprint=m.previous;
+  GET DIAGNOSTICS archive_count = ROW_COUNT;
+  UPDATE public.roleplay_library_topics t SET fingerprint=m.replacement
+    FROM fixture_mapping m WHERE t.fingerprint=m.previous;
+  GET DIAGNOSTICS topic_count = ROW_COUNT;
+  IF archive_count<>3 OR topic_count<>3 THEN
+    RAISE EXCEPTION 'Incorrect metadata transfer counts';
+  END IF;
+  IF EXISTS (SELECT * FROM public.roleplay_library_archives EXCEPT ALL SELECT * FROM expected_archives)
+     OR EXISTS (SELECT * FROM expected_archives EXCEPT ALL SELECT * FROM public.roleplay_library_archives)
+     OR EXISTS (SELECT * FROM public.roleplay_library_topics EXCEPT ALL SELECT * FROM expected_topics)
+     OR EXISTS (SELECT * FROM expected_topics EXCEPT ALL SELECT * FROM public.roleplay_library_topics)
+  THEN RAISE EXCEPTION 'Metadata changed beyond fingerprint'; END IF;
+END $$;
+ROLLBACK;
+-- Verify outer rollback restores the pre-rehearsal topic and empty archive.
+DO $$ BEGIN
+  IF EXISTS (SELECT 1 FROM public.roleplay_library_archives)
+    OR (SELECT count(*) FROM public.roleplay_library_topics) <> 1
+    OR NOT EXISTS (SELECT 1 FROM public.roleplay_library_topics
+      WHERE fingerprint=repeat('a',64) AND topic='medical' AND subtopic='pharmacy')
+  THEN RAISE EXCEPTION 'Fixture rollback failed'; END IF;
+END $$;
+SQL
+echo 'Isolated library fingerprint metadata preservation and collision rollback passed'
