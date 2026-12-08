@@ -52,10 +52,10 @@ jobs:
           persist-credentials: false
       - name: Build selected Docker image on GitHub infrastructure
         env:
-          NEXT_PUBLIC_SUPABASE_URL: ${{ vars.RELEASE_NEXT_PUBLIC_SUPABASE_URL }}
-          NEXT_PUBLIC_SUPABASE_ANON_KEY: ${{ vars.RELEASE_NEXT_PUBLIC_SUPABASE_ANON_KEY }}
-          NEXT_PUBLIC_API_URL: ${{ vars.RELEASE_NEXT_PUBLIC_API_URL }}
-          NEXT_PUBLIC_APP_ROLE: ${{ vars.RELEASE_NEXT_PUBLIC_APP_ROLE }}
+          NEXT_PUBLIC_SUPABASE_URL: ${{ inputs.component == 'frontend' && secrets.RELEASE_NEXT_PUBLIC_SUPABASE_URL || '' }}
+          NEXT_PUBLIC_SUPABASE_ANON_KEY: ${{ inputs.component == 'frontend' && secrets.RELEASE_NEXT_PUBLIC_SUPABASE_ANON_KEY || '' }}
+          NEXT_PUBLIC_API_URL: ${{ inputs.component == 'frontend' && secrets.RELEASE_NEXT_PUBLIC_API_URL || '' }}
+          NEXT_PUBLIC_APP_ROLE: ${{ inputs.component == 'frontend' && secrets.RELEASE_NEXT_PUBLIC_APP_ROLE || '' }}
           COMPONENT: ${{ inputs.component }}
           GITHUB_TOKEN: ${{ github.token }}
         run: bash scripts/ci/build-image-offhost.sh "$COMPONENT"
@@ -77,15 +77,15 @@ jobs:
           persist-credentials: false
       - name: Build selected Docker image on GitHub infrastructure
         env:
-          NEXT_PUBLIC_SUPABASE_URL: ${{ vars.RELEASE_NEXT_PUBLIC_SUPABASE_URL }}
-          NEXT_PUBLIC_SUPABASE_ANON_KEY: ${{ vars.RELEASE_NEXT_PUBLIC_SUPABASE_ANON_KEY }}
-          NEXT_PUBLIC_API_URL: ${{ vars.RELEASE_NEXT_PUBLIC_API_URL }}
-          NEXT_PUBLIC_APP_ROLE: ${{ vars.RELEASE_NEXT_PUBLIC_APP_ROLE }}
+          NEXT_PUBLIC_SUPABASE_URL: ${{ inputs.component == 'frontend' && secrets.RELEASE_NEXT_PUBLIC_SUPABASE_URL || '' }}
+          NEXT_PUBLIC_SUPABASE_ANON_KEY: ${{ inputs.component == 'frontend' && secrets.RELEASE_NEXT_PUBLIC_SUPABASE_ANON_KEY || '' }}
+          NEXT_PUBLIC_API_URL: ${{ inputs.component == 'frontend' && secrets.RELEASE_NEXT_PUBLIC_API_URL || '' }}
+          NEXT_PUBLIC_APP_ROLE: ${{ inputs.component == 'frontend' && secrets.RELEASE_NEXT_PUBLIC_APP_ROLE || '' }}
           COMPONENT: ${{ inputs.component }}
           GITHUB_TOKEN: ${{ github.token }}
         run: bash scripts/ci/build-image-offhost.sh "$COMPONENT"
       # A long image build may outlive another push to main. Re-check all
-      # three required workflows and branch SHA immediately before registry write.
+      # five required workflows and branch SHA immediately before registry write.
       - name: Recheck approved main SHA before GHCR publication
         env:
           GITHUB_TOKEN: ${{ github.token }}

@@ -63,8 +63,16 @@ test('frontend image configuration uses public build variables and fails closed 
   for (const key of ['NEXT_PUBLIC_SUPABASE_URL', 'NEXT_PUBLIC_SUPABASE_ANON_KEY', 'NEXT_PUBLIC_API_URL']) {
     assert.ok(script.includes(key), key);
   }
-  assert.doesNotMatch(workflow, /secrets\.NEXT_PUBLIC_/);
-  assert.match(workflow, /vars\.RELEASE_NEXT_PUBLIC_API_URL/);
+  // Secret-backed public inputs reduce accidental disclosure in step metadata
+  // before shell-side validation. No unmasked repository-variable fallback.
+  assert.doesNotMatch(workflow, /vars\.RELEASE_NEXT_PUBLIC_/);
+  for (const key of ['NEXT_PUBLIC_SUPABASE_URL', 'NEXT_PUBLIC_SUPABASE_ANON_KEY', 'NEXT_PUBLIC_API_URL', 'NEXT_PUBLIC_APP_ROLE']) {
+    const line = key + ": ${{ inputs.component == 'frontend' && secrets.RELEASE_" + key + " || '' }}";
+    assert.equal(workflow.split(line).length - 1, 2, key);
+    const assignments = workflow.split('\n').filter(value => value.trimStart().startsWith(key + ':'));
+    assert.equal(assignments.length, 2, key);
+    for (const assignment of assignments) assert.equal(assignment.trim(), line, key);
+  }
 });
 
 test('off-host image identity includes checked-out SHA and unique workflow attempt', () => {
