@@ -1,0 +1,5 @@
+# Library fingerprint lock race — synthetic CI only
+
+The disposable editorial topics PostgreSQL job models a cooperating identity migration with a synthetic catalog pointer and existing archive/topic schemas. One transaction takes both old/new advisory locks using the existing `roleplay:library:` namespace and moves the pointer and topic key. A second connection requests the old lock; the observer must establish the actual blocking relationship through `pg_blocking_pids` before release. Separate READ COMMITTED statements after the lock wait reject a stale archive on commit and permit it after rollback. Full unrelated topic rows are compared after cleanup.
+
+This test does not execute the HTTP route or actual session mutations, prove audio bytes, test noncooperating writers, prove global ordering for arbitrary lock sets, or authorize a production migration. No external database URL, real paths, real actors or credentials are used. The existing production freeze and credential recovery prerequisites remain in force.
