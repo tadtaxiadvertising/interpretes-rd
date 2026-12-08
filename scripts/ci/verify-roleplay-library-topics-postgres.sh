@@ -319,3 +319,116 @@ DO $$ BEGIN
 END $$;
 SQL
 echo 'Isolated library fingerprint metadata preservation and collision rollback passed'
+
+# A real two-connection rehearsal of archive validation AFTER an advisory
+# lock wait. The synthetic catalog pointer stands in for a complete session
+# snapshot. This is NOT a production migration or a test of the HTTP route.
+[[ "${CI:-}" == true && "${GITHUB_ACTIONS:-}" == true && "${RUNNER_ENVIRONMENT:-}" == github-hosted ]]
+race_db() {
+  docker exec -i -e "PGAPPNAME=${RACE_APP:-library-race-observer}" "$POSTGRES_CONTAINER" \
+    psql -X -qAt -v ON_ERROR_STOP=1 -U postgres -d "$db" "$@"
+}
+[[ "$(race_db -c "SELECT current_database()='roleplay_topics_test' AND to_regclass('public.fixture_library_snapshot') IS NULL AND NOT EXISTS(SELECT 1 FROM public.roleplay_library_archives) AND (SELECT count(*) FROM public.roleplay_library_topics)=1 AND EXISTS(SELECT 1 FROM public.roleplay_library_topics WHERE fingerprint=repeat('a',64))")" == t ]]
+race_db <<'SQL'
+CREATE TABLE public.fixture_library_snapshot (
+  id integer PRIMARY KEY CHECK(id=1),
+  fingerprint varchar(64) NOT NULL
+);
+INSERT INTO public.fixture_library_snapshot VALUES (1,repeat('b',64));
+CREATE TABLE public.fixture_original_topics AS SELECT * FROM public.roleplay_library_topics;
+SQL
+tmp_race="$(mktemp -d)"
+migration_pid=''
+archive_pid=''
+cleanup_race() {
+  if [[ -n "$migration_pid" ]]; then kill "$migration_pid" 2>/dev/null || true; fi
+  if [[ -n "$archive_pid" ]]; then kill "$archive_pid" 2>/dev/null || true; fi
+  rm -rf -- "$tmp_race"
+}
+trap cleanup_race EXIT
+library_race() {
+  local finish="$1" expected_count="$2" expected_key="$3"
+  race_db <<'SQL'
+DELETE FROM public.roleplay_library_archives WHERE fingerprint IN (repeat('b',64),repeat('c',64));
+DELETE FROM public.roleplay_library_topics WHERE fingerprint IN (repeat('b',64),repeat('c',64));
+UPDATE public.fixture_library_snapshot SET fingerprint=repeat('b',64) WHERE id=1;
+INSERT INTO public.roleplay_library_topics(fingerprint,topic,subtopic,updated_at)
+VALUES(repeat('b',64),'medical','pharmacy','2026-01-01 00:00:00.123456+00');
+SQL
+  mkfifo "$tmp_race/commands"
+  exec 3<>"$tmp_race/commands"
+  (export RACE_APP=library-migration-first; race_db <"$tmp_race/commands" >"$tmp_race/first.log" 2>&1) &
+  migration_pid=$!
+  # Acquire both identities in a consistent order before changing the pointer
+  # and metadata. All fixture writers use the route's actual lock namespace.
+  printf '%s\n' \
+    "BEGIN ISOLATION LEVEL READ COMMITTED;" \
+    "SET LOCAL statement_timeout='20s';" \
+    "SET LOCAL idle_in_transaction_session_timeout='25s';" \
+    "SELECT pg_advisory_xact_lock(hashtextextended('roleplay:library:'||repeat('b',64),0));" \
+    "SELECT pg_advisory_xact_lock(hashtextextended('roleplay:library:'||repeat('c',64),0));" \
+    "UPDATE public.fixture_library_snapshot SET fingerprint=repeat('c',64) WHERE id=1;" \
+    "UPDATE public.roleplay_library_topics SET fingerprint=repeat('c',64) WHERE fingerprint=repeat('b',64);" \
+    '\echo FIRST_READY' >&3
+  local ready=false
+  for ((i=0;i<100;i++)); do
+    if grep -qx FIRST_READY "$tmp_race/first.log"; then ready=true; break; fi
+    sleep .1
+  done
+  [[ "$ready" == true ]]
+  (export RACE_APP=library-archive-second; race_db >"$tmp_race/second.log" 2>&1 <<'SQL'
+BEGIN ISOLATION LEVEL READ COMMITTED;
+SET LOCAL statement_timeout='20s';
+\o /dev/null
+SELECT pg_advisory_xact_lock(hashtextextended('roleplay:library:'||repeat('b',64),0));
+\o
+-- A separate statement after the wait gets a fresh READ COMMITTED snapshot.
+WITH archived AS (
+  INSERT INTO public.roleplay_library_archives(fingerprint,archived_at,archived_by)
+  SELECT fingerprint,'2026-01-02 00:00:00+00','fixture-archive-actor'
+  FROM public.fixture_library_snapshot WHERE id=1 AND fingerprint=repeat('b',64)
+  ON CONFLICT(fingerprint) DO UPDATE SET archived_at=excluded.archived_at,archived_by=excluded.archived_by
+  RETURNING 1
+)
+SELECT count(*) FROM archived;
+COMMIT;
+SQL
+  ) &
+  archive_pid=$!
+  local blocked=false
+  for ((i=0;i<80;i++)); do
+    if [[ "$(race_db -c "SELECT EXISTS (SELECT 1 FROM pg_stat_activity s JOIN pg_stat_activity f ON f.pid=ANY(pg_blocking_pids(s.pid)) WHERE s.application_name='library-archive-second' AND f.application_name='library-migration-first')")" == t ]]; then
+      blocked=true; break
+    fi
+    sleep .1
+  done
+  [[ "$blocked" == true ]]
+  printf '%s\n' "$finish;" '\q' >&3
+  wait "$migration_pid"; migration_pid=''
+  exec 3>&-
+  wait "$archive_pid"; archive_pid=''
+  [[ "$(cat "$tmp_race/second.log")" == "$expected_count" ]]
+  [[ "$(race_db -c "SELECT count(*) FROM public.fixture_library_snapshot WHERE id=1 AND fingerprint=repeat('$expected_key',64)")" == 1 ]]
+  [[ "$(race_db -c "SELECT count(*) FROM public.roleplay_library_topics WHERE fingerprint=repeat('$expected_key',64) AND topic='medical' AND subtopic='pharmacy' AND updated_at='2026-01-01 00:00:00.123456+00'")" == 1 ]]
+  [[ "$(race_db -c "SELECT count(*) FROM public.roleplay_library_topics WHERE fingerprint IN (repeat('b',64),repeat('c',64))")" == 1 ]]
+  [[ "$(race_db -c "SELECT count(*) FROM public.roleplay_library_archives")" == "$expected_count" ]]
+  if [[ "$expected_count" == 1 ]]; then
+    [[ "$(race_db -c "SELECT count(*) FROM public.roleplay_library_archives WHERE fingerprint=repeat('b',64) AND archived_by='fixture-archive-actor' AND archived_at='2026-01-02 00:00:00+00'")" == 1 ]]
+  fi
+  rm -f "$tmp_race/commands" "$tmp_race/first.log" "$tmp_race/second.log"
+}
+library_race COMMIT 0 c
+library_race ROLLBACK 1 b
+race_db <<'SQL'
+DELETE FROM public.roleplay_library_archives WHERE fingerprint IN (repeat('b',64),repeat('c',64));
+DELETE FROM public.roleplay_library_topics WHERE fingerprint IN (repeat('b',64),repeat('c',64));
+DO $$ BEGIN
+  IF EXISTS(SELECT 1 FROM public.roleplay_library_archives)
+    OR EXISTS(SELECT * FROM public.roleplay_library_topics EXCEPT ALL SELECT * FROM public.fixture_original_topics)
+    OR EXISTS(SELECT * FROM public.fixture_original_topics EXCEPT ALL SELECT * FROM public.roleplay_library_topics)
+  THEN RAISE EXCEPTION 'Concurrent fixture failed to preserve unrelated metadata'; END IF;
+END $$;
+DROP TABLE public.fixture_original_topics;
+DROP TABLE public.fixture_library_snapshot;
+SQL
+echo 'Isolated library lock race: migration commit rejects stale archive; rollback permits valid archive'
