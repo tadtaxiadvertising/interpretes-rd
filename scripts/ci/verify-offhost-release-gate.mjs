@@ -11,10 +11,11 @@ export const REQUIRED_WORKFLOWS = Object.freeze([
   '.github/workflows/isolated-integration.yml',
 ]);
 
-// Both specialized checks run on every main push and are mandatory.
+// All specialized checks run on every main push and are mandatory.
 export const SPECIALIZED_WORKFLOWS = Object.freeze([
   '.github/workflows/recruitment-archive-postgres.yml',
   '.github/workflows/safe-build-log-summary.yml',
+  '.github/workflows/transcription-postgres.yml',
 ]);
 
 const shaPattern = /^[0-9a-f]{40}$/i;
