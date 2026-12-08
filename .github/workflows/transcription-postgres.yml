@@ -1,5 +1,7 @@
 name: Isolated transcription PostgreSQL
 on:
+  push:
+    branches: [main]
   pull_request:
     paths:
       - 'scripts/migrations/transcription-*.sql'
