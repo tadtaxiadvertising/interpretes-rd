@@ -111,3 +111,97 @@ SQL
 race COMMIT 0 synthetic-first actor-a
 race ROLLBACK 1 synthetic-second actor-b
 echo 'Synthetic rotation CAS: stale snapshots, nullable metadata, commit/rollback races and preference preservation verified.'
+
+# Extend the synthetic rehearsal to the explicit maintenance conditions.
+# No missing flag is interpreted as disabled; no production keys are used.
+db <<'SQL'
+INSERT INTO public.rotation_fixture(key,value) VALUES
+ ('synthetic-enabled','false'),('synthetic-media','false'),('synthetic-org','12345');
+CREATE FUNCTION public.fixture_guarded_cas(
+ expected_id integer, expected_value text, expected_time timestamptz,
+ expected_actor text, expected_org text, next_value text, next_actor text
+) RETURNS bigint LANGUAGE plpgsql VOLATILE SECURITY INVOKER AS $guard$
+DECLARE locked_rows integer;
+BEGIN
+ IF current_setting('transaction_isolation') <> 'read committed' THEN
+   RAISE EXCEPTION 'Fixture requires READ COMMITTED';
+ END IF;
+ -- Lock the four existing rows in a deterministic order; a missing row
+ -- fails closed rather than allowing a concurrent insert to enable access.
+ PERFORM id FROM public.rotation_fixture
+   WHERE key IN ('synthetic-enabled','synthetic-media','synthetic-org','synthetic-token')
+   ORDER BY key COLLATE "C" FOR UPDATE;
+ GET DIAGNOSTICS locked_rows = ROW_COUNT;
+ IF locked_rows <> 4 THEN RETURN 0; END IF;
+ -- Separate statements get fresh snapshots after any lock wait.
+ IF NOT EXISTS (SELECT 1 FROM public.rotation_fixture WHERE key='synthetic-enabled' AND value COLLATE "C"='false')
+ OR NOT EXISTS (SELECT 1 FROM public.rotation_fixture WHERE key='synthetic-media' AND value COLLATE "C"='false')
+ OR NOT EXISTS (SELECT 1 FROM public.rotation_fixture WHERE key='synthetic-org' AND value COLLATE "C"=expected_org COLLATE "C")
+ THEN RETURN 0; END IF;
+ RETURN public.fixture_cas(expected_id,expected_value,expected_time,expected_actor,next_value,next_actor);
+END
+$guard$;
+UPDATE public.rotation_fixture SET value='synthetic-old',updated_at='2030-01-01',updated_by='original-actor' WHERE id=1;
+DO $test$
+BEGIN
+ IF public.fixture_guarded_cas(1,'synthetic-old','2030-01-01','original-actor','54321','unused','actor') <> 0
+ THEN RAISE EXCEPTION 'Changed organization accepted'; END IF;
+ UPDATE public.rotation_fixture SET value='true' WHERE key='synthetic-enabled';
+ IF public.fixture_guarded_cas(1,'synthetic-old','2030-01-01','original-actor','12345','unused','actor') <> 0
+ THEN RAISE EXCEPTION 'Enabled integration accepted'; END IF;
+ UPDATE public.rotation_fixture SET value='false' WHERE key='synthetic-enabled';
+ UPDATE public.rotation_fixture SET value='true' WHERE key='synthetic-media';
+ IF public.fixture_guarded_cas(1,'synthetic-old','2030-01-01','original-actor','12345','unused','actor') <> 0
+ THEN RAISE EXCEPTION 'Media opt-in accepted'; END IF;
+ DELETE FROM public.rotation_fixture WHERE key='synthetic-media';
+ IF public.fixture_guarded_cas(1,'synthetic-old','2030-01-01','original-actor','12345','unused','actor') <> 0
+ THEN RAISE EXCEPTION 'Missing maintenance flag accepted'; END IF;
+ INSERT INTO public.rotation_fixture(key,value) VALUES('synthetic-media','false');
+ IF NOT EXISTS (SELECT 1 FROM public.rotation_fixture WHERE id=1 AND value='synthetic-old' AND updated_at='2030-01-01' AND updated_by='original-actor')
+ THEN RAISE EXCEPTION 'Rejected guard modified token'; END IF;
+ IF public.fixture_guarded_cas(1,'synthetic-old','2030-01-01','original-actor','12345','synthetic-guarded','actor-c') <> 1
+ THEN RAISE EXCEPTION 'Valid maintenance scope rejected'; END IF;
+END
+$test$;
+SQL
+guard_race() {
+  local finish="$1" expected_second="$2" expected_enabled="$3" expected_token="$4"
+  db -c "UPDATE public.rotation_fixture SET value='synthetic-old',updated_at='2030-01-01',updated_by='original-actor' WHERE id=1; UPDATE public.rotation_fixture SET value='false' WHERE key='synthetic-enabled'" >/dev/null
+  mkfifo "$tmp/commands"
+  exec 3<>"$tmp/commands"
+  (export APP_NAME=rotation-first; db <"$tmp/commands" >"$tmp/first.log" 2>&1) &
+  first_pid=$!
+  printf '%s\n' "BEGIN ISOLATION LEVEL READ COMMITTED;" "SET LOCAL statement_timeout='20s';" "SET LOCAL idle_in_transaction_session_timeout='25s';" "WITH changed AS (UPDATE public.rotation_fixture SET value='true' WHERE key='synthetic-enabled' RETURNING 1) SELECT count(*) FROM changed;" '\echo FIRST_READY' >&3
+  local ready=false
+  for ((i=0;i<100;i++)); do
+    if grep -qx FIRST_READY "$tmp/first.log"; then ready=true; break; fi
+    sleep .1
+  done
+  [[ "$ready" == true ]] && grep -qx 1 "$tmp/first.log"
+  (export APP_NAME=rotation-second; db >"$tmp/second.log" 2>&1 <<'SQL'
+SET statement_timeout='20s';
+SELECT public.fixture_guarded_cas(1,'synthetic-old','2030-01-01','original-actor','12345','synthetic-guarded','actor-c');
+SQL
+  ) &
+  second_pid=$!
+  local blocked=false
+  for ((i=0;i<80;i++)); do
+    if [[ "$(db -c "SELECT EXISTS (SELECT 1 FROM pg_stat_activity s JOIN pg_stat_activity f ON f.pid=ANY(pg_blocking_pids(s.pid)) WHERE s.application_name='rotation-second' AND f.application_name='rotation-first')")" == t ]]; then
+      blocked=true; break
+    fi
+    sleep .1
+  done
+  [[ "$blocked" == true ]]
+  printf '%s\n' "$finish;" '\q' >&3
+  wait "$first_pid"; first_pid=''
+  exec 3>&-
+  wait "$second_pid"; second_pid=''
+  [[ "$(cat "$tmp/second.log")" == "$expected_second" ]]
+  [[ "$(db -c "SELECT count(*) FROM public.rotation_fixture WHERE key='synthetic-enabled' AND value='$expected_enabled'")" == 1 ]]
+  [[ "$(db -c "SELECT count(*) FROM public.rotation_fixture WHERE id=1 AND value='$expected_token' AND description='preserve-description'")" == 1 ]]
+  [[ "$(db -c "SELECT count(*) FROM public.rotation_fixture WHERE (key='synthetic-org' AND value='12345') OR (key='synthetic-media' AND value='false') OR (key='synthetic-preference' AND value='unchanged' AND updated_at='2030-01-01' AND updated_by='other-actor')")" == 3 ]]
+  rm -f "$tmp/commands" "$tmp/first.log" "$tmp/second.log"
+}
+guard_race COMMIT 0 true synthetic-old
+guard_race ROLLBACK 1 false synthetic-guarded
+echo 'Synthetic maintenance guard: exact organization, explicit disable, missing flag rejection and concurrent enable commit/rollback verified.'
