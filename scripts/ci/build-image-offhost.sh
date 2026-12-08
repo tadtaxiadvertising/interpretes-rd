@@ -39,11 +39,8 @@ esac
 # verifies the selected main SHA has not been superseded.
 node scripts/ci/verify-offhost-release-gate.mjs
 
-# Verify the actual source tree's commit before attaching provenance.
-if [[ "$(git rev-parse HEAD)" != "${GITHUB_SHA,,}" ]]; then
-  echo "::error::Checked-out commit does not match the approved SHA."
-  exit 78
-fi
+# Verify checkout identity and cleanliness before attaching provenance.
+bash scripts/ci/verify-offhost-checkout.sh "$GITHUB_SHA"
 # Distinguish separate builds of the same source, including rerun attempts.
 if [[ ! "${GITHUB_RUN_ID:-}" =~ ^[1-9][0-9]*$ || ! "${GITHUB_RUN_ATTEMPT:-}" =~ ^[1-9][0-9]*$ ]]; then
   echo "::error::Missing valid build run identity."

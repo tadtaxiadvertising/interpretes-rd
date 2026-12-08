@@ -45,3 +45,8 @@ Además de los tres workflows generales, la barrera de aprobación exige `comple
 ## Exclusiones del contexto Docker
 
 El `.dockerignore` común excluye archivos `.env*` y formatos PEM/KEY/P12/PFX en la raíz y subdirectorios. No excluye el certificado público `certs/prod-ca-2021.crt` utilizado por los tres componentes. El pipeline valida estas reglas mediante Docker Buildx con un contexto temporal, un Dockerfile `FROM scratch`, salida local y datos totalmente sintéticos. Rechaza overrides de `.dockerignore` específicos de los tres Dockerfiles hasta revisión explícita. No construye imágenes de la aplicación ni usa secretos o recursos de producción. Esta defensa reduce el riesgo de copiar archivos privados conocidos; no detecta secretos embebidos en código o con nombres arbitrarios y no corrige los argumentos sensibles que un panel externo pueda imprimir. Mantener la congelación y rotar las credenciales expuestas antes de reactivar despliegues.
+
+
+## Integridad del contexto antes de construir
+
+El builder verifica el SHA de HEAD y exige ejecutar desde la raíz física de un checkout limpio. La comprobación incluye cambios staged/unstaged, archivos no rastreados e ignorados, y estado de submódulos; cualquier fallo de Git o evidencia de suciedad bloquea la operación con código fijo, sin imprimir rutas ni contenidos. Es una defensa adicional para un runner hospedado y checkout fresco, no un aislamiento frente a un runner comprometido, cambios concurrentes o secretos ya rastreados en Git. Las pruebas usan un repositorio temporal sintético, sin red ni Docker. Mantener la congelación de producción y las medidas de rotación de credenciales.

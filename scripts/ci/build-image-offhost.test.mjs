@@ -1,6 +1,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { readFileSync, mkdtempSync, writeFileSync, mkdirSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { resolve, join } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { verifiedImageReference } from './verify-published-image-digest.mjs';
 import { validatePublicBuildInputs } from './validate-public-build-inputs.mjs';
@@ -76,8 +78,9 @@ test('frontend image configuration uses public build variables and fails closed 
 });
 
 test('off-host image identity includes checked-out SHA and unique workflow attempt', () => {
-  assert.ok(script.indexOf('git rev-parse HEAD') < script.indexOf('docker build'));
-  assert.ok(script.includes('git rev-parse HEAD'));
+  const checkoutGuard = script.indexOf('bash scripts/ci/verify-offhost-checkout.sh');
+  assert.ok(checkoutGuard > script.indexOf('node scripts/ci/verify-offhost-release-gate.mjs'));
+  assert.ok(checkoutGuard < script.indexOf('docker build'));
   assert.ok(script.includes('sha-${GITHUB_SHA,,}-run-${GITHUB_RUN_ID}-attempt-${GITHUB_RUN_ATTEMPT}'));
   assert.ok(script.includes('Missing valid build run identity.'));
 });
@@ -129,4 +132,56 @@ test('public build input format rejects private keys, malformed JWTs and embedde
   assert.equal(denied.status,78);
   assert.match(denied.stdout+denied.stderr,/INVALID_PUBLIC_SUPABASE_KEY/);
   assert.doesNotMatch(denied.stdout+denied.stderr,/syntheticFixture|example\.invalid/);
+});
+
+test('checkout guard rejects modified, staged, untracked, ignored and wrong-revision contexts without paths', () => {
+  const root = mkdtempSync(join(tmpdir(), 'offhost-checkout-fixture-'));
+  const guard = resolve('scripts/ci/verify-offhost-checkout.sh');
+  const env = { PATH: process.env.PATH ?? '', HOME: root, GIT_CONFIG_NOSYSTEM: '1',
+    GIT_CONFIG_GLOBAL: '/dev/null', LC_ALL: 'C' };
+  const git = (...args) => {
+    const r = spawnSync('git', args, { cwd: root, env, encoding: 'utf8', timeout: 5000 });
+    assert.equal(r.status, 0, 'Synthetic fixture Git command failed');
+    return r.stdout.trim();
+  };
+  const run = (sha, cwd = root) => spawnSync('bash', [guard, sha], {
+    cwd, env, encoding: 'utf8', timeout: 5000,
+  });
+  const denied = (r, code) => {
+    assert.equal(r.status, 78);
+    assert.ok((r.stdout + r.stderr).includes(code));
+    assert.doesNotMatch(r.stdout + r.stderr, /fixture-private|synthetic-private-value/);
+  };
+  try {
+    git('init','-q');
+    writeFileSync(join(root,'.gitignore'), 'fixture-private-*\n');
+    writeFileSync(join(root,'tracked.txt'), 'initial\n');
+    git('add','.');
+    git('-c','user.name=Fixture','-c','user.email=fixture@example.invalid','commit','-qm','synthetic');
+    const sha = git('rev-parse','HEAD');
+    assert.equal(run(sha).status, 0);
+    denied(run('a'.repeat(40)), 'SHA_MISMATCH');
+    denied(run('invalid'), 'INVALID_SHA');
+
+    writeFileSync(join(root,'tracked.txt'), 'synthetic-private-value\n');
+    denied(run(sha), 'DIRTY_CHECKOUT');
+    git('add','tracked.txt');
+    denied(run(sha), 'DIRTY_CHECKOUT');
+    git('restore','--staged','--worktree','tracked.txt');
+
+    writeFileSync(join(root,'fixture-untracked.txt'), 'synthetic-private-value\n');
+    denied(run(sha), 'DIRTY_CHECKOUT');
+    rmSync(join(root,'fixture-untracked.txt'));
+    writeFileSync(join(root,'fixture-private-ignored'), 'synthetic-private-value\n');
+    denied(run(sha), 'DIRTY_CHECKOUT');
+    rmSync(join(root,'fixture-private-ignored'));
+    mkdirSync(join(root,'fixture-private-directory'));
+    writeFileSync(join(root,'fixture-private-directory','data'), 'synthetic-private-value\n');
+    denied(run(sha), 'DIRTY_CHECKOUT');
+    denied(run(sha,join(root,'fixture-private-directory')), 'NOT_REPOSITORY_ROOT');
+    rmSync(join(root,'fixture-private-directory'), { recursive: true });
+    assert.equal(run(sha).status, 0);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
 });
