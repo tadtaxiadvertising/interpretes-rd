@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { getReusableBaseAudioPath, getReusableRoleplayAudio } from './roleplay-library';
+import { getReusableBaseAudioPath, getReusableRoleplayAudio, getRoleplaySnapshotHash } from './roleplay-library';
 
 const origin = 'https://project.supabase.co';
 const url = (path: string) =>
@@ -68,5 +68,39 @@ describe('reusable snapshot storage isolation', () => {
     for (const clips of [[], [clip(ref), clip(url('base/legacy.mp3'))], [clip(ref+'?token=secret')], [clip(ref.replace('/0.mp3','/25.mp3'))], Array.from({length:26},()=>clip(ref))]) {
       expect(getReusableRoleplayAudio(clips, origin)).toBeNull();
     }
+  });
+});
+
+describe('legacy to private storage migration identity rehearsal', () => {
+  const old = [0, 1].map(order => ({
+    order, title: 'Synthetic scenario ' + order,
+    baseAudioUrl: url('base/synthetic/' + order + '.mp3'),
+    durationLimitSec: 30, scriptPrompt: 'Synthetic exercise',
+    studioTurn: order + 1, studioSpeaker: 'speaker_1', studioLanguage: 'es',
+    sourceStartSec: order * 10, sourceEndSec: (order + 1) * 10,
+    expectedKeys: ['synthetic'],
+  }));
+  const next = old.map(s => ({
+    ...s, baseAudioUrl: 'private-base/123e4567-e89b-42d3-a456-426614174000/' + s.order + '.mp3',
+  }));
+  it('changes the catalog identity even if only the storage reference changes', () => {
+    expect(getReusableRoleplayAudio(old, origin)?.kind).toBe('legacy');
+    expect(getReusableRoleplayAudio(next, origin)?.kind).toBe('private');
+    expect(getRoleplaySnapshotHash(old)).not.toBe(getRoleplaySnapshotHash(next));
+    expect(getRoleplaySnapshotHash([...next].reverse())).toBe(getRoleplaySnapshotHash(next));
+  });
+  it('cannot resolve an intermediate mixed snapshot as reusable', () => {
+    expect(getReusableRoleplayAudio([next[0], old[1]], origin)).toBeNull();
+    expect(getReusableRoleplayAudio([old[0], next[1]], origin)).toBeNull();
+  });
+  it('illustrates why fingerprint-keyed archive and editorial state need explicit reconciliation', () => {
+    const previous = getRoleplaySnapshotHash(old);
+    const replacement = getRoleplaySnapshotHash(next);
+    const archived = new Map([[previous, true]]);
+    const editorial = new Map([[previous, { topic: 'medical', subtopic: 'consultation' }]]);
+    expect(archived.get(replacement)).toBeUndefined();
+    expect(editorial.get(replacement)).toBeUndefined();
+    expect(archived.get(previous)).toBe(true);
+    expect(editorial.get(previous)).toEqual({ topic: 'medical', subtopic: 'consultation' });
   });
 });
