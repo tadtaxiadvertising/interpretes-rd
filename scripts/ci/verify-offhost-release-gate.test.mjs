@@ -14,9 +14,9 @@ const evidence = (overrides = {}) => ({
   expectedSha: sha, branchSha: sha, workflowRuns: passes, totalCount: passes.length, ...overrides,
 });
 
-test('approves the current main SHA only when all five exact push workflows are green', () => {
+test('approves the current main SHA only when all six exact push workflows are green', () => {
   assert.deepEqual(assessOffhostApproval(evidence()), { ok: true, code: 'APPROVED' });
-  assert.equal(allRequired.length, 5);
+  assert.equal(allRequired.length, 6);
   for (const required of allRequired) {
     assert.equal(assessOffhostApproval(evidence({
       workflowRuns: passes.filter(run => run.path !== required),
@@ -132,13 +132,38 @@ test('builder verifies checks before Docker and publisher rechecks before regist
   assert.doesNotMatch(workflow, /^  (push|schedule|pull_request):/m);
 });
 
+// Inspect a simple, deliberately strict workflow block. Stop at the next
+// sibling event or root key, not just the next unindented line.
+function readMainPushBlock(source) {
+  return source.match(/^  push:\n([\s\S]*?)(?=^ {2}[a-z_]+:|^\S|(?![\s\S]))/m)?.[1]?.trim();
+}
+
+test('push block inspection handles sibling event order and rejects filters', () => {
+  const pr = '  pull_request:\n    paths:\n      - example\n';
+  const push = '  push:\n    branches: [main]\n';
+  for (const source of [
+    'on:\n' + push + pr + 'permissions:\n  contents: read\n',
+    'on:\n' + pr + push + 'permissions:\n  contents: read\n',
+    'on:\n' + push + '  workflow_dispatch:\n',
+    'on:\n' + push,
+  ]) assert.equal(readMainPushBlock(source), 'branches: [main]');
+  for (const filter of [
+    '    paths: [example]\n',
+    '    paths-ignore: [example]\n',
+    '    branches-ignore: [example]\n',
+    '    # comment\n    paths: [example]\n',
+    '  # comment\n    paths: [example]\n',
+  ]) assert.notEqual(readMainPushBlock('on:\n' + push + filter + pr), 'branches: [main]');
+  assert.equal(readMainPushBlock('on:\n' + pr), undefined);
+});
+
 // Guard the scheduling contract as well as the result evaluator.
 test('specialized checks run on every main push, with no path or commit-message filter in the push block', () => {
   for (const path of SPECIALIZED_WORKFLOWS) {
     const source = readFileSync(path, 'utf8');
-    const push = source.match(/^  push:\n([\s\S]*?)(?=^\S)/m)?.[1];
+    const push = readMainPushBlock(source);
     assert.ok(push, path);
-    assert.equal(push.trim(), 'branches: [main]', path);
+    assert.equal(push, 'branches: [main]', path);
     assert.match(source, /^  pull_request:\n    paths:/m);
     assert.doesNotMatch(source, /^\s+if:/m);
   }
