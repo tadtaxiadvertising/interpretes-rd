@@ -18,3 +18,7 @@ The current `getRoleplaySnapshotHash` includes the stored `baseAudioUrl` for eac
 6. Only after verified convergence and separate authorization consider retiring public access. Previously distributed public URLs and caches need separate handling. Retain protected backups and avoid making sensitive material public again as an automatic rollback.
 
 The tests here prove only current pure-function behavior on synthetic inputs. They implement no migration, transaction, authorization, backup, cleanup, or runtime change. No deployment or reactivation is authorized.
+
+## Isolated fingerprint conflict preparation
+
+The server-only `prepareLibraryIdentityMigration` helper accepts proposed canonical old/new hashes, current catalog keys and all existing archive/topic keys including detached records. It deduplicates identical pairs, rejects source splits, destination convergence, occupied destinations, chains/cycles and noncanonical or missing source keys. It returns an immutable sorted review-only plan with `activationAuthorized: false`, or a fixed failure code without a partial plan. Occupied destinations are deliberately rejected even when metadata might match; resolving those cases requires a separate reviewed process. The input limit is a conservative review bound, not a production capacity estimate. The helper does not compute the fingerprints, prove input completeness or storage equivalence, transfer metadata, acquire locks, write data or authorize a migration. No runtime caller is introduced. Synthetic tests only; production freeze unchanged.
