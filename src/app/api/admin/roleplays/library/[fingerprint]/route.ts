@@ -57,32 +57,37 @@ export async function POST(
       return privateRoleplayResponse({ success: false, error: 'Invalid source session' }, { status: 400 });
     }
 
-    const source = await prisma.roleplaySession.findUnique({
-      where: { id: payload.sourceSessionId },
-      select: {
-        status: true,
-        scenarios: {
-          orderBy: { order: 'asc' },
-          select: { order: true, title: true, baseAudioUrl: true, durationLimitSec: true, scriptPrompt: true, studioTurn: true, studioSpeaker: true, studioLanguage: true, sourceStartSec: true, sourceEndSec: true, expectedKeys: true },
-        },
-      },
-    });
-    if (!source || source.status === 'DRAFT' || source.status === 'CANCELLED' ||
-        source.scenarios.length === 0 || getRoleplaySnapshotHash(source.scenarios) !== fingerprint) {
-      return privateRoleplayResponse({ success: false, error: 'This library snapshot is no longer available' }, { status: 409 });
-    }
-
-    const archivedAt = new Date();
-    await prisma.$transaction(async (tx) => {
-      // Coordinate with assignments using this exact content snapshot.
-      // PostgreSQL advisory locks return void; project an integer for Prisma.
+    const sourceSessionId = payload.sourceSessionId;
+    const archived = await prisma.$transaction(async (tx) => {
+      // Coordinate with assignments and editorial changes using this exact
+      // content snapshot. Read AFTER acquiring the lock: a cooperating writer
+      // may have changed the source while this request was waiting.
       await tx.$queryRaw`SELECT 1 AS locked FROM (SELECT pg_advisory_xact_lock(hashtextextended(${`roleplay:library:${fingerprint}`}, 0))) AS acquired_lock`;
+      const source = await tx.roleplaySession.findUnique({
+        where: { id: sourceSessionId },
+        select: {
+          status: true,
+          scenarios: {
+            orderBy: { order: 'asc' },
+            select: { order: true, title: true, baseAudioUrl: true, durationLimitSec: true, scriptPrompt: true, studioTurn: true, studioSpeaker: true, studioLanguage: true, sourceStartSec: true, sourceEndSec: true, expectedKeys: true },
+          },
+        },
+      });
+      if (!source || source.status === 'DRAFT' || source.status === 'CANCELLED' ||
+          source.scenarios.length === 0 || getRoleplaySnapshotHash(source.scenarios) !== fingerprint) {
+        return false;
+      }
+      const archivedAt = new Date();
       await tx.roleplayLibraryArchive.upsert({
         where: { fingerprint },
         create: { fingerprint, archivedAt, archivedBy: auth.user.userId },
         update: { archivedAt, archivedBy: auth.user.userId },
       });
-    });
+      return true;
+    }, { isolationLevel: 'ReadCommitted' });
+    if (!archived) {
+      return privateRoleplayResponse({ success: false, error: 'This library snapshot is no longer available' }, { status: 409 });
+    }
     refreshCommittedLibraryViews([
       '/admin/roleplays/library',
       `/admin/roleplays/library/${payload.sourceSessionId}`,

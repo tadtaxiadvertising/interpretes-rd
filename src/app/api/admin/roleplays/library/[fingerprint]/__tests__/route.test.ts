@@ -57,6 +57,7 @@ describe('admin roleplay library visibility', () => {
     (prisma.roleplayLibraryArchive.updateMany as any).mockResolvedValue({ count: 1 });
     (prisma.$transaction as any).mockImplementation(async (callback: any) => callback({
       $queryRaw: vi.fn().mockResolvedValue([]),
+      roleplaySession: { findUnique: prisma.roleplaySession.findUnique },
       roleplayLibraryArchive: {
         upsert: prisma.roleplayLibraryArchive.upsert,
         updateMany: prisma.roleplayLibraryArchive.updateMany,
@@ -139,6 +140,63 @@ describe('admin roleplay library visibility', () => {
       update: expect.objectContaining({ archivedAt: expect.any(Date), archivedBy: 'admin-1' }),
     }));
     expect(prisma.roleplaySession.findUnique).toHaveBeenCalledOnce();
+  });
+
+  it('acquires the fingerprint lock before reading and writing within ReadCommitted', async () => {
+    const events: string[] = [];
+    const txRead = vi.fn().mockImplementation(async () => {
+      events.push('read');
+      return { status: 'INVITED', scenarios };
+    });
+    const txWrite = vi.fn().mockImplementation(async () => { events.push('write'); });
+    (prisma.$transaction as any).mockImplementationOnce(async (callback: any) => callback({
+      $queryRaw: vi.fn().mockImplementation(async () => { events.push('lock'); }),
+      roleplaySession: { findUnique: txRead },
+      roleplayLibraryArchive: { upsert: txWrite },
+    }));
+    expect((await POST(archiveRequest(), context())).status).toBe(200);
+    expect(events).toEqual(['lock', 'read', 'write']);
+    expect(prisma.roleplaySession.findUnique).not.toHaveBeenCalled();
+    expect(prisma.$transaction).toHaveBeenCalledWith(expect.any(Function), { isolationLevel: 'ReadCommitted' });
+    expect(txRead).toHaveBeenCalledWith(expect.objectContaining({ where: { id: 'session-source-1' } }));
+  });
+
+  it('rejects a snapshot changed while acquiring the fingerprint lock', async () => {
+    let current = scenarios;
+    const txRead = vi.fn().mockImplementation(async () => ({ status: 'INVITED', scenarios: current }));
+    const txWrite = vi.fn();
+    (prisma.$transaction as any).mockImplementationOnce(async (callback: any) => callback({
+      $queryRaw: vi.fn().mockImplementation(async () => {
+        current = scenarios.map(s => ({ ...s, baseAudioUrl: 'private-base/123e4567-e89b-42d3-a456-426614174000/0.mp3' }));
+      }),
+      roleplaySession: { findUnique: txRead },
+      roleplayLibraryArchive: { upsert: txWrite },
+    }));
+    const response = await POST(archiveRequest(), context());
+    expect(response.status).toBe(409);
+    expect(response.headers.get('Cache-Control')).toBe('private, no-store');
+    expect(txRead).toHaveBeenCalledOnce();
+    expect(txWrite).not.toHaveBeenCalled();
+    expect(prisma.roleplaySession.findUnique).not.toHaveBeenCalled();
+    expect(revalidatePath).not.toHaveBeenCalled();
+  });
+
+  it('does not read or write the source if the fingerprint lock fails', async () => {
+    const txRead = vi.fn();
+    const txWrite = vi.fn();
+    (prisma.$transaction as any).mockImplementationOnce(async (callback: any) => callback({
+      $queryRaw: vi.fn().mockRejectedValue(new Error('fixture lock failure')),
+      roleplaySession: { findUnique: txRead },
+      roleplayLibraryArchive: { upsert: txWrite },
+    }));
+    const log = vi.spyOn(console, 'error').mockImplementation(() => {});
+    try {
+      expect((await POST(archiveRequest(), context())).status).toBe(500);
+      expect(txRead).not.toHaveBeenCalled();
+      expect(txWrite).not.toHaveBeenCalled();
+      expect(prisma.roleplaySession.findUnique).not.toHaveBeenCalled();
+      expect(revalidatePath).not.toHaveBeenCalled();
+    } finally { log.mockRestore(); }
   });
 
   it('restores withdrawn catalog entries with admin access', async () => {
