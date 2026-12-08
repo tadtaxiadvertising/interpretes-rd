@@ -185,3 +185,26 @@ test('checkout guard rejects modified, staged, untracked, ignored and wrong-revi
     rmSync(root, { recursive: true, force: true });
   }
 });
+
+test('both manual jobs require recovery approval for the exact SHA before checkout and secret inputs', () => {
+  const jobs = [workflow.split('  build-only:\n')[1]?.split('  publish-ghcr:\n')[0], workflow.split('  publish-ghcr:\n')[1]];
+  assert.equal(jobs.length, 2);
+  for (const job of jobs) {
+    const guard = job.indexOf('Require explicit incident recovery approval for this SHA');
+    const checkout = job.indexOf('Checkout reviewed main');
+    const build = job.indexOf('Build selected Docker image on GitHub infrastructure');
+    assert.ok(guard >= 0 && guard < checkout && checkout < build);
+    assert.ok(job.includes('OFFHOST_RECOVERY_APPROVED: ${{ vars.OFFHOST_RECOVERY_APPROVED_SHA == github.sha }}'));
+    const guardBlock = job.slice(guard, checkout);
+    const body = guardBlock.split('        run: |\n')[1]?.split('      - name:')[0];
+    assert.ok(body);
+    const shell = body.split('\n').map(line => line.slice(10)).join('\n');
+    for (const [value, expected] of [['true', 0], ['false', 78], ['', 78], ['TRUE', 78], ['synthetic-private-value', 78]]) {
+      const r = spawnSync('bash', ['-c', shell], {
+        env: { PATH: process.env.PATH ?? '', OFFHOST_RECOVERY_APPROVED: value }, encoding: 'utf8', timeout: 5000,
+      });
+      assert.equal(r.status, expected);
+      assert.doesNotMatch(r.stdout + r.stderr, /synthetic-private-value/);
+    }
+  }
+});
