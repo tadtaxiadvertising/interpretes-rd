@@ -1,11 +1,16 @@
 name: Isolated roleplay library topics PostgreSQL
 
 on:
+  push:
+    branches: [main]
   pull_request:
     paths:
       - 'docs/staged-sql/roleplay-library-editorial-topics.sql'
       - 'src/app/api/admin/roleplays/library/**'
       - 'src/lib/roleplay-library-topics*'
+      - 'src/lib/roleplay-library.ts'
+      - 'src/lib/roleplay/library-identity-migration-plan*'
+      - 'prisma/migrations/20261112220000_roleplay_library_archives/migration.sql'
       - 'scripts/ci/verify-roleplay-library-topics-postgres.sh'
       - 'scripts/ci/roleplay-library-topics-readiness.sql'
       - 'scripts/roleplay-library-topics-readiness.ts'

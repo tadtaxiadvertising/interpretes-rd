@@ -14,9 +14,9 @@ const evidence = (overrides = {}) => ({
   expectedSha: sha, branchSha: sha, workflowRuns: passes, totalCount: passes.length, ...overrides,
 });
 
-test('approves the current main SHA only when all six exact push workflows are green', () => {
+test('approves the current main SHA only when all seven exact push workflows are green', () => {
   assert.deepEqual(assessOffhostApproval(evidence()), { ok: true, code: 'APPROVED' });
-  assert.equal(allRequired.length, 6);
+  assert.equal(allRequired.length, 7);
   for (const required of allRequired) {
     assert.equal(assessOffhostApproval(evidence({
       workflowRuns: passes.filter(run => run.path !== required),
