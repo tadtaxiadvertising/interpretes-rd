@@ -1,6 +1,7 @@
 import type { Client } from 'pg';
 import { readFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
+import { executeReviewedMigrationTransaction } from './reviewed-migration-source';
 
 const active = ['DRAFT', 'INVITED', 'STARTED', 'IN_PROGRESS', 'SUBMITTED', 'UNDER_REVIEW'] as const;
 const terminal = ['EVALUATED', 'PASSED', 'FAILED', 'EXPIRED', 'CANCELLED'] as const;
@@ -25,8 +26,8 @@ export async function verifyRoleplayCandidateUniqueness(first: Client, second: C
     /^rp_upload_ci_[0-9a-f]{12}$/.test(a?.name ?? '') &&
     a.name === b?.name && a.clean && b.clean,
     'Fresh local disposable Roleplay database required');
-  const migration = await readFile(resolve(process.cwd(),
-    'prisma/migrations/20261026_roleplay_candidate_active_session_unique/migration.sql'), 'utf8');
+  const path = 'prisma/migrations/20261026_roleplay_candidate_active_session_unique/migration.sql';
+  const migration = await readFile(resolve(process.cwd(), path), 'utf8');
   const insert = (db: Client, id: string, candidate: number | null, status: string) =>
     db.query('INSERT INTO public.roleplay_sessions(id,recruitment_candidate_id,status) VALUES ($1,$2,$3)', [id,candidate,status]);
 
@@ -49,7 +50,50 @@ export async function verifyRoleplayCandidateUniqueness(first: Client, second: C
       'Rejected migration changed synthetic records or created an index');
     // Remove only the synthetic conflict inside this throwaway database.
     await first.query("DELETE FROM public.roleplay_sessions WHERE id='duplicate-b'");
+    // Exercise the same transaction function as the production CLI, but
+    // using only the exact reviewed source and two disposable connections.
+    await first.query("SET statement_timeout='10s'");
+    await second.query("SET statement_timeout='10s'");
+    const indexPresent = async (client: Client) => (await client.query<{ present: boolean }>(
+      "SELECT to_regclass('public.roleplay_candidate_active_session_key') IS NOT NULL AS present"
+    )).rows[0]?.present;
+    const canAcquire = async () => {
+      await second.query('BEGIN');
+      try {
+        const result = await second.query<{ acquired: boolean }>(
+          'SELECT pg_try_advisory_xact_lock(194, 20261105) AS acquired'
+        );
+        return result.rows[0]?.acquired;
+      } finally { await second.query('ROLLBACK'); }
+    };
+    const originalRows = (await first.query('SELECT * FROM public.roleplay_sessions ORDER BY id')).rows;
+    for (const injectFailure of [true, false]) {
+      let observedBoundary = false;
+      const port = {
+        async query(sql: string) {
+          if (sql === 'COMMIT') {
+            // Observe the real database immediately before the runner commits.
+            check(await indexPresent(first) === true, 'DDL not visible to its own transaction');
+            check(await indexPresent(second) === false, 'DDL committed before runner boundary');
+            check(await canAcquire() === false, 'Migration transaction lock released prematurely');
+            observedBoundary = true;
+            if (injectFailure) return first.query('SELECT 1/0');
+          }
+          return first.query(sql);
+        },
+      };
+      const outcome = await sqlState(() => executeReviewedMigrationTransaction(port, path, migration));
+      check(observedBoundary, 'Runner never reached verified commit boundary');
+      check(outcome === (injectFailure ? '22012' : undefined), 'Unexpected late failure or commit result');
+      check(await indexPresent(second) === !injectFailure, 'Index not rolled back or committed atomically');
+      check(await canAcquire() === true, 'Migration transaction lock not released after completion');
+      const rows = (await second.query('SELECT * FROM public.roleplay_sessions ORDER BY id')).rows;
+      check(JSON.stringify(rows) === JSON.stringify(originalRows), 'Migration changed original fixture rows');
+    }
+    // Preserve the existing standalone historical-source test too.
+    await first.query('DROP INDEX public.roleplay_candidate_active_session_key');
     await first.query(migration);
+    console.log('Reviewed migration runner verified: shared transaction code, lock held before commit, late SQL error rollback and committed DDL visibility.');
 
     // Every included status conflicts with a new active session; terminal
     // history and unassigned sessions must remain compatible.

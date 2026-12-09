@@ -6,7 +6,7 @@ import { readFileSync } from 'node:fs';
 import { join, relative, resolve, sep } from 'node:path';
 import { Client } from 'pg';
 import { DirectDatabaseUrlError, normalizeDirectDatabaseUrl } from './normalize-direct-database-url';
-import { prepareReviewedMigrationSql, MigrationSourceReviewError } from './reviewed-migration-source';
+import { prepareReviewedMigrationSql, executeReviewedMigrationTransaction, MigrationSourceReviewError } from './reviewed-migration-source';
 import { createDatabasePoolConfig } from '../src/lib/database-pool-config';
 
 /**
@@ -62,29 +62,18 @@ async function main() {
     throw new Error('Las migraciones aplicadas deben usar --transaction para garantizar rollback ante errores.');
   }
 
-  const executionSql = prepareReviewedMigrationSql(relativePath.split(sep).join('/'), sql);
+  const reviewedPath = relativePath.split(sep).join('/');
+  prepareReviewedMigrationSql(reviewedPath, sql);
   const caPem = readFileSync(join(root, 'certs', 'prod-ca-2021.crt'), 'utf8');
   const client = new Client(createMigrationClientConfig(connectionString, caPem));
   let connected = false;
-  let transactionStarted = false;
 
   try {
     await client.connect();
     connected = true;
-    await client.query('BEGIN');
-    transactionStarted = true;
-    // Serialize migration runners targeting the same database, even when
-    // invoked outside the GitHub Actions concurrency group.
-    await client.query('SELECT pg_advisory_xact_lock(194, 20261105)');
-    await client.query(executionSql);
-    await client.query('COMMIT');
-    transactionStarted = false;
+    await executeReviewedMigrationTransaction(client, reviewedPath, sql);
     console.log('Migración ejecutada correctamente.');
   } catch (error) {
-    if (transactionStarted) {
-      await client.query('ROLLBACK').catch(() => undefined);
-      transactionStarted = false;
-    }
     console.error('La migración falló. No se intentó reparar ni borrar usuarios automáticamente.');
     const databaseError = error as {
       message?: unknown;

@@ -41,3 +41,24 @@ export function prepareReviewedMigrationSql(path: string, source: string): strin
   }
   return lines.filter((_, i) => i !== first && i !== last).join('\n');
 }
+
+/** Trusted caller must supply the reviewed source path and original SQL,
+ * and a dedicated, connected client with no existing transaction. No retry:
+ * a lost COMMIT acknowledgement requires independent reconciliation.
+ */
+export async function executeReviewedMigrationTransaction(
+  client: { query(sql: string): Promise<unknown> },
+  path: string,
+  source: string,
+): Promise<void> {
+  const executionSql = prepareReviewedMigrationSql(path, source);
+  await client.query('BEGIN');
+  try {
+    await client.query('SELECT pg_advisory_xact_lock(194, 20261105)');
+    await client.query(executionSql);
+    await client.query('COMMIT');
+  } catch (error) {
+    await client.query('ROLLBACK').catch(() => undefined);
+    throw error;
+  }
+}
