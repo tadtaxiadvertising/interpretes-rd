@@ -98,7 +98,12 @@ async function main(): Promise<void> {
     second = new Client({ connectionString: temp.toString() });
     await first.connect();
     await second.connect();
-    await verifyRoleplayCandidateUniqueness(first, second);
+    await verifyRoleplayCandidateUniqueness(first, second, () => new Client({
+      connectionString: temp.toString(),
+      application_name: 'ci_migration_disconnect_' + randomUUID(),
+      connectionTimeoutMillis: 5000,
+      query_timeout: 10000,
+    }));
     await verifyRoleplayAtomicRollout(first);
 
     const sql = await readFile(resolve(
