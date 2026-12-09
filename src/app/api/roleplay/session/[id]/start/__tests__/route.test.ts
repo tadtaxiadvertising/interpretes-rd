@@ -50,6 +50,7 @@ const CANDIDATE_SESSION = {
   status: 'DRAFT',
   interpreterId: null,
   recruitmentCandidateId: 5,
+  scenarios: [{ baseAudioUrl: 'https://example.test/scenario.webm' }],
   access: { validatedAt: new Date('2026-11-14T09:00:00.000Z'), usedAt: null },
 };
 
@@ -243,6 +244,38 @@ describe('POST /api/roleplay/session/[id]/start', () => {
     expect(body.success).toBe(true);
     expect(body.data.status).toBe('STARTED');
     expect(m.updateMany).toHaveBeenCalled();
+  });
+
+  it.each([[], [{ baseAudioUrl: '' }], [{ baseAudioUrl: '   ' }]])('rejects an incomplete candidate exercise', async (scenarios) => {
+    m.session = { ...CANDIDATE_SESSION, scenarios };
+    m.identity = { role: 'candidate', interpreterId: null, candidateId: 5 };
+    m.applicationFindUnique.mockResolvedValue({ status: 'ROLEPLAY_PENDING' });
+    expect((await POST(makeRequest('sess-1'), { params })).status).toBe(409);
+    expect(m.updateMany).not.toHaveBeenCalled();
+    expect(m.accessUpdateMany).not.toHaveBeenCalled();
+  });
+
+  it('rejects candidate readiness drift after a concurrent start', async () => {
+    m.session = CANDIDATE_SESSION;
+    m.identity = { role: 'candidate', interpreterId: null, candidateId: 5 };
+    m.applicationFindUnique.mockResolvedValue({ status: 'ROLEPLAY_PENDING' });
+    m.findUnique.mockResolvedValueOnce(CANDIDATE_SESSION)
+      .mockResolvedValueOnce({ id: 'sess-1', status: 'STARTED', scenarios: [{ baseAudioUrl: '' }] });
+    m.updateMany.mockResolvedValueOnce({ count: 0 });
+    expect((await POST(makeRequest('sess-1'), { params })).status).toBe(409);
+    expect(m.updateMany).toHaveBeenCalledWith({ where: {
+      id: 'sess-1', status: 'DRAFT', recruitmentCandidateId: 5, scenarios: { some: {}, none: { baseAudioUrl: '' } },
+    }, data: { status: 'STARTED' } });
+    expect(m.accessUpdateMany).not.toHaveBeenCalled();
+  });
+
+  it('rejects an existing active candidate exercise with incomplete audio', async () => {
+    m.session = { ...CANDIDATE_SESSION, status: 'STARTED', scenarios: [] };
+    m.identity = { role: 'candidate', interpreterId: null, candidateId: 5 };
+    m.applicationFindUnique.mockResolvedValue({ status: 'ROLEPLAY_PENDING' });
+    expect((await POST(makeRequest('sess-1'), { params })).status).toBe(409);
+    expect(m.updateMany).not.toHaveBeenCalled();
+    expect(m.accessUpdateMany).not.toHaveBeenCalled();
   });
 
   it('rejects a stale candidate session cookie when the application is no longer eligible', async () => {
