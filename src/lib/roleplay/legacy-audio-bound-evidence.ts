@@ -25,6 +25,37 @@ type BoundResult = Readonly<{ status: 'INVALID_SCOPE' | 'UNVERIFIED'; activation
 const fail = (status: 'INVALID_SCOPE' | 'UNVERIFIED'): BoundResult =>
   Object.freeze({ status, activationAuthorized: false });
 
+/** Canonical review-only scope, not authorization or an object existence check. */
+export function resolveLegacyAudioObjectPair(scope: Scope) {
+  try {
+    if (!scope) return null;
+    // Snapshot primitive inputs before any asynchronous operation.
+    const { projectUrl, sourceUrl, destinationReference, mime: expectedMime, sizeBytes: expectedSize } = scope;
+    if (typeof projectUrl !== 'string' || typeof sourceUrl !== 'string' ||
+        typeof destinationReference !== 'string' || typeof expectedMime !== 'string' ||
+        projectUrl.length > 256 || sourceUrl.length > 2048 || destinationReference.length > 256 ||
+        !Number.isSafeInteger(expectedSize) || expectedSize < 1 ||
+        expectedSize > ROLEPLAY_DIRECT_UPLOAD_MAX_FILE_BYTES) return null;
+    const project = new URL(projectUrl);
+    if (project.protocol !== 'https:' || project.username || project.password ||
+        project.pathname !== '/' || project.search || project.hash ||
+        (projectUrl !== project.origin && projectUrl !== project.origin + '/')) return null;
+    const sourcePath = getReusableBaseAudioPath(sourceUrl, project.origin);
+    const destinationPath = privateClinicalObjectPath(destinationReference);
+    const extension = getAdminRoleplayAudioExtension(expectedMime);
+    if (!sourcePath || !destinationPath || !extension ||
+        sourceUrl !== project.origin + '/storage/v1/object/public/roleplay-audio/' + sourcePath ||
+        !sourcePath.endsWith('.' + extension) || !destinationPath.endsWith('.' + extension)) {
+      return null;
+    }
+    const source: ObjectIdentity = Object.freeze({ origin: project.origin, bucket: 'roleplay-audio', path: sourcePath });
+    const destination: ObjectIdentity = Object.freeze({ origin: project.origin, bucket: 'roleplay-audio-private', path: destinationPath });
+    return Object.freeze({ source, destination, mime: expectedMime, sizeBytes: expectedSize });
+  } catch {
+    return null;
+  }
+}
+
 /**
  * Bind synthetic/review evidence to exact object identities, never to a
  * caller's arbitrary URL. Only an authorized server caller may supply the
@@ -34,38 +65,9 @@ const fail = (status: 'INVALID_SCOPE' | 'UNVERIFIED'): BoundResult =>
 export async function inspectBoundLegacyAudio(
   scope: Scope, read: ReadPort, signal?: AbortSignal,
 ): Promise<BoundResult> {
-  let source: ObjectIdentity;
-  let destination: ObjectIdentity;
-  let mime: string;
-  let sizeBytes: number;
-  try {
-    if (!scope || typeof read !== 'function') return fail('INVALID_SCOPE');
-    // Snapshot primitive inputs before any asynchronous operation.
-    const { projectUrl, sourceUrl, destinationReference, mime: expectedMime, sizeBytes: expectedSize } = scope;
-    if (typeof projectUrl !== 'string' || typeof sourceUrl !== 'string' ||
-        typeof destinationReference !== 'string' || typeof expectedMime !== 'string' ||
-        projectUrl.length > 256 || sourceUrl.length > 2048 || destinationReference.length > 256 ||
-        !Number.isSafeInteger(expectedSize) || expectedSize < 1 ||
-        expectedSize > ROLEPLAY_DIRECT_UPLOAD_MAX_FILE_BYTES) return fail('INVALID_SCOPE');
-    const project = new URL(projectUrl);
-    if (project.protocol !== 'https:' || project.username || project.password ||
-        project.pathname !== '/' || project.search || project.hash ||
-        (projectUrl !== project.origin && projectUrl !== project.origin + '/')) return fail('INVALID_SCOPE');
-    const sourcePath = getReusableBaseAudioPath(sourceUrl, project.origin);
-    const destinationPath = privateClinicalObjectPath(destinationReference);
-    const extension = getAdminRoleplayAudioExtension(expectedMime);
-    if (!sourcePath || !destinationPath || !extension ||
-        sourceUrl !== project.origin + '/storage/v1/object/public/roleplay-audio/' + sourcePath ||
-        !sourcePath.endsWith('.' + extension) || !destinationPath.endsWith('.' + extension)) {
-      return fail('INVALID_SCOPE');
-    }
-    source = Object.freeze({ origin: project.origin, bucket: 'roleplay-audio', path: sourcePath });
-    destination = Object.freeze({ origin: project.origin, bucket: 'roleplay-audio-private', path: destinationPath });
-    mime = expectedMime;
-    sizeBytes = expectedSize;
-  } catch {
-    return fail('INVALID_SCOPE');
-  }
+  const pair = resolveLegacyAudioObjectPair(scope);
+  if (!pair || typeof read !== 'function') return fail('INVALID_SCOPE');
+  const { source, destination, mime, sizeBytes } = pair;
   try {
     const result = await inspectLegacyAudioByteEquivalence(sizeBytes,
       requestSignal => read(source, requestSignal),
