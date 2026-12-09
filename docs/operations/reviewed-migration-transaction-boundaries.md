@@ -7,3 +7,14 @@ Before any deployment or manual installation, independently verify exact source,
 ## Isolated transaction integration
 
 The transaction sequence is shared by the CLI and the existing disposable Roleplay candidate uniqueness verifier. The CLI still checks source identity before opening its connection; the transaction function rechecks the exact original path and SQL. Two independent connections observe the index before the outer COMMIT: the writer sees it, the observer does not, and the observer cannot acquire the transaction advisory lock. A synthetic SQL division-by-zero at the final commit boundary must roll back the index; a separate successful run makes it visible and releases the lock. Both runs preserve existing fixture rows. The historical standalone migration and uniqueness races remain tested. This does not execute the CLI network/TLS path against production or prove backup, restore, or commit acknowledgement after a network failure. No production execution is authorized.
+
+## Uncertain COMMIT — stop and reconcile
+
+A failure from the COMMIT attempt is conservatively classified as uncertain, even if some server errors would imply rollback. Best-effort ROLLBACK and closing the client do not prove the transaction was undone. The CLI emits a fixed nonzero diagnostic without nested driver details. Never automatically retry or continue the migration sequence after that diagnostic.
+
+1. Keep the production migration freeze and coordinate a maintenance stop for competing writers and migration runners. Preserve the exact path, SHA-256, time, intended database identity and sanitized logs; do not expose credentials.
+2. Have an authorized operator use a fresh authenticated connection to the verified database. Confirm no original migration session remains in flight. Coordinate using the existing migration lock; a released lock alone is not evidence of the outcome.
+3. Independently review relevant catalog definitions, constraints, indexes, data effects and migration history against the exact reviewed SQL and the known preflight baseline. An object name or history row alone is insufficient; this generic runner does not establish an atomic history receipt.
+4. Record one of: independently verified applied, independently verified not applied, or unresolved. If evidence is missing, conflicting, or partial, remain frozen and escalate. Even verified not-applied requires fresh review and explicit maintenance approval before any retry. Never manually mark history or undo changes based solely on a connection error.
+
+The disposable PostgreSQL test injects a failure before COMMIT and simulates lost acknowledgement after a real COMMIT. Independent observation distinguishes the rolled-back and durable index states while confirming fixture rows and lock release. This is not a real network fault test or production reconciliation, nor does it authorize any production SQL.

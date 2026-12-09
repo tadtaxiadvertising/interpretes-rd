@@ -22,6 +22,17 @@ export class MigrationSourceReviewError extends Error {
   }
 }
 
+/** A COMMIT attempt failed; its durable outcome must be checked independently. */
+export class MigrationCommitUncertainError extends Error {
+  readonly originalError: unknown;
+
+  constructor(originalError: unknown) {
+    super('Resultado de COMMIT incierto. No reintentes ni apliques otras migraciones hasta reconciliar el estado de la base de datos.');
+    this.name = 'MigrationCommitUncertainError';
+    this.originalError = originalError;
+  }
+}
+
 /** Only exact reviewed bytes are accepted. Not a general SQL parser.
  * The one reviewed wrapper has standalone outer BEGIN/COMMIT. Keep the
  * original migration intact; only the execution copy loses that wrapper.
@@ -53,12 +64,16 @@ export async function executeReviewedMigrationTransaction(
 ): Promise<void> {
   const executionSql = prepareReviewedMigrationSql(path, source);
   await client.query('BEGIN');
+  let commitAttempted = false;
   try {
     await client.query('SELECT pg_advisory_xact_lock(194, 20261105)');
     await client.query(executionSql);
+    commitAttempted = true;
     await client.query('COMMIT');
   } catch (error) {
-    await client.query('ROLLBACK').catch(() => undefined);
+    // Cleanup is best effort; it cannot undo an already durable COMMIT.
+    try { await client.query('ROLLBACK'); } catch { /* preserve primary error */ }
+    if (commitAttempted) throw new MigrationCommitUncertainError(error);
     throw error;
   }
 }

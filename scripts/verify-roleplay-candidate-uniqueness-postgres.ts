@@ -1,7 +1,7 @@
 import type { Client } from 'pg';
 import { readFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
-import { executeReviewedMigrationTransaction } from './reviewed-migration-source';
+import { executeReviewedMigrationTransaction, MigrationCommitUncertainError } from './reviewed-migration-source';
 
 const active = ['DRAFT', 'INVITED', 'STARTED', 'IN_PROGRESS', 'SUBMITTED', 'UNDER_REVIEW'] as const;
 const terminal = ['EVALUATED', 'PASSED', 'FAILED', 'EXPIRED', 'CANCELLED'] as const;
@@ -67,7 +67,7 @@ export async function verifyRoleplayCandidateUniqueness(first: Client, second: C
       } finally { await second.query('ROLLBACK'); }
     };
     const originalRows = (await first.query('SELECT * FROM public.roleplay_sessions ORDER BY id')).rows;
-    for (const injectFailure of [true, false]) {
+    for (const mode of ['before-commit', 'lost-ack', 'success'] as const) {
       let observedBoundary = false;
       const port = {
         async query(sql: string) {
@@ -77,23 +77,43 @@ export async function verifyRoleplayCandidateUniqueness(first: Client, second: C
             check(await indexPresent(second) === false, 'DDL committed before runner boundary');
             check(await canAcquire() === false, 'Migration transaction lock released prematurely');
             observedBoundary = true;
-            if (injectFailure) return first.query('SELECT 1/0');
+            if (mode === 'before-commit') return first.query('SELECT 1/0');
+            if (mode === 'lost-ack') {
+              await first.query('COMMIT');
+              // Simulate acknowledgement loss after real durable COMMIT.
+              throw new Error('synthetic lost acknowledgement');
+            }
           }
           return first.query(sql);
         },
       };
-      const outcome = await sqlState(() => executeReviewedMigrationTransaction(port, path, migration));
+      let outcome: unknown;
+      try { await executeReviewedMigrationTransaction(port, path, migration); }
+      catch (error) { outcome = error; }
       check(observedBoundary, 'Runner never reached verified commit boundary');
-      check(outcome === (injectFailure ? '22012' : undefined), 'Unexpected late failure or commit result');
-      check(await indexPresent(second) === !injectFailure, 'Index not rolled back or committed atomically');
+      if (mode === 'success') {
+        check(outcome === undefined, 'Acknowledged COMMIT must succeed');
+      } else {
+        check(outcome instanceof MigrationCommitUncertainError, 'Uncertain COMMIT must require reconciliation');
+        if (mode === 'before-commit') {
+          check((outcome.originalError as { code?: string })?.code === '22012', 'Unexpected injected SQL failure');
+        } else {
+          check(outcome.originalError instanceof Error &&
+            outcome.originalError.message === 'synthetic lost acknowledgement', 'Unexpected acknowledgement failure');
+        }
+      }
+      check(await indexPresent(second) === (mode !== 'before-commit'), 'Unexpected independently observed index state');
       check(await canAcquire() === true, 'Migration transaction lock not released after completion');
       const rows = (await second.query('SELECT * FROM public.roleplay_sessions ORDER BY id')).rows;
       check(JSON.stringify(rows) === JSON.stringify(originalRows), 'Migration changed original fixture rows');
+      // Only reset our disposable fixture so the acknowledged success path
+      // starts without an index. Never do this as production reconciliation.
+      if (mode === 'lost-ack') await first.query('DROP INDEX public.roleplay_candidate_active_session_key');
     }
     // Preserve the existing standalone historical-source test too.
     await first.query('DROP INDEX public.roleplay_candidate_active_session_key');
     await first.query(migration);
-    console.log('Reviewed migration runner verified: shared transaction code, lock held before commit, late SQL error rollback and committed DDL visibility.');
+    console.log('Reviewed migration runner verified: shared transaction code, lock held before commit, late SQL error rollback, simulated lost acknowledgement after durable COMMIT, and committed DDL visibility.');
 
     // Every included status conflicts with a new active session; terminal
     // history and unassigned sessions must remain compatible.
