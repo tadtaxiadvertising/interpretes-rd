@@ -2,6 +2,7 @@ import type { Client } from 'pg';
 import { readFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { executeReviewedMigrationTransaction, MigrationCommitUncertainError } from './reviewed-migration-source';
+import { readCandidateIndexEvidence, classifyCandidateIndexEvidence } from './roleplay-candidate-index-evidence';
 
 const active = ['DRAFT', 'INVITED', 'STARTED', 'IN_PROGRESS', 'SUBMITTED', 'UNDER_REVIEW'] as const;
 const terminal = ['EVALUATED', 'PASSED', 'FAILED', 'EXPIRED', 'CANCELLED'] as const;
@@ -67,6 +68,19 @@ export async function verifyRoleplayCandidateUniqueness(first: Client, second: C
       } finally { await second.query('ROLLBACK'); }
     };
     const originalRows = (await first.query('SELECT * FROM public.roleplay_sessions ORDER BY id')).rows;
+    // Establish a separately authored reference on the same disposable server
+    // and table; never use the target index as its own expected predicate.
+    const expectedWhere = "recruitment_candidate_id IS NOT NULL AND status IN ('DRAFT','INVITED','STARTED','IN_PROGRESS','SUBMITTED','UNDER_REVIEW')";
+    await first.query('CREATE UNIQUE INDEX ci_expected_candidate_index ON public.roleplay_sessions (recruitment_candidate_id) WHERE ' + expectedWhere);
+    const reference = await readCandidateIndexEvidence(first, 'ci_expected_candidate_index');
+    check(reference?.shape_matches === true && typeof reference.predicate === 'string' && reference.predicate.length > 0,
+      'Independent candidate index reference not established');
+    const expectedPredicate = reference.predicate;
+    await first.query('DROP INDEX public.ci_expected_candidate_index');
+    const verdict = async (client: Client) => classifyCandidateIndexEvidence(
+      await readCandidateIndexEvidence(client), expectedPredicate,
+    );
+    check(await verdict(second) === 'absent', 'Expected absent index before runner rehearsal');
     for (const mode of ['before-commit', 'rollback-tag', 'lost-ack', 'success'] as const) {
       let observedBoundary = false;
       let observedRollbackTag = false;
@@ -117,8 +131,10 @@ export async function verifyRoleplayCandidateUniqueness(first: Client, second: C
             outcome.originalError.message === 'synthetic lost acknowledgement', 'Unexpected acknowledgement failure');
         }
       }
-      check(await indexPresent(second) === (mode === 'lost-ack' || mode === 'success'),
-        'Unexpected independently observed index state');
+      const durable = mode === 'lost-ack' || mode === 'success';
+      check(await indexPresent(second) === durable, 'Unexpected independently observed index state');
+      check(await verdict(second) === (durable ? 'shape-match' : 'absent'),
+        'Independent catalog evidence disagreed with fixture outcome');
       check(await canAcquire() === true, 'Migration transaction lock not released after completion');
       const rows = (await second.query('SELECT * FROM public.roleplay_sessions ORDER BY id')).rows;
       check(JSON.stringify(rows) === JSON.stringify(originalRows), 'Migration changed original fixture rows');
@@ -126,6 +142,29 @@ export async function verifyRoleplayCandidateUniqueness(first: Client, second: C
       // starts without an index. Never do this as production reconciliation.
       if (mode === 'lost-ack') await first.query('DROP INDEX public.roleplay_candidate_active_session_key');
     }
+    // Same-name impostors must not pass the catalog check. All DDL below
+    // is rolled back in the disposable fixture; never repair production this way.
+    await first.query('BEGIN');
+    try {
+      for (const wrongSql of [
+        'CREATE INDEX roleplay_candidate_active_session_key ON public.roleplay_sessions (recruitment_candidate_id) WHERE ' + expectedWhere,
+        "CREATE UNIQUE INDEX roleplay_candidate_active_session_key ON public.roleplay_sessions (recruitment_candidate_id) WHERE status = 'DRAFT'",
+        'CREATE UNIQUE INDEX roleplay_candidate_active_session_key ON public.roleplay_sessions (id) WHERE ' + expectedWhere,
+        'CREATE UNIQUE INDEX roleplay_candidate_active_session_key ON public.roleplay_sessions (recruitment_candidate_id) INCLUDE (id) WHERE ' + expectedWhere,
+        'CREATE UNIQUE INDEX roleplay_candidate_active_session_key ON public.roleplay_sessions (recruitment_candidate_id)',
+        'CREATE TABLE public.roleplay_candidate_active_session_key (id integer)',
+      ]) {
+        await first.query('SAVEPOINT ci_wrong_index');
+        await first.query('DROP INDEX public.roleplay_candidate_active_session_key');
+        await first.query(wrongSql);
+        check(await verdict(first) === 'mismatch', 'Same-name incorrect object passed catalog evidence');
+        await first.query('ROLLBACK TO SAVEPOINT ci_wrong_index');
+        await first.query('RELEASE SAVEPOINT ci_wrong_index');
+      }
+    } finally { await first.query('ROLLBACK'); }
+    check(await verdict(second) === 'shape-match', 'Correct index evidence not restored');
+    console.log('Candidate index catalog evidence verified: independent predicate, absent/durable outcomes and six same-name impostors rejected.');
+
     // Preserve the existing standalone historical-source test too.
     await first.query('DROP INDEX public.roleplay_candidate_active_session_key');
     await first.query(migration);
