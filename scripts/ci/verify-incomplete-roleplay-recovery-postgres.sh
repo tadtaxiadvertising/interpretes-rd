@@ -150,7 +150,113 @@ BEGIN
   THEN RAISE EXCEPTION 'Recovery history or audit event mismatch'; END IF;
 END;
 $test$;
-ROLLBACK;
+-- Commit fixture setup only inside this disposable CI database, so independent
+-- sessions can observe real transaction boundaries.
+INSERT INTO fixture_recovery.applications SELECT n,'ROLEPLAY_IN_PROGRESS',7 FROM generate_series(4,8) n;
+INSERT INTO fixture_recovery.sessions(id,candidate,status,progress,updated_revision)
+SELECT 'fixture-'||n,n,'STARTED',0,9 FROM generate_series(4,8) n;
+INSERT INTO fixture_recovery.scenarios SELECT 'fixture-'||n,0,'' FROM generate_series(4,8) n;
+INSERT INTO fixture_recovery.access SELECT 'fixture-'||n,true,false,false,true FROM generate_series(4,8) n;
+-- A cooperating assignment writer must wait for the same recipient lock,
+-- then use a fresh application and attempt read. No actual assignment API.
+CREATE FUNCTION fixture_recovery.assign(p_candidate integer)
+RETURNS text LANGUAGE plpgsql VOLATILE SECURITY INVOKER SET search_path=pg_catalog AS $fn$
+BEGIN
+  IF current_setting('transaction_isolation') <> 'read committed' THEN
+    RAISE EXCEPTION 'Requires READ COMMITTED';
+  END IF;
+  PERFORM pg_advisory_xact_lock(hashtextextended('roleplay:candidate:'||p_candidate,0));
+  IF NOT EXISTS(SELECT 1 FROM fixture_recovery.applications WHERE candidate=p_candidate AND status='ROLEPLAY_PENDING')
+    OR EXISTS(SELECT 1 FROM fixture_recovery.sessions WHERE candidate=p_candidate AND status NOT IN ('CANCELLED','EXPIRED'))
+  THEN RETURN 'BLOCKED'; END IF;
+  INSERT INTO fixture_recovery.sessions(id,candidate,status,progress,updated_revision)
+    VALUES('replacement-'||p_candidate,p_candidate,'INVITED',0,1);
+  INSERT INTO fixture_recovery.scenarios VALUES('replacement-'||p_candidate,0,'fixture-audio');
+  RETURN 'ASSIGNED';
+END;
+$fn$;
+CREATE FUNCTION fixture_recovery.attempt(p_candidate integer,p_request integer)
+RETURNS text LANGUAGE sql VOLATILE SECURITY INVOKER SET search_path=pg_catalog AS $fn$
+  SELECT fixture_recovery.recover(
+    ('123e4567-e89b-42d3-a456-'||lpad(p_request::text,12,'0'))::uuid,
+    p_candidate,'fixture-'||p_candidate,7,9,'fixture-admin',true,'Synthetic reviewed incomplete exercise');
+$fn$;
+REVOKE ALL ON ALL FUNCTIONS IN SCHEMA fixture_recovery FROM PUBLIC,anon,authenticated,service_role;
+COMMIT;
+SQL
+tmp="$(mktemp -d)"
+first_pid=''
+second_pid=''
+cleanup() {
+  if [[ -n "$first_pid" ]]; then kill "$first_pid" 2>/dev/null || true; fi
+  if [[ -n "$second_pid" ]]; then kill "$second_pid" 2>/dev/null || true; fi
+  rm -rf -- "$tmp"
+}
+trap cleanup EXIT
+race() {
+  local first_sql="$1" first_expected="$2" second_sql="$3" finish="$4" second_expected="$5"
+  mkfifo "$tmp/commands"
+  exec 3<>"$tmp/commands"
+  (db <"$tmp/commands" >"$tmp/first.log" 2>&1) &
+  first_pid=$!
+  printf '%s\n' "SET application_name='recovery-race-first';" "BEGIN ISOLATION LEVEL READ COMMITTED;" \
+    "SET LOCAL statement_timeout='20s';" "SET LOCAL idle_in_transaction_session_timeout='25s';" \
+    "$first_sql;" '\echo FIRST_READY' >&3
+  local ready=false
+  for ((i=0;i<100;i++)); do
+    if grep -qx FIRST_READY "$tmp/first.log"; then ready=true; break; fi
+    sleep .1
+  done
+  [[ "$ready" == true ]]
+  grep -qx "$first_expected" "$tmp/first.log"
+  (db >"$tmp/second.log" 2>&1 <<SQL
+SET application_name='recovery-race-second';
+SET statement_timeout='20s';
+$second_sql;
+SQL
+  ) &
+  second_pid=$!
+  local blocked=false
+  for ((i=0;i<80;i++)); do
+    if [[ "$(db -c "SELECT EXISTS(SELECT 1 FROM pg_stat_activity s JOIN pg_stat_activity f ON f.pid=ANY(pg_blocking_pids(s.pid)) WHERE s.application_name='recovery-race-second' AND f.application_name='recovery-race-first')")" == t ]]; then
+      blocked=true; break
+    fi
+    sleep .1
+  done
+  [[ "$blocked" == true ]]
+  printf '%s\n' "$finish;" '\q' >&3
+  wait "$first_pid"; first_pid=''
+  exec 3>&-
+  wait "$second_pid"; second_pid=''
+  [[ "$(cat "$tmp/second.log")" == "$second_expected" ]]
+  rm -f "$tmp/commands" "$tmp/first.log" "$tmp/second.log"
+}
+race "SELECT fixture_recovery.attempt(4,104)" RECORDED "SELECT fixture_recovery.attempt(4,204)" COMMIT STALE
+race "SELECT fixture_recovery.attempt(5,105)" RECORDED "SELECT fixture_recovery.attempt(5,205)" ROLLBACK RECORDED
+race "SELECT fixture_recovery.attempt(6,106)" RECORDED "SELECT fixture_recovery.assign(6)" COMMIT ASSIGNED
+race "SELECT fixture_recovery.attempt(7,107)" RECORDED "SELECT fixture_recovery.assign(7)" ROLLBACK BLOCKED
+race "SELECT fixture_recovery.assign(8)" BLOCKED "SELECT fixture_recovery.attempt(8,108)" COMMIT RECORDED
+db <<'SQL'
+DO $test$
+BEGIN
+  IF (SELECT count(*) FROM fixture_recovery.events)<>5
+    OR (SELECT count(*) FROM fixture_recovery.events WHERE candidate IN (4,5,6,8))<>4
+    OR NOT EXISTS(SELECT 1 FROM fixture_recovery.events WHERE candidate=5 AND request_id='123e4567-e89b-42d3-a456-000000000205')
+    OR EXISTS(SELECT 1 FROM fixture_recovery.events WHERE candidate=7)
+    OR (SELECT count(*) FROM fixture_recovery.sessions WHERE id LIKE 'replacement-%')<>1
+    OR NOT EXISTS(SELECT 1 FROM fixture_recovery.sessions WHERE id='replacement-6' AND candidate=6 AND status='INVITED')
+    OR NOT EXISTS(SELECT 1 FROM fixture_recovery.scenarios WHERE session_id='replacement-6' AND audio='fixture-audio')
+    OR (SELECT count(*) FROM fixture_recovery.sessions WHERE candidate IN (4,5,6,8) AND status='CANCELLED' AND updated_revision=10)<>4
+    OR (SELECT count(*) FROM fixture_recovery.applications WHERE candidate IN (4,5,6,8) AND status='ROLEPLAY_PENDING' AND version=8)<>4
+    OR NOT EXISTS(SELECT 1 FROM fixture_recovery.sessions WHERE id='fixture-7' AND status='STARTED' AND updated_revision=9)
+    OR NOT EXISTS(SELECT 1 FROM fixture_recovery.applications WHERE candidate=7 AND status='ROLEPLAY_IN_PROGRESS' AND version=7)
+    OR (SELECT count(*) FROM fixture_recovery.scenarios WHERE session_id LIKE 'fixture-%' AND audio='' AND ordinal=0)<>8
+    OR (SELECT count(*) FROM fixture_recovery.access WHERE validated AND NOT started AND NOT consumed AND expired)<>8
+  THEN RAISE EXCEPTION 'Recovery race or preserved history mismatch'; END IF;
+END;
+$test$;
+DROP SCHEMA fixture_recovery CASCADE;
 SQL
 [[ "$(db -c "SELECT to_regnamespace('fixture_recovery') IS NULL")" == t ]]
+echo 'Synthetic candidate recovery: five blocking commit/rollback races verified'
 echo 'Synthetic incomplete roleplay recovery: guarded state changes, event rollback and preserved history verified'
