@@ -75,4 +75,44 @@ describe('Roleplay administration in both themes', () => {
       }),
     );
   });
+  it('flags only active candidate exercises with missing or blank audio metadata, without changing their status', async () => {
+    const fixture = (id: string, status: string, candidateId: number | null, scenarios: { baseAudioUrl: string }[]) => ({
+      id, status, recruitmentCandidateId: candidateId, createdAt: new Date('2026-11-20T12:00:00.000Z'),
+      interpreter: candidateId === null ? { id: 1, name: 'Fixture interpreter' } : null,
+      recruitmentCandidate: candidateId === null ? null : { id: candidateId, name: 'Fixture candidate' },
+      qaScore: null, scenarios,
+    });
+    vi.mocked(prisma.roleplaySession.count).mockResolvedValue(6);
+    vi.mocked(prisma.roleplaySession.findMany).mockResolvedValue([
+      fixture('fixture-empty','STARTED',1,[{baseAudioUrl:''}]),
+      fixture('fixture-missing','INVITED',2,[]),
+      fixture('fixture-blank','IN_PROGRESS',3,[{baseAudioUrl:'   '}]),
+      fixture('fixture-good','STARTED',4,[{baseAudioUrl:'https://fixture.invalid/audio.mp3'}]),
+      fixture('fixture-draft','DRAFT',5,[]),
+      fixture('fixture-interpreter','STARTED',null,[]),
+    ] as never);
+    const html = renderToStaticMarkup(await AdminRoleplaysPage({searchParams:Promise.resolve({})}));
+    expect(html).toContain('3 ejercicios requieren revisión en esta página');
+    expect(html.match(/Audio base incompleto/g)).toHaveLength(3);
+    expect(html).toContain('Iniciado');
+    expect(html).toContain('Invitación enviada');
+    expect(html).toContain('En progreso');
+    expect(html).not.toContain('https://fixture.invalid/audio.mp3');
+    expect(prisma.roleplaySession.findMany).toHaveBeenCalledWith(expect.objectContaining({
+      include: expect.objectContaining({scenarios:{select:{baseAudioUrl:true}}}),
+    }));
+  });
+
+  it('does not show a warning for the clamped page when the requested page no longer exists', async () => {
+    vi.mocked(prisma.roleplaySession.count).mockResolvedValue(1);
+    vi.mocked(prisma.roleplaySession.findMany).mockResolvedValue([{
+      id:'fixture-empty',status:'STARTED',recruitmentCandidateId:1,
+      createdAt:new Date('2026-11-20T12:00:00.000Z'),scenarios:[],
+    }] as never);
+    const html = renderToStaticMarkup(await AdminRoleplaysPage({searchParams:Promise.resolve({page:'99'})}));
+    expect(html).toContain('Esta página ya no existe');
+    expect(html).not.toContain('ejercicio requiere revisión');
+    expect(html).not.toContain('Audio base incompleto');
+  });
+
 });
