@@ -1,6 +1,8 @@
 import type { Client } from 'pg';
 import { readFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
+import { setTimeout as delay } from 'node:timers/promises';
+import { startCiCommitResponseProxy } from './ci-migration-commit-response-proxy';
 import { executeReviewedMigrationTransaction, MigrationCommitUncertainError, reviewedMigrationSources } from './reviewed-migration-source';
 import { readCandidateIndexEvidence, classifyCandidateIndexEvidence } from './roleplay-candidate-index-evidence';
 import { candidateMigrationName, readCandidateMigrationHistory, combineCandidateMigrationEvidence } from './roleplay-candidate-migration-history';
@@ -23,6 +25,7 @@ export async function verifyRoleplayCandidateUniqueness(
   first: Client,
   second: Client,
   makeDisconnectWriter: () => Client,
+  makeLostAckWriter: (port: number) => Client,
 ) {
   const identity = async (db: Client) => (await db.query<{ name: string; clean: boolean }>(
     "SELECT current_database() AS name, to_regclass('public.roleplay_sessions') IS NULL AND to_regtype('public.\"RoleplayStatus\"') IS NULL AS clean"
@@ -153,6 +156,82 @@ export async function verifyRoleplayCandidateUniqueness(
       await disconnectWriter.end().catch(() => undefined);
     }
     console.log('Reviewed migration runner verified: actual isolated backend termination before COMMIT, uncertain outcome, rollback, lock release and fixture conservation.');
+
+    // Real loss of server response AFTER submission: forward COMMIT to the
+    // local disposable server, suppress its response, independently observe
+    // durable DDL, then sever the socket. No artificial query rejection.
+    const proxy = await startCiCommitResponseProxy(a.name);
+    let lostAckWriter: Client | undefined;
+    let durableObserved = false;
+    let actualRejection = false;
+    let commitAttempts = 0;
+    let withheld = 0;
+    let lostAckOutcome: unknown;
+    try {
+      const writer = makeLostAckWriter(proxy.port);
+      lostAckWriter = writer;
+      writer.on('error', () => undefined);
+      await writer.connect();
+      const db = (await writer.query<{ db: string; app: string }>(
+        'SELECT current_database() AS db, current_setting(\'application_name\') AS app',
+      )).rows[0];
+      check(db?.db === a.name && /^ci_migration_lost_ack_[0-9a-f-]{36}$/.test(db.app),
+        'Proxied disposable writer identity not verified');
+      await writer.query("SET statement_timeout='10s'");
+      const port = {
+        async query(sql: string) {
+          if (sql !== 'COMMIT') return writer.query(sql);
+          commitAttempts++;
+          check(await indexPresent(writer) === true &&
+            await verdict(second) === 'absent' && await canAcquire() === false,
+            'Lost-response fixture did not reach uncommitted boundary');
+          proxy.arm();
+          // Observe the real driver's promise immediately, including any
+          // asynchronous socket error, while the independent observer polls.
+          const pending = writer.query(sql).then(
+            result => ({ ok: true as const, result }),
+            error => ({ ok: false as const, error: error as unknown }),
+          );
+          try {
+            const deadline = Date.now() + 5000;
+            while (Date.now() < deadline) {
+              if (await verdict(second) === 'shape-match' &&
+                  await canAcquire() === true && proxy.withheldBytes() > 0) {
+                durableObserved = true;
+                withheld = proxy.withheldBytes();
+                break;
+              }
+              await delay(25);
+            }
+          } finally {
+            proxy.disconnect();
+          }
+          const response = await pending;
+          check(durableObserved && withheld > 0, 'Did not observe committed index and withheld response bytes');
+          if (response.ok) throw new Error('COMMIT response unexpectedly reached client');
+          actualRejection = true;
+          throw response.error;
+        },
+      };
+      try { await executeReviewedMigrationTransaction(port, path, migration); }
+      catch (error) { lostAckOutcome = error; }
+      check(durableObserved && withheld > 0 && actualRejection &&
+        commitAttempts === 1 && lostAckOutcome instanceof MigrationCommitUncertainError,
+        'Actual lost response did not yield single uncertain COMMIT outcome');
+      check(await verdict(second) === 'shape-match' && await canAcquire() === true,
+        'Confirmed DDL or lock state changed after response loss');
+      const rows = (await second.query('SELECT * FROM public.roleplay_sessions ORDER BY id')).rows;
+      check(JSON.stringify(rows) === JSON.stringify(originalRows), 'Lost response changed fixture rows');
+      check((await first.query('SELECT 1 AS alive')).rows[0]?.alive === 1,
+        'Unrelated fixture connection was interrupted');
+    } finally {
+      proxy.disconnect();
+      try { await lostAckWriter?.end(); } catch { /* closed test socket */ }
+      await proxy.close();
+    }
+    // Reset ONLY this disposable fixture, never as production reconciliation.
+    await first.query('DROP INDEX public.roleplay_candidate_active_session_key');
+    console.log('Reviewed migration runner verified: real withheld COMMIT response over loopback TCP, independently observed durable DDL and actual driver rejection.');
 
     for (const mode of ['before-commit', 'rollback-tag', 'lost-ack', 'success'] as const) {
       let observedBoundary = false;

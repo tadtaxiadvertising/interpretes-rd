@@ -103,7 +103,20 @@ async function main(): Promise<void> {
       application_name: 'ci_migration_disconnect_' + randomUUID(),
       connectionTimeoutMillis: 5000,
       query_timeout: 10000,
-    }));
+    }), (port) => {
+      const proxied = new URL(temp.toString());
+      proxied.hostname = '127.0.0.1';
+      proxied.port = String(port);
+      // No external connection overrides or TLS inside this disposable local proxy.
+      proxied.search = '';
+      return new Client({
+        connectionString: proxied.toString(),
+        ssl: false,
+        application_name: 'ci_migration_lost_ack_' + randomUUID(),
+        connectionTimeoutMillis: 5000,
+        query_timeout: 15000,
+      });
+    });
     await verifyRoleplayAtomicRollout(first);
 
     const sql = await readFile(resolve(
