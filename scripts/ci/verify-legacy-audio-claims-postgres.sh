@@ -174,10 +174,7 @@ CREATE TABLE fixture_legacy_claim.observations (
   UNIQUE(request_id,version),
   CHECK (
     (outcome='MATCHED' AND observed_size IS NOT NULL AND observed_size BETWEEN 1 AND 15728640
-      AND observed_digest IS NOT NULL AND length(observed_digest)=64 AND observed_digest ~ '^[0-9a-f]{64}
-db -c 'DROP SCHEMA fixture_legacy_claim CASCADE' >/dev/null 2>&1
-echo 'Isolated legacy audio claims: exact replay, unique conflicts, immutability and commit/rollback races verified'
-)
+      AND observed_digest IS NOT NULL AND length(observed_digest)=64 AND observed_digest ~ '^[0-9a-f]{64}$')
     OR (outcome='RECONCILIATION_REQUIRED' AND observed_size IS NULL AND observed_digest IS NULL)
   )
 );
@@ -191,7 +188,7 @@ FOR EACH STATEMENT EXECUTE FUNCTION fixture_legacy_claim.no_recycle();
 CREATE FUNCTION fixture_legacy_claim.record_observation(
   p_observation uuid,p_request uuid,p_expected_version integer,p_observer text,
   p_outcome text,p_size integer,p_digest text
-) RETURNS text LANGUAGE plpgsql VOLATILE SECURITY INVOKER SET search_path=pg_catalog AS $
+) RETURNS text LANGUAGE plpgsql VOLATILE SECURITY INVOKER SET search_path=pg_catalog AS $$
 DECLARE
   parent fixture_legacy_claim.claims%ROWTYPE;
   latest integer;
@@ -231,18 +228,18 @@ BEGIN
   IF changed=1 THEN RETURN 'RECORDED'; END IF;
   RETURN 'REJECTED';
 END;
-$;
+$$;
 CREATE FUNCTION fixture_legacy_claim.observe(obs integer,req integer,expected integer,matched boolean,
   digest_char text DEFAULT 'a',byte_count integer DEFAULT 16,actor_name text DEFAULT 'fixture-observer')
-RETURNS text LANGUAGE sql VOLATILE SECURITY INVOKER SET search_path=pg_catalog AS $
+RETURNS text LANGUAGE sql VOLATILE SECURITY INVOKER SET search_path=pg_catalog AS $$
   SELECT fixture_legacy_claim.record_observation(
     ('223e4567-e89b-42d3-a456-'||lpad(obs::text,12,'0'))::uuid,
     ('123e4567-e89b-42d3-a456-'||lpad(req::text,12,'0'))::uuid,
     expected,actor_name,CASE WHEN matched THEN 'MATCHED' ELSE 'RECONCILIATION_REQUIRED' END,
     CASE WHEN matched THEN byte_count END,CASE WHEN matched THEN repeat(digest_char,64) END);
-$;
+$$;
 REVOKE ALL ON ALL FUNCTIONS IN SCHEMA fixture_legacy_claim FROM PUBLIC,anon,authenticated,service_role;
-DO $
+DO $$
 DECLARE r text;
 BEGIN
   IF fixture_legacy_claim.observe(1,999,0,true)<>'REJECTED'
@@ -272,7 +269,7 @@ BEGIN
   EXCEPTION WHEN SQLSTATE '55000' THEN NULL; END;
   BEGIN TRUNCATE fixture_legacy_claim.observations; RAISE EXCEPTION 'Truncate allowed';
   EXCEPTION WHEN SQLSTATE '55000' THEN NULL; END;
-END $;
+END $$;
 SQL
 observation_race() {
   local req="$1" first_obs="$2" second_obs="$3" finish="$4" expected="$5" outcome="$6"
@@ -317,12 +314,12 @@ observation_race 10 10 11 COMMIT STALE MATCHED
 observation_race 20 20 21 ROLLBACK RECORDED RECONCILIATION_REQUIRED
 # All observations leave original exclusive claims untouched.
 db <<'SQL'
-DO $ BEGIN
+DO $$ BEGIN
   IF (SELECT count(*) FROM fixture_legacy_claim.observations)<>5
     OR EXISTS(SELECT * FROM fixture_legacy_claim.claims EXCEPT ALL SELECT * FROM fixture_legacy_claim.original_claims)
     OR EXISTS(SELECT * FROM fixture_legacy_claim.original_claims EXCEPT ALL SELECT * FROM fixture_legacy_claim.claims)
   THEN RAISE EXCEPTION 'Reconciliation changed original claims or observation counts'; END IF;
-END $;
+END $$;
 SQL
 [[ "$(db -c 'SELECT fixture_legacy_claim.attempt(0,1,0)')" == EXISTING ]]
 echo 'Isolated observation journal: exact replay, stale version rejection, commit/rollback races and unchanged claims verified'
