@@ -85,9 +85,26 @@ describe('reviewed migration uncertain COMMIT', () => {
     expect(calls).toEqual([]);
   });
 
+  it.each([{ command: 'ROLLBACK' }, { command: 'SELECT' }, {}, undefined, null, [{ command: 'COMMIT' }]])(
+    'requires an explicit COMMIT command tag (%j)',
+    async (response) => {
+      const calls: string[] = [];
+      const client = { async query(sql: string) {
+        calls.push(sql);
+        return sql === 'COMMIT' ? response : undefined;
+      } };
+      await expect(executeReviewedMigrationTransaction(client, entry.path, source))
+        .rejects.toBeInstanceOf(MigrationCommitUncertainError);
+      expect(calls).toEqual(['BEGIN', lock, executionSql, 'COMMIT', 'ROLLBACK']);
+    },
+  );
+
   it('does not retry or roll back an acknowledged COMMIT', async () => {
     const calls: string[] = [];
-    const client = { async query(sql: string) { calls.push(sql); } };
+    const client = { async query(sql: string) {
+      calls.push(sql);
+      return { command: sql === 'COMMIT' ? 'COMMIT' : 'OTHER' };
+    } };
     await executeReviewedMigrationTransaction(client, entry.path, source);
     expect(calls).toEqual(['BEGIN', lock, executionSql, 'COMMIT']);
   });
