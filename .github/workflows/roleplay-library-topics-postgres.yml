@@ -12,6 +12,8 @@ on:
       - 'src/lib/roleplay/library-identity-migration-plan*'
       - 'prisma/migrations/20261112220000_roleplay_library_archives/migration.sql'
       - 'scripts/ci/verify-roleplay-library-topics-postgres.sh'
+      - 'scripts/ci/verify-legacy-audio-claims-postgres.sh'
+      - 'src/lib/roleplay/legacy-audio-one-shot-transfer*'
       - 'scripts/ci/roleplay-library-topics-readiness.sql'
       - 'scripts/roleplay-library-topics-readiness.ts'
       - '.github/workflows/roleplay-library-topics-postgres.yml'
@@ -44,3 +46,8 @@ jobs:
         env:
           POSTGRES_CONTAINER: ${{ job.services.postgres.id }}
         run: bash scripts/ci/verify-roleplay-library-topics-postgres.sh
+
+      - name: Verify synthetic durable legacy audio claim races
+        env:
+          POSTGRES_CONTAINER: ${{ job.services.postgres.id }}
+        run: bash scripts/ci/verify-legacy-audio-claims-postgres.sh
