@@ -192,9 +192,10 @@ CREATE FUNCTION fixture_legacy_claim.record_observation(
   p_observation uuid,p_request uuid,p_expected_version integer,p_observer text,
   p_outcome text,p_size integer,p_digest text
 ) RETURNS text LANGUAGE plpgsql VOLATILE SECURITY INVOKER SET search_path=pg_catalog AS $
-DECLARE parent fixture_legacy_claim.claims%ROWTYPE;
-DECLARE latest integer;
-DECLARE changed integer;
+DECLARE
+  parent fixture_legacy_claim.claims%ROWTYPE;
+  latest integer;
+  changed integer;
 BEGIN
   IF current_setting('transaction_isolation') <> 'read committed' THEN
     RAISE EXCEPTION 'Requires READ COMMITTED';
