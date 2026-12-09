@@ -6,7 +6,7 @@ import { readFileSync } from 'node:fs';
 import { join, relative, resolve, sep } from 'node:path';
 import { Client } from 'pg';
 import { DirectDatabaseUrlError, normalizeDirectDatabaseUrl } from './normalize-direct-database-url';
-import { prepareReviewedMigrationSql, executeReviewedMigrationTransaction, MigrationSourceReviewError } from './reviewed-migration-source';
+import { prepareReviewedMigrationSql, executeReviewedMigrationTransaction, MigrationSourceReviewError, MigrationCommitUncertainError } from './reviewed-migration-source';
 import { createDatabasePoolConfig } from '../src/lib/database-pool-config';
 
 /**
@@ -74,6 +74,8 @@ async function main() {
     await executeReviewedMigrationTransaction(client, reviewedPath, sql);
     console.log('Migración ejecutada correctamente.');
   } catch (error) {
+    // Do not print the nested driver error or label an uncertain COMMIT as rollback.
+    if (error instanceof MigrationCommitUncertainError) throw error;
     console.error('La migración falló. No se intentó reparar ni borrar usuarios automáticamente.');
     const databaseError = error as {
       message?: unknown;
@@ -107,14 +109,22 @@ async function main() {
     }
     throw error;
   } finally {
-    if (connected) await client.end();
+    if (connected) {
+      try {
+        await client.end();
+      } catch {
+        // Do not replace the primary failure or turn acknowledged COMMIT into
+        // a misleading migration failure on connection cleanup.
+        console.error('No se pudo cerrar limpiamente la conexión de migración; verifica la sesión sin repetir la migración.');
+      }
+    }
   }
 }
 
 main().catch((error: unknown) => {
   // PostgreSQL and network errors can include destination/credential details.
   // Print only a fixed message and, when available, a safe SQLSTATE code.
-  if (error instanceof DirectDatabaseUrlError || error instanceof MigrationSourceReviewError) {
+  if (error instanceof DirectDatabaseUrlError || error instanceof MigrationSourceReviewError || error instanceof MigrationCommitUncertainError) {
     console.error(error.message);
     process.exitCode = 1;
     return;
