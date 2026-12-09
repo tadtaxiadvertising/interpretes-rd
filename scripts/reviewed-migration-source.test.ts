@@ -1,0 +1,45 @@
+// @vitest-environment node
+import { readFileSync } from 'node:fs';
+import { describe, expect, it } from 'vitest';
+import { prepareReviewedMigrationSql, reviewedMigrationSources, MigrationSourceReviewError } from './reviewed-migration-source';
+
+describe('reviewed migration transaction boundaries', () => {
+  it('binds all nine frozen workflow files and the historical candidate migration to exact bytes', () => {
+    const workflow = readFileSync('.github/workflows/deploy.yml', 'utf8');
+    const paths = [...workflow.matchAll(/npm run migrate -- (prisma\/migrations\/[^ ]+\/migration\.sql) --apply --transaction/g)].map(m => m[1]);
+    expect(paths).toHaveLength(9);
+    expect(reviewedMigrationSources).toHaveLength(10);
+    for (const path of paths) {
+      const source = readFileSync(path, 'utf8');
+      expect(prepareReviewedMigrationSql(path, source)).toBe(source);
+    }
+  });
+
+  it('removes only the known historical outer wrapper, retaining the DO block and index statement', () => {
+    const entry = reviewedMigrationSources.find(item => item.wrapped)!;
+    const source = readFileSync(entry.path, 'utf8');
+    const actual = prepareReviewedMigrationSql(entry.path, source);
+    expect(actual).toBe(source.replace('\nBEGIN;\n', '\n').replace('\nCOMMIT;\n', '\n'));
+    expect(actual).toContain('DO $preflight$');
+    expect(actual).toContain('CREATE UNIQUE INDEX IF NOT EXISTS roleplay_candidate_active_session_key');
+  });
+
+  it('rejects altered bytes, inline commits, aliases, unreviewed files and mismatched path/content', () => {
+    const entry = reviewedMigrationSources[0];
+    const source = readFileSync(entry.path, 'utf8');
+    for (const changed of [source + '\n', source + 'COMMIT; SELECT 1;', 'BEGIN;\n' + source + '\nCOMMIT;', source.replace(/\n/g,'\r\n')]) {
+      expect(() => prepareReviewedMigrationSql(entry.path, changed)).toThrow(MigrationSourceReviewError);
+    }
+    expect(() => prepareReviewedMigrationSql('scripts/migrations/unreviewed.sql', source)).toThrow(MigrationSourceReviewError);
+    expect(() => prepareReviewedMigrationSql(reviewedMigrationSources[1].path, source)).toThrow(MigrationSourceReviewError);
+    expect(() => prepareReviewedMigrationSql('./'+entry.path, source)).toThrow(MigrationSourceReviewError);
+  });
+
+  it('keeps the review ahead of connection creation and executes only the reviewed copy', () => {
+    const runner = readFileSync('scripts/run-migration.ts','utf8');
+    expect(runner.indexOf('const executionSql = prepareReviewedMigrationSql(')).toBeGreaterThan(runner.indexOf('if (!apply)'));
+    expect(runner.indexOf('const executionSql = prepareReviewedMigrationSql(')).toBeLessThan(runner.indexOf('const client = new Client('));
+    expect(runner).toContain('await client.query(executionSql)');
+    expect(runner).not.toContain('await client.query(sql)');
+  });
+});

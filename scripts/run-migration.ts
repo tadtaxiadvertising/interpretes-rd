@@ -6,6 +6,7 @@ import { readFileSync } from 'node:fs';
 import { join, relative, resolve, sep } from 'node:path';
 import { Client } from 'pg';
 import { DirectDatabaseUrlError, normalizeDirectDatabaseUrl } from './normalize-direct-database-url';
+import { prepareReviewedMigrationSql, MigrationSourceReviewError } from './reviewed-migration-source';
 import { createDatabasePoolConfig } from '../src/lib/database-pool-config';
 
 /**
@@ -61,6 +62,7 @@ async function main() {
     throw new Error('Las migraciones aplicadas deben usar --transaction para garantizar rollback ante errores.');
   }
 
+  const executionSql = prepareReviewedMigrationSql(relativePath.split(sep).join('/'), sql);
   const caPem = readFileSync(join(root, 'certs', 'prod-ca-2021.crt'), 'utf8');
   const client = new Client(createMigrationClientConfig(connectionString, caPem));
   let connected = false;
@@ -74,7 +76,7 @@ async function main() {
     // Serialize migration runners targeting the same database, even when
     // invoked outside the GitHub Actions concurrency group.
     await client.query('SELECT pg_advisory_xact_lock(194, 20261105)');
-    await client.query(sql);
+    await client.query(executionSql);
     await client.query('COMMIT');
     transactionStarted = false;
     console.log('Migración ejecutada correctamente.');
@@ -123,7 +125,7 @@ async function main() {
 main().catch((error: unknown) => {
   // PostgreSQL and network errors can include destination/credential details.
   // Print only a fixed message and, when available, a safe SQLSTATE code.
-  if (error instanceof DirectDatabaseUrlError) {
+  if (error instanceof DirectDatabaseUrlError || error instanceof MigrationSourceReviewError) {
     console.error(error.message);
     process.exitCode = 1;
     return;
