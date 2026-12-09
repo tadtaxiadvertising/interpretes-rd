@@ -1,6 +1,7 @@
 import { NextRequest } from 'next/server';
 import { privateRoleplayResponse } from '@/lib/roleplay/private-response';
 import prisma from '@/lib/prisma';
+import { candidateRoleplayStartWhere, hasCandidateRoleplayStartAudio } from '@/lib/roleplay/candidate-start-readiness';
 import { legacyRoleplayDraftReady } from '@/lib/roleplay/legacy-draft-readiness';
 import { resolveCurrentIdentity } from '@/lib/identity/resolve-user';
 import { actorFromBearer } from '@/lib/api-auth';
@@ -8,6 +9,7 @@ import { applyRateLimit, createRateLimitHeaders, RATE_LIMITS } from '@/lib/secur
 import { candidateCanUploadRoleplayAudio } from '@/lib/roleplay/recording-invite-guard';
 
 const db = prisma;
+const incompleteCandidateExercise = { success: false, error: 'Tu ejercicio de Roleplay está incompleto. Contacta al equipo de reclutamiento.' };
 
 const STARTABLE_STATES = ['DRAFT', 'INVITED'];
 const RESUMABLE_STATES = ['STARTED', 'IN_PROGRESS'];
@@ -56,6 +58,7 @@ export async function POST(
         interpreterId: true,
         recruitmentCandidateId: true,
         access: { select: { validatedAt: true, usedAt: true } },
+        scenarios: { select: { baseAudioUrl: true } },
       },
     });
 
@@ -111,14 +114,21 @@ export async function POST(
       }
     }
 
+    const candidateId = session.recruitmentCandidateId;
+    const candidateWhere = candidateId !== null ? candidateRoleplayStartWhere(candidateId) : {};
+    if (candidateId !== null && !hasCandidateRoleplayStartAudio(session.scenarios)) {
+      return privateRoleplayResponse(incompleteCandidateExercise, { status: 409 });
+    }
+
     // A stale active-state read must not authorize restarting a cancelled,
     // expired or submitted session. Recheck before returning a resume token.
     if (RESUMABLE_STATES.includes(session.status)) {
       const latest = await db.roleplaySession.findUnique({
-        where: { id: session.id },
-        select: { id: true, status: true },
+        where: { id: session.id, ...candidateWhere },
+        select: { id: true, status: true, scenarios: { select: { baseAudioUrl: true } } },
       });
-      if (!latest || !RESUMABLE_STATES.includes(latest.status)) {
+      if (!latest || !RESUMABLE_STATES.includes(latest.status) ||
+          (candidateId !== null && !hasCandidateRoleplayStartAudio(latest.scenarios))) {
         return privateRoleplayResponse(
           { success: false, error: 'Session no longer available' },
           { status: 409 },
@@ -140,6 +150,7 @@ export async function POST(
       where: {
         id: session.id,
         status: session.status,
+        ...candidateWhere,
         // Legacy interpreter drafts are startable only once all scenarios exist.
         ...(identity.role === 'interpreter' && session.status === 'DRAFT' ? {
           interpreterId: identity.interpreterId,
@@ -154,11 +165,12 @@ export async function POST(
       // Another request changed the state after our initial read. Resume only
       // if that request started the same attempt; never regress terminal states.
       const latest = await db.roleplaySession.findUnique({
-        where: { id: session.id },
-        select: { id: true, status: true },
+        where: { id: session.id, ...candidateWhere },
+        select: { id: true, status: true, scenarios: { select: { baseAudioUrl: true } } },
       });
 
-      if (latest && RESUMABLE_STATES.includes(latest.status)) {
+      if (latest && RESUMABLE_STATES.includes(latest.status) &&
+          (candidateId === null || hasCandidateRoleplayStartAudio(latest.scenarios))) {
         return privateRoleplayResponse(
           { success: true, data: { sessionId: latest.id, status: latest.status, resumed: true } },
           { headers: createRateLimitHeaders(rateLimitResult) }
