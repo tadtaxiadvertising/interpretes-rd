@@ -37,10 +37,23 @@ CREATE TABLE fixture_recovery.events (
   session_id text NOT NULL REFERENCES fixture_recovery.sessions,
   actor text NOT NULL CHECK(actor <> 'fixture-reject-event'),
   prior_version integer NOT NULL, next_version integer NOT NULL,
-  validated_ack boolean NOT NULL, reason text NOT NULL,
-  CHECK(next_version=prior_version+1)
+  validated_ack boolean NOT NULL, reason text COLLATE "C" NOT NULL,
+  prior_session_revision integer NOT NULL, next_session_revision integer NOT NULL,
+  CHECK(next_version=prior_version+1),
+  CHECK(next_session_revision=prior_session_revision+1),
+  UNIQUE(session_id)
+
 );
+ALTER TABLE fixture_recovery.events ENABLE ROW LEVEL SECURITY;
 REVOKE ALL ON ALL TABLES IN SCHEMA fixture_recovery FROM PUBLIC,anon,authenticated,service_role;
+CREATE FUNCTION fixture_recovery.immutable_receipt()
+RETURNS trigger LANGUAGE plpgsql SECURITY INVOKER SET search_path=pg_catalog AS $fn$
+BEGIN RAISE EXCEPTION 'Recovery receipt is immutable' USING ERRCODE='55000'; END;
+$fn$;
+CREATE TRIGGER immutable_recovery_receipt BEFORE UPDATE OR DELETE ON fixture_recovery.events
+FOR EACH ROW EXECUTE FUNCTION fixture_recovery.immutable_receipt();
+CREATE TRIGGER no_receipt_truncate BEFORE TRUNCATE ON fixture_recovery.events
+FOR EACH STATEMENT EXECUTE FUNCTION fixture_recovery.immutable_receipt();
 -- This is NOT a deployable API. It models a future trusted admin transaction
 -- with immutable fixture revisions, cooperative writers and known opening state.
 CREATE FUNCTION fixture_recovery.recover(
@@ -52,6 +65,7 @@ DECLARE
   s fixture_recovery.sessions%ROWTYPE;
   x fixture_recovery.access%ROWTYPE;
   affected integer;
+  receipt fixture_recovery.events%ROWTYPE;
 BEGIN
   IF current_setting('transaction_isolation') <> 'read committed' THEN
     RAISE EXCEPTION 'Requires READ COMMITTED';
@@ -62,7 +76,19 @@ BEGIN
     OR p_actor IS NULL OR length(p_actor) NOT BETWEEN 1 AND 256
     OR p_ack IS DISTINCT FROM true OR p_reason IS NULL OR length(btrim(p_reason)) NOT BETWEEN 10 AND 1000
   THEN RETURN 'REJECTED'; END IF;
+  -- Serialize request identity globally before the recipient lock. Only the
+  -- recovery operation takes this request lock; assignments take recipient only.
+  PERFORM pg_advisory_xact_lock(hashtextextended('roleplay:recovery-request:'||p_request::text,0));
   PERFORM pg_advisory_xact_lock(hashtextextended('roleplay:candidate:'||p_candidate,0));
+  SELECT * INTO receipt FROM fixture_recovery.events WHERE request_id=p_request;
+  IF FOUND THEN
+    IF receipt.candidate=p_candidate AND receipt.session_id COLLATE "C"=p_session COLLATE "C"
+      AND receipt.actor COLLATE "C"=p_actor COLLATE "C" AND receipt.prior_version=p_version
+      AND receipt.prior_session_revision=p_session_revision
+      AND receipt.validated_ack=p_ack AND receipt.reason=p_reason COLLATE "C"
+    THEN RETURN 'EXISTING'; END IF;
+    RETURN 'REJECTED';
+  END IF;
   SELECT * INTO a FROM fixture_recovery.applications WHERE candidate=p_candidate FOR UPDATE;
   IF NOT FOUND OR a.status<>'ROLEPLAY_IN_PROGRESS' OR a.version<>p_version THEN RETURN 'STALE'; END IF;
   SELECT * INTO s FROM fixture_recovery.sessions WHERE id=p_session FOR UPDATE;
@@ -85,7 +111,9 @@ BEGIN
     WHERE candidate=p_candidate AND status='ROLEPLAY_IN_PROGRESS' AND version=p_version;
   GET DIAGNOSTICS affected=ROW_COUNT;
   IF affected<>1 THEN RAISE EXCEPTION 'Application CAS failed'; END IF;
-  INSERT INTO fixture_recovery.events VALUES(p_request,p_candidate,p_session,p_actor,p_version,p_version+1,p_ack,p_reason);
+  INSERT INTO fixture_recovery.events(request_id,candidate,session_id,actor,prior_version,next_version,
+    validated_ack,reason,prior_session_revision,next_session_revision)
+    VALUES(p_request,p_candidate,p_session,p_actor,p_version,p_version+1,p_ack,p_reason,p_session_revision,p_session_revision+1);
   RETURN 'RECORDED';
 END;
 $fn$;
@@ -136,7 +164,7 @@ BEGIN
     OR EXISTS(SELECT 1 FROM fixture_recovery.events)
   THEN RAISE EXCEPTION 'Partial recovery survived event failure'; END IF;
   IF fixture_recovery.recover(id1,1,'fixture-1',7,9,'fixture-admin',true,reason)<>'RECORDED'
-    OR fixture_recovery.recover(id1,1,'fixture-1',7,9,'fixture-admin',true,reason)<>'STALE'
+    OR fixture_recovery.recover(id1,1,'fixture-1',7,9,'fixture-admin',true,reason)<>'EXISTING'
   THEN RAISE EXCEPTION 'Recovery or repeat guard failed'; END IF;
   IF NOT EXISTS(SELECT 1 FROM fixture_recovery.sessions WHERE id='fixture-1' AND status='CANCELLED' AND updated_revision=10)
     OR NOT EXISTS(SELECT 1 FROM fixture_recovery.applications WHERE candidate=1 AND status='ROLEPLAY_PENDING' AND version=8)
@@ -152,11 +180,11 @@ END;
 $test$;
 -- Commit fixture setup only inside this disposable CI database, so independent
 -- sessions can observe real transaction boundaries.
-INSERT INTO fixture_recovery.applications SELECT n,'ROLEPLAY_IN_PROGRESS',7 FROM generate_series(4,8) n;
+INSERT INTO fixture_recovery.applications SELECT n,'ROLEPLAY_IN_PROGRESS',7 FROM generate_series(4,11) n;
 INSERT INTO fixture_recovery.sessions(id,candidate,status,progress,updated_revision)
-SELECT 'fixture-'||n,n,'STARTED',0,9 FROM generate_series(4,8) n;
-INSERT INTO fixture_recovery.scenarios SELECT 'fixture-'||n,0,'' FROM generate_series(4,8) n;
-INSERT INTO fixture_recovery.access SELECT 'fixture-'||n,true,false,false,true FROM generate_series(4,8) n;
+SELECT 'fixture-'||n,n,'STARTED',0,9 FROM generate_series(4,11) n;
+INSERT INTO fixture_recovery.scenarios SELECT 'fixture-'||n,0,'' FROM generate_series(4,11) n;
+INSERT INTO fixture_recovery.access SELECT 'fixture-'||n,true,false,false,true FROM generate_series(4,11) n;
 -- A cooperating assignment writer must wait for the same recipient lock,
 -- then use a fresh application and attempt read. No actual assignment API.
 CREATE FUNCTION fixture_recovery.assign(p_candidate integer)
@@ -236,27 +264,72 @@ race "SELECT fixture_recovery.attempt(5,105)" RECORDED "SELECT fixture_recovery.
 race "SELECT fixture_recovery.attempt(6,106)" RECORDED "SELECT fixture_recovery.assign(6)" COMMIT ASSIGNED
 race "SELECT fixture_recovery.attempt(7,107)" RECORDED "SELECT fixture_recovery.assign(7)" ROLLBACK BLOCKED
 race "SELECT fixture_recovery.assign(8)" BLOCKED "SELECT fixture_recovery.attempt(8,108)" COMMIT RECORDED
+# Same request and exact intent after commit, then after rollback.
+race "SELECT fixture_recovery.attempt(9,109)" RECORDED "SELECT fixture_recovery.attempt(9,109)" COMMIT EXISTING
+race "SELECT fixture_recovery.attempt(10,110)" RECORDED "SELECT fixture_recovery.attempt(10,110)" ROLLBACK RECORDED
+# Globally reused operation identifier cannot mutate another candidate.
+race "SELECT fixture_recovery.attempt(7,107)" RECORDED "SELECT fixture_recovery.attempt(11,107)" COMMIT REJECTED
 db <<'SQL'
 DO $test$
 BEGIN
-  IF (SELECT count(*) FROM fixture_recovery.events)<>5
+  IF (SELECT count(*) FROM fixture_recovery.events)<>8
     OR (SELECT count(*) FROM fixture_recovery.events WHERE candidate IN (4,5,6,8))<>4
     OR NOT EXISTS(SELECT 1 FROM fixture_recovery.events WHERE candidate=5 AND request_id='123e4567-e89b-42d3-a456-000000000205')
-    OR EXISTS(SELECT 1 FROM fixture_recovery.events WHERE candidate=7)
+    OR (SELECT count(*) FROM fixture_recovery.events WHERE candidate IN (7,9,10))<>3
+    OR EXISTS(SELECT 1 FROM fixture_recovery.events WHERE candidate=11)
     OR (SELECT count(*) FROM fixture_recovery.sessions WHERE id LIKE 'replacement-%')<>1
     OR NOT EXISTS(SELECT 1 FROM fixture_recovery.sessions WHERE id='replacement-6' AND candidate=6 AND status='INVITED')
     OR NOT EXISTS(SELECT 1 FROM fixture_recovery.scenarios WHERE session_id='replacement-6' AND audio='fixture-audio')
     OR (SELECT count(*) FROM fixture_recovery.sessions WHERE candidate IN (4,5,6,8) AND status='CANCELLED' AND updated_revision=10)<>4
     OR (SELECT count(*) FROM fixture_recovery.applications WHERE candidate IN (4,5,6,8) AND status='ROLEPLAY_PENDING' AND version=8)<>4
-    OR NOT EXISTS(SELECT 1 FROM fixture_recovery.sessions WHERE id='fixture-7' AND status='STARTED' AND updated_revision=9)
-    OR NOT EXISTS(SELECT 1 FROM fixture_recovery.applications WHERE candidate=7 AND status='ROLEPLAY_IN_PROGRESS' AND version=7)
-    OR (SELECT count(*) FROM fixture_recovery.scenarios WHERE session_id LIKE 'fixture-%' AND audio='' AND ordinal=0)<>8
-    OR (SELECT count(*) FROM fixture_recovery.access WHERE validated AND NOT started AND NOT consumed AND expired)<>8
+    OR NOT EXISTS(SELECT 1 FROM fixture_recovery.sessions WHERE id='fixture-11' AND status='STARTED' AND updated_revision=9)
+    OR NOT EXISTS(SELECT 1 FROM fixture_recovery.applications WHERE candidate=11 AND status='ROLEPLAY_IN_PROGRESS' AND version=7)
+    OR (SELECT count(*) FROM fixture_recovery.scenarios WHERE session_id LIKE 'fixture-%' AND audio='' AND ordinal=0)<>11
+    OR (SELECT count(*) FROM fixture_recovery.access WHERE validated AND NOT started AND NOT consumed AND expired)<>11
   THEN RAISE EXCEPTION 'Recovery race or preserved history mismatch'; END IF;
+END;
+$test$;
+-- A later assignment must not invalidate a genuine historical receipt.
+-- Verify replay in a new connection, including after application advancement.
+DO $test$
+DECLARE
+  req uuid := '123e4567-e89b-42d3-a456-000000000106';
+  reason text := 'Synthetic reviewed incomplete exercise';
+  r text;
+BEGIN
+  UPDATE fixture_recovery.applications SET status='ROLEPLAY_IN_PROGRESS',version=9 WHERE candidate=6;
+  IF fixture_recovery.attempt(6,106)<>'EXISTING'
+    OR fixture_recovery.recover(req,6,'fixture-6',7,9,'other-admin',true,reason)<>'REJECTED'
+    OR fixture_recovery.recover(req,6,'fixture-6',7,8,'fixture-admin',true,reason)<>'REJECTED'
+    OR fixture_recovery.recover(req,6,'fixture-6',6,9,'fixture-admin',true,reason)<>'REJECTED'
+    OR fixture_recovery.recover(req,6,'replacement-6',7,9,'fixture-admin',true,reason)<>'REJECTED'
+    OR fixture_recovery.recover(req,6,'fixture-6',7,9,'fixture-admin',false,reason)<>'REJECTED'
+    OR fixture_recovery.recover(req,6,'fixture-6',7,9,'fixture-admin',true,reason||' changed')<>'REJECTED'
+    OR fixture_recovery.attempt(11,106)<>'REJECTED'
+    OR fixture_recovery.attempt(6,306)<>'STALE'
+  THEN RAISE EXCEPTION 'Receipt replay identity guard failed'; END IF;
+  IF NOT EXISTS(SELECT 1 FROM fixture_recovery.applications WHERE candidate=6 AND status='ROLEPLAY_IN_PROGRESS' AND version=9)
+    OR NOT EXISTS(SELECT 1 FROM fixture_recovery.sessions WHERE id='replacement-6' AND status='INVITED')
+    OR NOT EXISTS(SELECT 1 FROM fixture_recovery.events WHERE request_id=req AND prior_session_revision=9 AND next_session_revision=10)
+    OR (SELECT count(*) FROM fixture_recovery.events)<>8
+    OR (SELECT count(*) FROM fixture_recovery.sessions)<>12
+  THEN RAISE EXCEPTION 'Receipt replay changed later state'; END IF;
+  FOREACH r IN ARRAY ARRAY['anon','authenticated','service_role'] LOOP
+    IF has_schema_privilege(r,'fixture_recovery','USAGE')
+      OR has_table_privilege(r,'fixture_recovery.events','SELECT,INSERT,UPDATE,DELETE,TRUNCATE')
+      OR has_function_privilege(r,'fixture_recovery.recover(uuid,integer,text,integer,integer,text,boolean,text)','EXECUTE')
+    THEN RAISE EXCEPTION 'Unexpected receipt access'; END IF;
+  END LOOP;
+  BEGIN UPDATE fixture_recovery.events SET reason='changed'; RAISE EXCEPTION 'Update allowed';
+  EXCEPTION WHEN SQLSTATE '55000' THEN NULL; END;
+  BEGIN DELETE FROM fixture_recovery.events; RAISE EXCEPTION 'Delete allowed';
+  EXCEPTION WHEN SQLSTATE '55000' THEN NULL; END;
+  BEGIN TRUNCATE fixture_recovery.events; RAISE EXCEPTION 'Truncate allowed';
+  EXCEPTION WHEN SQLSTATE '55000' THEN NULL; END;
 END;
 $test$;
 DROP SCHEMA fixture_recovery CASCADE;
 SQL
 [[ "$(db -c "SELECT to_regnamespace('fixture_recovery') IS NULL")" == t ]]
-echo 'Synthetic candidate recovery: five blocking commit/rollback races verified'
+echo 'Synthetic candidate recovery: eight blocking commit/rollback races and historical receipts verified'
 echo 'Synthetic incomplete roleplay recovery: guarded state changes, event rollback and preserved history verified'
