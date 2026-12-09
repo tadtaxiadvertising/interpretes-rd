@@ -203,7 +203,7 @@ export async function verifyRoleplayCandidateUniqueness(first: Client, second: C
         [reviewed.sha256, true, false, 0],
       ] as const) {
         await first.query('SAVEPOINT ci_history_case');
-        await addHistory(...fixture);
+        await addHistory(fixture[0], fixture[1], fixture[2], fixture[3]);
         check(await history() === 'incomplete', 'Invalid candidate history was accepted');
         await first.query('ROLLBACK TO SAVEPOINT ci_history_case');
         await first.query('RELEASE SAVEPOINT ci_history_case');
