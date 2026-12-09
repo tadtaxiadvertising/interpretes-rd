@@ -69,7 +69,14 @@ export async function executeReviewedMigrationTransaction(
     await client.query('SELECT pg_advisory_xact_lock(194, 20261105)');
     await client.query(executionSql);
     commitAttempted = true;
-    await client.query('COMMIT');
+    const result = await client.query('COMMIT');
+    // PostgreSQL can acknowledge COMMIT with a ROLLBACK command tag
+    // when the transaction is already aborted. A fulfilled promise alone
+    // does not prove a commit; reject missing or unexpected tags too.
+    if (!result || typeof result !== 'object' || Array.isArray(result) ||
+        (result as { command?: unknown }).command !== 'COMMIT') {
+      throw new Error('Expected PostgreSQL COMMIT command tag');
+    }
   } catch (error) {
     // Cleanup is best effort; it cannot undo an already durable COMMIT.
     try { await client.query('ROLLBACK'); } catch { /* preserve primary error */ }

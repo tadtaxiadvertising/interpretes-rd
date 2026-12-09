@@ -18,3 +18,7 @@ A failure from the COMMIT attempt is conservatively classified as uncertain, eve
 4. Record one of: independently verified applied, independently verified not applied, or unresolved. If evidence is missing, conflicting, or partial, remain frozen and escalate. Even verified not-applied requires fresh review and explicit maintenance approval before any retry. Never manually mark history or undo changes based solely on a connection error.
 
 The disposable PostgreSQL test injects a failure before COMMIT and simulates lost acknowledgement after a real COMMIT. Independent observation distinguishes the rolled-back and durable index states while confirming fixture rows and lock release. This is not a real network fault test or production reconciliation, nor does it authorize any production SQL.
+
+## Require an explicit COMMIT command tag
+
+PostgreSQL may complete a COMMIT statement with a ROLLBACK command tag if the transaction is already aborted. The runner now accepts success only when the driver returns a single result with command exactly COMMIT; missing, unexpected or array-shaped results are conservatively routed through the same non-retry reconciliation diagnostic. A real ROLLBACK tag in the disposable PostgreSQL test follows a deliberately induced transaction abort, and an independent observer must see the index absent and original fixture rows unchanged. This does not prove an arbitrary migration's effects or resolve a real network failure. No migration source, production deployment gate, or database configuration is changed.
