@@ -67,8 +67,9 @@ export async function verifyRoleplayCandidateUniqueness(first: Client, second: C
       } finally { await second.query('ROLLBACK'); }
     };
     const originalRows = (await first.query('SELECT * FROM public.roleplay_sessions ORDER BY id')).rows;
-    for (const mode of ['before-commit', 'lost-ack', 'success'] as const) {
+    for (const mode of ['before-commit', 'rollback-tag', 'lost-ack', 'success'] as const) {
       let observedBoundary = false;
+      let observedRollbackTag = false;
       const port = {
         async query(sql: string) {
           if (sql === 'COMMIT') {
@@ -78,6 +79,15 @@ export async function verifyRoleplayCandidateUniqueness(first: Client, second: C
             check(await canAcquire() === false, 'Migration transaction lock released prematurely');
             observedBoundary = true;
             if (mode === 'before-commit') return first.query('SELECT 1/0');
+            if (mode === 'rollback-tag') {
+              // Deliberately abort only the disposable transaction and then
+              // let PostgreSQL respond to COMMIT with its real command tag.
+              check(await sqlState(() => first.query('SELECT 1/0')) === '22012',
+                'Synthetic transaction abort failed');
+              const response = await first.query('COMMIT');
+              observedRollbackTag = response.command === 'ROLLBACK';
+              return response;
+            }
             if (mode === 'lost-ack') {
               await first.query('COMMIT');
               // Simulate acknowledgement loss after real durable COMMIT.
@@ -97,12 +107,18 @@ export async function verifyRoleplayCandidateUniqueness(first: Client, second: C
         check(outcome instanceof MigrationCommitUncertainError, 'Uncertain COMMIT must require reconciliation');
         if (mode === 'before-commit') {
           check((outcome.originalError as { code?: string })?.code === '22012', 'Unexpected injected SQL failure');
+        } else if (mode === 'rollback-tag') {
+          check(observedRollbackTag, 'PostgreSQL did not return the expected ROLLBACK tag');
+          check(outcome.originalError instanceof Error &&
+            outcome.originalError.message === 'Expected PostgreSQL COMMIT command tag',
+            'ROLLBACK command tag was not rejected by the runner');
         } else {
           check(outcome.originalError instanceof Error &&
             outcome.originalError.message === 'synthetic lost acknowledgement', 'Unexpected acknowledgement failure');
         }
       }
-      check(await indexPresent(second) === (mode !== 'before-commit'), 'Unexpected independently observed index state');
+      check(await indexPresent(second) === (mode === 'lost-ack' || mode === 'success'),
+        'Unexpected independently observed index state');
       check(await canAcquire() === true, 'Migration transaction lock not released after completion');
       const rows = (await second.query('SELECT * FROM public.roleplay_sessions ORDER BY id')).rows;
       check(JSON.stringify(rows) === JSON.stringify(originalRows), 'Migration changed original fixture rows');
@@ -113,7 +129,7 @@ export async function verifyRoleplayCandidateUniqueness(first: Client, second: C
     // Preserve the existing standalone historical-source test too.
     await first.query('DROP INDEX public.roleplay_candidate_active_session_key');
     await first.query(migration);
-    console.log('Reviewed migration runner verified: shared transaction code, lock held before commit, late SQL error rollback, simulated lost acknowledgement after durable COMMIT, and committed DDL visibility.');
+    console.log('Reviewed migration runner verified: shared transaction code, lock held before commit, late SQL error rollback, rejected real ROLLBACK command tag, simulated lost acknowledgement after durable COMMIT, and committed DDL visibility.');
 
     // Every included status conflicts with a new active session; terminal
     // history and unassigned sessions must remain compatible.
