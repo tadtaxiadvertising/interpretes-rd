@@ -1,8 +1,9 @@
 import type { Client } from 'pg';
 import { readFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
-import { executeReviewedMigrationTransaction, MigrationCommitUncertainError } from './reviewed-migration-source';
+import { executeReviewedMigrationTransaction, MigrationCommitUncertainError, reviewedMigrationSources } from './reviewed-migration-source';
 import { readCandidateIndexEvidence, classifyCandidateIndexEvidence } from './roleplay-candidate-index-evidence';
+import { candidateMigrationName, readCandidateMigrationHistory, combineCandidateMigrationEvidence } from './roleplay-candidate-migration-history';
 
 const active = ['DRAFT', 'INVITED', 'STARTED', 'IN_PROGRESS', 'SUBMITTED', 'UNDER_REVIEW'] as const;
 const terminal = ['EVALUATED', 'PASSED', 'FAILED', 'EXPIRED', 'CANCELLED'] as const;
@@ -164,6 +165,66 @@ export async function verifyRoleplayCandidateUniqueness(first: Client, second: C
     } finally { await first.query('ROLLBACK'); }
     check(await verdict(second) === 'shape-match', 'Correct index evidence not restored');
     console.log('Candidate index catalog evidence verified: independent predicate, absent/durable outcomes and six same-name impostors rejected.');
+
+    // A history row is not proof of execution. Exercise only synthetic
+    // metadata in this disposable database and roll back the entire fixture.
+    check(await readCandidateMigrationHistory(second) === 'table-absent',
+      'Unexpected existing migration history in disposable database');
+    const reviewed = reviewedMigrationSources.find(entry => entry.path === path);
+    check(reviewed, 'Reviewed checksum unavailable');
+    await first.query('BEGIN');
+    try {
+      await first.query(`
+        CREATE TABLE public._prisma_migrations (
+          migration_name text NOT NULL,
+          checksum text NOT NULL,
+          started_at timestamptz NOT NULL DEFAULT now(),
+          finished_at timestamptz,
+          rolled_back_at timestamptz,
+          applied_steps_count integer NOT NULL DEFAULT 0
+        )
+      `);
+      const history = () => readCandidateMigrationHistory(first);
+      const addHistory = (checksum: string, finished: boolean, rolledBack: boolean, steps: number,
+        name = candidateMigrationName) => first.query(`
+          INSERT INTO public._prisma_migrations
+            (migration_name, checksum, finished_at, rolled_back_at, applied_steps_count)
+          VALUES ($1, $2, CASE WHEN $3::boolean THEN now() END,
+            CASE WHEN $4::boolean THEN now() END, $5)
+        `, [name, checksum, finished, rolledBack, steps]);
+      await addHistory(reviewed.sha256, true, false, 1, 'ci_unrelated_migration');
+      check(await history() === 'no-record', 'Unrelated history accepted as candidate record');
+      check(combineCandidateMigrationEvidence(await history(), await verdict(first)) === 'unresolved',
+        'Catalog match alone must not corroborate history');
+      for (const fixture of [
+        ['wrong-checksum', true, false, 1],
+        [reviewed.sha256, false, false, 0],
+        [reviewed.sha256, true, true, 1],
+        [reviewed.sha256, true, false, 0],
+      ] as const) {
+        await first.query('SAVEPOINT ci_history_case');
+        await addHistory(...fixture);
+        check(await history() === 'incomplete', 'Invalid candidate history was accepted');
+        await first.query('ROLLBACK TO SAVEPOINT ci_history_case');
+        await first.query('RELEASE SAVEPOINT ci_history_case');
+      }
+      await addHistory(reviewed.sha256, true, false, 1);
+      check(await history() === 'finished-match', 'Matching synthetic history not recognized');
+      check(combineCandidateMigrationEvidence(await history(), await verdict(first)) === 'corroborating-evidence',
+        'Independent matching observations not corroborated');
+      await first.query('SAVEPOINT ci_history_catalog');
+      await first.query('DROP INDEX public.roleplay_candidate_active_session_key');
+      check(combineCandidateMigrationEvidence(await history(), await verdict(first)) === 'unresolved',
+        'History alone must not corroborate catalog');
+      await first.query('ROLLBACK TO SAVEPOINT ci_history_catalog');
+      await first.query('RELEASE SAVEPOINT ci_history_catalog');
+      await addHistory(reviewed.sha256, true, false, 1);
+      check(await history() === 'incomplete', 'Duplicate history was accepted');
+    } finally { await first.query('ROLLBACK'); }
+    check(await readCandidateMigrationHistory(second) === 'table-absent',
+      'Synthetic history fixture leaked');
+    check(await verdict(second) === 'shape-match', 'History rehearsal changed candidate index');
+    console.log('Candidate migration history evidence verified on disposable PostgreSQL.');
 
     // Preserve the existing standalone historical-source test too.
     await first.query('DROP INDEX public.roleplay_candidate_active_session_key');
