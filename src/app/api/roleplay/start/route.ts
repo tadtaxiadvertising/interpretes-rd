@@ -9,10 +9,12 @@ import { cookies } from 'next/headers';
 import { z } from 'zod';
 import { resolveCurrentIdentity } from '@/lib/identity/resolve-user';
 import { verifyRoleplayCookieBearer } from '@/lib/roleplay/cookie-bearer-guard';
+import { candidateRoleplayStartWhere, hasCandidateRoleplayStartAudio } from '@/lib/roleplay/candidate-start-readiness';
 import { canBindRoleplayInvitation } from '@/lib/roleplay/invite-ownership';
 import { applyRateLimit, createRateLimitHeaders, RATE_LIMITS } from '@/lib/security/rate-limit';
 
 const db = prisma;
+const incompleteCandidateExercise = { success: false, error: 'Tu ejercicio de Roleplay está incompleto. Contacta al equipo de reclutamiento.' };
 
 const StartRoleplaySchema = z.object({
   token: z.string().trim().min(1, 'Token required').max(512),
@@ -65,7 +67,7 @@ export async function POST(req: NextRequest) {
 
     const access = await db.roleplayAccess.findUnique({
       where: { tokenHash },
-      include: { session: true },
+      include: { session: { include: { scenarios: { select: { baseAudioUrl: true } } } } },
     });
 
     if (!access) {
@@ -93,24 +95,31 @@ export async function POST(req: NextRequest) {
       return privateRoleplayResponse({ success: false, error: 'Session no longer available' }, { status: 400 });
     }
 
+    const candidateId = access.session.recruitmentCandidateId;
+    const candidateWhere = candidateId !== null ? candidateRoleplayStartWhere(candidateId) : {};
+    if (candidateId !== null && !hasCandidateRoleplayStartAudio(access.session.scenarios)) {
+      return privateRoleplayResponse(incompleteCandidateExercise, { status: 409 });
+    }
+
     // If the start was committed but validation/cookie binding failed, a
     // subsequent authenticated request with the same unexpired, unused token
     // must be able to repair the invitation and resume without a new attempt.
     // Fresh attempts still require CAS to avoid regressing terminal states.
     if (preStartStates.includes(access.session.status)) {
       const transition = await db.roleplaySession.updateMany({
-        where: { id: access.sessionId, status: access.session.status },
+        where: { id: access.sessionId, status: access.session.status, ...candidateWhere },
         data: { status: 'STARTED' },
       });
 
       if (transition.count === 0) {
         const latestSession = await db.roleplaySession.findUnique({
-          where: { id: access.sessionId },
-          select: { status: true },
+          where: { id: access.sessionId, ...candidateWhere },
+          select: { status: true, scenarios: { select: { baseAudioUrl: true } } },
         });
 
         // Another request may have started it; never regress a terminal state.
-        if (!latestSession || !resumableStates.includes(latestSession.status)) {
+        if (!latestSession || !resumableStates.includes(latestSession.status) ||
+            (candidateId !== null && !hasCandidateRoleplayStartAudio(latestSession.scenarios))) {
           return privateRoleplayResponse(
             { success: false, error: 'Session no longer available' },
             { status: 409 },
@@ -121,10 +130,11 @@ export async function POST(req: NextRequest) {
       // A stale read cannot authorize a session cancelled or submitted
       // concurrently. Recheck active status before binding a new cookie.
       const latestSession = await db.roleplaySession.findUnique({
-        where: { id: access.sessionId },
-        select: { status: true },
+        where: { id: access.sessionId, ...candidateWhere },
+        select: { status: true, scenarios: { select: { baseAudioUrl: true } } },
       });
-      if (!latestSession || !resumableStates.includes(latestSession.status)) {
+      if (!latestSession || !resumableStates.includes(latestSession.status) ||
+            (candidateId !== null && !hasCandidateRoleplayStartAudio(latestSession.scenarios))) {
         return privateRoleplayResponse(
           { success: false, error: 'Session no longer available' },
           { status: 409 },
