@@ -67,11 +67,12 @@ describe('POST /api/roleplay/start race protection', () => {
         id: 'session-1',
         status: 'DRAFT',
         baseAudioUrl: 'https://example.test/base.webm', recruitmentCandidateId: 5, interpreterId: null,
+        scenarios: [{ baseAudioUrl: 'https://example.test/scenario.webm' }],
       },
     });
     m.accessUpdate.mockResolvedValue({ id: 'access-1' });
     m.sessionUpdateMany.mockResolvedValue({ count: 1 });
-    m.sessionFindUnique.mockResolvedValue({ status: 'STARTED' });
+    m.sessionFindUnique.mockResolvedValue({ status: 'STARTED', scenarios: [{ baseAudioUrl: 'https://example.test/scenario.webm' }] });
   });
 
   afterEach(() => vi.unstubAllEnvs());
@@ -155,7 +156,7 @@ describe('POST /api/roleplay/start race protection', () => {
     expect(response.status).toBe(200);
     expect(body.success).toBe(true);
     expect(m.sessionUpdateMany).toHaveBeenCalledWith({
-      where: { id: 'session-1', status: 'DRAFT' },
+      where: { id: 'session-1', status: 'DRAFT', recruitmentCandidateId: 5, scenarios: { some: {}, none: { baseAudioUrl: '' } } },
       data: { status: 'STARTED' },
     });
     expect(m.accessUpdate).toHaveBeenCalledWith({
@@ -166,6 +167,24 @@ describe('POST /api/roleplay/start race protection', () => {
     expect(accessData.startedAt.getTime()).toBe(accessData.validatedAt.getTime());
     expect(accessData).not.toHaveProperty('usedAt');
     expect(m.setCookie).toHaveBeenCalledWith('roleplay_session', 'session-1', expect.any(Object));
+  });
+
+  it.each([[], [{ baseAudioUrl: '' }], [{ baseAudioUrl: '   ' }]])('rejects incomplete candidate audio before starting', async (scenarios) => {
+    const access = await m.accessFindUnique();
+    m.accessFindUnique.mockResolvedValueOnce({ ...access, session: { ...access.session, scenarios } });
+    const response = await POST(makeRequest());
+    expect(response.status).toBe(409);
+    expect(m.sessionUpdateMany).not.toHaveBeenCalled();
+    expect(m.accessUpdate).not.toHaveBeenCalled();
+    expect(m.setCookie).not.toHaveBeenCalled();
+  });
+
+  it('rejects a concurrent resume when the candidate scenario becomes incomplete', async () => {
+    m.sessionUpdateMany.mockResolvedValueOnce({ count: 0 });
+    m.sessionFindUnique.mockResolvedValueOnce({ status: 'STARTED', scenarios: [{ baseAudioUrl: '' }] });
+    expect((await POST(makeRequest())).status).toBe(409);
+    expect(m.accessUpdate).not.toHaveBeenCalled();
+    expect(m.setCookie).not.toHaveBeenCalled();
   });
 
   it('rejects a terminal transition race without issuing a cookie', async () => {
@@ -183,7 +202,7 @@ describe('POST /api/roleplay/start race protection', () => {
 
   it('resumes when a concurrent request already started the session', async () => {
     m.sessionUpdateMany.mockResolvedValue({ count: 0 });
-    m.sessionFindUnique.mockResolvedValue({ status: 'STARTED' });
+    m.sessionFindUnique.mockResolvedValue({ status: 'STARTED', scenarios: [{ baseAudioUrl: 'https://example.test/scenario.webm' }] });
 
     const response = await POST(makeRequest());
 
@@ -207,8 +226,8 @@ describe('POST /api/roleplay/start race protection', () => {
     expect(response.status).toBe(200);
     expect(m.sessionUpdateMany).not.toHaveBeenCalled();
     expect(m.sessionFindUnique).toHaveBeenCalledWith({
-      where: { id: 'session-1' },
-      select: { status: true },
+      where: { id: 'session-1', recruitmentCandidateId: 5, scenarios: { some: {}, none: { baseAudioUrl: '' } } },
+      select: { status: true, scenarios: { select: { baseAudioUrl: true } } },
     });
     const update = m.accessUpdate.mock.calls[0][0];
     expect(update.data.startedAt).toBe(originalStartedAt);
