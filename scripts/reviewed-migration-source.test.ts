@@ -37,9 +37,12 @@ describe('reviewed migration transaction boundaries', () => {
 
   it('keeps the review ahead of connection creation and executes only the reviewed copy', () => {
     const runner = readFileSync('scripts/run-migration.ts','utf8');
-    expect(runner.indexOf('const executionSql = prepareReviewedMigrationSql(')).toBeGreaterThan(runner.indexOf('if (!apply)'));
-    expect(runner.indexOf('const executionSql = prepareReviewedMigrationSql(')).toBeLessThan(runner.indexOf('const client = new Client('));
-    expect(runner).toContain('await client.query(executionSql)');
+    expect(runner.indexOf('prepareReviewedMigrationSql(reviewedPath, sql)')).toBeGreaterThan(runner.indexOf('if (!apply)'));
+    expect(runner.indexOf('prepareReviewedMigrationSql(reviewedPath, sql)')).toBeLessThan(runner.indexOf('const client = new Client('));
+    expect(runner).toContain('await executeReviewedMigrationTransaction(client, reviewedPath, sql)');
+    const transaction = readFileSync('scripts/reviewed-migration-source.ts','utf8');
+    expect(transaction).toContain('const executionSql = prepareReviewedMigrationSql(path, source)');
+    expect(transaction).toContain('await client.query(executionSql)');
     expect(runner).not.toContain('await client.query(sql)');
   });
 });
