@@ -85,9 +85,16 @@ describe('reviewed migration uncertain COMMIT', () => {
     expect(calls).toEqual([]);
   });
 
-  it.each([{ command: 'ROLLBACK' }, { command: 'SELECT' }, {}, undefined, null, [{ command: 'COMMIT' }]])(
+  it.each([
+    { response: { command: 'ROLLBACK' } },
+    { response: { command: 'SELECT' } },
+    { response: {} },
+    { response: undefined },
+    { response: null },
+    { response: [{ command: 'COMMIT' }] },
+  ])(
     'requires an explicit COMMIT command tag (%j)',
-    async (response) => {
+    async ({ response }) => {
       const calls: string[] = [];
       const client = { async query(sql: string) {
         calls.push(sql);
