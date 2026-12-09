@@ -73,12 +73,13 @@ describe('isolated legacy signed read composition', () => {
     }
   });
   it('rejects partial, encoded, incorrect MIME, incorrect size and mismatched response URL', async () => {
-    for (const init of [
+    const invalidResponses: ResponseInit[] = [
       { status: 206, headers: { 'content-type': 'audio/mpeg', 'content-range': 'bytes 0-1/10' } },
       { headers: { 'content-type': 'audio/mpeg', 'content-encoding': 'gzip' } },
       { headers: { 'content-type': 'text/html' } },
       { headers: { 'content-type': 'audio/mpeg', 'content-length': '1' } },
-    ]) {
+    ];
+    for (const init of invalidResponses) {
       const ports = fixture();
       ports.request.mockImplementationOnce(async url => response(String(url), bytes, init));
       expect((await inspect(scope(), ports)).status).toBe('UNVERIFIED');
