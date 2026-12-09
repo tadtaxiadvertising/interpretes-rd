@@ -1,7 +1,7 @@
 // @vitest-environment node
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
-import { prepareReviewedMigrationSql, reviewedMigrationSources, MigrationSourceReviewError } from './reviewed-migration-source';
+import { prepareReviewedMigrationSql, reviewedMigrationSources, MigrationSourceReviewError, executeReviewedMigrationTransaction, MigrationCommitUncertainError } from './reviewed-migration-source';
 
 describe('reviewed migration transaction boundaries', () => {
   it('binds all nine frozen workflow files and the historical candidate migration to exact bytes', () => {
@@ -44,5 +44,51 @@ describe('reviewed migration transaction boundaries', () => {
     expect(transaction).toContain('const executionSql = prepareReviewedMigrationSql(path, source)');
     expect(transaction).toContain('await client.query(executionSql)');
     expect(runner).not.toContain('await client.query(sql)');
+  });
+});
+
+describe('reviewed migration uncertain COMMIT', () => {
+  const entry = reviewedMigrationSources.find(item => item.wrapped)!;
+  const source = readFileSync(entry.path, 'utf8');
+  const executionSql = prepareReviewedMigrationSql(entry.path, source);
+  const lock = 'SELECT pg_advisory_xact_lock(194, 20261105)';
+
+  it('preserves pre-COMMIT errors even if rollback cleanup fails', async () => {
+    const failure = new Error('synthetic SQL failure');
+    const calls: string[] = [];
+    const client = { async query(sql: string) {
+      calls.push(sql);
+      if (sql === executionSql) throw failure;
+      if (sql === 'ROLLBACK') throw new Error('synthetic cleanup failure');
+    } };
+    await expect(executeReviewedMigrationTransaction(client, entry.path, source)).rejects.toBe(failure);
+    expect(calls).toEqual(['BEGIN', lock, executionSql, 'ROLLBACK']);
+  });
+
+  it('never retries a failed COMMIT and preserves uncertainty even when rollback fails', async () => {
+    const calls: string[] = [];
+    const client = { async query(sql: string) {
+      calls.push(sql);
+      if (sql === 'COMMIT') throw new Error('synthetic connection loss');
+      if (sql === 'ROLLBACK') throw new Error('synthetic cleanup failure');
+    } };
+    await expect(executeReviewedMigrationTransaction(client, entry.path, source))
+      .rejects.toBeInstanceOf(MigrationCommitUncertainError);
+    expect(calls).toEqual(['BEGIN', lock, executionSql, 'COMMIT', 'ROLLBACK']);
+  });
+
+  it('does not query the database for unreviewed SQL', async () => {
+    const calls: string[] = [];
+    const client = { async query(sql: string) { calls.push(sql); } };
+    await expect(executeReviewedMigrationTransaction(client, entry.path, source + '\n'))
+      .rejects.toBeInstanceOf(MigrationSourceReviewError);
+    expect(calls).toEqual([]);
+  });
+
+  it('does not retry or roll back an acknowledged COMMIT', async () => {
+    const calls: string[] = [];
+    const client = { async query(sql: string) { calls.push(sql); } };
+    await executeReviewedMigrationTransaction(client, entry.path, source);
+    expect(calls).toEqual(['BEGIN', lock, executionSql, 'COMMIT']);
   });
 });
