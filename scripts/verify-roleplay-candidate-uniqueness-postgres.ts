@@ -19,7 +19,11 @@ async function sqlState(action: () => Promise<unknown>): Promise<string | undefi
 /** Test the exact historical migration, only inside the random CI database
  * owned and destroyed by verify-roleplay-upload-reservations-migration.ts.
  * Never pass a production/shared database or an existing application table. */
-export async function verifyRoleplayCandidateUniqueness(first: Client, second: Client) {
+export async function verifyRoleplayCandidateUniqueness(
+  first: Client,
+  second: Client,
+  makeDisconnectWriter: () => Client,
+) {
   const identity = async (db: Client) => (await db.query<{ name: string; clean: boolean }>(
     "SELECT current_database() AS name, to_regclass('public.roleplay_sessions') IS NULL AND to_regtype('public.\"RoleplayStatus\"') IS NULL AS clean"
   )).rows[0];
@@ -82,6 +86,74 @@ export async function verifyRoleplayCandidateUniqueness(first: Client, second: C
       await readCandidateIndexEvidence(client), expectedPredicate,
     );
     check(await verdict(second) === 'absent', 'Expected absent index before runner rehearsal');
+    // Terminate only a newly created, explicitly identified CI backend.
+    // The existing observer and fixture writer must remain usable.
+    const disconnectWriter = makeDisconnectWriter();
+    // pg may emit an asynchronous error as well as rejecting the query.
+    // Attach before connect; the actual runner outcome is asserted below.
+    disconnectWriter.on('error', () => undefined);
+    let disconnectObserved = false;
+    let commitQueryAttempted = false;
+    let disconnectOutcome: unknown;
+    try {
+      await disconnectWriter.connect();
+      await disconnectWriter.query("SET statement_timeout='10s'");
+      const target = (await disconnectWriter.query<{
+        pid: number; db: string; app: string; started: string;
+      }>(`
+        SELECT pid, datname AS db, application_name AS app, backend_start::text AS started
+        FROM pg_catalog.pg_stat_activity WHERE pid = pg_backend_pid()
+      `)).rows[0];
+      const observer = (await second.query<{ pid: number; db: string }>(
+        'SELECT pg_backend_pid() AS pid, current_database() AS db',
+      )).rows[0];
+      check(target && observer && target.db === a.name && observer.db === a.name &&
+        /^rp_upload_ci_[0-9a-f]{12}$/.test(target.db) &&
+        /^ci_migration_disconnect_[0-9a-f-]{36}$/.test(target.app) &&
+        Number.isSafeInteger(target.pid) && target.pid > 0 && target.pid !== observer.pid &&
+        typeof target.started === 'string' && target.started.length > 0,
+        'Disposable disconnect backend identity not verified');
+      const port = {
+        async query(sql: string) {
+          if (sql === 'COMMIT') {
+            check(await indexPresent(disconnectWriter) === true, 'Disconnect fixture DDL missing inside writer');
+            check(await verdict(second) === 'absent' && await canAcquire() === false,
+              'Disconnect fixture committed or released its lock prematurely');
+            // PostgreSQL 16 CI only: wait for the exact target backend to exit.
+            // No broad session termination or caller-provided PID is allowed.
+            const terminated = await second.query<{ terminated: boolean }>(`
+              SELECT pg_catalog.pg_terminate_backend(pid, 5000) AS terminated
+              FROM pg_catalog.pg_stat_activity
+              WHERE pid = $1 AND datname = current_database()
+                AND datname = $2 AND application_name = $3
+                AND backend_start::text = $4 AND pid <> pg_backend_pid()
+                AND backend_type = 'client backend'
+            `, [target.pid, target.db, target.app, target.started]);
+            check(terminated.rows.length === 1 && terminated.rows[0]?.terminated === true,
+              'Exact disposable writer termination not confirmed');
+            disconnectObserved = true;
+            commitQueryAttempted = true;
+          }
+          // This is the real pg Client, not a synthetic rejected COMMIT promise.
+          return disconnectWriter.query(sql);
+        },
+      };
+      try { await executeReviewedMigrationTransaction(port, path, migration); }
+      catch (error) { disconnectOutcome = error; }
+      check(disconnectObserved && commitQueryAttempted &&
+        disconnectOutcome instanceof MigrationCommitUncertainError,
+        'Real disconnected client did not produce uncertain COMMIT outcome');
+      check(await verdict(second) === 'absent', 'Disconnected transaction retained DDL');
+      check(await canAcquire() === true, 'Disconnected transaction retained migration lock');
+      const rows = (await second.query('SELECT * FROM public.roleplay_sessions ORDER BY id')).rows;
+      check(JSON.stringify(rows) === JSON.stringify(originalRows), 'Disconnected transaction changed fixture rows');
+      check((await first.query('SELECT 1 AS alive')).rows[0]?.alive === 1,
+        'Unrelated fixture connection was interrupted');
+    } finally {
+      await disconnectWriter.end().catch(() => undefined);
+    }
+    console.log('Reviewed migration runner verified: actual isolated backend termination before COMMIT, uncertain outcome, rollback, lock release and fixture conservation.');
+
     for (const mode of ['before-commit', 'rollback-tag', 'lost-ack', 'success'] as const) {
       let observedBoundary = false;
       let observedRollbackTag = false;
