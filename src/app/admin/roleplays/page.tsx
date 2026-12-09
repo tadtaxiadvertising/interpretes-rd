@@ -8,6 +8,7 @@ import {
   boundAdminRoleplayPage, buildAdminRoleplayWhere, parseAdminRoleplayFilters,
   type AdminRoleplayFilters, type AdminRoleplaySearchParams,
 } from '@/lib/admin-roleplays-list';
+import { hasCandidateRoleplayStartAudio } from '@/lib/roleplay/candidate-start-readiness';
 import { SessionActions } from '@/components/admin/SessionActions';
 import { cn, formatDate } from '@/lib/utils';
 
@@ -52,6 +53,7 @@ async function getRoleplays(filters: AdminRoleplayFilters) {
         interpreter: { select: { id: true, name: true, externalId: true, emailCorporativo: true } },
         recruitmentCandidate: { select: { id: true, name: true, email: true } },
         qaScore: { select: { id: true, totalScore: true, criticalError: true } },
+        scenarios: { select: { baseAudioUrl: true } },
       },
     });
     const counts = Object.fromEntries(statusGroups.map((entry) => [entry.status, entry._count._all])) as Record<string, number>;
@@ -99,6 +101,13 @@ export default async function AdminRoleplaysPage({
   const filters = parseAdminRoleplayFilters(await searchParams);
   const result = await getRoleplays(filters);
   const roleplays = result.data;
+  // Advisory only: do not treat nonempty references as verified playback.
+  // Draft reservations and historical terminal attempts are not incidents.
+  const incompleteCandidates = new Set(roleplays.filter(session =>
+    session.recruitmentCandidateId != null &&
+    ['INVITED', 'STARTED', 'IN_PROGRESS'].includes(session.status) &&
+    !hasCandidateRoleplayStartAudio(session.scenarios)
+  ).map(session => session.id));
   const count = (status: string) => result.counts[status] ?? 0;
   const activeCount = ['DRAFT', 'INVITED', 'STARTED', 'IN_PROGRESS'].reduce((total, status) => total + count(status), 0);
   const awaitingReviewCount = count('SUBMITTED') + count('UNDER_REVIEW');
@@ -214,6 +223,20 @@ export default async function AdminRoleplaysPage({
         )}
       </section>
 
+      {!result.error && filters.page <= totalPages && incompleteCandidates.size > 0 && (
+        <aside aria-label="Ejercicios incompletos" className="rounded-2xl border border-amber-500/30 bg-amber-500/10 p-4 flex gap-3">
+          <AlertTriangle size={20} aria-hidden="true" className="mt-0.5 shrink-0 text-[var(--theme-warning)]" />
+          <div>
+            <p className="font-semibold text-[var(--foreground)]">
+              {incompleteCandidates.size} {incompleteCandidates.size === 1 ? 'ejercicio requiere' : 'ejercicios requieren'} revisión en esta página
+            </p>
+            <p className="mt-1 text-sm text-[var(--text-secondary)]">
+              Faltan escenarios o referencias de audio base. Revisa el expediente, el acceso y las respuestas antes de cancelar o reasignar. El estado original se conserva.
+            </p>
+          </div>
+        </aside>
+      )}
+
       <section className="glass rounded-3xl overflow-hidden">
         <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[var(--border)] p-4 sm:p-6">
           <div>
@@ -279,6 +302,12 @@ export default async function AdminRoleplaysPage({
                       <span className={cn('px-3 py-1 rounded-full text-xs font-bold', statusColors[session.status] ?? 'bg-slate-500/10 text-[var(--text-secondary)]')}>
                         {ROLEPLAY_STATUS_LABELS[session.status] ?? "Estado desconocido"}
                       </span>
+                      {incompleteCandidates.has(session.id) && (
+                        <p className="mt-2 flex items-center gap-1 text-xs font-semibold text-[var(--theme-warning)]">
+                          <AlertTriangle size={14} aria-hidden="true" className="shrink-0" />
+                          Audio base incompleto
+                        </p>
+                      )}
                     </td>
                     <td className="py-5 px-4 text-sm text-[var(--text-secondary)]">{formatDate(session.createdAt)}</td>
                     <td className="py-5 px-4">
