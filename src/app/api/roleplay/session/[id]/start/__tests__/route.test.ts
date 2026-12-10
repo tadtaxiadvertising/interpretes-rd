@@ -79,6 +79,45 @@ describe('POST /api/roleplay/session/[id]/start', () => {
     expect(m.actorFromBearer).not.toHaveBeenCalled();
   });
 
+  // Preserve the historical direct-start and resume success envelopes,
+  // including the boolean resumed field consumed by existing clients.
+  it.each([
+    { status: 'DRAFT', expectedStatus: 'STARTED', resumed: false },
+    { status: 'STARTED', expectedStatus: 'STARTED', resumed: true },
+    { status: 'IN_PROGRESS', expectedStatus: 'IN_PROGRESS', resumed: true },
+  ])('preserves the direct candidate response contract for $status', async ({ status, expectedStatus, resumed }) => {
+    m.session = { ...CANDIDATE_SESSION, status };
+    m.identity = { role: 'candidate', interpreterId: null, candidateId: 5 };
+    m.applicationFindUnique.mockResolvedValue({ status: 'ROLEPLAY_PENDING' });
+    const response = await POST(makeRequest('sess-1'), { params });
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({
+      success: true, data: { sessionId: 'sess-1', status: expectedStatus, resumed },
+    });
+    expect(response.headers.get('Cache-Control')).toBe('private, no-store');
+    expect(response.headers.get('Vary')).toBe('Cookie, Authorization');
+    expect(m.updateMany).toHaveBeenCalledTimes(resumed ? 0 : 1);
+    expect(m.accessUpdateMany).toHaveBeenCalledTimes(resumed ? 0 : 1);
+  });
+
+  it.each(['DRAFT', 'STARTED', 'IN_PROGRESS'])('rejects partially incomplete candidate audio in $status without side effects', async (status) => {
+    m.session = { ...CANDIDATE_SESSION, status, scenarios: [
+      { baseAudioUrl: 'https://example.test/scenario.webm' },
+      { baseAudioUrl: '   ' },
+    ] };
+    m.identity = { role: 'candidate', interpreterId: null, candidateId: 5 };
+    m.applicationFindUnique.mockResolvedValue({ status: 'ROLEPLAY_PENDING' });
+    const response = await POST(makeRequest('sess-1'), { params });
+    expect(response.status).toBe(409);
+    expect(await response.json()).toEqual({
+      success: false, error: 'Tu ejercicio de Roleplay está incompleto. Contacta al equipo de reclutamiento.',
+    });
+    expect(response.headers.get('Cache-Control')).toBe('private, no-store');
+    expect(response.headers.get('Vary')).toBe('Cookie, Authorization');
+    expect(m.updateMany).not.toHaveBeenCalled();
+    expect(m.accessUpdateMany).not.toHaveBeenCalled();
+  });
+
   it('rejects an invalid explicit Bearer before loading or mutating a session', async () => {
     const res = await POST(makeRequest(undefined, 'Bearer invalid'), { params });
     expect(res.status).toBe(401);
