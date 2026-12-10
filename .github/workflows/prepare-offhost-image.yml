@@ -132,7 +132,9 @@ jobs:
             exit 1
           fi
           remote_digest="$(docker buildx imagetools inspect --format '{{.Manifest.Digest}}' "$OFFHOST_IMAGE")"
-          verified_ref="$(node scripts/ci/verify-published-image-digest.mjs "$OFFHOST_IMAGE" "$push_log" "$remote_digest")"
+          receipt_dir="$(mktemp -d)"
+          verified_ref="$(node scripts/ci/verify-published-image-digest.mjs --receipt "$OFFHOST_IMAGE" "$push_log" "$remote_digest" "$receipt_dir/publication-receipt.json")"
+          printf 'OFFHOST_RECEIPT_PATH=%s\n' "$receipt_dir/publication-receipt.json" >> "$GITHUB_ENV"
           {
             echo '## Verified registry image (not deployed)'
             printf 'Component: %s\n' "$COMPONENT"
@@ -141,3 +143,11 @@ jobs:
             printf 'Immutable content reference: %s\n' "$verified_ref"
             echo 'No deployment or VPS connection was attempted.'
           } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Retain verified registry publication receipt
+        uses: actions/upload-artifact@v4
+        with:
+          name: offhost-publication-${{ inputs.component }}-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ env.OFFHOST_RECEIPT_PATH }}
+          if-no-files-found: error
+          retention-days: 90
