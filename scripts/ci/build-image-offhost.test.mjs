@@ -4,7 +4,7 @@ import { readFileSync, mkdtempSync, writeFileSync, mkdirSync, rmSync, chmodSync 
 import { tmpdir } from 'node:os';
 import { resolve, join } from 'node:path';
 import { spawnSync } from 'node:child_process';
-import { verifiedImageReference, verifyPublicationImageIdentity } from './verify-published-image-digest.mjs';
+import { verifiedImageReference, verifyPublicationImageIdentity, createPublicationReceipt } from './verify-published-image-digest.mjs';
 import { validatePublicBuildInputs } from './validate-public-build-inputs.mjs';
 
 const workflow = readFileSync('.github/workflows/prepare-offhost-image.yml', 'utf8');
@@ -306,4 +306,64 @@ test('offline worker image verifier rejects invalid arguments and any failed Doc
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test('publication receipt binds exact component, revision, run, attempt and registry digest without private input', () => {
+  const env = {
+    GITHUB_ACTIONS:'true', RUNNER_ENVIRONMENT:'github-hosted',
+    GITHUB_EVENT_NAME:'workflow_dispatch', GITHUB_REF:'refs/heads/main',
+    GITHUB_REPOSITORY:'Test/Example', GITHUB_SHA:'A'.repeat(40),
+    GITHUB_RUN_ID:'123', GITHUB_RUN_ATTEMPT:'2', COMPONENT:'worker',
+    GITHUB_TOKEN:'fixture-private-token',
+  };
+  const tag = 'sha-' + 'a'.repeat(40) + '-run-123-attempt-2';
+  const image = 'ghcr.io/test/example-worker:' + tag;
+  const digest = 'sha256:' + 'b'.repeat(64);
+  const log = 'fixture-private-log' + String.fromCharCode(10) + tag + ': digest: ' + digest + ' size: 100';
+  const expected = {
+    schemaVersion:1, evidence:'MATCHING_PUSH_AND_REGISTRY_DIGEST', repository:'test/example',
+    component:'worker', buildId:'a'.repeat(40), runId:'123', runAttempt:'2',
+    tag:image, digest, reference:'ghcr.io/test/example-worker@' + digest,
+    deploymentAuthorized:false, rollbackAuthorized:false,
+  };
+  assert.deepEqual(createPublicationReceipt(image, log, digest, env), expected);
+  assert.doesNotMatch(JSON.stringify(expected), /fixture-private/);
+  assert.throws(() => createPublicationReceipt(image, log, 'sha256:' + 'c'.repeat(64), env));
+  assert.throws(() => createPublicationReceipt(image, log, digest, {...env,GITHUB_RUN_ATTEMPT:'3'}));
+  assert.throws(() => createPublicationReceipt(image, log, digest, {...env,COMPONENT:'api'}));
+  const root = mkdtempSync(join(tmpdir(),'publication-receipt-ci-'));
+  try {
+    const input = join(root,'push.log');
+    const output = join(root,'receipt.json');
+    writeFileSync(input,log);
+    const run = (ref, remote) => spawnSync(process.execPath, [
+      'scripts/ci/verify-published-image-digest.mjs','--receipt',ref,input,remote,output,
+    ], {env,encoding:'utf8',timeout:5000});
+    const failed = run(image,'sha256:'+'c'.repeat(64));
+    assert.equal(failed.status,78);
+    assert.throws(() => readFileSync(output));
+    assert.doesNotMatch(failed.stdout+failed.stderr,/fixture-private/);
+    const passed = run(image,digest);
+    assert.equal(passed.status,0);
+    assert.equal(passed.stdout.trim(),expected.reference);
+    assert.deepEqual(JSON.parse(readFileSync(output,'utf8')),expected);
+    assert.equal(run(image,digest).status,78);
+    assert.deepEqual(JSON.parse(readFileSync(output,'utf8')),expected);
+  } finally { rmSync(root,{recursive:true,force:true}); }
+});
+
+test('only manual publication retains the validated receipt, not the push log', () => {
+  const build = workflow.split('  build-only:' + String.fromCharCode(10))[1].split('  publish-ghcr:' + String.fromCharCode(10))[0];
+  const publish = workflow.split('  publish-ghcr:' + String.fromCharCode(10))[1];
+  assert.ok(!build.includes('actions/upload-artifact'));
+  const receipt = publish.indexOf('verify-published-image-digest.mjs --receipt');
+  const push = publish.indexOf('docker push "$OFFHOST_IMAGE"');
+  const upload = publish.indexOf('actions/upload-artifact@v4');
+  assert.ok(push >= 0 && receipt > push && upload > receipt);
+  const artifact = publish.slice(upload);
+  assert.ok(artifact.includes('path: ' + '$' + '{{ env.OFFHOST_RECEIPT_PATH }}'));
+  assert.ok(artifact.includes('if-no-files-found: error'));
+  assert.ok(artifact.includes('retention-days: 90'));
+  assert.ok(artifact.includes('github.run_attempt'));
+  assert.doesNotMatch(artifact,/push_log|GHCR_TOKEN|GITHUB_TOKEN|always\(\)/);
 });
