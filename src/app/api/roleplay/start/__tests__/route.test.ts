@@ -88,6 +88,43 @@ describe('POST /api/roleplay/start race protection', () => {
     expect(m.setCookie).toHaveBeenCalled();
   });
 
+  // The registered historical frontend revision returned this exact success
+  // envelope. Preserve its keys while adding the stricter candidate gate.
+  it('preserves the historical invitation response contract for a complete exercise', async () => {
+    vi.stubEnv('ROLEPLAY_BILINGUAL_OPENING_API_ENABLED', 'false');
+    vi.stubEnv('NEXT_PUBLIC_SUPABASE_URL', '');
+    const response = await POST(makeRequest());
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({
+      success: true, data: { sessionId: 'session-1', baseAudioUrl: 'https://example.test/base.webm' },
+    });
+    expect(response.headers.get('Cache-Control')).toBe('private, no-store');
+    expect(response.headers.get('Vary')).toBe('Cookie, Authorization');
+    expect(m.setCookie).toHaveBeenCalledWith('roleplay_session', 'session-1', expect.objectContaining({
+      httpOnly: true, sameSite: 'lax', path: '/',
+    }));
+  });
+
+  it('returns a private historical error envelope for a partially incomplete exercise', async () => {
+    const access = await m.accessFindUnique();
+    m.accessFindUnique.mockResolvedValueOnce({
+      ...access, session: { ...access.session, scenarios: [
+        { baseAudioUrl: 'https://example.test/scenario.webm' },
+        { baseAudioUrl: '   ' },
+      ] },
+    });
+    const response = await POST(makeRequest());
+    expect(response.status).toBe(409);
+    expect(await response.json()).toEqual({
+      success: false, error: 'Tu ejercicio de Roleplay está incompleto. Contacta al equipo de reclutamiento.',
+    });
+    expect(response.headers.get('Cache-Control')).toBe('private, no-store');
+    expect(response.headers.get('Vary')).toBe('Cookie, Authorization');
+    expect(m.sessionUpdateMany).not.toHaveBeenCalled();
+    expect(m.accessUpdate).not.toHaveBeenCalled();
+    expect(m.setCookie).not.toHaveBeenCalled();
+  });
+
   it('rejects an invalid explicit Bearer before reading or changing invitations', async () => {
     const res = await POST(makeRequest('secret-token', 'Bearer invalid'));
     expect(res.status).toBe(401);
