@@ -405,6 +405,9 @@ jobs:
       - name: Build dedicated Roleplay audio worker image
         run: docker build --file Dockerfile.worker --build-arg GIT_SHA="$GITHUB_SHA" --tag roleplay-audio-worker:ci .
 
+      - name: Verify exact worker image offline on main CI
+        run: bash scripts/ci/verify-worker-image-offline.sh roleplay-audio-worker:ci "$GITHUB_SHA"
+
       - name: Prepare standalone static assets for E2E
         run: |
           # Next.js standalone output intentionally omits these directories.
