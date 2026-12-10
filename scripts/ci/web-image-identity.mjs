@@ -43,7 +43,10 @@ export function collectCompiledTree(component, appRoot) {
       const names = readdirSync(path).sort();
       if (names.length > limits.nodes - nodes) throw new Error('TREE_LIMIT');
       for (const name of names) {
-        if (!name || name === '.' || name === '..' || /[\\x00-\\x1f\\x7f\\ufffd]/.test(name))
+        if (!name || name === '.' || name === '..' || Array.from(name).some(character => {
+          const code = character.codePointAt(0);
+          return code < 32 || code === 127 || code === 0xfffd;
+        }))
           throw new Error('INVALID_TREE_NAME');
         visit(relative + '/' + name, depth + 1);
       }
