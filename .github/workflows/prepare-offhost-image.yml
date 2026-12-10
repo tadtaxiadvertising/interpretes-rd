@@ -101,7 +101,7 @@ jobs:
           GITHUB_TOKEN: ${{ github.token }}
         run: bash scripts/ci/build-image-offhost.sh "$COMPONENT"
       # A long image build may outlive another push to main. Re-check all
-      # seven required workflows and branch SHA immediately before registry write.
+      # eight required workflows and branch SHA immediately before registry write.
       - name: Recheck approved main SHA before GHCR publication
         env:
           GITHUB_TOKEN: ${{ github.token }}

@@ -17,6 +17,7 @@ export const SPECIALIZED_WORKFLOWS = Object.freeze([
   '.github/workflows/safe-build-log-summary.yml',
   '.github/workflows/transcription-postgres.yml',
   '.github/workflows/roleplay-library-topics-postgres.yml',
+  '.github/workflows/isolated-candidate-backup-restore.yml',
 ]);
 
 const shaPattern = /^[0-9a-f]{40}$/i;

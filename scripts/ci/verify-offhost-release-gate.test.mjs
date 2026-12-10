@@ -14,9 +14,9 @@ const evidence = (overrides = {}) => ({
   expectedSha: sha, branchSha: sha, workflowRuns: passes, totalCount: passes.length, ...overrides,
 });
 
-test('approves the current main SHA only when all seven exact push workflows are green', () => {
+test('approves the current main SHA only when all eight exact push workflows are green', () => {
   assert.deepEqual(assessOffhostApproval(evidence()), { ok: true, code: 'APPROVED' });
-  assert.equal(allRequired.length, 7);
+  assert.equal(allRequired.length, 8);
   for (const required of allRequired) {
     assert.equal(assessOffhostApproval(evidence({
       workflowRuns: passes.filter(run => run.path !== required),
@@ -35,6 +35,22 @@ test('does not treat pending or failed newer attempt as an earlier success', () 
       workflowRuns: [...passes, newer], totalCount: passes.length + 1,
     })).code, 'CHECK_NOT_GREEN');
   }
+});
+
+test('requires isolated restore evidence independently of all other checks', () => {
+  const restore = '.github/workflows/isolated-candidate-backup-restore.yml';
+  assert.ok(SPECIALIZED_WORKFLOWS.includes(restore));
+  const others = passes.filter(run => run.path !== restore);
+  const assess = (...extra) => assessOffhostApproval(evidence({
+    workflowRuns: [...others, ...extra], totalCount: others.length + extra.length,
+  }));
+  assert.equal(others.length, 7);
+  assert.equal(assess().code, 'MISSING_CHECK');
+  assert.equal(assess({ ...goodRun(restore, 100), event: 'pull_request' }).code, 'MISSING_CHECK');
+  assert.equal(assess({ ...goodRun(restore, 100), head_sha: 'b'.repeat(40) }).code, 'MISSING_CHECK');
+  assert.equal(assess({ ...goodRun(restore, 100), conclusion: 'failure' }).code, 'CHECK_NOT_GREEN');
+  assert.equal(assess(goodRun(restore, 100), { ...goodRun(restore, 101), status: 'queued', conclusion: null }).code, 'CHECK_NOT_GREEN');
+  assert.equal(assess(goodRun(restore, 100)).code, 'APPROVED');
 });
 
 test('blocks pending or failed specialized checks for the exact main SHA', () => {
