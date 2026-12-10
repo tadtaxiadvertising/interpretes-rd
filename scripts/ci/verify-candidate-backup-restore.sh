@@ -120,4 +120,19 @@ if pg_restore --exit-on-error --single-transaction --no-owner --no-acl \
   exit 1
 fi
 [[ "$(query ci_backup_rejected -Atc "SELECT to_regclass('public.roleplay_sessions') IS NULL AND to_regclass('public._prisma_migrations') IS NULL AND to_regtype('public.\"RoleplayStatus\"') IS NULL")" == t ]]
-echo 'Isolated PostgreSQL 16 restore verified: checksum, rows, history, index, enum, uniqueness, rejected truncated archive and unchanged source.'
+# A valid archive can also fail against an incompatible target. Verify the
+# single-transaction restore preserves the pre-existing synthetic sentinel
+# and leaves no partially restored history, type or index.
+query ci_backup_rejected <<'SQL'
+CREATE TABLE public.roleplay_sessions (id text PRIMARY KEY);
+INSERT INTO public.roleplay_sessions VALUES ('ci-sentinel');
+SQL
+if pg_restore --exit-on-error --single-transaction --no-owner --no-acl \
+    --dbname=ci_backup_rejected "$archive" >/dev/null 2>&1; then
+  echo 'Incompatible restore target unexpectedly accepted.' >&2
+  exit 1
+fi
+[[ "$(query ci_backup_rejected -Atc "SELECT id FROM public.roleplay_sessions")" == ci-sentinel ]]
+[[ "$(query ci_backup_rejected -Atc "SELECT to_regclass('public._prisma_migrations') IS NULL AND to_regclass('public.roleplay_candidate_active_session_key') IS NULL AND to_regtype('public.\"RoleplayStatus\"') IS NULL")" == t ]]
+[[ "$(snapshot ci_backup_source)" == "$before" ]]
+echo 'Isolated PostgreSQL 16 restore verified: checksum, rows, history, index, enum, uniqueness, truncated archive rejection, atomic conflict failure and unchanged source.'
