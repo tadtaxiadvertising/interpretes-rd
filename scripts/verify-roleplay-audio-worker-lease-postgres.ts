@@ -1,5 +1,8 @@
 import assert from 'node:assert/strict';
 import { randomBytes } from 'node:crypto';
+import { fork } from 'node:child_process';
+import { resolve } from 'node:path';
+import { setTimeout as delay } from 'node:timers/promises';
 import { readFile } from 'node:fs/promises';
 import { Client } from 'pg';
 import { PrismaClient } from '@prisma/client';
@@ -7,6 +10,51 @@ import { PrismaPg } from '@prisma/adapter-pg';
 import { readRoleplayCreationCiTarget } from './roleplay-creation-ci-target.mjs';
 import { executeReviewedMigrationTransaction } from './reviewed-migration-source';
 import { claimRoleplayAudioJob, completeRoleplayAudioJobIfLeaseOwned, renewRoleplayAudioHeartbeat } from '../src/lib/roleplay-audio-worker-lease';
+
+/** Send signals only to our own forked fixture, never a supplied PID. */
+async function exerciseSignalChild(
+  database: string, owner: 'ci-signal-graceful' | 'ci-signal-crash',
+  exercise: (child: ReturnType<typeof fork>, waitMessage: (message: string) => Promise<void>) => Promise<void>,
+) {
+  const child = fork(resolve('scripts/ci-audio-worker-signal-child.ts'), [], {
+    execArgv: ['--import', 'tsx'],
+    env: {
+      CI: 'true', NODE_ENV: 'test', DATABASE_URL: process.env.DATABASE_URL,
+      CI_AUDIO_SIGNAL_DATABASE: database, CI_AUDIO_SIGNAL_OWNER: owner,
+    },
+    stdio: ['ignore', 'ignore', 'ignore', 'ipc'],
+  });
+  const messages: string[] = [];
+  let failure = false;
+  let exited: { code: number | null; signal: NodeJS.Signals | null } | undefined;
+  child.on('message', message => { if (typeof message === 'string') messages.push(message); });
+  child.on('error', () => { failure = true; });
+  child.once('exit', (code, signal) => { exited = { code, signal }; });
+  const waitFor = async (condition: () => boolean, allowExit = false) => {
+    const until = performance.now() + 15000;
+    while (!condition()) {
+      if (failure || (!allowExit && exited) || performance.now() >= until)
+        throw new Error('Signal fixture did not reach expected state');
+      await delay(25);
+    }
+  };
+  try {
+    await waitFor(() => messages.includes('claimed'));
+    await exercise(child, message => waitFor(() => messages.includes(message)));
+    await waitFor(() => exited !== undefined, true);
+    assert.deepEqual(exited, owner === 'ci-signal-graceful'
+      ? { code: 0, signal: null } : { code: null, signal: 'SIGKILL' });
+    if (owner === 'ci-signal-graceful') {
+      assert.equal(messages.filter(message => message === 'claimed').length, 1);
+      assert.ok(messages.includes('completed'));
+    } else assert.ok(!messages.includes('completed'));
+  } finally {
+    if (!exited && child.pid !== undefined) {
+      child.kill('SIGKILL');
+      await waitFor(() => exited !== undefined, true);
+    }
+  }
+}
 
 async function main() {
   const target = readRoleplayCreationCiTarget(process.env);
@@ -143,7 +191,66 @@ async function main() {
     assert.equal(await claim(second, 'ci-worker-new'), null);
     assert.equal((await missingState()).status, 'PROCESSING');
     assert.deepEqual(await state(), finished);
-    console.log('Isolated audio worker leases verified: unique source, SKIP LOCKED, bounded heartbeat rollback, stale reclaim, fenced and repeated completion, missing response rollback, exhausted claim exclusion.');
+    // Real OS signals on a fixture child using the same cycle and lease
+    // helpers. Conversion is an IPC gate; no Storage or audio is accessed.
+    await observer.query(`
+      INSERT INTO public.roleplay_scenarios VALUES ('ci-signal-first'), ('ci-signal-second');
+      INSERT INTO public.roleplay_responses (id, scenario_id, source_audio_path) VALUES
+        ('ci-signal-response-first','ci-signal-first','ci/signal-first.webm'),
+        ('ci-signal-response-second','ci-signal-second','ci/signal-second.webm');
+    `);
+    await enqueue('ci-signal-job-first', 'ci-signal-first', 'ci/signal-first.webm');
+    await enqueue('ci-signal-job-second', 'ci-signal-second', 'ci/signal-second.webm');
+    await observer.query("UPDATE public.roleplay_audio_jobs SET available_at=now()-interval '1 minute' WHERE id='ci-signal-job-first'");
+    const signalState = async (id: string) => (await observer.query(
+      'SELECT j.status::text, j.attempts, j.locked_by, j.locked_at, r.audio_status::text, r.processed_audio_path FROM public.roleplay_audio_jobs j JOIN public.roleplay_responses r ON r.scenario_id=j.scenario_id WHERE j.id=$1', [id],
+    )).rows[0];
+    await exerciseSignalChild(name, 'ci-signal-graceful', async (child, waitMessage) => {
+      assert.equal((await signalState('ci-signal-job-first')).locked_by, 'ci-signal-graceful');
+      assert.equal(child.kill('SIGTERM'), true);
+      await waitMessage('stopping');
+      assert.equal((await signalState('ci-signal-job-first')).status, 'PROCESSING');
+      await new Promise<void>((resolve, reject) => child.send('release', error => error ? reject(error) : resolve()));
+    });
+    const drained = await signalState('ci-signal-job-first');
+    assert.equal(drained.status, 'COMPLETED');
+    assert.equal(drained.audio_status, 'READY');
+    assert.equal(drained.locked_by, null);
+    assert.equal(drained.locked_at, null);
+    assert.equal(drained.processed_audio_path, 'ci/signal-graceful.mp3');
+    assert.equal(drained.attempts, 1);
+    assert.equal((await signalState('ci-signal-job-second')).status, 'PENDING');
+    assert.equal((await signalState('ci-signal-job-second')).attempts, 0);
+
+    await exerciseSignalChild(name, 'ci-signal-crash', async child => {
+      assert.equal((await signalState('ci-signal-job-second')).locked_by, 'ci-signal-crash');
+      assert.equal(child.kill('SIGKILL'), true);
+    });
+    const crashed = await signalState('ci-signal-job-second');
+    assert.equal(crashed.status, 'PROCESSING');
+    assert.equal(crashed.attempts, 1);
+    assert.equal(crashed.processed_audio_path, null);
+    assert.equal(await claim(second, 'ci-signal-recovery'), null);
+    // Age only the synthetic row, rather than changing production policy
+    // or waiting for the five-minute lease to elapse.
+    await observer.query("UPDATE public.roleplay_audio_jobs SET locked_at=now()-interval '6 minutes' WHERE id='ci-signal-job-second'");
+    const recovered = await claim(second, 'ci-signal-recovery');
+    assert.ok(recovered);
+    assert.equal(recovered.id, 'ci-signal-job-second');
+    assert.equal(recovered.attempts, 2);
+    assert.equal(await first.$transaction(tx =>
+      completeRoleplayAudioJobIfLeaseOwned(tx, recovered, 'ci-signal-crash', 'ci/signal-stale.mp3')), false);
+    assert.equal(await second.$transaction(tx =>
+      completeRoleplayAudioJobIfLeaseOwned(tx, recovered, 'ci-signal-recovery', 'ci/signal-recovered.mp3')), true);
+    const finalRecovery = await signalState('ci-signal-job-second');
+    assert.equal(finalRecovery.status, 'COMPLETED');
+    assert.equal(finalRecovery.audio_status, 'READY');
+    assert.equal(finalRecovery.processed_audio_path, 'ci/signal-recovered.mp3');
+    assert.equal(finalRecovery.locked_by, null);
+    assert.equal(finalRecovery.locked_at, null);
+    assert.deepEqual(await signalState('ci-signal-job-first'), drained);
+
+    console.log('Isolated audio worker leases verified: unique source, SKIP LOCKED, bounded heartbeat rollback, stale reclaim, fenced and repeated completion, missing response rollback, exhausted claim exclusion, real SIGTERM drain and SIGKILL recovery.');
   } finally {
     await Promise.allSettled(clients.map(client => client.$disconnect()));
     await observer.end().catch(() => undefined);
