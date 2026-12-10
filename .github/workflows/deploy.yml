@@ -92,6 +92,9 @@ jobs:
       - name: Verify component compatibility evidence contract
         run: node --test scripts/ci/component-image-compatibility-evidence.test.mjs
 
+      - name: Verify recovered publication receipts independently (offline)
+        run: node --test scripts/ci/recovery-receipt-evidence.test.mjs
+
       - name: Verify release approval gate for off-host images (offline)
         run: node --test scripts/ci/verify-offhost-release-gate.test.mjs
 
