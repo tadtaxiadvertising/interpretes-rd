@@ -22,9 +22,9 @@ const limitPages = 100;
 const limitRows = 1000;
 const validKey = (v: unknown): v is string =>
   typeof v === 'string' && v.length > 0 && v.length <= 512 &&
-  v.split('/').every(part => /^[A-Za-z0-9_.-]+$/.test(part) && part !== '.' && part !== '..');
+  v.split('/').every(part => part.length > 0 && !/[^A-Za-z0-9_.-]/.test(part) && part !== '.' && part !== '..');
 const validId = (v: unknown): v is string =>
-  typeof v === 'string' && /^[a-f0-9]{64}$/.test(v);
+  typeof v === 'string' && v.length === 64 && !/[^a-f0-9]/.test(v);
 const validManifest = (m: Manifest): boolean =>
   !!m && validId(m.scopeId) && validId(m.snapshotId) &&
   Number.isSafeInteger(m.expectedCount) && m.expectedCount >= 0 &&
