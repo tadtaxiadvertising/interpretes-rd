@@ -11,6 +11,7 @@ on:
       - prisma.config.ts
       - scripts/roleplay-audio-worker.ts
       - scripts/ci/worker-build-identity.mjs
+      - scripts/ci/verify-worker-image-offline.sh
       - src/lib/roleplay-audio-*.ts
       - src/lib/prisma.ts
       - src/lib/database-pool-config.ts
@@ -41,20 +42,4 @@ jobs:
             test ! -e /app/node_modules/.bin/vite
           '
       - name: Verify offline build identity without runtime credentials
-        run: |
-          docker run --rm --network none --read-only \
-            -e GIT_SHA=0000000000000000000000000000000000000000 \
-            -e DATABASE_URL= -e NEXT_PUBLIC_SUPABASE_URL= -e SUPABASE_SERVICE_ROLE_KEY= \
-            -e EXPECTED_BUILD_SHA="$GITHUB_SHA" --entrypoint node roleplay-audio-worker:smoke \
-            --input-type=module -e '
-              import assert from "node:assert/strict";
-              import {execFileSync} from "node:child_process";
-              import {accessSync, constants} from "node:fs";
-              assert.throws(() => accessSync("/app/dist/build-revision.json", constants.W_OK));
-              assert.throws(() => accessSync("/app/dist/roleplay-audio-worker.mjs", constants.W_OK));
-              const value = JSON.parse(execFileSync(process.execPath, ["/app/dist/worker-build-identity.mjs"], {encoding:"utf8",timeout:5000}));
-              assert.equal(value.component, "worker");
-              assert.equal(value.status, "VERIFIED_LOCAL");
-              assert.equal(value.buildId, process.env.EXPECTED_BUILD_SHA);
-              assert.match(value.bundleSha256, /^[a-f0-9]{64}$/);
-            '
+        run: bash scripts/ci/verify-worker-image-offline.sh roleplay-audio-worker:smoke "$GITHUB_SHA"
