@@ -59,3 +59,23 @@ Ambos jobs manuales (`build-only` y `publish-ghcr`) bloquean el inicio antes del
 ## Evidencia obligatoria de restauración antes de compilar
 
 El ensayo sintético de respaldo/restauración se incorpora como octavo requisito del SHA exacto de main. El workflow de restauración ejecuta en cada push a main; en PR conserva filtros específicos, incluyendo el gate y sus pruebas. Un resultado de PR, de otra revisión, omitido, pendiente, fallido o ausente no puede sustituir el resultado requerido. La aprobación operativa OFFHOST_RECOVERY_APPROVED_SHA sigue siendo independiente y no se establece en este cambio. No se añade ninguna operación de producción; una restauración sintética exitosa no acredita respaldos reales, permisos, Storage, ni permite descongelar despliegues. Los SHA anteriores sin las ocho evidencias quedan bloqueados por este contrato cuando se usa el gate actualizado.
+
+## Identidad de publicación y preparación de rollback por componente
+
+Antes de autenticarse en GHCR y nuevamente antes de docker push, el publicador exige que la referencia coincida exactamente con el repositorio del evento, componente seleccionado, SHA de main, ID de ejecución e intento. El comprobante posterior vuelve a validar esa identidad y compara los dos digests existentes. El resumen incluye componente, SHA, ejecución, intento y referencia inmutable. No acredita por sí solo que el contenido de la imagen sea correcto ni que el runtime la esté ejecutando.
+
+### Matriz de actualización (propuesta, NO-GO de producción)
+
+| Componente | Servicio Easypanel | Comprobaciones de compatibilidad antes de cambiar | Validación tras cambio autorizado |
+| --- | --- | --- | --- |
+| API | interpreters-api | Contrato HTTP con frontend actual y candidato, esquema existente, configuración privada runtime, imagen por digest | /health, /api/version según contrato real, pruebas de lectura y autenticación autorizadas |
+| Frontend | interpreters | Contrato HTTP con API actual y candidata, parámetros públicos de build, sesión, permisos y configuración runtime | Versión efectiva, navegación autenticada, acceso administrativo y candidato, consola sin secretos |
+| Worker | roleplay-audio-worker | Contrato de trabajos y estados con ambos productores, almacenamiento y permisos, idempotencia, drenado y recuperación | Identidad real de proceso/imagen, cola sin trabajos huérfanos, prueba sintética autorizada |
+
+Antes de autorizar una ventana, guardar para cada servicio la referencia exacta del digest anterior y candidato, SHA, ejecución de publicación, configuración runtime versionada por referencia privada (no valores), arquitectura, puertos, límites, método de verificación, responsable y evidencia de disponibilidad de la imagen anterior. Un SHA mostrado por Easypanel no equivale a un digest recuperable. No sustituirlo por latest, una etiqueta mutable o una reconstrucción no verificada. Si no hay imagen previa recuperable, definir y ensayar otra estrategia de recuperación antes de cualquier cambio.
+
+Probar primero en un entorno representativo desechable, incluyendo combinaciones de versiones vieja/nueva y rollback con el esquema que realmente existirá. El orden API → frontend → worker es solo una hipótesis de ensayo, no una secuencia aprobada: invertirla o exigir cambio coordinado si los contratos, claves o trabajos no admiten coexistencia. No activar nuevas funcionalidades o cambios de esquema incompatibles hasta confirmar todos los consumidores. Coordinar pausa/drenado del worker si el cambio puede afectar trabajos en curso; no cancelar ni reencolar automáticamente.
+
+En una futura ventana específicamente aprobada, cambiar como máximo un componente por vez cuando se haya probado coexistencia; comprobar salud, identidad y contratos antes del siguiente. Ante error o identidad incierta detener el avance, conservar evidencia y evaluar retorno a su referencia anterior solo si el esquema y las credenciales siguen siendo compatibles. No restaurar toda la base para revertir una imagen ni reutilizar credenciales revocadas. Si no hay rollback seguro, mantener la contención y escalar al responsable. Las modificaciones y migraciones de producción, publicación, aprobación operativa y descongelación requieren decisiones separadas.
+
+Estado de la revisión: referencias de runtime efectivas, digests anteriores recuperables, contención de Auto Deploy externo, compatibilidad real, respaldo de producción y tratamiento de credenciales aún no acreditados. La presente matriz es un procedimiento de preparación y no autoriza ninguna operación.
