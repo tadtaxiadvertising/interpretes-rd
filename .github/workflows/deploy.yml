@@ -261,6 +261,12 @@ jobs:
           CI: 'true'
         run: npx tsx scripts/verify-audio-reference-snapshot-postgres.ts
 
+      - name: Verify audio reference and object reconciliation (isolated PostgreSQL only)
+        env:
+          CI: 'true'
+          CI_AUDIO_REFERENCE_REHEARSAL: 'true'
+        run: npx vitest run src/lib/roleplay/audio-reference-inventory-postgres.test.ts
+
       - name: Verify staged Roleplay upload reservations (isolated PostgreSQL only)
         env:
           CI: 'true'
