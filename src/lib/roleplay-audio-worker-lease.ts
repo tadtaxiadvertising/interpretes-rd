@@ -1,4 +1,4 @@
-import type { Prisma } from '@prisma/client';
+import type { Prisma, PrismaClient } from '@prisma/client';
 
 export interface RoleplayAudioLeaseJob {
   id: string;
@@ -112,4 +112,26 @@ export async function completeRoleplayAudioJobIfLeaseOwned(
     throw new Error('The source response disappeared before conversion could be committed');
   }
   return true;
+}
+
+/**
+ * Bound only the periodic heartbeat transaction, not the shared pool or
+ * unrelated requests. SET LOCAL is scoped to this transaction (including
+ * on rollback). A timeout/error is intentionally propagated to the heartbeat
+ * drain; do not infer that ownership is still valid after an uncertain result.
+ */
+export async function renewRoleplayAudioHeartbeat(
+  db: Pick<PrismaClient, '$transaction'>,
+  job: RoleplayAudioLeaseJob,
+  workerId: string,
+): Promise<boolean> {
+  return db.$transaction(async tx => {
+    await tx.$executeRaw`SET LOCAL lock_timeout = '2s'`;
+    await tx.$executeRaw`SET LOCAL statement_timeout = '5s'`;
+    const renewed = await tx.roleplayAudioJob.updateMany({
+      where: { id: job.id, status: 'PROCESSING', lockedBy: workerId },
+      data: { lockedAt: new Date() },
+    });
+    return renewed.count === 1;
+  }, { maxWait: 3000, timeout: 10000 });
 }
