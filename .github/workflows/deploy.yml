@@ -424,6 +424,20 @@ jobs:
             cp -a public .next/standalone/public
           fi
 
+      - name: Verify compiled frontend tree in actual standalone artifact
+        shell: bash
+        run: |
+          node --input-type=module -e '
+            import assert from "node:assert/strict";
+            import {collectWebImageIdentity,verifyWebImageIdentity} from "./scripts/ci/web-image-identity.mjs";
+            const root=".next/standalone";
+            const revision=process.env.GITHUB_SHA;
+            const manifest=collectWebImageIdentity("frontend",revision,root);
+            assert.ok(manifest.fileCount > 4);
+            assert.equal(verifyWebImageIdentity("frontend",revision,root,manifest),true);
+            console.log("Standalone compiled tree verified.");
+          '
+
       - name: Install Playwright Chromium
         run: npx playwright install --with-deps chromium
 
