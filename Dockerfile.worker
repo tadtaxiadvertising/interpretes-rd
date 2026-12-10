@@ -37,6 +37,12 @@ RUN ./node_modules/.bin/esbuild scripts/roleplay-audio-worker.ts \
     test -s dist/roleplay-audio-worker.mjs && \
     ! grep -Fq '@/lib/' dist/roleplay-audio-worker.mjs
 
+# Embed source revision and bundle digest after compilation. Missing SHA keeps
+# existing builds runnable but their source identity explicitly unverified.
+ARG GIT_SHA
+COPY scripts/ci/worker-build-identity.mjs ./dist/worker-build-identity.mjs
+RUN node --input-type=module -e "import {writeFileSync,readFileSync} from 'node:fs'; import {createHash} from 'node:crypto'; const raw=process.env.GIT_SHA||''; const buildId=raw.length===40&&!/[^a-fA-F0-9]/.test(raw)?raw.toLowerCase():null; const bundleSha256=createHash('sha256').update(readFileSync('dist/roleplay-audio-worker.mjs')).digest('hex'); writeFileSync('dist/build-revision.json',JSON.stringify({buildId,bundleSha256}));"
+
 FROM node:22-bookworm-slim AS runner
 RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates openssl \
     && rm -rf /var/lib/apt/lists/*
@@ -69,7 +75,10 @@ ENV NODE_OPTIONS="--max-old-space-size=256"
 
 RUN groupadd --system --gid 1001 nodejs && \
     useradd --system --uid 1001 --gid nodejs --home-dir /app worker && \
-    chown -R worker:nodejs /app
+    chown -R worker:nodejs /app && \
+    chown root:root /app /app/dist /app/dist/build-revision.json /app/dist/worker-build-identity.mjs /app/dist/roleplay-audio-worker.mjs && \
+    chmod 0755 /app /app/dist && \
+    chmod 0444 /app/dist/build-revision.json /app/dist/worker-build-identity.mjs /app/dist/roleplay-audio-worker.mjs
 USER worker
 
 CMD ["node", "dist/roleplay-audio-worker.mjs"]
