@@ -77,9 +77,11 @@ case "$component" in
     ;;
 esac
 
-# Verify this specific worker build, not an earlier CI image, before publication.
+# Verify this specific component build, not an earlier CI image, before publication.
 if [[ "$component" == "worker" ]]; then
   bash scripts/ci/verify-worker-image-offline.sh "$image" "$GITHUB_SHA"
+else
+  bash scripts/ci/verify-web-image-offline.sh "$component" "$image" "$GITHUB_SHA"
 fi
 
 echo "Build completed on GitHub-hosted runner; no remote deployment was requested."
