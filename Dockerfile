@@ -73,6 +73,11 @@ COPY --from=builder --chown=nextjs:nodejs /app/certs ./certs
 RUN test -x ./node_modules/ffmpeg-static/ffmpeg && \
     ./node_modules/ffmpeg-static/ffmpeg -hide_banner -version >/dev/null
 
+# Independent offline identity; no application startup or runtime secrets.
+COPY scripts/ci/web-image-identity.mjs /opt/interpreters-image-identity.mjs
+RUN chmod 0444 /opt/interpreters-image-identity.mjs && \
+    GIT_SHA="$GIT_SHA" node /opt/interpreters-image-identity.mjs write frontend
+
 USER nextjs
 
 ARG PORT=3000

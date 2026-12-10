@@ -86,6 +86,9 @@ jobs:
       - name: Verify worker offline identity failure cases
         run: node --test scripts/ci/worker-build-identity.test.mjs
 
+      - name: Verify web image identity failure cases
+        run: node --test scripts/ci/web-image-identity.test.mjs
+
       - name: Verify component compatibility evidence contract
         run: node --test scripts/ci/component-image-compatibility-evidence.test.mjs
 
@@ -343,6 +346,9 @@ jobs:
       # Express backend. Validate its actual Dockerfile, not only Next.js.
       - name: Build dedicated interpreters-api backend image
         run: docker build --file Dockerfile.api --build-arg GIT_SHA="$GITHUB_SHA" --tag interpreters-api:ci .
+
+      - name: Verify exact API image offline
+        run: bash scripts/ci/verify-web-image-offline.sh api interpreters-api:ci "$GITHUB_SHA"
 
       - name: Verify existing password hash compatibility and runtime libraries
         shell: bash

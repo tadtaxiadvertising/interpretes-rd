@@ -77,6 +77,12 @@ ENV HOSTNAME="0.0.0.0"
 # MEMORY OPTIMIZATION: Bumped from 150 to 256 for stability
 ENV NODE_OPTIONS="--max-old-space-size=256"
 
+ARG GIT_SHA
+# Independent offline identity; no application startup or runtime secrets.
+COPY scripts/ci/web-image-identity.mjs /opt/interpreters-image-identity.mjs
+RUN chmod 0444 /opt/interpreters-image-identity.mjs && \
+    GIT_SHA="$GIT_SHA" node /opt/interpreters-image-identity.mjs write api
+
 USER apiuser
 
 # Docker Swarm/Easypanel uses the image health status for service lifecycle.
