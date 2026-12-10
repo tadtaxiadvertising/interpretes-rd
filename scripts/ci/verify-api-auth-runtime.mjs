@@ -83,6 +83,37 @@ try {
   assert.deepEqual(await version.json(), { service: 'interpreters-api', buildId: expectedBuild.toLowerCase() });
   assert.notEqual(process.env.GIT_SHA, expectedBuild);
   assert.equal((await request('/ready')).status, 'ready');
+  // Use the actual frontend HTTP wrapper, not a second imitation of it.
+  // The mounted module is reviewed source, with type-only TS syntax stripped
+  // by Node; this does not claim a browser or NextAuth session handshake.
+  const { apiClient, isApiError } = await import('./ci-frontend-api-client.ts');
+  const options = { baseUrl: origin, retryOnAuth: false, timeout: 10000 };
+  const clientLogin = await apiClient.post('/api/auth/login', { email: legacyEmail, password }, options);
+  assert.equal(clientLogin.ok, true);
+  assert.equal(clientLogin.status, 200);
+  assert.equal(clientLogin.error, null);
+  assert.equal(clientLogin.data?.success, true);
+  const clientToken = clientLogin.data?.data?.token;
+  assert.equal(typeof clientToken, 'string');
+  assert.equal(clientLogin.data?.data?.user?.role, 'INTERPRETER');
+  assert.ok(!Object.hasOwn(clientLogin.data.data.user, 'password'));
+  const bearer = { ...options, headers: { Authorization: 'Bearer ' + clientToken } };
+  const clientSession = await apiClient.get('/api/auth/me', bearer);
+  assert.equal(clientSession.ok, true);
+  assert.equal(clientSession.data?.data?.email === legacyEmail, true);
+  const forbiddenClient = await apiClient.get('/api/v1/users', bearer);
+  assert.equal(isApiError(forbiddenClient), true);
+  assert.equal(forbiddenClient.status, 403);
+  assert.equal(forbiddenClient.data, null);
+  const anonymousClient = await apiClient.get('/api/auth/me', options);
+  assert.equal(isApiError(anonymousClient), true);
+  assert.equal(anonymousClient.status, 401);
+  assert.equal(anonymousClient.data, null);
+  const wrongPassword = await apiClient.post('/api/auth/login', { email: legacyEmail, password: 'incorrect' }, options);
+  assert.equal(wrongPassword.ok, false);
+  assert.equal(wrongPassword.status, 401);
+  assert.equal(wrongPassword.data, null);
+  console.log('Frontend HTTP wrapper interoperates with compiled API: login, Bearer session, anonymous and RBAC denial.');
   const legacy = await request('/api/auth/login', { body: { email: legacyEmail, password } });
   assert.equal(legacy.success, true);
   assert.equal(legacy.data.user.role, 'INTERPRETER');
@@ -247,6 +278,13 @@ try {
     where: { id: registered.data.id },
     data: { password: await bcrypt.hash(replacement, 10), updatedAt: oldRow.updatedAt },
   });
+  const staleClient = await apiClient.get('/api/auth/me', {
+    ...options, headers: { Authorization: 'Bearer ' + renewed.data.token },
+  });
+  assert.equal(staleClient.ok, false);
+  assert.equal(staleClient.status, 401);
+  assert.equal(staleClient.data, null);
+  console.log('Frontend HTTP wrapper rejects stale Bearer session after password replacement.');
   await request('/api/auth/me', { token: renewed.data.token, status: 401 });
   await request('/api/auth/login', { body: { email: newEmail, password }, status: 401 });
   const rotated = await request('/api/auth/login', { body: { email: newEmail, password: replacement } });
