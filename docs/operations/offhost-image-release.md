@@ -105,3 +105,15 @@ La evidencia no es una firma ni una certificación de procedencia, no demuestra 
 inspectRecoveryReceipt(receipt, expected) en scripts/ci/recovery-receipt-evidence.mjs contrasta un documento ya parseado con seis campos obtenidos de evidencia independiente: repository, component, buildId, runId, runAttempt y digest. El operador no debe derivar expected del propio comprobante. Requiere formato canónico, claves exactas de datos propias, esquema v1, etiqueta y referencia por digest reconstruidas, y ambos indicadores de autorización en false. Solo devuelve REVIEW_ONLY o UNRESOLVED; registryAvailabilityVerified, provenanceVerified, deploymentAuthorized y rollbackAuthorized siempre false. No devuelve datos del documento. Las pruebas utilizan el productor real con valores sintéticos y sustituciones autoconsistentes de cada campo.
 
 Este validador no descarga artefactos, no verifica firmas, permisos, vigencia del registro, ni la autenticidad de expected; tampoco analiza el JSON crudo ni detecta claves duplicadas perdidas por el parser. La revisión posterior debe comprobar origen del artefacto y ejecución aprobada por canales independientes, disponibilidad por digest, esquema/configuración y restauración aislada. No usar datos no autenticados como autorización. CI pendiente; congelación y contención externa sin cambios.
+
+## Comprobación explícita de visibilidad del manifiesto por digest
+
+Desde una estación de operación autorizada fuera del VPS, con Docker Buildx y acceso de solo lectura a GHCR ya configurado, ejecutar:
+
+```bash
+node scripts/ci/recovery-registry-manifest.mjs --inspect-registry-read-only receipt.json expected.json
+```
+
+Los dos documentos locales deben obtenerse de fuentes independientes y autenticadas. El programa comprueba el formato y concordancia antes de consultar exclusivamente ghcr.io/tadtaxiadvertising/interpretes-rd-{frontend,api,worker}@sha256:... mediante docker buildx imagetools inspect --format '{{.Manifest.Digest}}'. No acepta etiquetas mutables, URLs arbitrarias ni otro repositorio. No hace login, pull de capas, build, push, despliegue ni conexiones al VPS. No imprime salida cruda del cliente ni datos de documentos; límite por archivo 16 KiB, tiempo de consulta 15 s y salida del cliente 16 KiB. La CLI exige modo explícito y rechaza ejecución directa bajo GitHub Actions; CI emplea exclusivamente un cliente simulado. Usar una estación de confianza y credenciales de lectura; la CLI no verifica por sí misma los permisos del cliente o la ubicación del host.
+
+MANIFEST_VISIBLE_REVIEW_ONLY acredita únicamente la respuesta coincidente del cliente para ese manifiesto en el momento de consulta; no comprueba sus capas, plataforma, procedencia, restaurabilidad ni la identidad productiva. UNRESOLVED agrupa ausencia, acceso denegado, timeout y cualquier discrepancia; no significa necesariamente imagen inexistente. No autoriza rollback ni despliegue. El parser de JSON no identifica claves duplicadas. CI pendiente; no se ha consultado GHCR real con esta herramienta.
