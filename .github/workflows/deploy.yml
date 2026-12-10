@@ -415,7 +415,8 @@ jobs:
             -e DATABASE_URL=postgresql://postgres:postgres@127.0.0.1:5432/interpreters_e2e \
             -e JWT_SECRET=synthetic-api-auth-ci-only-not-production-2026 \
             -v "$PWD/scripts/ci/verify-api-auth-runtime.mjs:/app/verify-api-auth-runtime.mjs:ro" \
-            --entrypoint node interpreters-api:ci /app/verify-api-auth-runtime.mjs
+            -v "$PWD/src/lib/api-client.ts:/app/ci-frontend-api-client.ts:ro" \
+            --entrypoint node interpreters-api:ci --experimental-strip-types /app/verify-api-auth-runtime.mjs
 
       - name: Build dedicated Roleplay audio worker image
         run: docker build --file Dockerfile.worker --build-arg GIT_SHA="$GITHUB_SHA" --tag roleplay-audio-worker:ci .
