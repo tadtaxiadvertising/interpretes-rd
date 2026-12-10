@@ -11,6 +11,7 @@ import {
   shouldRunRoleplayWorkerStaleCleanup,
   waitForRoleplayWorkerPoll,
   runRoleplayWorkerCycle,
+  startRoleplayAudioHeartbeat,
 } from '@/lib/roleplay-audio-worker-polling';
 
 
@@ -60,30 +61,21 @@ async function claimNextJob(): Promise<ClaimedAudioJob | null> {
 }
 
 async function processJob(job: ClaimedAudioJob): Promise<void> {
-  let leaseLost = false;
-  let heartbeatInFlight = false;
-  const heartbeat = setInterval(async () => {
-    if (heartbeatInFlight || leaseLost) return;
-    heartbeatInFlight = true;
+  const heartbeat = startRoleplayAudioHeartbeat(async () => {
     try {
       const renewed = await prisma.roleplayAudioJob.updateMany({
         where: { id: job.id, status: 'PROCESSING', lockedBy: workerId },
         data: { lockedAt: new Date() },
       });
-      if (renewed.count !== 1) leaseLost = true;
+      return renewed.count === 1;
     } catch (error) {
-      // A failed heartbeat means ownership can no longer be proven. Do not
-      // commit output from this worker; a later claim may safely retry it.
-      leaseLost = true;
       console.error(
         '[ROLEPLAY AUDIO WORKER] Lease renewal failed:',
         error instanceof Error ? 'Error' : 'UnknownError',
       );
-    } finally {
-      heartbeatInFlight = false;
+      throw error;
     }
-  }, 60_000);
-  heartbeat.unref();
+  });
 
   try {
     const responsePrepared = await prisma.$transaction((tx) =>
@@ -113,7 +105,8 @@ async function processJob(job: ClaimedAudioJob): Promise<void> {
       job.scenarioId,
       job.sourceAudioPath,
     );
-    if (leaseLost) throw new Error('Audio conversion lease was lost before completion');
+    // Observe any in-flight renewal result before attempting publication.
+    if (!(await heartbeat.stop())) throw new Error('Audio conversion lease was lost before completion');
 
     // The job lease and response become complete atomically. A stale worker
     // cannot publish READY after another worker has reclaimed its job.
@@ -126,7 +119,9 @@ async function processJob(job: ClaimedAudioJob): Promise<void> {
 
     console.info('[ROLEPLAY AUDIO WORKER] Audio conversion job completed');
   } finally {
-    clearInterval(heartbeat);
+    // Also drain on conversion/transaction failure before recording failure
+    // or starting another claim; never leave a renewal racing disconnect.
+    await heartbeat.stop();
   }
 }
 

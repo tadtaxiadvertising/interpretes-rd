@@ -71,3 +71,45 @@ export async function runRoleplayWorkerCycle<T>(
   await operations.process(job);
   return 'worked';
 }
+
+/**
+ * Own a single renewal timer and drain any submitted renewal before the
+ * caller finalizes a job. A successful drain is not proof of ownership:
+ * the caller must still use the database compare-and-set transaction.
+ */
+export function startRoleplayAudioHeartbeat(
+  renew: () => Promise<boolean>,
+  intervalMs = 60_000,
+): { stop: () => Promise<boolean> } {
+  if (!Number.isSafeInteger(intervalMs) || intervalMs < 1 || intervalMs > 2_147_483_647) {
+    throw new Error('INVALID_WORKER_HEARTBEAT_INTERVAL');
+  }
+  let stopped = false;
+  let lost = false;
+  let pending: Promise<void> | undefined;
+  const timer = setInterval(() => {
+    if (stopped || lost || pending) return;
+    // Publish the outstanding promise before invoking the renewal callback.
+    // Synchronous failures and asynchronous rejections both fail closed.
+    pending = Promise.resolve().then(async () => {
+      try {
+        if (await renew() !== true) lost = true;
+      } catch {
+        lost = true;
+      } finally {
+        if (lost) clearInterval(timer);
+        pending = undefined;
+      }
+    });
+  }, intervalMs);
+  timer.unref();
+
+  return {
+    async stop() {
+      stopped = true;
+      clearInterval(timer);
+      await pending;
+      return !lost;
+    },
+  };
+}
