@@ -52,6 +52,20 @@ describe('staged hierarchical audio inventory', () => {
     expect(result.deletionAuthorized).toBe(false);
   });
 
+  it('repaginates more than 1000 globally sorted objects with an explicit terminal cursor', async () => {
+    const entries = Array.from({ length: 1001 }, (_, i) => object('audio-' + String(i).padStart(4, '0') + '.mp3'));
+    const list = vi.fn(listFrom({ '': entries }));
+    const result = await collectAudioStorageTree({ ...manifest, expectedCount: entries.length }, list, new AbortController().signal);
+    if (result.status !== 'COLLECTED') throw new Error('Expected fixture inventory');
+    expect(list).toHaveBeenCalledTimes(2);
+    expect(result.objectPages.map(page => page.rows.length)).toEqual([1000, 1]);
+    expect(result.objectPages[0].nextCursor).toBe('audio-0999.mp3');
+    expect(result.objectPages[1].after).toBe('audio-0999.mp3');
+    expect(result.objectPages[1].nextCursor).toBeNull();
+    expect(result.objectPages[1].rows[0].path).toBe('audio-1000.mp3');
+    expect(result.inventoryComplete).toBe(false);
+  });
+
   it('accepts an explicit empty root only with a matching count', async () => {
     const list = listFrom({ '': [] });
     const result = await collect(list, 0);
