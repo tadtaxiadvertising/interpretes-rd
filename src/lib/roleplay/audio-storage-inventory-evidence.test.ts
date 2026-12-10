@@ -55,9 +55,16 @@ describe('supplied audio storage inventory evidence', () => {
   it('reports absence only within the supplied counted objects', () => {
     const input = fixture();
     const objects = { ...input.objects, expectedCount: 2 };
+    // ASCII order: response.webm precedes response.winner.mp3.
+    const ordered = [{ path: sourcePath }, { path: publishedPath }];
+    expect(sourcePath < publishedPath).toBe(true);
     expect(inspectAudioStorageInventory({ ...input, objects,
-      objectPages: [{ ...objects, after: null, nextCursor: null, rows: [{ path: publishedPath }, { path: sourcePath }] }],
+      objectPages: [{ ...objects, after: null, nextCursor: null, rows: ordered }],
     })).toMatchObject({ status: 'CONSISTENT', candidatePresent: false, referenceCount: 2 });
+    // A correct count cannot compensate for invalid ordering.
+    reject({ ...input, objects,
+      objectPages: [{ ...objects, after: null, nextCursor: null, rows: [...ordered].reverse() }],
+    });
   });
 
   it.each(['missing','early-end','duplicate','out-of-order','wrong-cursor','wrong-snapshot','wrong-scope','wrong-count','extra-page'] as const)
