@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import prisma from '@/lib/prisma';
 import { convertAndStoreMp3 } from '@/lib/roleplay-audio-conversion';
 import { findMissingWorkerEnvVars } from '@/lib/roleplay-audio-worker-config';
-import { markResponseProcessingIfLeaseOwned } from '@/lib/roleplay-audio-worker-lease';
+import { markResponseProcessingIfLeaseOwned, claimRoleplayAudioJob, completeRoleplayAudioJobIfLeaseOwned, type ClaimedAudioJob } from '@/lib/roleplay-audio-worker-lease';
 import { notifyAudioJobFailures, reconcileAudioJobNotifications, AUDIO_NOTIFICATION_RECONCILIATION_MS } from '@/lib/notifications/notify-audio-job-failures';
 import { safeRoleplayAudioJobError } from '@/lib/roleplay-audio-worker-errors';
 import {
@@ -12,14 +12,6 @@ import {
   waitForRoleplayWorkerPoll,
 } from '@/lib/roleplay-audio-worker-polling';
 
-interface ClaimedAudioJob {
-  id: string;
-  sessionId: string;
-  scenarioId: string;
-  sourceAudioPath: string;
-  attempts: number;
-  maxAttempts: number;
-}
 
 // Always include a process-unique suffix. A shared configured prefix must never
 // let two replicas impersonate one another when fencing a reclaimed lease.
@@ -63,41 +55,7 @@ async function failExhaustedStaleJobs(): Promise<void> {
 }
 
 async function claimNextJob(): Promise<ClaimedAudioJob | null> {
-  const jobs = await prisma.$queryRaw<ClaimedAudioJob[]>`
-    WITH candidate AS (
-      SELECT id
-      FROM public.roleplay_audio_jobs
-      WHERE attempts < max_attempts
-        AND (
-          (status = 'PENDING' AND available_at <= NOW())
-          OR (
-            status = 'PROCESSING'
-            AND locked_at IS NOT NULL
-            AND locked_at < NOW() - (${STALE_LOCK_MINUTES} * INTERVAL '1 minute')
-          )
-        )
-      ORDER BY available_at ASC, created_at ASC
-      FOR UPDATE SKIP LOCKED
-      LIMIT 1
-    )
-    UPDATE public.roleplay_audio_jobs AS job
-    SET status = 'PROCESSING',
-        attempts = job.attempts + 1,
-        locked_at = NOW(),
-        locked_by = ${workerId},
-        updated_at = NOW()
-    FROM candidate
-    WHERE job.id = candidate.id
-    RETURNING
-      job.id,
-      job.session_id AS "sessionId",
-      job.scenario_id AS "scenarioId",
-      job.source_audio_path AS "sourceAudioPath",
-      job.attempts,
-      job.max_attempts AS "maxAttempts"
-  `;
-
-  return jobs[0] ?? null;
+  return claimRoleplayAudioJob(prisma, workerId, STALE_LOCK_MINUTES);
 }
 
 async function processJob(job: ClaimedAudioJob): Promise<void> {
@@ -158,32 +116,9 @@ async function processJob(job: ClaimedAudioJob): Promise<void> {
 
     // The job lease and response become complete atomically. A stale worker
     // cannot publish READY after another worker has reclaimed its job.
-    const committed = await prisma.$transaction(async (tx) => {
-      const completed = await tx.roleplayAudioJob.updateMany({
-        where: { id: job.id, status: 'PROCESSING', lockedBy: workerId },
-        data: {
-          status: 'COMPLETED',
-          completedAt: new Date(),
-          lockedAt: null,
-          lockedBy: null,
-          lastError: null,
-        },
-      });
-      if (completed.count !== 1) return false;
-
-      const response = await tx.roleplayResponse.updateMany({
-        where: { scenarioId: job.scenarioId, sourceAudioPath: job.sourceAudioPath },
-        data: {
-          processedAudioPath,
-          audioStatus: 'READY',
-          processingError: null,
-        },
-      });
-      if (response.count !== 1) {
-        throw new Error('The source response disappeared before conversion could be committed');
-      }
-      return true;
-    });
+    const committed = await prisma.$transaction((tx) =>
+      completeRoleplayAudioJobIfLeaseOwned(tx, job, workerId, processedAudioPath),
+    );
     if (!committed) {
       throw new Error('Audio conversion lease was lost before the job could be committed');
     }
