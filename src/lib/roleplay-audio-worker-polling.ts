@@ -45,3 +45,29 @@ export async function waitForRoleplayWorkerPoll(
     throw error;
   }
 }
+
+/**
+ * Stop accepting work at each asynchronous maintenance boundary. Once a claim
+ * has been submitted, its outcome can race a stop signal; drain a returned job
+ * rather than abandoning its newly acquired lease. Shutdown does not cancel
+ * the claim, conversion, or failure recording.
+ */
+export async function runRoleplayWorkerCycle<T>(
+  signal: AbortSignal,
+  operations: {
+    cleanup: () => Promise<void>;
+    reconcile: () => Promise<void>;
+    claim: () => Promise<T | null>;
+    process: (job: T) => Promise<void>;
+  },
+): Promise<'stopped' | 'idle' | 'worked'> {
+  if (signal.aborted) return 'stopped';
+  await operations.cleanup();
+  if (signal.aborted) return 'stopped';
+  await operations.reconcile();
+  if (signal.aborted) return 'stopped';
+  const job = await operations.claim();
+  if (job === null) return signal.aborted ? 'stopped' : 'idle';
+  await operations.process(job);
+  return 'worked';
+}

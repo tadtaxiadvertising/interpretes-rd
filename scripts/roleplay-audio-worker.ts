@@ -10,6 +10,7 @@ import {
   nextRoleplayWorkerIdleDelayMs,
   shouldRunRoleplayWorkerStaleCleanup,
   waitForRoleplayWorkerPoll,
+  runRoleplayWorkerCycle,
 } from '@/lib/roleplay-audio-worker-polling';
 
 
@@ -181,31 +182,35 @@ async function run(): Promise<void> {
 
   while (!stopping) {
     try {
-      // Lease cleanup needs periodic checks, not a DB UPDATE every 10s
-      // while an idle worker waits for a new audio job.
-      if (shouldRunRoleplayWorkerStaleCleanup(Date.now(), lastSuccessfulCleanupMs)) {
-        await failExhaustedStaleJobs();
-        lastSuccessfulCleanupMs = Date.now();
-      }
-      // Reuse the existing worker loop, throttling even failed scans to avoid
-      // increasing database pressure during an outage. No new timer or cron.
-      const nowMs = Date.now();
-      if (lastNotificationScanMs === null || nowMs - lastNotificationScanMs >= AUDIO_NOTIFICATION_RECONCILIATION_MS) {
-        lastNotificationScanMs = nowMs;
-        notificationCursor = await reconcileAudioJobNotifications(notificationCursor, nowMs);
-      }
-      const job = await claimNextJob();
-      if (!job) {
+      const outcome = await runRoleplayWorkerCycle(shutdown.signal, {
+        cleanup: async () => {
+          // Preserve the existing maintenance cadence.
+          if (shouldRunRoleplayWorkerStaleCleanup(Date.now(), lastSuccessfulCleanupMs)) {
+            await failExhaustedStaleJobs();
+            lastSuccessfulCleanupMs = Date.now();
+          }
+        },
+        reconcile: async () => {
+          const nowMs = Date.now();
+          if (lastNotificationScanMs === null || nowMs - lastNotificationScanMs >= AUDIO_NOTIFICATION_RECONCILIATION_MS) {
+            lastNotificationScanMs = nowMs;
+            notificationCursor = await reconcileAudioJobNotifications(notificationCursor, nowMs);
+          }
+        },
+        claim: claimNextJob,
+        process: async (job: ClaimedAudioJob) => {
+          consecutiveEmptyPolls = 0;
+          try {
+            await processJob(job);
+          } catch (error) {
+            await recordJobFailure(job, error);
+          }
+        },
+      });
+      if (outcome === 'stopped') break;
+      if (outcome === 'idle') {
         consecutiveEmptyPolls++;
         await waitForRoleplayWorkerPoll(nextRoleplayWorkerIdleDelayMs(consecutiveEmptyPolls), shutdown.signal);
-        continue;
-      }
-
-      consecutiveEmptyPolls = 0;
-      try {
-        await processJob(job);
-      } catch (error) {
-        await recordJobFailure(job, error);
       }
     } catch (error) {
       consecutiveEmptyPolls = 0;

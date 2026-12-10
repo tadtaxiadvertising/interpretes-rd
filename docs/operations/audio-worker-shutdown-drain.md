@@ -1,0 +1,7 @@
+# Audio worker shutdown drain — review only
+
+The worker previously checked its stop flag only at the start of the polling loop. SIGTERM/SIGINT during stale-job maintenance or notification reconciliation could allow a new claim afterward. The extracted cycle checks the shutdown signal before maintenance, after cleanup and after reconciliation. Once a claim has been submitted, it is allowed to settle; any job it returns must be drained through the existing processing/failure-recording path. An empty result after shutdown stops immediately. The current job is not cancelled, no lease is manually released, and no remote object is removed. Polling cadence, retry policy, database transaction boundaries and existing lease ownership checks are unchanged.
+
+Deferred-promise unit cases exercise stop before maintenance, stop during either maintenance phase, stop during an in-flight claim with a returned job, stop with an empty claim, ordinary cycles and propagated failure. The helper is in the existing polling module included in Dockerfile.worker.
+
+This does not prove that a process survives a real container termination grace period, that provider requests are bounded, or that a blocked heartbeat settles before disconnect. SIGKILL, unknown claim outcomes and loss of process still rely on lease expiry and existing fencing; no automatic requeue or cleanup is introduced. Actual runtime grace period, heartbeat drain and signal delivery must be rehearsed independently in an isolated environment. CI pending. Production remains frozen.
