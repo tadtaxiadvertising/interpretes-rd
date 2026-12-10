@@ -28,6 +28,7 @@ const fields = [
   ['roleplay_audio_jobs', 'source_audio_path', 'path'],
 ] as const;
 const limit = 100000;
+const maximumValueBytes = 16 * 1024 * 1024;
 
 // Count per column independently of the UNION ALL and its cursor predicates.
 // Identifiers are module constants, never input from the caller.
@@ -50,7 +51,7 @@ export async function collectCiAudioReferenceSnapshot(
 ): Promise<Snapshot> {
   if (process.env.CI !== 'true' || process.env.NODE_ENV === 'production' ||
       !/^rp_ref_ci_[0-9a-f]{12}$/.test(expectedDatabase) ||
-      scopeId.length !== 64 || /[^a-f0-9]/.test(scopeId) ||
+      typeof scopeId !== 'string' || scopeId.length !== 64 || /[^a-f0-9]/.test(scopeId) ||
       !Number.isInteger(pageSize) || pageSize < 1 || pageSize > 1000) {
     throw new Error('Disposable reference snapshot required');
   }
@@ -83,13 +84,14 @@ export async function collectCiAudioReferenceSnapshot(
     const pages: ReferencePage[] = [];
     let cursor: string | null = null;
     let seen = 0;
+    let valueBytes = 0;
     for (let page = 0; page < 100; page++) {
       const batch = await client.query<{ key: string; kind: string; value: string | null }>(
         'SELECT key, kind, value FROM (' + rowsSql + ') AS refs ' +
         'WHERE ($1::text IS NULL OR key COLLATE "C" > $1::text COLLATE "C") ' +
         'ORDER BY key COLLATE "C" LIMIT $2', [cursor, pageSize + 1],
       );
-      const after = cursor;
+      const after: string | null = cursor;
       const last = batch.rows.length <= pageSize;
       const rows: ReferenceRow[] = [];
       for (const row of batch.rows.slice(0, pageSize)) {
@@ -99,6 +101,8 @@ export async function collectCiAudioReferenceSnapshot(
             (row.kind !== 'path' && row.kind !== 'url') ||
             typeof row.value !== 'string' || row.value.length < 1 || row.value.length > 8192)
           throw new Error('Invalid reference row');
+        valueBytes += Buffer.byteLength(row.value, 'utf8');
+        if (valueBytes > maximumValueBytes) throw new Error('Reference payload exceeds bounds');
         rows.push(Object.freeze({ rowKey: row.key, kind: row.kind, value: row.value }));
         cursor = row.key;
         if (++seen > total) throw new Error('Reference count mismatch');
