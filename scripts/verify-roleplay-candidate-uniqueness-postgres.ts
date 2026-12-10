@@ -6,6 +6,7 @@ import { startCiCommitResponseProxy } from './ci-migration-commit-response-proxy
 import { executeReviewedMigrationTransaction, MigrationCommitUncertainError, reviewedMigrationSources } from './reviewed-migration-source';
 import { readCandidateIndexEvidence, classifyCandidateIndexEvidence } from './roleplay-candidate-index-evidence';
 import { candidateMigrationName, readCandidateMigrationHistory, combineCandidateMigrationEvidence } from './roleplay-candidate-migration-history';
+import { inspectCiCandidateRecoverySnapshot, type RecoverySnapshot } from './ci-candidate-recovery-snapshot';
 
 const active = ['DRAFT', 'INVITED', 'STARTED', 'IN_PROGRESS', 'SUBMITTED', 'UNDER_REVIEW'] as const;
 const terminal = ['EVALUATED', 'PASSED', 'FAILED', 'EXPIRED', 'CANCELLED'] as const;
@@ -376,6 +377,71 @@ export async function verifyRoleplayCandidateUniqueness(
       'Synthetic history fixture leaked');
     check(await verdict(second) === 'shape-match', 'History rehearsal changed candidate index');
     console.log('Candidate migration history evidence verified on disposable PostgreSQL.');
+
+    // Rehearse the combined recovery inspection on the independent observer.
+    // The helper owns a read-only snapshot and never grants action authority.
+    const inspect = (dbName = a.name, sql = migration, predicate = expectedPredicate) =>
+      inspectCiCandidateRecoverySnapshot(second, dbName, sql, predicate);
+    const assertBlocked = (snapshot: RecoverySnapshot, reason: RecoverySnapshot['reason']) =>
+      check(snapshot.status === 'blocked' && snapshot.reason === reason &&
+        snapshot.retryAuthorized === false && snapshot.mutationAuthorized === false,
+        'Recovery snapshot did not fail closed');
+    assertBlocked(await inspect(a.name, migration + '\n'), 'invalid-input');
+    assertBlocked(await inspect(a.name, migration, ' '), 'invalid-input');
+    const otherDbName = a.name === 'rp_upload_ci_000000000000'
+      ? 'rp_upload_ci_111111111111' : 'rp_upload_ci_000000000000';
+    assertBlocked(await inspect(otherDbName), 'identity-mismatch');
+    await first.query('BEGIN');
+    try {
+      await first.query('SELECT pg_advisory_xact_lock(194, 20261105)');
+      assertBlocked(await inspect(), 'migration-busy');
+    } finally { await first.query('ROLLBACK'); }
+    assertBlocked(await inspect(), 'evidence-incomplete');
+    check(await canAcquire() === true, 'Recovery snapshot retained migration lock');
+
+    // Committed synthetic history is visible to the independent snapshot.
+    // Only the disposable fixture is changed; never repair real history.
+    await first.query(`
+      CREATE TABLE public._prisma_migrations (
+        migration_name text NOT NULL, checksum text NOT NULL,
+        started_at timestamptz NOT NULL DEFAULT now(), finished_at timestamptz,
+        rolled_back_at timestamptz, applied_steps_count integer NOT NULL
+      )
+    `);
+    try {
+      await first.query(`
+        INSERT INTO public._prisma_migrations
+          (migration_name, checksum, finished_at, applied_steps_count)
+        VALUES ($1, $2, now(), 1)
+      `, [candidateMigrationName, reviewed.sha256]);
+      const matching = await inspect();
+      check(matching.status === 'review-only' && matching.reason === 'corroborating-evidence' &&
+        matching.index === 'shape-match' && matching.history === 'finished-match' &&
+        matching.duplicateActiveCandidates === false &&
+        matching.retryAuthorized === false && matching.mutationAuthorized === false,
+        'Matching observations incorrectly authorized recovery or were not corroborated');
+      // Conflicting catalog and data while the matching history remains.
+      await first.query('DROP INDEX public.roleplay_candidate_active_session_key');
+      await insert(first, 'ci_recovery_duplicate', 1, 'INVITED');
+      const contradictory = await inspect();
+      assertBlocked(contradictory, 'evidence-incomplete');
+      check(contradictory.index === 'absent' && contradictory.history === 'finished-match' &&
+        contradictory.duplicateActiveCandidates === true,
+        'Recovery snapshot missed conflicting candidate data');
+      await first.query("DELETE FROM public.roleplay_sessions WHERE id = 'ci_recovery_duplicate'");
+      await first.query(migration);
+      // Incompatible history is a read failure, not missing history.
+      await first.query('ALTER TABLE public._prisma_migrations DROP COLUMN checksum');
+      assertBlocked(await inspect(), 'read-failed');
+    } finally {
+      await first.query('DROP TABLE public._prisma_migrations');
+    }
+    check(await canAcquire() === true && await verdict(second) === 'shape-match',
+      'Recovery inspection retained lock or altered index');
+    const recoveredRows = (await second.query('SELECT * FROM public.roleplay_sessions ORDER BY id')).rows;
+    check(JSON.stringify(recoveredRows) === JSON.stringify(originalRows),
+      'Recovery snapshot rehearsal changed original fixture rows');
+    console.log('Candidate recovery snapshot verified: identity, source checksum, contention, contradictions, read errors and no action authorization.');
 
     // Preserve the existing standalone historical-source test too.
     await first.query('DROP INDEX public.roleplay_candidate_active_session_key');
