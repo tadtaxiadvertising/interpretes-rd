@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import prisma from '@/lib/prisma';
 import { convertAndStoreMp3 } from '@/lib/roleplay-audio-conversion';
 import { findMissingWorkerEnvVars } from '@/lib/roleplay-audio-worker-config';
-import { markResponseProcessingIfLeaseOwned, claimRoleplayAudioJob, completeRoleplayAudioJobIfLeaseOwned, type ClaimedAudioJob } from '@/lib/roleplay-audio-worker-lease';
+import { markResponseProcessingIfLeaseOwned, claimRoleplayAudioJob, completeRoleplayAudioJobIfLeaseOwned, renewRoleplayAudioHeartbeat, type ClaimedAudioJob } from '@/lib/roleplay-audio-worker-lease';
 import { notifyAudioJobFailures, reconcileAudioJobNotifications, AUDIO_NOTIFICATION_RECONCILIATION_MS } from '@/lib/notifications/notify-audio-job-failures';
 import { safeRoleplayAudioJobError } from '@/lib/roleplay-audio-worker-errors';
 import {
@@ -63,11 +63,7 @@ async function claimNextJob(): Promise<ClaimedAudioJob | null> {
 async function processJob(job: ClaimedAudioJob): Promise<void> {
   const heartbeat = startRoleplayAudioHeartbeat(async () => {
     try {
-      const renewed = await prisma.roleplayAudioJob.updateMany({
-        where: { id: job.id, status: 'PROCESSING', lockedBy: workerId },
-        data: { lockedAt: new Date() },
-      });
-      return renewed.count === 1;
+      return await renewRoleplayAudioHeartbeat(prisma, job, workerId);
     } catch (error) {
       console.error(
         '[ROLEPLAY AUDIO WORKER] Lease renewal failed:',
