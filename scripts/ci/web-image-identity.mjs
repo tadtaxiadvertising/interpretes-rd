@@ -28,6 +28,7 @@ export function collectCompiledTree(component, appRoot) {
   let nodes = 0;
   let fileCount = 0;
   let totalBytes = 0;
+  let entrySha256 = null;
   const record = value => {
     const bytes = Buffer.from(JSON.stringify(value), 'utf8');
     tree.update(String(bytes.length) + ':').update(bytes);
@@ -66,26 +67,36 @@ export function collectCompiledTree(component, appRoot) {
       }
       if (count !== before.size || !sameStat(before, fstatSync(fd)) ||
           !sameStat(before, lstatSync(path))) throw new Error('TREE_CHANGED');
-      record(['file', relative, count, hash.digest('hex')]);
+      const fileHash = hash.digest('hex');
+      if (relative === entries[component]) entrySha256 = fileHash;
+      record(['file', relative, count, fileHash]);
       totalBytes += count;
       fileCount++;
     } finally { closeSync(fd); }
   }
   record(['compiled-tree-v1', component]);
-  for (const relative of compiledRoots[component]) visit(relative, 0);
-  if (!fileCount) throw new Error('EMPTY_TREE');
-  return { compiledTreeSha256: tree.digest('hex'), fileCount, totalBytes };
+  for (const relative of compiledRoots[component]) {
+    const stat = lstatSync(join(appRoot, relative));
+    const directory = relative === 'dist' || relative === '.next/server' || relative === '.next/static';
+    if (directory ? !stat.isDirectory() : !stat.isFile()) throw new Error('INVALID_TREE_ROOT');
+    visit(relative, 0);
+  }
+  if (!entrySha256 || !fileCount) throw new Error('EMPTY_TREE');
+  return { entrySha256, compiledTreeSha256: tree.digest('hex'), fileCount, totalBytes };
 }
 
 export function collectWebImageIdentity(component, revision, appRoot) {
   if (!Object.hasOwn(entries, component)) throw new Error('INVALID_COMPONENT');
   const buildId = sha(revision);
   if (component === 'api') {
-    const compiled = JSON.parse(readFileSync(join(appRoot, 'dist/build-revision.json'), 'utf8'));
+    const metadataPath = join(appRoot, 'dist/build-revision.json');
+    if (!lstatSync(join(appRoot, 'dist')).isDirectory()) throw new Error('INVALID_TREE_ROOT');
+    const metadataStat = lstatSync(metadataPath);
+    if (!metadataStat.isFile() || metadataStat.size > 4096) throw new Error('INVALID_API_METADATA');
+    const compiled = JSON.parse(readFileSync(metadataPath, 'utf8'));
     if (compiled?.buildId !== buildId) throw new Error('API_BUILD_REVISION_MISMATCH');
   }
-  const entrySha256 = createHash('sha256').update(readFileSync(join(appRoot, entries[component]))).digest('hex');
-  return { component, buildId, entrySha256, ...collectCompiledTree(component, appRoot) };
+  return { component, buildId, ...collectCompiledTree(component, appRoot) };
 }
 
 export function verifyWebImageIdentity(component, revision, appRoot, manifest) {
