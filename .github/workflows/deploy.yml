@@ -83,6 +83,9 @@ jobs:
       - name: Verify off-host image build and GHCR safety gates
         run: node --test scripts/ci/build-image-offhost.test.mjs
 
+      - name: Verify worker offline identity failure cases
+        run: node --test scripts/ci/worker-build-identity.test.mjs
+
       - name: Verify release approval gate for off-host images (offline)
         run: node --test scripts/ci/verify-offhost-release-gate.test.mjs
 
@@ -397,7 +400,7 @@ jobs:
             --entrypoint node interpreters-api:ci /app/verify-api-auth-runtime.mjs
 
       - name: Build dedicated Roleplay audio worker image
-        run: docker build --file Dockerfile.worker --tag roleplay-audio-worker:ci .
+        run: docker build --file Dockerfile.worker --build-arg GIT_SHA="$GITHUB_SHA" --tag roleplay-audio-worker:ci .
 
       - name: Prepare standalone static assets for E2E
         run: |
