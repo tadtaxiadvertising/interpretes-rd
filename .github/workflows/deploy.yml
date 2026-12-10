@@ -98,6 +98,9 @@ jobs:
       - name: Verify recovery registry lookup contract (mocked, no network)
         run: node --test scripts/ci/recovery-registry-manifest.test.mjs
 
+      - name: Verify isolated recovery rehearsal contract (mocked, no registry)
+        run: node --test scripts/ci/recovery-image-rehearsal.test.mjs
+
       - name: Verify release approval gate for off-host images (offline)
         run: node --test scripts/ci/verify-offhost-release-gate.test.mjs
 
