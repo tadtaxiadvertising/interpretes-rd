@@ -1,6 +1,7 @@
-import type { Client } from 'pg';
+import type { Client, QueryResult } from 'pg';
 import { randomBytes } from 'node:crypto';
 
+type RawReferenceRow = { key: string; kind: string; value: string | null };
 type ReferenceRow = Readonly<{ rowKey: string; kind: 'path' | 'url'; value: string }>;
 type ReferencePage = Readonly<{
   scopeId: string; snapshotId: string; after: string | null;
@@ -86,7 +87,7 @@ export async function collectCiAudioReferenceSnapshot(
     let seen = 0;
     let valueBytes = 0;
     for (let page = 0; page < 100; page++) {
-      const batch = await client.query<{ key: string; kind: string; value: string | null }>(
+      const batch: QueryResult<RawReferenceRow> = await client.query<RawReferenceRow>(
         'SELECT key, kind, value FROM (' + rowsSql + ') AS refs ' +
         'WHERE ($1::text IS NULL OR key COLLATE "C" > $1::text COLLATE "C") ' +
         'ORDER BY key COLLATE "C" LIMIT $2', [cursor, pageSize + 1],
@@ -94,7 +95,8 @@ export async function collectCiAudioReferenceSnapshot(
       const after: string | null = cursor;
       const last = batch.rows.length <= pageSize;
       const rows: ReferenceRow[] = [];
-      for (const row of batch.rows.slice(0, pageSize)) {
+      const pageRows: RawReferenceRow[] = batch.rows.slice(0, pageSize);
+      for (const row of pageRows) {
         if (typeof row.key !== 'string' || row.key.length > 512 ||
             !/^[0-9]{2}-[0-9a-f]+$/.test(row.key) ||
             (cursor !== null && row.key <= cursor) ||
