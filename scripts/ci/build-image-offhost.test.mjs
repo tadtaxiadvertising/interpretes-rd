@@ -4,7 +4,7 @@ import { readFileSync, mkdtempSync, writeFileSync, mkdirSync, rmSync } from 'nod
 import { tmpdir } from 'node:os';
 import { resolve, join } from 'node:path';
 import { spawnSync } from 'node:child_process';
-import { verifiedImageReference } from './verify-published-image-digest.mjs';
+import { verifiedImageReference, verifyPublicationImageIdentity } from './verify-published-image-digest.mjs';
 import { validatePublicBuildInputs } from './validate-public-build-inputs.mjs';
 
 const workflow = readFileSync('.github/workflows/prepare-offhost-image.yml', 'utf8');
@@ -207,4 +207,54 @@ test('both manual jobs require recovery approval for the exact SHA before checko
       assert.doesNotMatch(r.stdout + r.stderr, /synthetic-private-value/);
     }
   }
+});
+
+test('publication identity is bound to the selected component, repository, SHA and run attempt', () => {
+  const env = {
+    GITHUB_ACTIONS: 'true', RUNNER_ENVIRONMENT: 'github-hosted',
+    GITHUB_EVENT_NAME: 'workflow_dispatch', GITHUB_REF: 'refs/heads/main',
+    GITHUB_REPOSITORY: 'Test/Example', GITHUB_SHA: 'A'.repeat(40),
+    GITHUB_RUN_ID: '123', GITHUB_RUN_ATTEMPT: '1', COMPONENT: 'api',
+  };
+  const image = 'ghcr.io/test/example-api:sha-' + 'a'.repeat(40) + '-run-123-attempt-1';
+  assert.equal(verifyPublicationImageIdentity(image, env), image);
+  for (const component of ['frontend', 'api', 'worker']) {
+    const ref = image.replace('example-api:', 'example-' + component + ':');
+    assert.equal(verifyPublicationImageIdentity(ref, {...env, COMPONENT: component}), ref);
+  }
+  for (const bad of [
+    image.replace('example-api:', 'example-worker:'),
+    image.replace('test/example', 'other/example'),
+    image.replace('a'.repeat(40), 'b'.repeat(40)),
+    image.replace('run-123', 'run-124'),
+    image.replace('attempt-1', 'attempt-2'),
+    image + '\n', image.split(':')[0] + ':latest', undefined,
+  ]) assert.throws(() => verifyPublicationImageIdentity(bad, env), /PUBLICATION_IMAGE_MISMATCH/);
+  for (const changes of [
+    { COMPONENT: 'invalid' }, { GITHUB_RUN_ATTEMPT: '01' },
+    { GITHUB_SHA: '' }, { GITHUB_REPOSITORY: 'invalid' },
+    { GITHUB_EVENT_NAME: 'push' }, { GITHUB_REF: 'refs/heads/feature' },
+    { RUNNER_ENVIRONMENT: 'self-hosted' }, { GITHUB_ACTIONS: 'false' },
+  ]) assert.throws(() => verifyPublicationImageIdentity(image, {...env, ...changes}), /INVALID_PUBLICATION_CONTEXT/);
+  const cli = (ref) => spawnSync(process.execPath,
+    ['scripts/ci/verify-published-image-digest.mjs', '--check-image', ref],
+    { env, encoding: 'utf8', timeout: 5000 });
+  assert.equal(cli(image).status, 0);
+  const denied = cli('synthetic-private-value');
+  assert.equal(denied.status, 78);
+  assert.doesNotMatch(denied.stdout + denied.stderr, /synthetic-private-value/);
+});
+
+test('publication checks exact image identity before registry authentication and before push', () => {
+  const preflight = workflow.indexOf('Verify selected publication image identity');
+  const login = workflow.indexOf('Authenticate only to GitHub Container Registry');
+  const publish = workflow.indexOf('Publish SHA-tagged image to GHCR only');
+  const push = workflow.indexOf('docker push "$OFFHOST_IMAGE"');
+  assert.ok(preflight > 0 && login > preflight && publish > login && push > publish);
+  const command = 'node scripts/ci/verify-published-image-digest.mjs --check-image "$OFFHOST_IMAGE"';
+  assert.ok(workflow.slice(preflight, login).includes(command));
+  assert.ok(workflow.slice(publish, push).includes(command));
+  const component = "COMPONENT: ${{ inputs.component }}";
+  assert.ok(workflow.slice(preflight, login).includes(component));
+  assert.ok(workflow.slice(publish, push).includes(component));
 });
