@@ -104,6 +104,22 @@ describe('synthetic real FFmpeg conversion with isolated storage boundary', () =
     expect(m.upload).not.toHaveBeenCalled();
   });
 
+  it.each([0, 15 * 1024 * 1024 + 1])('rejects invalid source size %i before conversion', async size => {
+    const arrayBuffer = vi.fn();
+    m.download.mockResolvedValueOnce({ data: { size, arrayBuffer }, error: null });
+    await expect(convertAndStoreMp3('ci-session', 'ci-scenario', source))
+      .rejects.toThrow('Source audio is empty or exceeds the 15 MB processing limit');
+    expect(arrayBuffer).not.toHaveBeenCalled();
+    expect(m.upload).not.toHaveBeenCalled();
+  });
+
+  it('rejects a reported upload failure without deleting any remote object', async () => {
+    m.upload.mockResolvedValueOnce({ error: { message: 'synthetic-private-error' } });
+    await expect(convertAndStoreMp3('ci-session', 'ci-scenario', source))
+      .rejects.toThrow('Failed to upload MP3: StorageError');
+    expect(m.upload).toHaveBeenCalledOnce();
+  }, 30000);
+
   it('does not publish malformed input', async () => {
     m.download.mockResolvedValueOnce({ data: new Blob(['not-a-webm-file']), error: null });
     await expect(convertAndStoreMp3('ci-session', 'ci-scenario', source))
