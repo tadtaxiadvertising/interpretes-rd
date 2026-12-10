@@ -2,17 +2,16 @@ name: Isolated candidate backup restore (PostgreSQL 16)
 
 on:
   pull_request:
-    branches: [main]
     paths:
       - '.github/workflows/isolated-candidate-backup-restore.yml'
       - 'scripts/ci/verify-candidate-backup-restore.sh'
       - 'prisma/migrations/20261026_roleplay_candidate_active_session_unique/migration.sql'
+      - 'scripts/ci/verify-offhost-release-gate.mjs'
+      - 'scripts/ci/verify-offhost-release-gate.test.mjs'
+    branches: [main]
+  # The off-host approval gate requires fresh restore evidence for every main SHA.
   push:
     branches: [main]
-    paths:
-      - '.github/workflows/isolated-candidate-backup-restore.yml'
-      - 'scripts/ci/verify-candidate-backup-restore.sh'
-      - 'prisma/migrations/20261026_roleplay_candidate_active_session_unique/migration.sql'
 
 permissions:
   contents: read
