@@ -107,6 +107,11 @@ jobs:
           GITHUB_TOKEN: ${{ github.token }}
         run: node scripts/ci/verify-offhost-release-gate.mjs
 
+      - name: Verify selected publication image identity
+        env:
+          COMPONENT: ${{ inputs.component }}
+        run: node scripts/ci/verify-published-image-digest.mjs --check-image "$OFFHOST_IMAGE"
+
       - name: Authenticate only to GitHub Container Registry
         env:
           GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -114,9 +119,12 @@ jobs:
           set -euo pipefail
           printf '%s' "$GHCR_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin >/dev/null
       - name: Publish SHA-tagged image to GHCR only
+        env:
+          COMPONENT: ${{ inputs.component }}
         run: |
           set -euo pipefail
           : "${OFFHOST_IMAGE:?Missing image reference from previous build}"
+          node scripts/ci/verify-published-image-digest.mjs --check-image "$OFFHOST_IMAGE"
           push_log="$(mktemp)"
           trap 'rm -f "$push_log"' EXIT
           if ! docker push "$OFFHOST_IMAGE" > "$push_log" 2>&1; then
@@ -127,6 +135,9 @@ jobs:
           verified_ref="$(node scripts/ci/verify-published-image-digest.mjs "$OFFHOST_IMAGE" "$push_log" "$remote_digest")"
           {
             echo '## Verified registry image (not deployed)'
+            printf 'Component: %s\n' "$COMPONENT"
+            printf 'Source SHA: %s\n' "$GITHUB_SHA"
+            printf 'Run: %s / attempt: %s\n' "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT"
             printf 'Immutable content reference: %s\n' "$verified_ref"
             echo 'No deployment or VPS connection was attempted.'
           } >> "$GITHUB_STEP_SUMMARY"
