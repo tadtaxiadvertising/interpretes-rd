@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync, mkdtempSync, writeFileSync, mkdirSync, rmSync } from 'node:fs';
+import { readFileSync, mkdtempSync, writeFileSync, mkdirSync, rmSync, chmodSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { resolve, join } from 'node:path';
 import { spawnSync } from 'node:child_process';
@@ -257,4 +257,53 @@ test('publication checks exact image identity before registry authentication and
   const component = "COMPONENT: ${{ inputs.component }}";
   assert.ok(workflow.slice(preflight, login).includes(component));
   assert.ok(workflow.slice(publish, push).includes(component));
+});
+
+test('every worker image build path verifies the same image offline before reporting success', () => {
+  const main = readFileSync('.github/workflows/deploy.yml', 'utf8');
+  const smoke = readFileSync('.github/workflows/worker-image-smoke.yml', 'utf8');
+  for (const [source, tag] of [[main, 'ci'], [smoke, 'smoke']]) {
+    const build = source.indexOf('--tag roleplay-audio-worker:' + tag);
+    const verify = source.indexOf('bash scripts/ci/verify-worker-image-offline.sh roleplay-audio-worker:' + tag + ' "$GITHUB_SHA"');
+    assert.ok(build >= 0 && verify > build);
+  }
+  const verify = script.indexOf('bash scripts/ci/verify-worker-image-offline.sh "$image" "$GITHUB_SHA"');
+  assert.ok(verify > script.lastIndexOf('docker build'));
+  assert.ok(verify < script.indexOf('Build completed on GitHub-hosted runner'));
+});
+
+test('offline worker image verifier rejects invalid arguments and any failed Docker probe', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'worker-probe-fixture-'));
+  const verifier = resolve('scripts/ci/verify-worker-image-offline.sh');
+  const record = join(dir, 'arguments.json');
+  const docker = join(dir, 'docker');
+  try {
+    writeFileSync(docker, '#!' + process.execPath + '\n' +
+      'require("node:fs").writeFileSync(process.env.RECORD,JSON.stringify(process.argv.slice(2)));' +
+      'process.exit(Number(process.env.FIXTURE_STATUS));\n');
+    chmodSync(docker, 0o700);
+    const run = (args, status) => spawnSync('bash', [verifier, ...args], {
+      env: { PATH: dir + ':' + process.env.PATH, RECORD: record, FIXTURE_STATUS: String(status) },
+      encoding: 'utf8', timeout: 5000,
+    });
+    for (const args of [[], ['--privileged', 'a'.repeat(40)], ['worker:ci', 'bad-sha']]) {
+      assert.equal(run(args, 0).status, 78);
+      assert.throws(() => readFileSync(record));
+    }
+    const args = ['worker:ci', 'a'.repeat(40)];
+    assert.equal(run(args, 0).status, 0);
+    const actual = JSON.parse(readFileSync(record, 'utf8'));
+    assert.deepEqual(actual.slice(0, 5), ['run', '--rm', '--pull=never', '--network', 'none']);
+    assert.ok(actual.includes('--read-only'));
+    assert.ok(actual.includes('EXPECTED_BUILD_SHA=' + args[1]));
+    assert.ok(actual.includes('DATABASE_URL='));
+    assert.ok(actual.includes('SUPABASE_SERVICE_ROLE_KEY='));
+    assert.equal(actual[actual.indexOf('--entrypoint') + 1], 'node');
+    assert.equal(actual[actual.indexOf('--entrypoint') + 2], args[0]);
+    const failed = run(args, 1);
+    assert.equal(failed.status, 78);
+    assert.match(failed.stdout, /identity not confirmed/);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });
