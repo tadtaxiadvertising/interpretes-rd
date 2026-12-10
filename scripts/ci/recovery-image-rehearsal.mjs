@@ -47,6 +47,8 @@ export function rehearseRecoveryImage(receipt, expected, env=process.env, run=sp
     const metadata=JSON.parse(local(['image','inspect','--format','{{json .}}',reference]));
     if (!imageId(metadata?.Id) || metadata.Os!=='linux' || metadata.Architecture!=='amd64' ||
         !Array.isArray(metadata.RepoDigests) || !metadata.RepoDigests.includes(reference) ||
+        metadata.Config?.User!==({frontend:'nextjs',api:'apiuser',worker:'worker'})[expected.component] ||
+        (metadata.Config?.Volumes != null && Object.keys(metadata.Config.Volumes).length!==0) ||
         metadata.Config?.Labels?.['org.opencontainers.image.revision']!==expected.buildId ||
         metadata.Config?.Labels?.['org.opencontainers.image.source']!=='https://github.com/'+expected.repository)
       return result('UNRESOLVED',visible,pulled);
