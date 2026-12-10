@@ -1,4 +1,4 @@
-import { readFileSync } from 'node:fs';
+import { readFileSync, writeFileSync, lstatSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
 
 // Bind the registry target to the exact selected component and GitHub attempt.
@@ -32,16 +32,44 @@ export function verifiedImageReference(image, pushOutput, remoteDigest) {
   return match[1] + '@' + result;
 }
 
+// The receipt is derived only from the same validated publication context
+// and two matching registry observations. It is not signed or a deploy permit.
+export function createPublicationReceipt(image, pushOutput, remoteDigest, env = process.env) {
+  const tag = verifyPublicationImageIdentity(image, env);
+  const reference = verifiedImageReference(tag, pushOutput, remoteDigest);
+  return Object.freeze({
+    schemaVersion: 1,
+    evidence: 'MATCHING_PUSH_AND_REGISTRY_DIGEST',
+    repository: env.GITHUB_REPOSITORY.toLowerCase(),
+    component: env.COMPONENT,
+    buildId: env.GITHUB_SHA.toLowerCase(),
+    runId: env.GITHUB_RUN_ID,
+    runAttempt: env.GITHUB_RUN_ATTEMPT,
+    tag,
+    digest: remoteDigest,
+    reference,
+    deploymentAuthorized: false,
+    rollbackAuthorized: false,
+  });
+}
+
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   try {
     const args = process.argv.slice(2);
     if (args.length === 2 && args[0] === '--check-image') {
       verifyPublicationImageIdentity(args[1]);
     } else {
-      if (args.length !== 3) throw new Error('INVALID_PUBLICATION_ARGUMENTS');
-      const [image, log, remoteDigest] = args;
+      const receiptMode = args.length === 5 && args[0] === '--receipt';
+      if (!receiptMode && args.length !== 3) throw new Error('INVALID_PUBLICATION_ARGUMENTS');
+      const [image, log, remoteDigest, output] = receiptMode ? args.slice(1) : args;
       verifyPublicationImageIdentity(image);
-      console.log(verifiedImageReference(image, readFileSync(log, 'utf8'), remoteDigest));
+      const info = lstatSync(log);
+      if (!info.isFile() || info.size > 16 * 1024 * 1024) throw new Error('INVALID_PUSH_RECEIPT');
+      const receipt = createPublicationReceipt(image, readFileSync(log, 'utf8'), remoteDigest);
+      if (receiptMode) {
+        writeFileSync(output, JSON.stringify(receipt, null, 2) + String.fromCharCode(10), { flag: 'wx', mode: 0o600 });
+      }
+      console.log(receipt.reference);
     }
   } catch {
     console.error('::error::Registry publication identity or digest not confirmed. Do not retry without inspecting the existing registry entry; no deployment was attempted.');
