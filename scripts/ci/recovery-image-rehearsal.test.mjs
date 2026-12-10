@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
+import {readFileSync} from 'node:fs';
 import {rehearseRecoveryImage} from './recovery-image-rehearsal.mjs';
 import {createPublicationReceipt} from './verify-published-image-digest.mjs';
 
@@ -110,4 +111,23 @@ test('invalid offline output or timeout never confirms restore',()=>{
     assert.equal(r.offlineIdentityVerified,false);
     assert.equal(r.rollbackAuthorized,false);
   }
+});
+
+test('rehearsal workflow remains explicit, read-only and hosted, with exact attempt before download',()=>{
+  const workflow=readFileSync('.github/workflows/rehearse-offhost-image-recovery.yml','utf8');
+  assert.match(workflow,/^on:\n  workflow_dispatch:/m);
+  assert.doesNotMatch(workflow,/^  (push|schedule|pull_request|workflow_run|repository_dispatch):/m);
+  assert.match(workflow,/runs-on: ubuntu-latest/);
+  assert.match(workflow,/packages: read/);
+  assert.doesNotMatch(workflow,/packages: write|docker push|docker service|docker stack|EASYPANEL_WEBHOOK|prisma migrate/);
+  const approval=workflow.indexOf('Require independent approval of historical revision and digest');
+  const run=workflow.indexOf('Confirm exact successful publication workflow attempt');
+  const download=workflow.indexOf('uses: actions/download-artifact@v4');
+  const login=workflow.indexOf('docker login ghcr.io');
+  const rehearsal=workflow.indexOf('node scripts/ci/recovery-image-rehearsal.mjs --rehearse-isolated-image');
+  assert.ok(approval>0&&run>approval&&download>run&&login>download&&rehearsal>login);
+  assert.ok(workflow.includes('OFFHOST_REHEARSAL_APPROVED_DIGEST == inputs.digest'));
+  assert.ok(workflow.includes('OFFHOST_REHEARSAL_APPROVED_SHA == inputs.build_sha'));
+  assert.ok(workflow.includes('String(r.run_attempt)!==e.runAttempt'));
+  assert.ok(workflow.includes('r.path!==".github/workflows/prepare-offhost-image.yml"'));
 });
