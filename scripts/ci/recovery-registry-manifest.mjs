@@ -33,7 +33,7 @@ export function inspectRecoveryRegistry(receipt, expected, run = spawnSync) {
 }
 
 // Bounded local JSON input. No paths or parsed fields are emitted.
-function readEvidence(path) {
+export function readEvidence(path) {
   const fd = openSync(path,constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
   try {
     const stat = fstatSync(fd);

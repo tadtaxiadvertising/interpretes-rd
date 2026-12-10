@@ -1,0 +1,101 @@
+name: Isolated image recovery rehearsal (manual; no deploy)
+on:
+  workflow_dispatch:
+    inputs:
+      component:
+        type: choice
+        options: [frontend, api, worker]
+        required: true
+      build_sha:
+        description: Independently reviewed published Git SHA
+        type: string
+        required: true
+      publication_run_id:
+        description: Successful publication workflow run ID
+        type: string
+        required: true
+      publication_attempt:
+        description: Exact successful publication attempt
+        type: string
+        required: true
+      digest:
+        description: Independently reviewed registry digest
+        type: string
+        required: true
+      confirmation:
+        type: choice
+        options: [NO, CONFIRMO_ENSAYO_AISLADO_SIN_DESPLIEGUE]
+        default: NO
+        required: true
+
+permissions:
+  contents: read
+  actions: read
+  packages: read
+
+jobs:
+  rehearsal:
+    if: ${{ github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.confirmation == 'CONFIRMO_ENSAYO_AISLADO_SIN_DESPLIEGUE' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - name: Require independent approval of historical revision and digest
+        env:
+          APPROVED: ${{ vars.OFFHOST_REHEARSAL_APPROVED_SHA == inputs.build_sha && vars.OFFHOST_REHEARSAL_APPROVED_DIGEST == inputs.digest }}
+          BUILD_SHA: ${{ inputs.build_sha }}
+          DIGEST: ${{ inputs.digest }}
+          COMPONENT: ${{ inputs.component }}
+          PUBLICATION_RUN: ${{ inputs.publication_run_id }}
+          PUBLICATION_ATTEMPT: ${{ inputs.publication_attempt }}
+        run: |
+          set -euo pipefail
+          [[ "$RUNNER_ENVIRONMENT" == github-hosted && "$GITHUB_REPOSITORY" == tadtaxiadvertising/interpretes-rd && "$APPROVED" == true ]] || exit 78
+          [[ "$BUILD_SHA" =~ ^[a-f0-9]{40}$ && "$DIGEST" =~ ^sha256:[a-f0-9]{64}$ ]] || exit 78
+          [[ "$COMPONENT" =~ ^(frontend|api|worker)$ && "$PUBLICATION_RUN" =~ ^[1-9][0-9]{0,15}$ && "$PUBLICATION_ATTEMPT" =~ ^[1-9][0-9]{0,8}$ ]] || exit 78
+          node --input-type=module -e '
+            import {writeFileSync} from "node:fs";
+            const e=process.env;
+            writeFileSync(e.RUNNER_TEMP+"/recovery-expected.json",JSON.stringify({
+              repository:e.GITHUB_REPOSITORY,component:e.COMPONENT,buildId:e.BUILD_SHA,
+              runId:e.PUBLICATION_RUN,runAttempt:e.PUBLICATION_ATTEMPT,digest:e.DIGEST
+            }),{flag:"wx",mode:0o600});
+          '
+      - name: Confirm exact successful publication workflow attempt
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PUBLICATION_RUN: ${{ inputs.publication_run_id }}
+        run: |
+          set -euo pipefail
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$PUBLICATION_RUN" 2>/dev/null | node --input-type=module -e '
+            import {readFileSync} from "node:fs";
+            const e=JSON.parse(readFileSync(process.env.RUNNER_TEMP+"/recovery-expected.json","utf8"));
+            const r=JSON.parse(readFileSync(0,"utf8"));
+            if(String(r.id)!==e.runId||String(r.run_attempt)!==e.runAttempt||
+              r.path!==".github/workflows/prepare-offhost-image.yml"||
+              r.event!=="workflow_dispatch"||r.head_branch!=="main"||
+              r.head_sha!==e.buildId||r.status!=="completed"||r.conclusion!=="success")
+              process.exitCode=78;
+          ' 2>/dev/null
+      - name: Checkout reviewed verifier
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Retrieve only the exact publication receipt
+        uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          repository: ${{ github.repository }}
+          run-id: ${{ inputs.publication_run_id }}
+          name: offhost-publication-${{ inputs.component }}-${{ inputs.build_sha }}-${{ inputs.publication_run_id }}-${{ inputs.publication_attempt }}
+          path: ${{ runner.temp }}/recovery-receipt
+      - name: Authenticate to GHCR with read-only job permissions
+        env:
+          GHCR_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          printf '%s' "$GHCR_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin >/dev/null
+      - name: Rehearse exact image on disposable hosted runner
+        env:
+          RECOVERY_REHEARSAL_APPROVED: ${{ vars.OFFHOST_REHEARSAL_APPROVED_SHA == inputs.build_sha && vars.OFFHOST_REHEARSAL_APPROVED_DIGEST == inputs.digest }}
+        run: |
+          node scripts/ci/recovery-image-rehearsal.mjs --rehearse-isolated-image "$RUNNER_TEMP/recovery-receipt/publication-receipt.json" "$RUNNER_TEMP/recovery-expected.json"
