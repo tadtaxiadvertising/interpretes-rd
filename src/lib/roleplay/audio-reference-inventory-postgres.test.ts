@@ -61,7 +61,8 @@ describe.skipIf(process.env.CI_AUDIO_REFERENCE_REHEARSAL !== 'true')('isolated r
       expect(JSON.stringify([old, fresh])).not.toMatch(/synthetic|token|ci\/|11111111/);
       if (old.status !== 'CONSISTENT' || fresh.status !== 'CONSISTENT') throw new Error('Expected coherent fixture evidence');
 
-      const observation = (snapshot: typeof first, evidence: typeof old, observedAtMs: number): AudioOrphanObservation => ({
+      type CoherentEvidence = Extract<ReturnType<typeof inspectAudioStorageInventory>, { status: 'CONSISTENT' }>;
+      const observation = (snapshot: typeof first, evidence: CoherentEvidence, observedAtMs: number): AudioOrphanObservation => ({
         scopeId, bucket: 'roleplay-audio', observedAtMs,
         // Fixture inventory and the narrow relational snapshot are NOT
         // authority for global coverage, even after structural validation.
