@@ -1,6 +1,6 @@
 import { createClient } from '@supabase/supabase-js';
 import { join } from 'path';
-import { writeFile, unlink, readFile } from 'fs/promises';
+import { writeFile, mkdtemp, rm, readFile } from 'fs/promises';
 import { tmpdir } from 'os';
 import ffmpegPath from 'ffmpeg-static';
 import { spawn } from 'child_process';
@@ -172,10 +172,12 @@ async function convertToMp3(inputPath: string, outputPath: string): Promise<void
 // Retain positional arguments for existing job callers. These identifiers are
 // private recording metadata and must not be written to shared worker logs.
 export async function convertAndStoreMp3(_sessionId: string, _scenarioId: string, sourcePath: string): Promise<string> {
-  const tempDir = tmpdir();
   const attemptId = randomUUID();
-  const inputPath = join(tempDir, `${attemptId}_input.webm`);
-  const outputPath = join(tempDir, `${attemptId}_output.mp3`);
+  // mkdtemp creates a private, unique directory (0700 on POSIX). Never
+  // expose recordings to other local users through a shared temp directory.
+  const tempDir = await mkdtemp(join(tmpdir(), 'roleplay-conversion-'));
+  const inputPath = join(tempDir, 'input.webm');
+  const outputPath = join(tempDir, 'output.mp3');
 
   try {
     // Copy source file to temp
@@ -192,7 +194,7 @@ export async function convertAndStoreMp3(_sessionId: string, _scenarioId: string
     }
 
     const buffer = Buffer.from(await fileData.arrayBuffer());
-    await writeFile(inputPath, buffer);
+    await writeFile(inputPath, buffer, { mode: 0o600, flag: 'wx' });
 
     // Convert to MP3
     await convertToMp3(inputPath, outputPath);
@@ -217,11 +219,12 @@ export async function convertAndStoreMp3(_sessionId: string, _scenarioId: string
     // or storage object paths. Error categories are sanitized by the worker.
     console.log('[ASYNC CONVERSION] Processed audio upload completed');
     return mp3Path;
-  } catch (error) {
-    throw error;
   } finally {
-    // Cleanup temp files
-    await unlink(inputPath).catch(() => {});
-    await unlink(outputPath).catch(() => {});
+    // Only remove this attempt's private directory. Never delete a remote
+    // object: an upload or subsequent DB commit may have succeeded without
+    // an acknowledgement. A crash can still leave local files behind.
+    await rm(tempDir, { recursive: true, force: true }).catch(() => {
+      console.warn('[ASYNC CONVERSION] Temporary audio cleanup failed');
+    });
   }
 }
