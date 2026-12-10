@@ -1,15 +1,24 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { mkdtempSync, mkdirSync, writeFileSync, rmSync, readFileSync, chmodSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, writeFileSync, rmSync, readFileSync, chmodSync, renameSync, symlinkSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { spawnSync } from 'node:child_process';
-import { collectWebImageIdentity, verifyWebImageIdentity } from './web-image-identity.mjs';
+import { collectWebImageIdentity, verifyWebImageIdentity, collectCompiledTree } from './web-image-identity.mjs';
+
+function makeFrontendTree(root) {
+  mkdirSync(join(root, '.next/server'), { recursive: true });
+  mkdirSync(join(root, '.next/static'), { recursive: true });
+  writeFileSync(join(root, '.next/BUILD_ID'), 'synthetic-build');
+  writeFileSync(join(root, '.next/server/chunk.js'), 'server fixture');
+  writeFileSync(join(root, '.next/static/chunk.js'), 'static fixture');
+}
 
 test('web identity uses the selected entry file and rejects mismatched evidence', () => {
   const root = mkdtempSync(join(tmpdir(), 'web-identity-ci-'));
   const sha = 'a'.repeat(40);
   try {
+    makeFrontendTree(root);
     mkdirSync(join(root, 'dist'));
     writeFileSync(join(root, 'server.js'), 'throw new Error("never execute");');
     writeFileSync(join(root, 'dist/server.js'), 'throw new Error("never execute API");');
@@ -41,6 +50,7 @@ test('web identity uses the selected entry file and rejects mismatched evidence'
 test('missing optional build SHA does not turn into verified identity', () => {
   const root = mkdtempSync(join(tmpdir(), 'web-identity-unknown-'));
   try {
+    makeFrontendTree(root);
     mkdirSync(join(root, 'dist'));
     writeFileSync(join(root, 'server.js'), 'fixture');
     writeFileSync(join(root, 'dist/server.js'), 'fixture');
@@ -95,4 +105,50 @@ test('offhost verifies both web components after build and API CI checks its ima
     const dockerfile = readFileSync(file, 'utf8');
     assert.ok(dockerfile.includes('node /opt/interpreters-image-identity.mjs write ' + component));
   }
+});
+
+test('compiled tree detects non-entry changes, additions, removals and renamed files', () => {
+  const root = mkdtempSync(join(tmpdir(), 'compiled-tree-ci-'));
+  try {
+    makeFrontendTree(root);
+    writeFileSync(join(root, 'server.js'), 'entry');
+    mkdirSync(join(root, 'dist'));
+    writeFileSync(join(root, 'dist/server.js'), 'api entry');
+    writeFileSync(join(root, 'dist/build-revision.json'), JSON.stringify({buildId:'a'.repeat(40)}));
+    writeFileSync(join(root, 'dist/module.js'), 'api module');
+    for (const [component, relative] of [['frontend', '.next/server/chunk.js'], ['api', 'dist/module.js']]) {
+      const manifest = collectWebImageIdentity(component, 'a'.repeat(40), root);
+      assert.match(manifest.compiledTreeSha256, /^[a-f0-9]{64}$/);
+      assert.ok(manifest.fileCount >= 3);
+      const target = join(root, relative);
+      const original = readFileSync(target);
+      writeFileSync(target, 'different bytes');
+      assert.equal(verifyWebImageIdentity(component, 'a'.repeat(40), root, manifest), false);
+      writeFileSync(target, original);
+      assert.equal(verifyWebImageIdentity(component, 'a'.repeat(40), root, manifest), true);
+      renameSync(target, target + '.renamed');
+      assert.equal(verifyWebImageIdentity(component, 'a'.repeat(40), root, manifest), false);
+      renameSync(target + '.renamed', target);
+      writeFileSync(target + '.extra', original);
+      assert.equal(verifyWebImageIdentity(component, 'a'.repeat(40), root, manifest), false);
+      rmSync(target + '.extra');
+      rmSync(target);
+      assert.equal(verifyWebImageIdentity(component, 'a'.repeat(40), root, manifest), false);
+      symlinkSync(join(root, 'server.js'), target);
+      assert.equal(verifyWebImageIdentity(component, 'a'.repeat(40), root, manifest), false);
+      rmSync(target);
+      writeFileSync(target, original);
+      assert.deepEqual(collectWebImageIdentity(component, 'a'.repeat(40), root), manifest);
+      const { compiledTreeSha256, ...oldManifest } = manifest;
+      assert.equal(verifyWebImageIdentity(component, 'a'.repeat(40), root, oldManifest), false);
+    }
+    const frontend = collectCompiledTree('frontend', root);
+    mkdirSync(join(root, '.next/cache'));
+    writeFileSync(join(root, '.next/cache/ignored'), 'runtime cache');
+    assert.deepEqual(collectCompiledTree('frontend', root), frontend);
+    writeFileSync(join(root, '.next/static/chunk.js'), 'changed static');
+    assert.notEqual(collectCompiledTree('frontend', root).compiledTreeSha256, frontend.compiledTreeSha256);
+    rmSync(join(root, '.next/static'), {recursive:true});
+    assert.throws(() => collectCompiledTree('frontend', root));
+  } finally { rmSync(root, {recursive:true, force:true}); }
 });
