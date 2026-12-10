@@ -152,3 +152,24 @@ test('compiled tree detects non-entry changes, additions, removals and renamed f
     assert.throws(() => collectCompiledTree('frontend', root));
   } finally { rmSync(root, {recursive:true, force:true}); }
 });
+
+test('ordinary compiled filenames pass while control characters and replacement code points fail', () => {
+  const root = mkdtempSync(join(tmpdir(), 'compiled-tree-names-ci-'));
+  try {
+    makeFrontendTree(root);
+    writeFileSync(join(root, 'server.js'), 'entry');
+    const directory = join(root, '.next/server');
+    for (const name of ['server-reference-manifest.js', 'chunk-0123456789abcdef.js', 'page_x7f.js', 'español.js', '[id].js']) {
+      writeFileSync(join(directory, name), 'fixture');
+    }
+    const baseline = collectCompiledTree('frontend', root);
+    assert.ok(baseline.fileCount >= 9);
+    for (const code of [1, 10, 31, 127, 0xfffd]) {
+      const path = join(directory, 'bad' + String.fromCodePoint(code) + '.js');
+      writeFileSync(path, 'fixture');
+      assert.throws(() => collectCompiledTree('frontend', root), /INVALID_TREE_NAME/);
+      rmSync(path);
+      assert.deepEqual(collectCompiledTree('frontend', root), baseline);
+    }
+  } finally { rmSync(root, {recursive:true, force:true}); }
+});
