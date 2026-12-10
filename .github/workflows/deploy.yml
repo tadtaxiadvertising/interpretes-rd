@@ -256,6 +256,11 @@ jobs:
           CI: 'true'
         run: npx tsx scripts/verify-roleplay-audio-worker-lease-postgres.ts
 
+      - name: Verify audio reference snapshot (isolated PostgreSQL only)
+        env:
+          CI: 'true'
+        run: npx tsx scripts/verify-audio-reference-snapshot-postgres.ts
+
       - name: Verify staged Roleplay upload reservations (isolated PostgreSQL only)
         env:
           CI: 'true'
