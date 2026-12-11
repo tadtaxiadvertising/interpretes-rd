@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
 import { randomBytes } from 'node:crypto';
-import { fork } from 'node:child_process';
+import { fork, spawnSync } from 'node:child_process';
+import ffmpegPath from 'ffmpeg-static';
+import { convertAndStoreMp3WithStorage, type AudioConversionStorage } from '../src/lib/roleplay-audio-conversion';
 import { resolve } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { readFile } from 'node:fs/promises';
@@ -292,12 +294,51 @@ async function main() {
     assert.equal(produced.sessionId, webm.sessionId);
     assert.equal(produced.scenarioId, webm.scenarioId);
     assert.equal(produced.sourceAudioPath, webm.sourceAudioPath);
+    // Generate synthetic audio using the installed FFmpeg, never a recording.
+    assert.ok(ffmpegPath);
+    const generated = spawnSync(ffmpegPath, [
+      '-hide_banner', '-loglevel', 'error', '-nostdin', '-f', 'lavfi',
+      '-i', 'sine=frequency=440:duration=0.3', '-c:a', 'libopus', '-f', 'webm', 'pipe:1',
+    ], { timeout: 15000, maxBuffer: 1024 * 1024 });
+    assert.equal(generated.status, 0);
+    assert.ok(generated.stdout.length > 0);
+    const objects = new Map<string, Buffer>([[webm.sourceAudioPath, generated.stdout]]);
+    let loseUploadAck = false;
+    const storage: AudioConversionStorage = {
+      async download(path) {
+        const bytes = objects.get(path);
+        return bytes ? { data: new Blob([new Uint8Array(bytes)]), error: null }
+          : { data: null, error: new Error('Synthetic missing object') };
+      },
+      async upload(path, bytes, options) {
+        assert.deepEqual(options, { contentType: 'audio/mpeg', upsert: false });
+        assert.ok(!objects.has(path));
+        assert.ok(bytes.length > 0);
+        objects.set(path, Buffer.from(bytes));
+        return { error: loseUploadAck ? new Error('Synthetic lost acknowledgement') : null };
+      },
+    };
+    const verifyMp3 = (path: string) => {
+      const bytes = objects.get(path);
+      assert.ok(bytes);
+      const decoded = spawnSync(ffmpegPath!, [
+        '-hide_banner', '-loglevel', 'error', '-nostdin', '-f', 'mp3', '-i', 'pipe:0', '-f', 'null', '-',
+      ], { input: bytes, timeout: 15000, maxBuffer: 1024 * 1024 });
+      assert.equal(decoded.status, 0);
+    };
+    const convertedPath = await convertAndStoreMp3WithStorage(produced.sourceAudioPath, () => storage);
+    assert.match(convertedPath, /^ci\/producer\.[a-f0-9-]{36}\.mp3$/);
+    verifyMp3(convertedPath);
+    const beforePublish = await producerState(webm.scenarioId);
+    assert.equal(beforePublish.status, 'PROCESSING');
+    assert.equal(beforePublish.audio_status, 'UPLOADED');
+    assert.equal(beforePublish.processed_audio_path, null);
     assert.equal(await second.$transaction(tx =>
-      completeRoleplayAudioJobIfLeaseOwned(tx, produced, 'ci-producer-worker', 'ci/producer.converted.mp3')), true);
+      completeRoleplayAudioJobIfLeaseOwned(tx, produced, 'ci-producer-worker', convertedPath)), true);
     const ready = await producerState(webm.scenarioId);
     assert.equal(ready.status, 'COMPLETED');
     assert.equal(ready.audio_status, 'READY');
-    assert.equal(ready.processed_audio_path, 'ci/producer.converted.mp3');
+    assert.equal(ready.processed_audio_path, convertedPath);
     assert.equal(ready.attempts, 1);
     const mp3 = producerInput('ci-producer-mp3', 'ci/producer.mp3');
     await first.$transaction(tx => persistConfirmedRoleplayAudio(tx, mp3));
@@ -318,6 +359,50 @@ async function main() {
     assert.equal(await producerState(conflicting.scenarioId), undefined);
     assert.equal(await claim(second, 'ci-producer-worker'), null);
     assert.deepEqual(await producerState(webm.scenarioId), ready);
+    // A successful remote write with a lost acknowledgement must not publish
+    // READY. A new lease uses a distinct immutable object and fences the old.
+    await observer.query("INSERT INTO public.roleplay_scenarios VALUES ('ci-producer-lost-ack')");
+    const lost = producerInput('ci-producer-lost-ack', 'ci/producer-lost-ack.webm');
+    objects.set(lost.sourceAudioPath, generated.stdout);
+    await first.$transaction(tx => persistConfirmedRoleplayAudio(tx, lost));
+    const oldAttempt = await claim(first, 'ci-conversion-old');
+    assert.ok(oldAttempt);
+    assert.equal(oldAttempt.sourceAudioPath, lost.sourceAudioPath);
+    loseUploadAck = true;
+    await assert.rejects(convertAndStoreMp3WithStorage(oldAttempt.sourceAudioPath, () => storage),
+      /Failed to upload MP3: StorageError/);
+    const oldPaths = [...objects.keys()].filter(path => path.startsWith('ci/producer-lost-ack.') && path.endsWith('.mp3'));
+    assert.equal(oldPaths.length, 1);
+    verifyMp3(oldPaths[0]);
+    const uncertain = await producerState(lost.scenarioId);
+    assert.equal(uncertain.status, 'PROCESSING');
+    assert.equal(uncertain.audio_status, 'UPLOADED');
+    assert.equal(uncertain.processed_audio_path, null);
+    assert.equal(await claim(second, 'ci-conversion-new'), null);
+    await observer.query("UPDATE public.roleplay_audio_jobs SET locked_at=now()-interval '6 minutes' WHERE id=$1", [oldAttempt.id]);
+    const newAttempt = await claim(second, 'ci-conversion-new');
+    assert.ok(newAttempt);
+    assert.equal(newAttempt.id, oldAttempt.id);
+    assert.equal(newAttempt.attempts, 2);
+    loseUploadAck = false;
+    const newPath = await convertAndStoreMp3WithStorage(newAttempt.sourceAudioPath, () => storage);
+    assert.notEqual(newPath, oldPaths[0]);
+    verifyMp3(newPath);
+    assert.equal(await first.$transaction(tx =>
+      completeRoleplayAudioJobIfLeaseOwned(tx, oldAttempt, 'ci-conversion-old', oldPaths[0])), false);
+    assert.equal((await producerState(lost.scenarioId)).processed_audio_path, null);
+    assert.equal(await second.$transaction(tx =>
+      completeRoleplayAudioJobIfLeaseOwned(tx, newAttempt, 'ci-conversion-new', newPath)), true);
+    const final = await producerState(lost.scenarioId);
+    assert.equal(final.status, 'COMPLETED');
+    assert.equal(final.audio_status, 'READY');
+    assert.equal(final.processed_audio_path, newPath);
+    assert.equal(final.attempts, 2);
+    assert.ok(objects.has(oldPaths[0]) && objects.has(newPath) && objects.has(lost.sourceAudioPath));
+    assert.deepEqual(await producerState(webm.scenarioId), ready);
+    assert.equal(await claim(second, 'ci-conversion-new'), null);
+    console.log('Real FFmpeg conversion and transactional publication verified with synthetic storage: valid MP3, lost acknowledgement, distinct retry object and stale lease fencing.');
+
     console.log('Frontend audio producer and worker consumer verified on isolated PostgreSQL: commit visibility, WebM handoff, direct MP3, rollback and duplicate source fencing.');
 
     console.log('Isolated audio worker leases verified: unique source, SKIP LOCKED, bounded heartbeat rollback, stale reclaim, fenced and repeated completion, missing response rollback, exhausted claim exclusion, real SIGTERM drain and SIGKILL recovery.');
