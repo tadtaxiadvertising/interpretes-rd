@@ -9,19 +9,27 @@ import { failExhaustedRoleplayAudioLeases, recordRoleplayAudioFailureIfLeaseOwne
 export async function exerciseCiAudioTerminalOutbox(
   database: string, observer: Client, first: PrismaClient, second: PrismaClient,
 ): Promise<void> {
-  readRoleplayCreationCiTarget(process.env);
+  const target = readRoleplayCreationCiTarget(process.env);
   assert.match(database, /^rp_worker_ci_[a-f0-9]{12}$/);
-  const identity = 'SELECT current_database() AS name, inet_server_addr()::text AS host';
+  // The caller constructs all clients from the validated loopback target.
+  // A published Docker port can report the container's internal address
+  // from inet_server_addr(); that is not the address the client dialed.
+  assert.equal(observer.host, target.host);
+  assert.equal(observer.port, target.port);
+  assert.equal(observer.database, database);
+  const identity = 'SELECT current_database() AS name, host(inet_server_addr()) AS host, inet_server_port() AS port, pg_postmaster_start_time()::text AS started';
   const observed = (await observer.query(identity)).rows[0];
   assert.equal(observed?.name, database);
-  assert.ok(['127.0.0.1','127.0.0.1/32'].includes(observed?.host));
+  assert.equal(observed?.port, target.port);
+  assert.ok(typeof observed?.host === 'string' && observed.host.length > 0);
+  assert.ok(typeof observed?.started === 'string' && observed.started.length > 0);
   for (const client of [first, second]) {
-    const rows = await client.$queryRaw<Array<{name: string; host: string}>>`
-      SELECT current_database() AS name, inet_server_addr()::text AS host
+    const rows = await client.$queryRaw<Array<{name: string; host: string; port: number; started: string}>>`
+      SELECT current_database() AS name, host(inet_server_addr()) AS host, inet_server_port() AS port, pg_postmaster_start_time()::text AS started
     `;
-    assert.equal(rows[0]?.name, database);
-    assert.equal(rows[0]?.host, observed.host);
+    assert.deepEqual(rows[0], {name: database, host: observed.host, port: observed.port, started: observed.started});
   }
+  console.log('CI outbox: disposable database identity verified.');
   // Sequence identity distinguishes two terminal transitions even when
   // their timestamps coincide. No FK cascade, audio paths or error payloads.
   await observer.query(`
@@ -35,13 +43,13 @@ export async function exerciseCiAudioTerminalOutbox(
     );
     CREATE INDEX ci_audio_outbox_pending ON ci_audio_outbox.events(event_id) WHERE delivered_at IS NULL;
     CREATE FUNCTION ci_audio_outbox.capture_failure() RETURNS trigger
-      LANGUAGE plpgsql SECURITY INVOKER SET search_path = pg_catalog AS $$
+      LANGUAGE plpgsql SECURITY INVOKER SET search_path = pg_catalog AS $ci_outbox$
       BEGIN
         INSERT INTO ci_audio_outbox.events(job_id, failed_at)
           VALUES (NEW.id, NEW.updated_at);
         RETURN NEW;
       END;
-      $;
+      $ci_outbox$;
     CREATE TRIGGER ci_audio_outbox_terminal
       AFTER UPDATE OF status ON public.roleplay_audio_jobs
       FOR EACH ROW WHEN (OLD.status IS DISTINCT FROM NEW.status AND NEW.status = 'FAILED')
@@ -55,6 +63,7 @@ export async function exerciseCiAudioTerminalOutbox(
       VALUES ('ci-outbox-job-normal','ci-session','ci-outbox-normal','ci/outbox-normal.webm','PROCESSING',5,5,now(),'ci-outbox-owner',now()),
              ('ci-outbox-job-sweep','ci-session','ci-outbox-sweep','ci/outbox-sweep.webm','PROCESSING',5,5,now()-interval '6 minutes','ci-outbox-crash',now());
   `);
+  console.log('CI outbox: fixture schema and trigger installed.');
   const events = async () => (await observer.query(
     'SELECT event_id::text, job_id, failed_at, recorded_at, delivered_at FROM ci_audio_outbox.events ORDER BY event_id'
   )).rows;
@@ -104,6 +113,7 @@ export async function exerciseCiAudioTerminalOutbox(
   assert.equal(original.delivered_at,null);
   assert.equal((await state(normal.id)).audio_status,'FAILED');
   assert.equal(await second.$transaction(tx => failure(tx,'ci-outbox-owner')),null);
+  console.log('CI outbox: terminal capture and rollback verified.');
   // Requeue simulation: no dependency on the current state or timestamp.
   await observer.query("UPDATE public.roleplay_audio_jobs SET status='PENDING', attempts=0, updated_at=now() WHERE id=$1",[normal.id]);
   assert.deepEqual(await events(),[original]);
@@ -116,6 +126,7 @@ export async function exerciseCiAudioTerminalOutbox(
   // An UPDATE of an already FAILED row must not create a third event.
   await observer.query("UPDATE public.roleplay_audio_jobs SET status='FAILED', updated_at=now() WHERE id=$1",[normal.id]);
   assert.deepEqual(await events(),repeated);
+  console.log('CI outbox: repeated transitions verified.');
   // The existing sweep path is covered without changes to its SQL.
   const beforeSweep = await state('ci-outbox-job-sweep');
   await assert.rejects(first.$transaction(async tx => {
@@ -138,7 +149,11 @@ export async function exerciseCiAudioTerminalOutbox(
   assert.equal(all[2].failed_at.getTime(),swept[0].failedAt.getTime());
   assert.deepEqual(await failExhaustedRoleplayAudioLeases(second,5),[]);
   assert.deepEqual(await events(),all);
+  console.log('CI outbox: concurrent sweep verified.');
   // Cascading job deletion must not erase pending events.
+  // The minimal response fixture has a non-cascading FK. Remove that
+  // response explicitly before exercising the real queue's cascade.
+  await observer.query('DELETE FROM public.roleplay_responses WHERE scenario_id=$1',[normal.scenarioId]);
   await observer.query('DELETE FROM public.roleplay_scenarios WHERE id=$1',[normal.scenarioId]);
   assert.equal((await observer.query('SELECT count(*)::int AS n FROM public.roleplay_audio_jobs WHERE id=$1',[normal.id])).rows[0].n,0);
   assert.deepEqual(await events(),all);
