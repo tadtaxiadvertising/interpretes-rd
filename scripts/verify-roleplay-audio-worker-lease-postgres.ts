@@ -12,6 +12,7 @@ import { PrismaPg } from '@prisma/adapter-pg';
 import { readRoleplayCreationCiTarget } from './roleplay-creation-ci-target.mjs';
 import { executeReviewedMigrationTransaction } from './reviewed-migration-source';
 import { persistConfirmedRoleplayAudio } from '../src/lib/roleplay-audio-enqueue';
+import { audioFailureEventRow, notifyAudioJobFailures, reconcileAudioJobNotifications } from '../src/lib/notifications/notify-audio-job-failures';
 import { claimRoleplayAudioJob, completeRoleplayAudioJobIfLeaseOwned, renewRoleplayAudioHeartbeat, markResponseProcessingIfLeaseOwned, recordRoleplayAudioFailureIfLeaseOwned, failExhaustedRoleplayAudioLeases, ROLEPLAY_EXHAUSTED_SWEEP_BATCH, type ClaimedAudioJob } from '../src/lib/roleplay-audio-worker-lease';
 
 /** Send signals only to our own forked fixture, never a supplied PID. */
@@ -571,6 +572,114 @@ async function main() {
     assert.deepEqual(await producerState(webm.scenarioId), ready);
     assert.deepEqual(await producerState(lost.scenarioId), final);
     console.log('Exhausted lease sweep verified: bounded batches, locked row skipped, disjoint concurrent transitions, rollback, source binding and stable failure events.');
+
+    // Notification persistence uses the actual Prisma delegates and stable
+    // event IDs against a minimal disposable schema matching these fields.
+    await observer.query(`
+      CREATE TABLE public.user_profiles (
+        id uuid PRIMARY KEY, role text
+      );
+      CREATE TABLE public.notifications (
+        id text PRIMARY KEY, user_id uuid, title text NOT NULL, message text NOT NULL,
+        type text DEFAULT 'info', category text DEFAULT 'system',
+        is_read boolean DEFAULT false, link text, created_at timestamptz DEFAULT now()
+      );
+      INSERT INTO public.user_profiles VALUES
+        ('123e4567-e89b-42d3-a456-426614174000', 'admin'),
+        ('48fb69c9-2ea0-497b-b599-bfd1845ea812', 'ADMIN'),
+        ('123e4567-e89b-42d3-a456-426614174001', 'interpreter');
+    `);
+    const adminIds = ['123e4567-e89b-42d3-a456-426614174000', '48fb69c9-2ea0-497b-b599-bfd1845ea812'];
+    const noticeRows = async () => (await observer.query(
+      'SELECT id, user_id::text, title, message, category, type, link, is_read, created_at FROM public.notifications ORDER BY id'
+    )).rows;
+    const firstNotice = audioFailureEventRow(adminIds[0], eventRows[0]);
+    // Force a real database rejection on the second createMany batch.
+    // Only a generated 64-character hash is interpolated in fixture DDL.
+    const rejectNotice = async (id: string) => {
+      assert.match(id, /^[a-f0-9]{64}$/);
+      await observer.query("ALTER TABLE public.notifications ADD CONSTRAINT ci_reject_notice CHECK (id <> '" + id + "')");
+    };
+    const allowNotices = () => observer.query('ALTER TABLE public.notifications DROP CONSTRAINT ci_reject_notice');
+    const beforeNotices = await sweepRows();
+    await rejectNotice(audioFailureEventRow(adminIds[0], eventRows[50]).id);
+    assert.equal(await notifyAudioJobFailures(eventRows, first), false);
+    const partialNotices = await noticeRows();
+    assert.equal(partialNotices.length, 100);
+    await observer.query('UPDATE public.notifications SET is_read=true WHERE id=$1', [firstNotice.id]);
+    const readNotice = (await noticeRows()).find(row => row.id === firstNotice.id);
+    assert.equal(readNotice?.is_read, true);
+    await allowNotices();
+    // Two independent clients replay the exact committed events concurrently.
+    assert.deepEqual(await Promise.all([
+      notifyAudioJobFailures(eventRows, first),
+      notifyAudioJobFailures(eventRows, second),
+    ]), [true, true]);
+    const deliveredNotices = await noticeRows();
+    assert.equal(deliveredNotices.length, 106);
+    assert.deepEqual(deliveredNotices.find(row => row.id === firstNotice.id), readNotice);
+    for (const event of eventRows) {
+      for (const admin of adminIds) {
+        const expected = audioFailureEventRow(admin, event);
+        const row = deliveredNotices.find(n => n.id === expected.id);
+        assert.ok(row);
+        assert.equal(row.user_id, admin);
+        assert.equal(row.title, expected.title);
+        assert.equal(row.message, expected.message);
+        assert.equal(row.link, '/admin/roleplay-audio-jobs');
+        assert.equal(row.category, 'roleplay');
+        assert.equal(row.type, 'error');
+      }
+    }
+    assert.doesNotMatch(JSON.stringify(deliveredNotices), /fixture-private-provider-detail|ci-sweep-job-|ci\/sweep-/);
+    // Old/future failed rows are outside the actual reconciliation window.
+    await observer.query(`
+      INSERT INTO public.roleplay_audio_jobs
+        (id, session_id, scenario_id, source_audio_path, status, attempts, max_attempts, updated_at)
+        VALUES ('ci-notice-old','ci-session','ci-sweep-fresh','ci/notice-old.webm','FAILED',5,5,now()-interval '25 hours'),
+          ('ci-notice-future','ci-session','ci-sweep-fresh','ci/notice-future.webm','FAILED',5,5,now()+interval '1 hour');
+    `);
+    const nowMs = Date.now() + 1000;
+    const missingEvent = missingFailures[0];
+    const missingNotice = audioFailureEventRow(adminIds[0], missingEvent);
+    await rejectNotice(missingNotice.id);
+    const startingCursor = 'ci-';
+    assert.equal(await reconcileAudioJobNotifications(startingCursor, nowMs, first), startingCursor);
+    assert.deepEqual(await noticeRows(), deliveredNotices);
+    await allowNotices();
+    // Simulate restart: cursor is lost, but persisted IDs remain stable.
+    let cursor: string | null = null;
+    let pages = 0;
+    do {
+      cursor = await reconcileAudioJobNotifications(cursor, nowMs, second);
+      assert.ok(++pages <= 3);
+    } while (cursor !== null);
+    assert.equal(pages, 2);
+    const recentFailures = (await observer.query(
+      "SELECT id, updated_at FROM public.roleplay_audio_jobs WHERE status='FAILED' AND updated_at >= $1 AND updated_at <= $2",
+      [new Date(nowMs - 86400000), new Date(nowMs)],
+    )).rows;
+    assert.equal(recentFailures.length, 55);
+    const recoveredNotices = await noticeRows();
+    assert.equal(recoveredNotices.length, 110);
+    for (const row of recentFailures) {
+      for (const admin of adminIds) {
+        assert.ok(recoveredNotices.some(n => n.id === audioFailureEventRow(admin, { id: row.id, failedAt: row.updated_at }).id));
+      }
+    }
+    assert.deepEqual(recoveredNotices.find(row => row.id === firstNotice.id), readNotice);
+    // A new terminal transition of the same job must be a distinct notice,
+    // while the prior event and its read state remain intact.
+    const laterFailure = { id: eventRows[0].id, failedAt: new Date(nowMs + 1000) };
+    await observer.query('UPDATE public.roleplay_audio_jobs SET updated_at=$1 WHERE id=$2 AND status=\'FAILED\'', [laterFailure.failedAt, laterFailure.id]);
+    assert.equal(await notifyAudioJobFailures([laterFailure], first), true);
+    assert.equal(await notifyAudioJobFailures([laterFailure], second), true);
+    const allNotices = await noticeRows();
+    assert.equal(allNotices.length, 112);
+    assert.deepEqual(allNotices.find(row => row.id === firstNotice.id), readNotice);
+    assert.ok(allNotices.some(row => row.id === audioFailureEventRow(adminIds[0], laterFailure).id && row.is_read === false));
+    assert.deepEqual((await sweepRows()).filter(row => row.id !== laterFailure.id), beforeNotices.filter(row => row.id !== laterFailure.id));
+    console.log('Audio notification persistence verified: partial batch failure, concurrent replay, read state preserved, cursor recovery, recent window and distinct terminal event.');
 
     console.log('Frontend audio producer and worker consumer verified on isolated PostgreSQL: commit visibility, WebM handoff, direct MP3, rollback and duplicate source fencing.');
 
