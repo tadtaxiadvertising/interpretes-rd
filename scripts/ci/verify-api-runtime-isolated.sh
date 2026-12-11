@@ -11,6 +11,10 @@ source_id="$CI_POSTGRES_SERVICE_ID"
 pg_image="$(docker_local image inspect --format '{{.Id}}' postgres:16)"
 api_image="$(docker_local image inspect --format '{{.Id}}' interpreters-api:ci)"
 worker_image="$(docker_local image inspect --format '{{.Id}}' roleplay-audio-worker:ci)"
+frontend_image="$(docker_local image inspect --format '{{.Id}}' interpreters-frontend:ci)"
+[[ "$frontend_image" =~ ^sha256:[a-f0-9]{64}$ ]]
+[[ "$(docker_local image inspect --format '{{len .Config.Volumes}}' "$frontend_image")" == 0 ]]
+bash scripts/ci/verify-web-image-offline.sh frontend "$frontend_image" "$GITHUB_SHA"
 [[ "$worker_image" =~ ^sha256:[a-f0-9]{64}$ ]]
 [[ "$(docker_local image inspect --format '{{len .Config.Volumes}}' "$worker_image")" == 0 ]]
 bash scripts/ci/verify-worker-image-offline.sh "$worker_image" "$GITHUB_SHA"
@@ -28,12 +32,17 @@ nonce="$(od -An -N8 -tx1 /dev/urandom | tr -d '[:space:]')"
 pg_name="ci-api-pg-$nonce"
 api_name="ci-api-run-$nonce"
 worker_name="ci-joint-worker-$nonce"
+frontend_name="ci-joint-frontend-$nonce"
+frontend_created=false
 worker_pid=""
 tmp="$(mktemp -d)"
 pg_created=false
 cleanup() {
  local status=$?
  trap - EXIT
+ if [[ "$frontend_created" == true ]]; then
+   docker_local rm -f -v "$frontend_name" >/dev/null 2>&1 || status=1
+ fi
  if docker_local inspect --type container "$worker_name" >/dev/null 2>&1; then
    docker_local rm -f -v "$worker_name" >/dev/null 2>&1 || status=1
  fi
@@ -83,6 +92,29 @@ INSERT INTO public.roleplay_responses(id,scenario_id,source_audio_path) VALUES('
 INSERT INTO public.roleplay_audio_jobs(id,session_id,scenario_id,source_audio_path,updated_at)
  VALUES('ci-job','ci-session','ci-scenario','ci/source.webm',now());
 SQL
+# Run the actual Next standalone entrypoint in the same private namespace.
+# Readiness probes execute inside this container, never on the host network.
+docker_local run --detach --pull=never --name "$frontend_name" \
+ --network "container:$pg_name" --read-only --no-healthcheck \
+ --tmpfs /tmp:rw,nosuid,nodev,size=32m,mode=1777 \
+ --cap-drop=ALL --security-opt=no-new-privileges --pids-limit=128 --memory=768m --cpus=2 \
+ -e CI=true -e HOSTNAME=127.0.0.1 -e PORT=3000 \
+ -e DATABASE_URL=postgresql://postgres:postgres@127.0.0.1:5432/interpreters_e2e \
+ -e NEXT_PUBLIC_SUPABASE_URL=http://127.0.0.1:18081 -e NEXT_PUBLIC_SUPABASE_ANON_KEY=ci-synthetic-anon-key \
+ -e NEXT_PUBLIC_API_URL=http://127.0.0.1:4000 \
+ -e AUTH_SECRET=synthetic-next-auth-ci-only-not-production-2026 \
+ -e ENCRYPTION_KEY=0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef \
+ -e AUTH_URL=http://127.0.0.1:3000 -e NEXTAUTH_URL=http://127.0.0.1:3000 \
+ -e NEXT_TELEMETRY_DISABLED=1 "$frontend_image" >/dev/null
+frontend_created=true
+[[ "$(docker_local inspect --format '{{.Image}}' "$frontend_name")" == "$frontend_image" ]]
+frontend_ready=false
+for _ in $(seq 1 30); do
+ if docker_local exec "$frontend_name" node -e 'fetch("http://127.0.0.1:3000/api/health",{signal:AbortSignal.timeout(1000)}).then(async r=>{if(r.status!==200||(await r.json()).status!=="healthy")process.exitCode=1}).catch(()=>{process.exitCode=1})' >/dev/null 2>&1; then frontend_ready=true; break; fi
+ sleep 1
+done
+[[ "$frontend_ready" == true ]]
+echo 'CI frontend runtime: verified image started with private loopback.'
 timeout --kill-after=5s 100s docker --host unix:///var/run/docker.sock run --rm -i --pull=never \
  --name "$worker_name" --network "container:$pg_name" --read-only --no-healthcheck \
  --tmpfs /tmp:rw,nosuid,nodev,size=32m,mode=1777 --cap-drop=ALL --security-opt=no-new-privileges \
@@ -98,7 +130,7 @@ timeout --kill-after=5s 120s docker --host unix:///var/run/docker.sock run --rm 
  --name "$api_name" --network "container:$pg_name" --read-only --no-healthcheck \
  --tmpfs /tmp:rw,nosuid,nodev,size=32m,mode=1777 --cap-drop=ALL --security-opt=no-new-privileges \
  --pids-limit=128 --memory=768m --cpus=2 \
- -e CI=true -e API_AUTH_SMOKE=true -e CI_API_PRIVATE_LOOPBACK=true -e CI_API_WORKER_JOINT=true \
+ -e CI=true -e API_AUTH_SMOKE=true -e CI_API_PRIVATE_LOOPBACK=true -e CI_API_WORKER_JOINT=true -e CI_FRONTEND_JOINT=true \
  -e EXPECTED_API_BUILD_SHA="$GITHUB_SHA" -e GIT_SHA=0000000000000000000000000000000000000000 \
  -e DATABASE_URL=postgresql://postgres:postgres@127.0.0.1:5432/interpreters_e2e \
  -e JWT_SECRET=synthetic-api-auth-ci-only-not-production-2026 \
@@ -112,4 +144,5 @@ worker_pid=""
 [[ "$(query "SELECT status::text FROM public.roleplay_audio_jobs WHERE id='ci-job'")" == COMPLETED ]]
 [[ "$(query "SELECT audio_status::text FROM public.roleplay_responses WHERE id='ci-response'")" == READY ]]
 echo 'CI API runtime: authentication, authorization and cleanup verified in private loopback namespace.'
-echo 'CI joint API and worker: shared schema, authenticated download overlap and final audio state verified.'
+[[ "$(docker_local inspect --format '{{.State.Running}}' "$frontend_name")" == true ]]
+echo 'CI joint frontend, API and worker: shared loopback and final audio state verified.'
