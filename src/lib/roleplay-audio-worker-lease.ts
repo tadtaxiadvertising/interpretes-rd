@@ -1,4 +1,5 @@
 import type { Prisma, PrismaClient } from '@prisma/client';
+import { safeRoleplayAudioJobError } from './roleplay-audio-worker-errors';
 
 export interface RoleplayAudioLeaseJob {
   id: string;
@@ -134,4 +135,39 @@ export async function renewRoleplayAudioHeartbeat(
     });
     return renewed.count === 1;
   }, { maxWait: 3000, timeout: 10000 });
+}
+
+/** Record a failed attempt under its current lease. The caller owns the
+ * transaction and may notify only after it commits. No Storage mutation. */
+export async function recordRoleplayAudioFailureIfLeaseOwned(
+  tx: Pick<Prisma.TransactionClient, 'roleplayAudioJob' | 'roleplayResponse'>,
+  job: ClaimedAudioJob,
+  workerId: string,
+  error: unknown,
+  failedAt: Date,
+): Promise<{ shouldRetry: boolean; backoffSeconds: number; message: string } | null> {
+  const message = safeRoleplayAudioJobError(error);
+  const shouldRetry = job.attempts < job.maxAttempts;
+  const backoffSeconds = Math.min(300, 15 * (2 ** Math.max(0, job.attempts - 1)));
+  const updated = await tx.roleplayAudioJob.updateMany({
+    where: { id: job.id, status: 'PROCESSING', lockedBy: workerId, attempts: job.attempts },
+    data: {
+      status: shouldRetry ? 'PENDING' : 'FAILED',
+      availableAt: shouldRetry ? new Date(failedAt.getTime() + backoffSeconds * 1000) : undefined,
+      lockedAt: null,
+      lockedBy: null,
+      lastError: message,
+      updatedAt: failedAt,
+    },
+  });
+  if (updated.count !== 1) return null;
+  if (!shouldRetry) {
+    // Keep the existing terminal behavior for a missing/replaced response:
+    // mark the owned job failed without touching an unrelated response.
+    await tx.roleplayResponse.updateMany({
+      where: { scenarioId: job.scenarioId, sourceAudioPath: job.sourceAudioPath },
+      data: { audioStatus: 'FAILED', processingError: message.slice(0, 500) },
+    });
+  }
+  return { shouldRetry, backoffSeconds, message };
 }
