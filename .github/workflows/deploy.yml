@@ -90,7 +90,7 @@ jobs:
         run: node --test scripts/ci/web-image-identity.test.mjs
 
       - name: Verify component compatibility evidence contract
-        run: node --test scripts/ci/component-image-compatibility-evidence.test.mjs
+        run: node --test scripts/ci/component-image-compatibility-evidence.test.mjs scripts/ci/component-compatibility-plan.test.mjs
 
       - name: Verify recovered publication receipts independently (offline)
         run: node --test scripts/ci/recovery-receipt-evidence.test.mjs
