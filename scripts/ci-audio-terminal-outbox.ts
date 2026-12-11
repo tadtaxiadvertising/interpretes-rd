@@ -40,8 +40,8 @@ export async function exerciseCiAudioTerminalOutbox(
         INSERT INTO ci_audio_outbox.events(job_id, failed_at)
           VALUES (NEW.id, NEW.updated_at);
         RETURN NEW;
-      END
-      $$;
+      END;
+      $;
     CREATE TRIGGER ci_audio_outbox_terminal
       AFTER UPDATE OF status ON public.roleplay_audio_jobs
       FOR EACH ROW WHEN (OLD.status IS DISTINCT FROM NEW.status AND NEW.status = 'FAILED')
