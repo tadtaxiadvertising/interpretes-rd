@@ -1,8 +1,11 @@
 import prisma from '@/lib/prisma';
+import type { PrismaClient } from '@prisma/client';
 import { notificationEventRow } from './notification-event-row';
 import { safeServerErrorCategory } from '@/lib/security/safe-server-error';
 
 type TerminalFailure = { id: string; failedAt: Date };
+type NotificationDb = Pick<PrismaClient, 'userProfile' | 'notification'>;
+type ReconciliationDb = NotificationDb & Pick<PrismaClient, 'roleplayAudioJob'>;
 
 export function audioFailureEventRow(userId: string, failure: TerminalFailure) {
   return notificationEventRow({
@@ -17,10 +20,13 @@ export function audioFailureEventRow(userId: string, failure: TerminalFailure) {
 }
 
 /** Only call after a terminal failure transition has committed. */
-export async function notifyAudioJobFailures(failures: readonly TerminalFailure[]): Promise<boolean> {
+export async function notifyAudioJobFailures(
+  failures: readonly TerminalFailure[],
+  db: NotificationDb = prisma,
+): Promise<boolean> {
   if (!failures.length) return true;
   try {
-    const admins = await prisma.userProfile.findMany({
+    const admins = await db.userProfile.findMany({
       where: { role: { equals: 'admin', mode: 'insensitive' } },
       select: { id: true },
     });
@@ -31,12 +37,12 @@ export async function notifyAudioJobFailures(failures: readonly TerminalFailure[
       for (const admin of admins) {
         batch.push(audioFailureEventRow(admin.id, failure));
         if (batch.length >= 100) {
-          await prisma.notification.createMany({ data: batch, skipDuplicates: true });
+          await db.notification.createMany({ data: batch, skipDuplicates: true });
           batch = [];
         }
       }
     }
-    if (batch.length) await prisma.notification.createMany({ data: batch, skipDuplicates: true });
+    if (batch.length) await db.notification.createMany({ data: batch, skipDuplicates: true });
     return true;
   } catch (error) {
     // Notification failure must never change a committed job state.
@@ -57,9 +63,10 @@ const RECOVERY_BATCH_SIZE = 50;
 export async function reconcileAudioJobNotifications(
   cursor: string | null,
   nowMs: number = Date.now(),
+  db: ReconciliationDb = prisma,
 ): Promise<string | null> {
   try {
-    const jobs = await prisma.roleplayAudioJob.findMany({
+    const jobs = await db.roleplayAudioJob.findMany({
       where: {
         status: 'FAILED',
         updatedAt: { gte: new Date(nowMs - RECOVERY_WINDOW_MS), lte: new Date(nowMs) },
@@ -71,7 +78,7 @@ export async function reconcileAudioJobNotifications(
     });
     // A row may have been requeued or recovered between scans. The persisted
     // failure timestamp identifies the observed terminal transition.
-    const delivered = await notifyAudioJobFailures(jobs.map(job => ({ id: job.id, failedAt: job.updatedAt })));
+    const delivered = await notifyAudioJobFailures(jobs.map(job => ({ id: job.id, failedAt: job.updatedAt })), db);
     if (!delivered) return cursor;
     return jobs.length === RECOVERY_BATCH_SIZE ? jobs[jobs.length - 1].id : null;
   } catch (error) {
