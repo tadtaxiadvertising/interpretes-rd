@@ -13,9 +13,15 @@ export async function exerciseCiOutboxPermissions(database:string,observer:Clien
   assert.equal(observer.host,target.host);
   assert.equal(observer.port,target.port);
   assert.equal(observer.database,database);
-  assert.equal((await observer.query('SELECT current_database() AS name')).rows[0]?.name,database);
-  const identity=await db.$queryRaw<Array<{name:string}>>`SELECT current_database() AS name`;
-  assert.equal(identity[0]?.name,database);
+  const server=(await observer.query(
+    'SELECT current_database() AS name,host(inet_server_addr()) AS host,inet_server_port() AS port,pg_postmaster_start_time()::text AS started'
+  )).rows[0];
+  assert.equal(server?.name,database);
+  assert.equal(server?.port,target.port);
+  const identity=await db.$queryRaw<Array<{name:string;host:string;port:number;started:string}>>`
+    SELECT current_database() AS name,host(inet_server_addr()) AS host,inet_server_port() AS port,pg_postmaster_start_time()::text AS started
+  `;
+  assert.deepEqual(identity[0],server);
   const legacy=database+'_legacy';
   const native=database+'_native';
   for(const role of [legacy,native]) assert.match(role,/^rp_worker_ci_[a-f0-9]{12}_(legacy|native)$/);
@@ -92,6 +98,7 @@ export async function exerciseCiOutboxPermissions(database:string,observer:Clien
     await denied(native,'INSERT INTO ci_audio_outbox.events(job_id,failed_at) VALUES($1,now())',['ci-forged']);
     await denied(native,'UPDATE ci_audio_outbox.activation SET generation=generation+1');
     await denied(native,'DELETE FROM public.notifications');
+    await denied(native,'DELETE FROM ci_audio_outbox.events');
     await denied(native,'UPDATE public.notifications SET is_read=false');
     const beforeDelivery=await eventState();
     assert.deepEqual(await snapshot(),baseline);
