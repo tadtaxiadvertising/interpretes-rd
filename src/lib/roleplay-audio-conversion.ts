@@ -172,6 +172,26 @@ async function convertToMp3(inputPath: string, outputPath: string): Promise<void
 // Retain positional arguments for existing job callers. These identifiers are
 // private recording metadata and must not be written to shared worker logs.
 export async function convertAndStoreMp3(_sessionId: string, _scenarioId: string, sourcePath: string): Promise<string> {
+  return convertAndStoreMp3WithStorage(sourcePath, () => {
+    const admin = getSupabaseAdmin();
+    return {
+      download: path => admin.storage.from(BUCKET).download(path),
+      upload: (path, bytes, options) => admin.storage.from(BUCKET).upload(path, bytes, options),
+    };
+  });
+}
+
+export interface AudioConversionStorage {
+  download(path: string): PromiseLike<{data: Blob | null; error: unknown}>;
+  upload(path: string, bytes: Buffer, options: {contentType: 'audio/mpeg'; upsert: false}): PromiseLike<{error: unknown}>;
+}
+
+// The injected port is server-internal. Production still uses the existing
+// private bucket and immutable upload policy; isolated CI supplies local bytes.
+export async function convertAndStoreMp3WithStorage(
+  sourcePath: string,
+  openStorage: () => AudioConversionStorage,
+): Promise<string> {
   const attemptId = randomUUID();
   // mkdtemp creates a private, unique directory (0700 on POSIX). Never
   // expose recordings to other local users through a shared temp directory.
@@ -181,10 +201,8 @@ export async function convertAndStoreMp3(_sessionId: string, _scenarioId: string
 
   try {
     // Copy source file to temp
-    const supabaseAdmin = getSupabaseAdmin();
-    const { data: fileData, error: downloadError } = await supabaseAdmin.storage
-      .from(BUCKET)
-      .download(sourcePath);
+    const storage = openStorage();
+    const { data: fileData, error: downloadError } = await storage.download(sourcePath);
 
     if (downloadError || !fileData) {
       throw new Error('Failed to download source audio: StorageError');
@@ -204,9 +222,7 @@ export async function convertAndStoreMp3(_sessionId: string, _scenarioId: string
 
     // Upload MP3 to Supabase
     const mp3Path = buildProcessedAudioPath(sourcePath, attemptId);
-    const { error: mp3UploadError } = await supabaseAdmin.storage
-      .from(BUCKET)
-      .upload(mp3Path, mp3Buffer, { contentType: 'audio/mpeg', upsert: false });
+    const { error: mp3UploadError } = await storage.upload(mp3Path, mp3Buffer, { contentType: 'audio/mpeg', upsert: false });
 
     if (mp3UploadError) {
       throw new Error('Failed to upload MP3: StorageError');
