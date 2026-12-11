@@ -5,6 +5,7 @@ import type { Client } from 'pg';
 import type { PrismaClient } from '@prisma/client';
 import { readRoleplayCreationCiTarget } from './roleplay-creation-ci-target.mjs';
 import { ciOutboxNotice, deliverCiAudioOutboxBatch } from './ci-audio-outbox-delivery';
+import { audioFailureEventRow, notifyAudioJobFailures } from '../src/lib/notifications/notify-audio-job-failures';
 import { failExhaustedRoleplayAudioLeases, recordRoleplayAudioFailureIfLeaseOwned, type ClaimedAudioJob } from '../src/lib/roleplay-audio-worker-lease';
 
 export async function exerciseCiAudioTerminalOutbox(
@@ -258,5 +259,80 @@ export async function exerciseCiAudioTerminalOutbox(
   assert.deepEqual(await events(),delivered);
   assert.deepEqual(await noticeRows(),notices);
   console.log('CI outbox delivery verified: atomic rollback, no recipients, key collision rejection, concurrent consumers, read state and durable old events.');
+
+  // Test only exact captured legacy events; not the mutable-state legacy
+  // reconciler. No previously delivered event switches identity mode.
+  const bridge = (db: PrismaClient, limit = 50) => db.$transaction(
+    tx => deliverCiAudioOutboxBatch(tx,database,limit,'legacy-compatible'),
+    {maxWait:3000,timeout:15000});
+  const bridgeBase = await noticeRows();
+  const bridgeFailures = [];
+  for (const suffix of ['legacy-first','bridge-first','concurrent']) {
+    const scenarioId = 'ci-outbox-bridge-'+suffix;
+    const jobId = scenarioId+'-job';
+    const sourceAudioPath = 'ci/outbox-bridge-'+suffix+'.webm';
+    const at = new Date(Date.now()-1000);
+    await observer.query('INSERT INTO public.roleplay_scenarios VALUES ($1)',[scenarioId]);
+    await observer.query(
+      "INSERT INTO public.roleplay_responses (id,scenario_id,source_audio_path,audio_status) VALUES ($1,$2,$3,'PROCESSING')",
+      [scenarioId+'-response',scenarioId,sourceAudioPath]);
+    await observer.query(
+      "INSERT INTO public.roleplay_audio_jobs (id,session_id,scenario_id,source_audio_path,status,attempts,max_attempts,locked_at,locked_by,updated_at) VALUES ($1,'ci-session',$2,$3,'PROCESSING',5,5,now(),'ci-bridge-owner',now())",
+      [jobId,scenarioId,sourceAudioPath]);
+    const job: ClaimedAudioJob = {id:jobId,sessionId:'ci-session',scenarioId,sourceAudioPath,attempts:5,maxAttempts:5};
+    assert.equal((await first.$transaction(tx=>recordRoleplayAudioFailureIfLeaseOwned(
+      tx,job,'ci-bridge-owner',new Error('Synthetic bridge failure'),at)))?.shouldRetry,false);
+    const pending = (await events()).filter(row=>row.job_id===jobId);
+    assert.equal(pending.length,1);
+    assert.equal(pending[0].delivered_at,null);
+    bridgeFailures.push({job,at,eventId:pending[0].event_id as string});
+  }
+  const [legacyFirst,bridgeFirst,concurrent] = bridgeFailures;
+  const legacyNotice = (failure: typeof legacyFirst, userId: string) =>
+    audioFailureEventRow(userId,{id:failure.job.id,failedAt:failure.at});
+  const legacyDeliver = (failure: typeof legacyFirst,db: PrismaClient) =>
+    notifyAudioJobFailures([{id:failure.job.id,failedAt:failure.at}],db);
+  assert.equal(await legacyDeliver(legacyFirst,first),true);
+  const preservedId = legacyNotice(legacyFirst,adminIds[0]).id;
+  await observer.query('UPDATE public.notifications SET is_read=true WHERE id=$1',[preservedId]);
+  const preserved = (await noticeRows()).find(row=>row.id===preservedId);
+  assert.equal(preserved?.is_read,true);
+  assert.deepEqual(await bridge(second,1),[legacyFirst.eventId]);
+  assert.equal((await noticeRows()).length,bridgeBase.length+2);
+  assert.deepEqual((await noticeRows()).find(row=>row.id===preservedId),preserved);
+
+  assert.deepEqual(await bridge(first,1),[bridgeFirst.eventId]);
+  assert.equal(await legacyDeliver(bridgeFirst,second),true);
+  assert.equal((await noticeRows()).length,bridgeBase.length+4);
+  const concurrentResults = await Promise.all([bridge(first,1),legacyDeliver(concurrent,second)]);
+  assert.deepEqual(concurrentResults,[[concurrent.eventId],true]);
+  const bridged = await noticeRows();
+  assert.equal(bridged.length,bridgeBase.length+6);
+  for(const item of bridgeFailures) {
+    for(const admin of adminIds) {
+      assert.ok(bridged.some(row=>row.id===legacyNotice(item,admin).id));
+      assert.ok(!bridged.some(row=>row.id===ciOutboxNotice(database,item.eventId,admin).id));
+    }
+  }
+  assert.deepEqual(await bridge(first),[]);
+  assert.deepEqual(await noticeRows(),bridged);
+
+  // A later transition at the same legacy timestamp is fundamentally
+  // ambiguous even when the first event has already been acknowledged.
+  await observer.query(
+    "UPDATE public.roleplay_audio_jobs SET status='PROCESSING',attempts=5,locked_by='ci-bridge-owner',locked_at=now() WHERE id=$1",
+    [legacyFirst.job.id]);
+  assert.equal((await first.$transaction(tx=>recordRoleplayAudioFailureIfLeaseOwned(
+    tx,legacyFirst.job,'ci-bridge-owner',new Error('Synthetic same timestamp'),legacyFirst.at)))?.shouldRetry,false);
+  const ambiguous = await events();
+  const collisions = ambiguous.filter(row=>row.job_id===legacyFirst.job.id);
+  assert.equal(collisions.length,2);
+  assert.ok(collisions[0].delivered_at);
+  assert.equal(collisions[1].delivered_at,null);
+  await assert.rejects(bridge(second),/ambiguous legacy identity/);
+  assert.deepEqual(await events(),ambiguous);
+  assert.deepEqual(await noticeRows(),bridged);
+  console.log('CI legacy bridge verified: legacy-first, outbox-first, concurrent replay, preserved read state and ambiguous timestamp blocked.');
+
 
 }
