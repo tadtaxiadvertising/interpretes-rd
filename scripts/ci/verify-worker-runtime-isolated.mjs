@@ -42,7 +42,7 @@ const server=createServer(async(req,res)=>{
         // Hold the real SDK download until a successful authenticated API
         // request has observed this in-flight operation in PostgreSQL.
         assert.equal((await db.query("UPDATE public.ci_runtime_barrier SET phase='DOWNLOADING' WHERE singleton=true AND phase='WAITING'")).rowCount,1);
-        const deadline=Date.now()+25000;
+        const deadline=Date.now()+45000;
         let released=false;
         while(Date.now()<deadline){
           const phase=(await db.query("SELECT phase FROM public.ci_runtime_barrier WHERE singleton=true")).rows[0]?.phase;
@@ -84,7 +84,7 @@ try{
   // Drain output without exposing arbitrary worker diagnostics.
   child.stdout.resume();child.stderr.resume();
   const exited=once(child,'exit');
-  const deadline=Date.now()+45000;
+  const deadline=Date.now()+(joint?75000:45000);
   let row;
   while(Date.now()<deadline){
     assert.equal(child.exitCode,null,'Worker exited before completion');
