@@ -404,19 +404,16 @@ jobs:
           console.log('API native password compatibility and runtime imports passed.');
           JS
 
-      # Reuse the disposable PostgreSQL service and the actual built API image.
-      # Host networking lets the container use loopback without changing TLS policy.
+      # Restore schema only from the job's own disposable PostgreSQL service.
+      # The compiled API shares a separate network-none database namespace.
       - name: Verify API HTTP authentication on isolated PostgreSQL
         shell: bash
+        env:
+          CI_POSTGRES_SERVICE_ID: ${{ job.services.postgres.id }}
         run: |
-          set -euo pipefail
-          timeout 90s docker run --rm --network host \
-            -e CI=true -e API_AUTH_SMOKE=true -e EXPECTED_API_BUILD_SHA="$GITHUB_SHA" -e GIT_SHA=0000000000000000000000000000000000000000 \
-            -e DATABASE_URL=postgresql://postgres:postgres@127.0.0.1:5432/interpreters_e2e \
-            -e JWT_SECRET=synthetic-api-auth-ci-only-not-production-2026 \
-            -v "$PWD/scripts/ci/verify-api-auth-runtime.mjs:/app/verify-api-auth-runtime.mjs:ro" \
-            -v "$PWD/src/lib/api-client.ts:/app/ci-frontend-api-client.ts:ro" \
-            --entrypoint node interpreters-api:ci --experimental-strip-types /app/verify-api-auth-runtime.mjs
+          bash -n scripts/ci/verify-api-runtime-isolated.sh
+          node --check scripts/ci/verify-api-auth-runtime.mjs
+          bash scripts/ci/verify-api-runtime-isolated.sh
 
       - name: Build dedicated Roleplay audio worker image
         run: docker build --file Dockerfile.worker --build-arg GIT_SHA="$GITHUB_SHA" --tag roleplay-audio-worker:ci .
