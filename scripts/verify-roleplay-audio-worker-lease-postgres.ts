@@ -9,6 +9,7 @@ import { PrismaClient } from '@prisma/client';
 import { PrismaPg } from '@prisma/adapter-pg';
 import { readRoleplayCreationCiTarget } from './roleplay-creation-ci-target.mjs';
 import { executeReviewedMigrationTransaction } from './reviewed-migration-source';
+import { persistConfirmedRoleplayAudio } from '../src/lib/roleplay-audio-enqueue';
 import { claimRoleplayAudioJob, completeRoleplayAudioJobIfLeaseOwned, renewRoleplayAudioHeartbeat } from '../src/lib/roleplay-audio-worker-lease';
 
 /** Send signals only to our own forked fixture, never a supplied PID. */
@@ -249,6 +250,75 @@ async function main() {
     assert.equal(finalRecovery.locked_by, null);
     assert.equal(finalRecovery.locked_at, null);
     assert.deepEqual(await signalState('ci-signal-job-first'), drained);
+
+    // Exercise the actual frontend persistence helper and consumer lease
+    // functions with independent clients, not a hand-written producer INSERT.
+    await observer.query(`
+      ALTER TABLE public.roleplay_responses
+        ADD COLUMN source_audio_url text,
+        ADD COLUMN processed_audio_url text,
+        ADD COLUMN duration_sec integer,
+        ADD COLUMN "selfScore" jsonb,
+        ADD COLUMN self_notes text,
+        ADD COLUMN submitted_at timestamp(3),
+        ADD COLUMN created_at timestamp(3) NOT NULL DEFAULT CURRENT_TIMESTAMP;
+      INSERT INTO public.roleplay_scenarios VALUES
+        ('ci-producer-webm'), ('ci-producer-mp3'),
+        ('ci-producer-abort'), ('ci-producer-conflict');
+    `);
+    const producerInput = (scenarioId: string, sourceAudioPath: string) => ({
+      sessionId: 'ci-session', scenarioId, sourceAudioPath,
+      sourceAudioUrl: 'https://fixture.invalid/synthetic-recording',
+      durationSec: 12,
+    });
+    const producerState = async (scenarioId: string) => (await observer.query(
+      'SELECT r.audio_status::text, r.source_audio_path, r.processed_audio_path, r.duration_sec, j.id AS job_id, j.status::text, j.attempts FROM public.roleplay_responses r LEFT JOIN public.roleplay_audio_jobs j ON j.scenario_id=r.scenario_id WHERE r.scenario_id=$1', [scenarioId],
+    )).rows[0];
+    const webm = producerInput('ci-producer-webm', 'ci/producer.webm');
+    await first.$transaction(async tx => {
+      await persistConfirmedRoleplayAudio(tx, webm);
+      assert.equal(await producerState(webm.scenarioId), undefined);
+      assert.equal(await claim(second, 'ci-producer-worker'), null);
+    }, { timeout: 15000 });
+    const pending = await producerState(webm.scenarioId);
+    assert.equal(pending.audio_status, 'UPLOADED');
+    assert.equal(pending.status, 'PENDING');
+    assert.equal(pending.attempts, 0);
+    assert.equal(pending.duration_sec, 12);
+    assert.equal(pending.source_audio_path, webm.sourceAudioPath);
+    const produced = await claim(second, 'ci-producer-worker');
+    assert.ok(produced);
+    assert.equal(produced.id, pending.job_id);
+    assert.equal(produced.sessionId, webm.sessionId);
+    assert.equal(produced.scenarioId, webm.scenarioId);
+    assert.equal(produced.sourceAudioPath, webm.sourceAudioPath);
+    assert.equal(await second.$transaction(tx =>
+      completeRoleplayAudioJobIfLeaseOwned(tx, produced, 'ci-producer-worker', 'ci/producer.converted.mp3')), true);
+    const ready = await producerState(webm.scenarioId);
+    assert.equal(ready.status, 'COMPLETED');
+    assert.equal(ready.audio_status, 'READY');
+    assert.equal(ready.processed_audio_path, 'ci/producer.converted.mp3');
+    assert.equal(ready.attempts, 1);
+    const mp3 = producerInput('ci-producer-mp3', 'ci/producer.mp3');
+    await first.$transaction(tx => persistConfirmedRoleplayAudio(tx, mp3));
+    const direct = await producerState(mp3.scenarioId);
+    assert.equal(direct.audio_status, 'READY');
+    assert.equal(direct.job_id, null);
+    const aborted = producerInput('ci-producer-abort', 'ci/producer-abort.webm');
+    await assert.rejects(first.$transaction(async tx => {
+      await persistConfirmedRoleplayAudio(tx, aborted);
+      throw new Error('Synthetic later session update failure');
+    }), /Synthetic later session update failure/);
+    assert.equal(await producerState(aborted.scenarioId), undefined);
+    assert.equal((await observer.query('SELECT count(*)::int AS n FROM public.roleplay_audio_jobs WHERE scenario_id=$1', [aborted.scenarioId])).rows[0]?.n, 0);
+    // Job source uniqueness must roll back the response inserted immediately
+    // before the failed job creation, even if the response scenario differs.
+    const conflicting = producerInput('ci-producer-conflict', webm.sourceAudioPath);
+    await assert.rejects(first.$transaction(tx => persistConfirmedRoleplayAudio(tx, conflicting)));
+    assert.equal(await producerState(conflicting.scenarioId), undefined);
+    assert.equal(await claim(second, 'ci-producer-worker'), null);
+    assert.deepEqual(await producerState(webm.scenarioId), ready);
+    console.log('Frontend audio producer and worker consumer verified on isolated PostgreSQL: commit visibility, WebM handoff, direct MP3, rollback and duplicate source fencing.');
 
     console.log('Isolated audio worker leases verified: unique source, SKIP LOCKED, bounded heartbeat rollback, stale reclaim, fenced and repeated completion, missing response rollback, exhausted claim exclusion, real SIGTERM drain and SIGKILL recovery.');
   } finally {

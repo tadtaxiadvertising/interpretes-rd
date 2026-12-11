@@ -27,6 +27,8 @@ import { lockCandidateRoleplayRecipient, isCurrentCandidateRetrySource } from '@
 import { resolveInvitationBaseAudioUrl } from '@/lib/roleplay/invitation-base-audio';
 import { getSignedAudioUrl } from '@/lib/roleplay';
 
+import { persistConfirmedRoleplayAudio } from '@/lib/roleplay-audio-enqueue';
+
 const db = prisma;
 
 // Log only stable, allowlisted error categories; raw messages, objects and
@@ -798,30 +800,13 @@ export async function confirmRoleplayResponse(rawInput: ConfirmResponseInput) {
 
       // The unique scenario constraint remains defense in depth. Claim, audio,
       // conversion job and session status all commit or roll back together.
-      await tx.roleplayResponse.create({
-        data: {
-          scenarioId: input.scenarioId,
-          sourceAudioUrl: confirmedAudioUrl,
-          sourceAudioPath: input.sourceAudioPath,
-          durationSec: input.durationSec ?? null,
-          // Self-assessment is saved only by saveSelfAssessment after the
-          // recording is confirmed; audio confirmation cannot carry scores.
-          audioStatus: input.sourceAudioPath.endsWith('.webm') ? 'UPLOADED' : 'READY',
-          submittedAt: new Date(),
-        },
+      await persistConfirmedRoleplayAudio(tx, {
+        sessionId: session.id,
+        scenarioId: input.scenarioId,
+        sourceAudioUrl: confirmedAudioUrl,
+        sourceAudioPath: input.sourceAudioPath,
+        durationSec: input.durationSec,
       });
-
-      // Persist the conversion job in the same transaction as the response.
-      // A process restart after confirmation can no longer lose the work.
-      if (input.sourceAudioPath.endsWith('.webm')) {
-        await tx.roleplayAudioJob.create({
-          data: {
-            sessionId: session.id,
-            scenarioId: input.scenarioId,
-            sourceAudioPath: input.sourceAudioPath,
-          },
-        });
-      }
 
       const updated = await tx.roleplaySession.update({
         where: { id: input.sessionId },
