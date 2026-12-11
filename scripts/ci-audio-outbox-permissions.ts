@@ -6,6 +6,7 @@ import type { PrismaClient } from '@prisma/client';
 import { readRoleplayCreationCiTarget } from './roleplay-creation-ci-target.mjs';
 import { CI_OUTBOX_RESTRICTED_DELIVERY_SQL } from './ci-audio-outbox-restricted-sql';
 import { changeCiOutboxMode } from './ci-audio-outbox-activation';
+import { changeCiOutboxModeAndAcl } from './ci-audio-outbox-atomic-cutover';
 import { ciOutboxNotice, deliverCiAudioOutboxBatch } from './ci-audio-outbox-delivery';
 import { recordRoleplayAudioFailureIfLeaseOwned } from '../src/lib/roleplay-audio-worker-lease';
 
@@ -239,6 +240,92 @@ export async function exerciseCiOutboxPermissions(database:string,observer:Clien
     assert.deepEqual(await snapshot(),finalNotices);
     assert.deepEqual(await eventState(),restrictedAfter);
     console.log('CI restricted delivery verified: EXECUTE only, generation gate, no recipients, identity collision, atomic acknowledgement, search path and read state.');
+
+    // Atomic ACL/mode rehearsal follows the previous restricted-operation
+    // tests. Never reset the irreversible control flag or generation.
+    const controlAcl=async()=>(await observer.query(`
+      SELECT a.mode,a.generation::text AS generation,a.irreversible,
+        has_table_privilege($1::text,'public.notifications','INSERT') AS "oldWrite",
+        has_function_privilege($2::text,'ci_audio_outbox.deliver_restricted(bigint,integer)','EXECUTE') AS "newExecute"
+      FROM ci_audio_outbox.activation a WHERE a.singleton=true
+    `,[legacy,native])).rows[0];
+    const active9={mode:'OUTBOX' as const,generation:'9',irreversible:true};
+    assert.deepEqual(await controlAcl(),{...active9,oldWrite:false,newExecute:true});
+    const atomic=(expected:Parameters<typeof changeCiOutboxModeAndAcl>[2],next:'PAUSED'|'OUTBOX')=>
+      db.$transaction(tx=>changeCiOutboxModeAndAcl(tx,database,expected,next),{maxWait:3000,timeout:10000});
+    // A rollback must restore the function grant AND the old generation.
+    await assert.rejects(db.$transaction(async tx=>{
+      assert.deepEqual(await changeCiOutboxModeAndAcl(tx,database,active9,'PAUSED'),
+        {mode:'PAUSED',generation:'10',irreversible:true});
+      assert.deepEqual(await controlAcl(),{...active9,oldWrite:false,newExecute:true});
+      throw new Error('Synthetic atomic pause rollback');
+    },{timeout:15000}),/Synthetic atomic pause rollback/);
+    assert.deepEqual(await controlAcl(),{...active9,oldWrite:false,newExecute:true});
+    const paused10=await atomic(active9,'PAUSED');
+    assert.ok(paused10);
+    assert.deepEqual(paused10,{mode:'PAUSED',generation:'10',irreversible:true});
+    assert.deepEqual(await controlAcl(),{...paused10,oldWrite:false,newExecute:false});
+    await assert.rejects(call(10),{code:'42501'});
+    assert.equal(await atomic(active9,'PAUSED'),null);
+    assert.deepEqual(await controlAcl(),{...paused10,oldWrite:false,newExecute:false});
+    console.log('CI atomic cutover: pause, rollback and revoked execution verified.');
+
+    // Deliberately introduce a residual direct writer grant ONLY in the
+    // paused synthetic fixture to model a nonparticipating old binary.
+    // Never grant legacy access after an irreversible production cutover.
+    await observer.query('GRANT INSERT ON public.notifications TO "'+legacy+'"');
+    const residual={...paused10,oldWrite:true,newExecute:false};
+    assert.deepEqual(await controlAcl(),residual);
+    await assert.rejects(asRole(legacy,async()=>{
+      await observer.query(insert,['ci-cutover-inflight','Synthetic in-flight notice','Synthetic in-flight notice']);
+      // The legacy transaction holds ROW EXCLUSIVE. The controller has a
+      // different connection and must fail closed on its bounded table lock.
+      await assert.rejects(atomic(paused10,'OUTBOX'));
+      throw new Error('Synthetic old writer rollback');
+    }),/Synthetic old writer rollback/);
+    assert.deepEqual(await controlAcl(),residual);
+    assert.deepEqual(await snapshot(),finalNotices);
+    console.log('CI atomic cutover: in-flight direct writer prevents activation.');
+
+    await observer.query("UPDATE public.roleplay_audio_jobs SET status='PROCESSING',attempts=5,locked_by='ci-permission-owner',locked_at=now() WHERE id=$1",[job.id]);
+    assert.equal((await db.$transaction(tx=>recordRoleplayAudioFailureIfLeaseOwned(
+      tx,job,'ci-permission-owner',new Error('Synthetic atomic cutover'),new Date())))?.shouldRetry,false);
+    const cutoverEvents=await eventState();
+    const pendingCutover=cutoverEvents.filter(row=>row.delivered_at===null);
+    assert.equal(pendingCutover.length,1);
+    const cutoverId=pendingCutover[0].id as string;
+    // The activation, legacy revocation and new EXECUTE grant must all
+    // disappear when an otherwise successful transaction aborts.
+    await assert.rejects(db.$transaction(async tx=>{
+      assert.deepEqual(await changeCiOutboxModeAndAcl(tx,database,paused10,'OUTBOX'),
+        {mode:'OUTBOX',generation:'11',irreversible:true});
+      assert.deepEqual(await controlAcl(),residual);
+      throw new Error('Synthetic atomic activation rollback');
+    },{timeout:15000}),/Synthetic atomic activation rollback/);
+    assert.deepEqual(await controlAcl(),residual);
+    assert.deepEqual(await eventState(),cutoverEvents);
+    assert.deepEqual(await snapshot(),finalNotices);
+    await assert.rejects(call(11),{code:'42501'});
+    const active11=await atomic(paused10,'OUTBOX');
+    assert.deepEqual(active11,{mode:'OUTBOX',generation:'11',irreversible:true});
+    assert.deepEqual(await controlAcl(),{...active11,oldWrite:false,newExecute:true});
+    await denied(legacy,insert,['ci-cutover-blocked','Synthetic notice','Synthetic notice']);
+    await denied(legacy,'SELECT ci_audio_outbox.deliver_restricted(11,1)');
+    assert.deepEqual(await call(9),[]);
+    assert.deepEqual(await eventState(),cutoverEvents);
+    assert.deepEqual(await call(11),[cutoverId]);
+    const cutoverNotices=await snapshot();
+    const cutoverProjected=adminIds.map(user=>ciOutboxNotice(database,cutoverId,user).id);
+    assert.equal(cutoverNotices.length,finalNotices.length+2);
+    for(const id of cutoverProjected) assert.ok(cutoverNotices.some(row=>row.id===id));
+    assert.deepEqual(cutoverNotices.filter(row=>!cutoverProjected.includes(row.id)),finalNotices);
+    const cutoverDelivered=await eventState();
+    assert.ok(cutoverDelivered.find(row=>row.id===cutoverId)?.delivered_at);
+    assert.deepEqual(cutoverDelivered.filter(row=>row.id!==cutoverId),cutoverEvents.filter(row=>row.id!==cutoverId));
+    assert.deepEqual(await call(11),[]);
+    assert.deepEqual(await snapshot(),cutoverNotices);
+    console.log('CI atomic cutover verified: mode and ACL commit/rollback, bounded old-writer drain, stale generation and restricted delivery.');
+
 
   } finally {
     if(created) {
