@@ -68,6 +68,14 @@ export async function exerciseCiAudioTerminalOutbox(
   const failedAt = new Date(Date.now() - 48 * 3600000);
   const failure = (tx: Parameters<typeof recordRoleplayAudioFailureIfLeaseOwned>[0], owner: string) =>
     recordRoleplayAudioFailureIfLeaseOwned(tx,normal,owner,new Error('fixture-private-outbox-error'),failedAt);
+  // A retryable failure must not create a terminal event.
+  await observer.query("UPDATE public.roleplay_audio_jobs SET attempts=4 WHERE id=$1",[normal.id]);
+  const retry = await first.$transaction(tx => recordRoleplayAudioFailureIfLeaseOwned(
+    tx,{...normal,attempts:4},'ci-outbox-owner',new Error('Synthetic retry'),failedAt));
+  assert.equal(retry?.shouldRetry,true);
+  assert.equal((await state(normal.id)).status,'PENDING');
+  assert.deepEqual(await events(),[]);
+  await observer.query("UPDATE public.roleplay_audio_jobs SET status='PROCESSING', attempts=5, locked_at=now(), locked_by='ci-outbox-owner' WHERE id=$1",[normal.id]);
   const before = await state(normal.id);
   assert.deepEqual(await events(), []);
   assert.equal(await first.$transaction(tx => failure(tx,'ci-foreign-owner')),null);
@@ -109,6 +117,15 @@ export async function exerciseCiAudioTerminalOutbox(
   await observer.query("UPDATE public.roleplay_audio_jobs SET status='FAILED', updated_at=now() WHERE id=$1",[normal.id]);
   assert.deepEqual(await events(),repeated);
   // The existing sweep path is covered without changes to its SQL.
+  const beforeSweep = await state('ci-outbox-job-sweep');
+  await assert.rejects(first.$transaction(async tx => {
+    const batch = await failExhaustedRoleplayAudioLeases(tx,5);
+    assert.deepEqual(batch.map(row=>row.id),['ci-outbox-job-sweep']);
+    assert.deepEqual(await events(),repeated);
+    throw new Error('Synthetic sweep outbox rollback');
+  }), /Synthetic sweep outbox rollback/);
+  assert.deepEqual(await state('ci-outbox-job-sweep'),beforeSweep);
+  assert.deepEqual(await events(),repeated);
   const batches = await Promise.all([
     failExhaustedRoleplayAudioLeases(first,5),
     failExhaustedRoleplayAudioLeases(second,5),
