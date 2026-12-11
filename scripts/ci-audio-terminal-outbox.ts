@@ -66,9 +66,16 @@ export async function exerciseCiAudioTerminalOutbox(
              ('ci-outbox-job-sweep','ci-session','ci-outbox-sweep','ci/outbox-sweep.webm','PROCESSING',5,5,now()-interval '6 minutes','ci-outbox-crash',now());
   `);
   console.log('CI outbox: fixture schema and trigger installed.');
-  const events = async () => (await observer.query(
-    'SELECT e.event_id::text AS event_id, e.job_id, e.failed_at, e.recorded_at, e.delivered_at FROM ci_audio_outbox.events AS e ORDER BY e.event_id'
-  )).rows;
+  const events = async () => {
+    const rows = (await observer.query(
+      'SELECT e.event_id::text AS event_id, e.job_id, e.failed_at, e.recorded_at, e.delivered_at FROM ci_audio_outbox.events AS e ORDER BY e.event_id'
+    )).rows;
+    // Check numeric order even when rollback gaps cross a decimal boundary.
+    for (let i=1;i<rows.length;i++) {
+      assert.ok(BigInt(rows[i-1].event_id)<BigInt(rows[i].event_id),'Outbox IDs must be numerically ordered');
+    }
+    return rows;
+  };
   const state = async (id: string) => (await observer.query(
     'SELECT j.status::text, j.locked_by, j.attempts, r.audio_status::text, r.processing_error FROM public.roleplay_audio_jobs j JOIN public.roleplay_responses r ON r.scenario_id=j.scenario_id WHERE j.id=$1', [id]
   )).rows[0];
