@@ -5,6 +5,7 @@ on:
     paths:
       - '.github/workflows/isolated-candidate-backup-restore.yml'
       - 'scripts/ci/verify-candidate-backup-restore.sh'
+      - 'scripts/ci/verify-audio-outbox-backup-restore.sh'
       - 'prisma/migrations/20261026_roleplay_candidate_active_session_unique/migration.sql'
       - 'scripts/ci/verify-offhost-release-gate.mjs'
       - 'scripts/ci/verify-offhost-release-gate.test.mjs'
@@ -34,3 +35,12 @@ jobs:
             -e CI=true -e CI_ISOLATED_RESTORE=true \
             --mount "type=bind,source=$GITHUB_WORKSPACE/prisma/migrations/20261026_roleplay_candidate_active_session_unique/migration.sql,target=/migration.sql,readonly" \
             postgres:16 -s < scripts/ci/verify-candidate-backup-restore.sh
+      - name: Check outbox restore shell syntax
+        run: bash -n scripts/ci/verify-audio-outbox-backup-restore.sh
+      - name: Rehearse outbox backup and restore with owners and ACLs
+        shell: bash
+        run: |
+          docker run --rm --network none -i \
+            --entrypoint bash \
+            -e CI=true -e CI_OUTBOX_RESTORE=true \
+            postgres:16 -s < scripts/ci/verify-audio-outbox-backup-restore.sh
