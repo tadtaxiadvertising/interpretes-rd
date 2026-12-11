@@ -404,22 +404,23 @@ jobs:
           console.log('API native password compatibility and runtime imports passed.');
           JS
 
+      - name: Build dedicated Roleplay audio worker image
+        run: docker build --file Dockerfile.worker --build-arg GIT_SHA="$GITHUB_SHA" --tag roleplay-audio-worker:ci .
+
+      - name: Verify exact worker image offline on main CI
+        run: bash scripts/ci/verify-worker-image-offline.sh roleplay-audio-worker:ci "$GITHUB_SHA"
+
       # Restore schema only from the job's own disposable PostgreSQL service.
-      # The compiled API shares a separate network-none database namespace.
-      - name: Verify API HTTP authentication on isolated PostgreSQL
+      # Both compiled components share a separate network-none database namespace.
+      - name: Verify API HTTP authentication and worker overlap on isolated PostgreSQL
         shell: bash
         env:
           CI_POSTGRES_SERVICE_ID: ${{ job.services.postgres.id }}
         run: |
           bash -n scripts/ci/verify-api-runtime-isolated.sh
           node --check scripts/ci/verify-api-auth-runtime.mjs
+          node --check scripts/ci/verify-worker-runtime-isolated.mjs
           bash scripts/ci/verify-api-runtime-isolated.sh
-
-      - name: Build dedicated Roleplay audio worker image
-        run: docker build --file Dockerfile.worker --build-arg GIT_SHA="$GITHUB_SHA" --tag roleplay-audio-worker:ci .
-
-      - name: Verify exact worker image offline on main CI
-        run: bash scripts/ci/verify-worker-image-offline.sh roleplay-audio-worker:ci "$GITHUB_SHA"
 
       - name: Verify compiled worker with isolated PostgreSQL and HTTP storage
         shell: bash

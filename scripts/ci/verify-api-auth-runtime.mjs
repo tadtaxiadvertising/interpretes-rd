@@ -2,6 +2,7 @@
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { once } from 'node:events';
+import { setTimeout as delay } from 'node:timers/promises';
 import { networkInterfaces } from 'node:os';
 import { spawnSync } from 'node:child_process';
 
@@ -96,6 +97,24 @@ try {
   // by Node; this does not claim a browser or NextAuth session handshake.
   const { apiClient, isApiError } = await import('./ci-frontend-api-client.ts');
   const options = { baseUrl: origin, retryOnAuth: false, timeout: 10000 };
+  const joint=process.env.CI_API_WORKER_JOINT==='true';
+  if(joint){
+    const deadline=Date.now()+20000;
+    let ready=false;
+    while(Date.now()<deadline){
+      const rows=await prisma.$queryRaw`SELECT b.phase,j.status::text,r.audio_status::text
+        FROM public.ci_runtime_barrier b CROSS JOIN public.roleplay_audio_jobs j
+        JOIN public.roleplay_responses r ON r.scenario_id=j.scenario_id
+        WHERE b.singleton=true AND j.id='ci-job'`;
+      if(rows[0]?.phase==='DOWNLOADING'){
+        assert.equal(rows[0].status,'PROCESSING');
+        assert.equal(rows[0].audio_status,'PROCESSING');
+        ready=true;break;
+      }
+      await delay(100);
+    }
+    assert.ok(ready,'Worker did not reach in-flight storage download');
+  }
   const clientLogin = await apiClient.post('/api/auth/login', { email: legacyEmail, password }, options);
   assert.equal(clientLogin.ok, true);
   assert.equal(clientLogin.status, 200);
@@ -109,6 +128,29 @@ try {
   const clientSession = await apiClient.get('/api/auth/me', bearer);
   assert.equal(clientSession.ok, true);
   assert.equal(clientSession.data?.data?.email === legacyEmail, true);
+  if(joint){
+    assert.equal(await prisma.$executeRaw`UPDATE public.ci_runtime_barrier SET phase='RELEASED'
+      WHERE singleton=true AND phase='DOWNLOADING'`,1);
+    const deadline=Date.now()+25000;
+    let completed=false;
+    while(Date.now()<deadline){
+      const rows=await prisma.$queryRaw`SELECT b.phase,j.status::text,r.audio_status::text
+        FROM public.ci_runtime_barrier b CROSS JOIN public.roleplay_audio_jobs j
+        JOIN public.roleplay_responses r ON r.scenario_id=j.scenario_id
+        WHERE b.singleton=true AND j.id='ci-job'`;
+      if(rows[0]?.phase==='COMPLETED'){
+        assert.equal(rows[0].status,'COMPLETED');
+        assert.equal(rows[0].audio_status,'READY');
+        completed=true;break;
+      }
+      await delay(100);
+    }
+    assert.ok(completed,'Worker did not complete verified conversion');
+    const afterConversion=await apiClient.get('/api/auth/me',bearer);
+    assert.equal(afterConversion.ok,true);
+    assert.equal(afterConversion.data?.data?.email,legacyEmail);
+    console.log('CI joint API: authenticated session verified during download and after worker completion.');
+  }
   const forbiddenClient = await apiClient.get('/api/v1/users', bearer);
   assert.equal(isApiError(forbiddenClient), true);
   assert.equal(forbiddenClient.status, 403);

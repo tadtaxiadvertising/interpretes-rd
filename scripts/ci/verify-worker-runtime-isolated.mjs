@@ -9,7 +9,9 @@ import { once } from 'node:events';
 import pg from 'pg';
 import ffmpeg from 'ffmpeg-static';
 
-const url='postgresql://postgres:ci-loopback-only@127.0.0.1:5432/interpreters_e2e';
+const joint=process.env.CI_API_WORKER_JOINT==='true';
+const password=joint?'postgres':'ci-loopback-only';
+const url='postgresql://postgres:'+password+'@127.0.0.1:5432/interpreters_e2e';
 const storage='http://127.0.0.1:18081';
 const key='ci-synthetic-storage-key-not-production';
 assert.equal(process.env.CI,'true');
@@ -20,7 +22,7 @@ assert.equal(process.env.SUPABASE_SERVICE_ROLE_KEY,key);
 assert.ok(process.getuid()>0);
 assert.ok(Object.values(networkInterfaces()).flat().every(x=>x.internal));
 const db=new pg.Client({host:'127.0.0.1',port:5432,user:'postgres',
-  password:'ci-loopback-only',database:'interpreters_e2e',ssl:false,connectionTimeoutMillis:5000,statement_timeout:5000});
+  password,database:'interpreters_e2e',ssl:false,connectionTimeoutMillis:5000,statement_timeout:5000});
 const source=spawnSync(ffmpeg,['-hide_banner','-loglevel','error','-f','lavfi','-i','sine=frequency=440:duration=0.3',
   '-c:a','libopus','-f','webm','pipe:1'],{timeout:10000,maxBuffer:1024*1024});
 assert.equal(source.status,0);
@@ -35,7 +37,21 @@ const server=createServer(async(req,res)=>{
     }
     if(req.method==='GET'&&['/storage/v1/object/authenticated/roleplay-audio/ci/source.webm',
       '/storage/v1/object/roleplay-audio/ci/source.webm'].includes(path)){
-      reads++;res.writeHead(200,{'content-type':'audio/webm'}).end(source.stdout);return;
+      reads++;
+      if(joint){
+        // Hold the real SDK download until a successful authenticated API
+        // request has observed this in-flight operation in PostgreSQL.
+        assert.equal((await db.query("UPDATE public.ci_runtime_barrier SET phase='DOWNLOADING' WHERE singleton=true AND phase='WAITING'")).rowCount,1);
+        const deadline=Date.now()+25000;
+        let released=false;
+        while(Date.now()<deadline){
+          const phase=(await db.query("SELECT phase FROM public.ci_runtime_barrier WHERE singleton=true")).rows[0]?.phase;
+          if(phase==='RELEASED'){released=true;break;}
+          await delay(100);
+        }
+        assert.ok(released,'Authenticated API did not release synthetic download');
+      }
+      res.writeHead(200,{'content-type':'audio/webm'}).end(source.stdout);return;
     }
     if(req.method==='POST'&&/^\/storage\/v1\/object\/roleplay-audio\/ci\/source\.[a-f0-9-]{36}\.mp3$/.test(path)){
       assert.equal(req.headers['x-upsert'],'false');
@@ -95,6 +111,10 @@ try{
     {input:output,timeout:10000,maxBuffer:1024*1024});
   assert.equal(decoded.status,0);
   assert.equal((await db.query('SELECT count(*)::int AS n FROM public.notifications')).rows[0].n,0);
+  if(joint){
+    assert.equal((await db.query("UPDATE public.ci_runtime_barrier SET phase='COMPLETED' WHERE singleton=true AND phase='RELEASED'")).rowCount,1);
+    console.log('CI joint worker: authenticated API released in-flight download and MP3 was verified.');
+  }
   child.kill('SIGTERM');
   const timer=setTimeout(()=>child.kill('SIGKILL'),10000);
   try{assert.deepEqual(await exited,[0,null]);}finally{clearTimeout(timer);}
