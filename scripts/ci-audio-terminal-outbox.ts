@@ -5,6 +5,7 @@ import type { Client } from 'pg';
 import type { PrismaClient } from '@prisma/client';
 import { readRoleplayCreationCiTarget } from './roleplay-creation-ci-target.mjs';
 import { ciOutboxNotice, deliverCiAudioOutboxBatch } from './ci-audio-outbox-delivery';
+import { acquireCiOutboxEmitter, changeCiOutboxMode, type CiOutboxControl, type CiOutboxMode } from './ci-audio-outbox-activation';
 import { audioFailureEventRow, notifyAudioJobFailures } from '../src/lib/notifications/notify-audio-job-failures';
 import { failExhaustedRoleplayAudioLeases, recordRoleplayAudioFailureIfLeaseOwned, type ClaimedAudioJob } from '../src/lib/roleplay-audio-worker-lease';
 
@@ -357,6 +358,97 @@ export async function exerciseCiAudioTerminalOutbox(
   assert.deepEqual(await events(),ambiguous);
   assert.deepEqual(await noticeRows(),bridged);
   console.log('CI legacy bridge verified: legacy-first, outbox-first, concurrent replay, preserved read state and ambiguous timestamp blocked.');
+
+  // Install the activation fixture only after all previous protocol tests.
+  // All writers in this rehearsal explicitly participate in the row lock.
+  await observer.query(`
+    CREATE TABLE ci_audio_outbox.activation (
+      singleton boolean PRIMARY KEY CHECK(singleton),
+      mode text NOT NULL CHECK(mode IN ('LEGACY','PAUSED','OUTBOX')),
+      generation bigint NOT NULL CHECK(generation>0),
+      irreversible boolean NOT NULL DEFAULT false,
+      CHECK(NOT irreversible OR mode<>'LEGACY')
+    );
+    INSERT INTO ci_audio_outbox.activation VALUES(true,'LEGACY',1,false);
+  `);
+  const control = async () => (await observer.query(
+    'SELECT mode,generation::text AS generation,irreversible FROM ci_audio_outbox.activation WHERE singleton=true'
+  )).rows[0] as CiOutboxControl;
+  const transition = (db:PrismaClient,expected:CiOutboxControl,next:CiOutboxMode) =>
+    db.$transaction(tx=>changeCiOutboxMode(tx,database,expected,next),{maxWait:3000,timeout:10000});
+  const legacy = await control();
+  assert.deepEqual(legacy,{mode:'LEGACY',generation:'1',irreversible:false});
+  const check = (db:PrismaClient,mode:'LEGACY'|'OUTBOX',generation:string) =>
+    db.$transaction(tx=>acquireCiOutboxEmitter(tx,database,mode,generation));
+  assert.equal(await check(first,'LEGACY','1'),true);
+  assert.equal(await check(first,'OUTBOX','1'),false);
+  assert.equal(await transition(second,legacy,'OUTBOX'),null);
+  assert.deepEqual(await control(),legacy);
+
+  // Hold a participating legacy emitter transaction while another connection
+  // attempts to pause. The transition must time out rather than race it.
+  await first.$transaction(async tx=>{
+    assert.equal(await acquireCiOutboxEmitter(tx,database,'LEGACY','1'),true);
+    assert.equal(await notifyAudioJobFailures([{id:legacyFirst.job.id,failedAt:legacyFirst.at}],tx),true);
+    await assert.rejects(transition(second,legacy,'PAUSED'));
+    assert.deepEqual(await control(),legacy);
+    assert.deepEqual(await noticeRows(),bridged);
+  },{timeout:15000});
+  const paused = await transition(second,legacy,'PAUSED');
+  assert.deepEqual(paused,{mode:'PAUSED',generation:'2',irreversible:false});
+  assert.ok(paused);
+  assert.equal(await check(first,'LEGACY','1'),false);
+  assert.equal(await check(first,'OUTBOX','2'),false);
+  assert.equal(await transition(second,legacy,'PAUSED'),null);
+  // Reversal before native activation is permitted; the old generation is not.
+  const resumed = await transition(first,paused,'LEGACY');
+  assert.deepEqual(resumed,{mode:'LEGACY',generation:'3',irreversible:false});
+  assert.ok(resumed);
+  assert.equal(await check(second,'LEGACY','1'),false);
+  assert.equal(await check(second,'LEGACY','3'),true);
+  const pausedAgain = await transition(second,resumed,'PAUSED');
+  assert.ok(pausedAgain);
+  assert.deepEqual(pausedAgain,{mode:'PAUSED',generation:'4',irreversible:false});
+  // An aborted activation must not persist a new generation.
+  await assert.rejects(first.$transaction(async tx=>{
+    assert.ok(await changeCiOutboxMode(tx,database,pausedAgain,'OUTBOX'));
+    assert.deepEqual(await control(),pausedAgain);
+    throw new Error('Synthetic activation rollback');
+  }),/Synthetic activation rollback/);
+  assert.deepEqual(await control(),pausedAgain);
+  const active = await transition(second,pausedAgain,'OUTBOX');
+  assert.deepEqual(active,{mode:'OUTBOX',generation:'5',irreversible:true});
+  assert.ok(active);
+  assert.equal(await check(first,'LEGACY','3'),false);
+  assert.equal(await check(first,'OUTBOX','4'),false);
+  const gatedDelivery = (db:PrismaClient,generation:string) => db.$transaction(async tx=>{
+    if(!await acquireCiOutboxEmitter(tx,database,'OUTBOX',generation)) return [];
+    return deliverCiAudioOutboxBatch(tx,database,1,'isolated-event');
+  },{timeout:15000});
+  assert.deepEqual(await gatedDelivery(first,'4'),[]);
+  assert.deepEqual(await events(),ambiguous);
+  assert.deepEqual(await noticeRows(),bridged);
+  // Explicit fixture-only decision: the distinct later event was proven
+  // pending above, so its native identity may be used after the cutover.
+  assert.deepEqual(await gatedDelivery(second,'5'),[later.event_id]);
+  const native = await noticeRows();
+  assert.equal(native.length,bridged.length+2);
+  for(const admin of adminIds)
+    assert.ok(native.some(row=>row.id===ciOutboxNotice(database,later.event_id,admin).id));
+  assert.deepEqual(native.filter(row=>!adminIds.some(admin=>row.id===ciOutboxNotice(database,later.event_id,admin).id)),bridged);
+  const stop = await transition(first,active,'PAUSED');
+  assert.deepEqual(stop,{mode:'PAUSED',generation:'6',irreversible:true});
+  assert.ok(stop);
+  assert.equal(await transition(second,stop,'LEGACY'),null);
+  assert.deepEqual(await gatedDelivery(second,'5'),[]);
+  assert.equal(await check(first,'LEGACY','6'),false);
+  const restarted = await transition(second,stop,'OUTBOX');
+  assert.deepEqual(restarted,{mode:'OUTBOX',generation:'7',irreversible:true});
+  assert.deepEqual(await gatedDelivery(first,'5'),[]);
+  assert.deepEqual(await gatedDelivery(first,'7'),[]);
+  assert.deepEqual(await noticeRows(),native);
+  console.log('CI activation fence verified: transaction drain, generation checks, pause, pre-activation reversal, atomic activation and native rollback refusal.');
+
 
 
 }
