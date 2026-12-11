@@ -110,9 +110,18 @@ try {
     frontendBuildToken=token;
     const admin=await get('/admin');
     assert.ok([307,308].includes(admin.status));
-    const location=new URL(admin.headers.get('location'),frontendOrigin);
-    assert.equal(location.origin,frontendOrigin);
+    const redirect=admin.headers.get('location');
+    assert.ok(redirect,'Protected route must return a redirect location');
+    // Next standalone can normalize the loopback hostname to localhost.
+    // This exception applies only to this private CI fixture.
+    const location=new URL(redirect,frontendOrigin);
+    assert.ok(['http://127.0.0.1:3000','http://localhost:3000'].includes(location.origin),
+      'Redirect escaped the private frontend origin');
     assert.equal(location.pathname,'/login');
+    assert.equal(location.username,'');
+    assert.equal(location.password,'');
+    assert.equal(location.search,'');
+    assert.equal(location.hash,'');
     const denied=await get('/api/admin/roleplays/library/topics/readiness');
     assert.equal(denied.status,401);
     assert.equal((await denied.json()).code,'UNAUTHORIZED');
