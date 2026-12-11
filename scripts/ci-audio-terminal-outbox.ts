@@ -6,6 +6,7 @@ import type { PrismaClient } from '@prisma/client';
 import { readRoleplayCreationCiTarget } from './roleplay-creation-ci-target.mjs';
 import { ciOutboxNotice, deliverCiAudioOutboxBatch } from './ci-audio-outbox-delivery';
 import { acquireCiOutboxEmitter, changeCiOutboxMode, type CiOutboxControl, type CiOutboxMode } from './ci-audio-outbox-activation';
+import { exerciseCiOutboxPermissions } from './ci-audio-outbox-permissions';
 import { audioFailureEventRow, notifyAudioJobFailures } from '../src/lib/notifications/notify-audio-job-failures';
 import { failExhaustedRoleplayAudioLeases, recordRoleplayAudioFailureIfLeaseOwned, type ClaimedAudioJob } from '../src/lib/roleplay-audio-worker-lease';
 
@@ -448,6 +449,8 @@ export async function exerciseCiAudioTerminalOutbox(
   assert.deepEqual(await gatedDelivery(first,'7'),[]);
   assert.deepEqual(await noticeRows(),native);
   console.log('CI activation fence verified: transaction drain, generation checks, pause, pre-activation reversal, atomic activation and native rollback refusal.');
+
+  await exerciseCiOutboxPermissions(database,observer,first);
 
 
 
