@@ -2,14 +2,19 @@
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { once } from 'node:events';
+import { networkInterfaces } from 'node:os';
 import { spawnSync } from 'node:child_process';
 
 const expectedDb = 'postgresql://postgres:postgres@127.0.0.1:5432/interpreters_e2e';
 const expectedSecret = 'synthetic-api-auth-ci-only-not-production-2026';
-if (process.env.CI !== 'true' || process.env.API_AUTH_SMOKE !== 'true' ||
+if (process.env.CI !== 'true' || process.env.API_AUTH_SMOKE !== 'true' || process.env.CI_API_PRIVATE_LOOPBACK !== 'true' ||
     process.env.DATABASE_URL !== expectedDb || process.env.JWT_SECRET !== expectedSecret) {
   throw new Error('Refusing API auth smoke outside disposable CI context');
 }
+
+assert.ok(process.getuid() > 0, 'API smoke requires non-root runtime');
+assert.ok(Object.values(networkInterfaces()).flat().every(item => item.internal),
+  'API smoke requires a private loopback-only namespace');
 
 // Validate the compiled production configuration entrypoint in isolated
 // child processes; no DB import, network request, or production credentials.
@@ -51,6 +56,9 @@ const password = 'Synthetic-Auth-Compatibility-2026!';
 let server;
 
 try {
+  const identity = await prisma.$queryRaw`SELECT current_database() AS name, host(inet_server_addr()) AS host`;
+  assert.deepEqual(identity,[{name:'interpreters_e2e',host:'127.0.0.1'}]);
+  assert.equal(await prisma.rbacUser.count(),0);
   await prisma.rbacUser.create({
     data: {
       email: legacyEmail, name: 'Synthetic Legacy', role: 'INTERPRETER',
