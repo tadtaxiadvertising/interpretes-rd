@@ -424,6 +424,13 @@ jobs:
       - name: Verify exact worker image offline on main CI
         run: bash scripts/ci/verify-worker-image-offline.sh roleplay-audio-worker:ci "$GITHUB_SHA"
 
+      - name: Verify compiled worker with isolated PostgreSQL and HTTP storage
+        shell: bash
+        run: |
+          bash -n scripts/ci/verify-worker-runtime-isolated.sh
+          node --check scripts/ci/verify-worker-runtime-isolated.mjs
+          bash scripts/ci/verify-worker-runtime-isolated.sh
+
       - name: Prepare standalone static assets for E2E
         run: |
           # Next.js standalone output intentionally omits these directories.
