@@ -67,7 +67,7 @@ export async function exerciseCiAudioTerminalOutbox(
   `);
   console.log('CI outbox: fixture schema and trigger installed.');
   const events = async () => (await observer.query(
-    'SELECT event_id::text, job_id, failed_at, recorded_at, delivered_at FROM ci_audio_outbox.events ORDER BY event_id'
+    'SELECT e.event_id::text AS event_id, e.job_id, e.failed_at, e.recorded_at, e.delivered_at FROM ci_audio_outbox.events AS e ORDER BY e.event_id'
   )).rows;
   const state = async (id: string) => (await observer.query(
     'SELECT j.status::text, j.locked_by, j.attempts, r.audio_status::text, r.processing_error FROM public.roleplay_audio_jobs j JOIN public.roleplay_responses r ON r.scenario_id=j.scenario_id WHERE j.id=$1', [id]
@@ -337,9 +337,16 @@ export async function exerciseCiAudioTerminalOutbox(
   const ambiguous = await events();
   const collisions = ambiguous.filter(row=>row.job_id===legacyFirst.job.id);
   assert.equal(collisions.length,2);
-  assert.ok(collisions[0].delivered_at);
-  assert.equal(collisions[1].delivered_at,null);
+  const prior = collisions.find(row=>row.event_id===legacyFirst.eventId);
+  const later = collisions.find(row=>row.event_id!==legacyFirst.eventId);
+  assert.ok(prior?.delivered_at,'The original captured event must remain delivered');
+  assert.ok(later,'A distinct captured event must exist');
+  assert.equal(later.delivered_at,null,'The later captured event must remain pending');
+  assert.equal(later.failed_at.getTime(),prior.failed_at.getTime());
+  assert.ok(BigInt(later.event_id)>BigInt(prior.event_id));
+  console.log('CI legacy bridge: same-timestamp events identified independently of display order.');
   await assert.rejects(bridge(second),/ambiguous legacy identity/);
+  console.log('CI legacy bridge: ambiguous identity rejected.');
   assert.deepEqual(await events(),ambiguous);
   assert.deepEqual(await noticeRows(),bridged);
   console.log('CI legacy bridge verified: legacy-first, outbox-first, concurrent replay, preserved read state and ambiguous timestamp blocked.');
