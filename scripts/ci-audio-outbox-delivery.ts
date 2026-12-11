@@ -1,0 +1,74 @@
+// CI-only prototype; not imported by any production service.
+import assert from 'node:assert/strict';
+import type { Prisma } from '@prisma/client';
+import { readRoleplayCreationCiTarget } from './roleplay-creation-ci-target.mjs';
+import { notificationEventRow } from '../src/lib/notifications/notification-event-row';
+
+export function ciOutboxNotice(database: string, eventId: string, userId: string) {
+  assert.match(database, /^rp_worker_ci_[a-f0-9]{12}$/);
+  assert.match(eventId, /^[1-9][0-9]{0,18}$/);
+  return notificationEventRow({
+    userId, eventKey: 'ci.roleplay.audio.outbox.v1:' + database + ':' + eventId,
+    category: 'roleplay', type: 'error',
+    title: 'Procesamiento de audio fallido',
+    message: 'Una conversión agotó sus intentos. Revisa los trabajos fallidos en la cola de audio.',
+    link: '/admin/roleplay-audio-jobs',
+  });
+}
+
+/** Caller must supply an active transaction from the guarded disposable
+ * harness. Do not catch failures inside the transaction or emit external
+ * notifications. The returned IDs are tentative until commit. */
+export async function deliverCiAudioOutboxBatch(
+  tx: Pick<Prisma.TransactionClient, '$queryRaw' | '$executeRaw' | 'userProfile' | 'notification'>,
+  database: string, limit = 50,
+): Promise<string[]> {
+  readRoleplayCreationCiTarget(process.env);
+  assert.match(database, /^rp_worker_ci_[a-f0-9]{12}$/);
+  assert.ok(Number.isSafeInteger(limit) && limit >= 1 && limit <= 50);
+  const identity = await tx.$queryRaw<Array<{name: string}>>`
+    SELECT current_database() AS name
+  `;
+  assert.equal(identity[0]?.name, database);
+  await tx.$executeRaw`SET LOCAL lock_timeout = '2s'`;
+  await tx.$executeRaw`SET LOCAL statement_timeout = '5s'`;
+  const events = await tx.$queryRaw<Array<{id: string}>>`
+    SELECT event_id::text AS id FROM ci_audio_outbox.events
+    WHERE delivered_at IS NULL
+    ORDER BY event_id
+    FOR UPDATE SKIP LOCKED
+    LIMIT ${limit}
+  `;
+  if (!events.length) return [];
+  const recipients = await tx.userProfile.findMany({
+    where: {role: {equals: 'admin', mode: 'insensitive'}},
+    select: {id: true}, orderBy: {id: 'asc'}, take: 101,
+  });
+  // Never acknowledge an event when no eligible recipient exists, and
+  // never silently truncate a recipient list.
+  if (!recipients.length) return [];
+  if (recipients.length > 100) throw new Error('CI outbox recipient budget exceeded');
+  for (const event of events) {
+    const expected = recipients.map(user => ciOutboxNotice(database, event.id, user.id));
+    await tx.notification.createMany({data: expected, skipDuplicates: true});
+    const observed = await tx.notification.findMany({
+      where: {id: {in: expected.map(row => row.id)}},
+      select: {id: true, userId: true, title: true, message: true, category: true, type: true, link: true},
+    });
+    const byId = new Map(observed.map(row => [row.id, row]));
+    if (observed.length !== expected.length) throw new Error('CI outbox notification count mismatch');
+    for (const row of expected) {
+      const actual = byId.get(row.id);
+      if (!actual || actual.userId !== row.userId || actual.title !== row.title ||
+          actual.message !== row.message || actual.category !== row.category ||
+          actual.type !== row.type || actual.link !== row.link)
+        throw new Error('CI outbox notification identity mismatch');
+    }
+    const updated = await tx.$executeRaw`
+      UPDATE ci_audio_outbox.events SET delivered_at=clock_timestamp()
+      WHERE event_id=${BigInt(event.id)} AND delivered_at IS NULL
+    `;
+    if (updated !== 1) throw new Error('CI outbox acknowledgement mismatch');
+  }
+  return events.map(event => event.id);
+}
