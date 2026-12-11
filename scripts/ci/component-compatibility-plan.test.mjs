@@ -5,6 +5,7 @@ import { createPublicationReceipt } from './verify-published-image-digest.mjs';
 const components=['frontend','api','worker'];
 const versions=['previous','candidate'];
 const repository='tadtaxiadvertising/interpretes-rd';
+const publicationContext={GITHUB_ACTIONS:'true',RUNNER_ENVIRONMENT:'github-hosted',GITHUB_EVENT_NAME:'workflow_dispatch',GITHUB_REF:'refs/heads/main'};
 const hex=(n,length)=>n.toString(16).padStart(length,'0');
 const digest=n=>'sha256:'+hex(n,64);
 function fixture(){
@@ -17,7 +18,7 @@ function fixture(){
       const receipt=createPublicationReceipt(
         'ghcr.io/'+repository+'-'+component+':'+tag,
         tag+': digest: '+expected.digest+' size: 100',expected.digest,
-        {GITHUB_REPOSITORY:repository,GITHUB_SHA:expected.buildId,GITHUB_RUN_ID:expected.runId,GITHUB_RUN_ATTEMPT:'1',COMPONENT:component});
+        {...publicationContext,GITHUB_REPOSITORY:repository,GITHUB_SHA:expected.buildId,GITHUB_RUN_ID:expected.runId,GITHUB_RUN_ATTEMPT:'1',COMPONENT:component});
       return [version,{receipt,expected}];
     }))]));
   return {previousSha,candidateSha,schemaDigest:digest(100),configDigest:digest(101),images};
@@ -85,7 +86,7 @@ test('rejects a validly formed receipt from a different repository or duplicated
     const tag='sha-'+e.buildId+'-run-'+e.runId+'-attempt-'+e.runAttempt;
     const receipt=createPublicationReceipt('ghcr.io/'+e.repository+'-'+e.component+':'+tag,
       tag+': digest: '+e.digest+' size: 100',e.digest,
-      {GITHUB_REPOSITORY:e.repository,GITHUB_SHA:e.buildId,GITHUB_RUN_ID:e.runId,GITHUB_RUN_ATTEMPT:e.runAttempt,COMPONENT:e.component});
+      {...publicationContext,GITHUB_REPOSITORY:e.repository,GITHUB_SHA:e.buildId,GITHUB_RUN_ID:e.runId,GITHUB_RUN_ATTEMPT:e.runAttempt,COMPONENT:e.component});
     x.images.worker.candidate={expected:e,receipt};
     assert.equal(planComponentCompatibility(x).status,'UNRESOLVED');
   }
