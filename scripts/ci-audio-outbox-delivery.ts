@@ -35,8 +35,10 @@ export async function deliverCiAudioOutboxBatch(
   assert.equal(identity[0]?.name, database);
   await tx.$executeRaw`SET LOCAL lock_timeout = '2s'`;
   await tx.$executeRaw`SET LOCAL statement_timeout = '5s'`;
-  const events = await tx.$queryRaw<Array<{id: string; jobId: string; failedAt: Date}>>`
-    SELECT event_id::text AS id, job_id AS "jobId", failed_at AS "failedAt" FROM ci_audio_outbox.events
+  const events = await tx.$queryRaw<Array<{id: string; jobId: string; failedAtIso: string}>>`
+    SELECT event_id::text AS id, job_id AS "jobId",
+      to_char(failed_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') AS "failedAtIso"
+    FROM ci_audio_outbox.events
     WHERE delivered_at IS NULL
     ORDER BY event_id
     FOR UPDATE SKIP LOCKED
@@ -57,15 +59,23 @@ export async function deliverCiAudioOutboxBatch(
     // This does not prevent a later capture from colliding with an earlier
     // event. Such a later event must stay pending for independent review.
     if (mode === 'legacy-compatible') {
+      // Compare persisted values entirely inside PostgreSQL. Do not bind
+      // a driver-converted Date back into a timestamptz comparison.
       const matches = await tx.$queryRaw<Array<{n: number}>>`
-        SELECT count(*)::int AS n FROM ci_audio_outbox.events
-        WHERE job_id=${event.jobId}
-          AND date_trunc('milliseconds',failed_at)=${event.failedAt}::timestamptz
+        SELECT count(*)::int AS n
+        FROM ci_audio_outbox.events AS other
+        JOIN ci_audio_outbox.events AS selected
+          ON other.job_id=selected.job_id
+          AND date_trunc('milliseconds',other.failed_at)=date_trunc('milliseconds',selected.failed_at)
+        WHERE selected.event_id=${BigInt(event.id)}
       `;
       if (matches[0]?.n !== 1) throw new Error('CI outbox ambiguous legacy identity');
     }
+    const failedAt = new Date(event.failedAtIso);
+    if (!Number.isFinite(failedAt.getTime()) || failedAt.toISOString() !== event.failedAtIso)
+      throw new Error('CI outbox invalid canonical timestamp');
     const expected = recipients.map(user => mode === 'legacy-compatible'
-      ? audioFailureEventRow(user.id,{id:event.jobId,failedAt:event.failedAt})
+      ? audioFailureEventRow(user.id,{id:event.jobId,failedAt})
       : ciOutboxNotice(database,event.id,user.id));
     await tx.notification.createMany({data: expected, skipDuplicates: true});
     const observed = await tx.notification.findMany({
