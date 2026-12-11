@@ -12,7 +12,7 @@ import { PrismaPg } from '@prisma/adapter-pg';
 import { readRoleplayCreationCiTarget } from './roleplay-creation-ci-target.mjs';
 import { executeReviewedMigrationTransaction } from './reviewed-migration-source';
 import { persistConfirmedRoleplayAudio } from '../src/lib/roleplay-audio-enqueue';
-import { claimRoleplayAudioJob, completeRoleplayAudioJobIfLeaseOwned, renewRoleplayAudioHeartbeat } from '../src/lib/roleplay-audio-worker-lease';
+import { claimRoleplayAudioJob, completeRoleplayAudioJobIfLeaseOwned, renewRoleplayAudioHeartbeat, markResponseProcessingIfLeaseOwned, type ClaimedAudioJob } from '../src/lib/roleplay-audio-worker-lease';
 
 /** Send signals only to our own forked fixture, never a supplied PID. */
 async function exerciseSignalChild(
@@ -326,12 +326,24 @@ async function main() {
       ], { input: bytes, timeout: 15000, maxBuffer: 1024 * 1024 });
       assert.equal(decoded.status, 0);
     };
+    const prepare = (db: PrismaClient, job: ClaimedAudioJob, owner: string) => db.$transaction(tx =>
+      markResponseProcessingIfLeaseOwned({
+        renewOwnedLease: async () => (await tx.roleplayAudioJob.updateMany({
+          where: { id: job.id, status: 'PROCESSING', lockedBy: owner },
+          data: { lockedAt: new Date() },
+        })).count === 1,
+        markResponseProcessing: async () => (await tx.roleplayResponse.updateMany({
+          where: { scenarioId: job.scenarioId, sourceAudioPath: job.sourceAudioPath },
+          data: { audioStatus: 'PROCESSING', processingError: null },
+        })).count,
+      }));
+    assert.equal(await prepare(second, produced, 'ci-producer-worker'), true);
     const convertedPath = await convertAndStoreMp3WithStorage(produced.sourceAudioPath, () => storage);
     assert.match(convertedPath, /^ci\/producer\.[a-f0-9-]{36}\.mp3$/);
     verifyMp3(convertedPath);
     const beforePublish = await producerState(webm.scenarioId);
     assert.equal(beforePublish.status, 'PROCESSING');
-    assert.equal(beforePublish.audio_status, 'UPLOADED');
+    assert.equal(beforePublish.audio_status, 'PROCESSING');
     assert.equal(beforePublish.processed_audio_path, null);
     assert.equal(await second.$transaction(tx =>
       completeRoleplayAudioJobIfLeaseOwned(tx, produced, 'ci-producer-worker', convertedPath)), true);
@@ -368,6 +380,7 @@ async function main() {
     const oldAttempt = await claim(first, 'ci-conversion-old');
     assert.ok(oldAttempt);
     assert.equal(oldAttempt.sourceAudioPath, lost.sourceAudioPath);
+    assert.equal(await prepare(first, oldAttempt, 'ci-conversion-old'), true);
     loseUploadAck = true;
     await assert.rejects(convertAndStoreMp3WithStorage(oldAttempt.sourceAudioPath, () => storage),
       /Failed to upload MP3: StorageError/);
@@ -376,7 +389,7 @@ async function main() {
     verifyMp3(oldPaths[0]);
     const uncertain = await producerState(lost.scenarioId);
     assert.equal(uncertain.status, 'PROCESSING');
-    assert.equal(uncertain.audio_status, 'UPLOADED');
+    assert.equal(uncertain.audio_status, 'PROCESSING');
     assert.equal(uncertain.processed_audio_path, null);
     assert.equal(await claim(second, 'ci-conversion-new'), null);
     await observer.query("UPDATE public.roleplay_audio_jobs SET locked_at=now()-interval '6 minutes' WHERE id=$1", [oldAttempt.id]);
@@ -384,6 +397,7 @@ async function main() {
     assert.ok(newAttempt);
     assert.equal(newAttempt.id, oldAttempt.id);
     assert.equal(newAttempt.attempts, 2);
+    assert.equal(await prepare(second, newAttempt, 'ci-conversion-new'), true);
     loseUploadAck = false;
     const newPath = await convertAndStoreMp3WithStorage(newAttempt.sourceAudioPath, () => storage);
     assert.notEqual(newPath, oldPaths[0]);
