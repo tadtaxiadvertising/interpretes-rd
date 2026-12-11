@@ -2,9 +2,8 @@ import { randomUUID } from 'node:crypto';
 import prisma from '@/lib/prisma';
 import { convertAndStoreMp3 } from '@/lib/roleplay-audio-conversion';
 import { findMissingWorkerEnvVars } from '@/lib/roleplay-audio-worker-config';
-import { markResponseProcessingIfLeaseOwned, claimRoleplayAudioJob, completeRoleplayAudioJobIfLeaseOwned, renewRoleplayAudioHeartbeat, type ClaimedAudioJob } from '@/lib/roleplay-audio-worker-lease';
+import { markResponseProcessingIfLeaseOwned, claimRoleplayAudioJob, completeRoleplayAudioJobIfLeaseOwned, renewRoleplayAudioHeartbeat, recordRoleplayAudioFailureIfLeaseOwned, type ClaimedAudioJob } from '@/lib/roleplay-audio-worker-lease';
 import { notifyAudioJobFailures, reconcileAudioJobNotifications, AUDIO_NOTIFICATION_RECONCILIATION_MS } from '@/lib/notifications/notify-audio-job-failures';
-import { safeRoleplayAudioJobError } from '@/lib/roleplay-audio-worker-errors';
 import {
   ROLEPLAY_WORKER_BASE_POLL_MS,
   nextRoleplayWorkerIdleDelayMs,
@@ -122,39 +121,15 @@ async function processJob(job: ClaimedAudioJob): Promise<void> {
 }
 
 async function recordJobFailure(job: ClaimedAudioJob, error: unknown): Promise<void> {
-  const message = safeRoleplayAudioJobError(error);
-  const shouldRetry = job.attempts < job.maxAttempts;
-  const backoffSeconds = Math.min(300, 15 * (2 ** Math.max(0, job.attempts - 1)));
   const failedAt = new Date();
-
-  const updated = await prisma.$transaction(async (tx) => {
-    const jobUpdate = await tx.roleplayAudioJob.updateMany({
-      where: { id: job.id, status: 'PROCESSING', lockedBy: workerId },
-      data: {
-        status: shouldRetry ? 'PENDING' : 'FAILED',
-        availableAt: shouldRetry ? new Date(Date.now() + backoffSeconds * 1_000) : undefined,
-        lockedAt: null,
-        lockedBy: null,
-        lastError: message,
-        updatedAt: failedAt,
-      },
-    });
-    if (jobUpdate.count !== 1) return false;
-
-    // A response remains PROCESSING while a retry is pending. Mark it FAILED
-    // only when the final attempt is exhausted and this worker still owns the job.
-    if (!shouldRetry) {
-      await tx.roleplayResponse.updateMany({
-        where: { scenarioId: job.scenarioId, sourceAudioPath: job.sourceAudioPath },
-        data: { audioStatus: 'FAILED', processingError: message.slice(0, 500) },
-      });
-    }
-    return true;
-  });
-  if (!updated) {
+  const outcome = await prisma.$transaction(tx =>
+    recordRoleplayAudioFailureIfLeaseOwned(tx, job, workerId, error, failedAt),
+  );
+  if (!outcome) {
     console.warn('[ROLEPLAY AUDIO WORKER] Failure update skipped: job lease not owned');
     return;
   }
+  const { shouldRetry, backoffSeconds, message } = outcome;
 
   if (!shouldRetry) await notifyAudioJobFailures([{ id: job.id, failedAt }]);
 
