@@ -12,7 +12,7 @@ import { PrismaPg } from '@prisma/adapter-pg';
 import { readRoleplayCreationCiTarget } from './roleplay-creation-ci-target.mjs';
 import { executeReviewedMigrationTransaction } from './reviewed-migration-source';
 import { persistConfirmedRoleplayAudio } from '../src/lib/roleplay-audio-enqueue';
-import { claimRoleplayAudioJob, completeRoleplayAudioJobIfLeaseOwned, renewRoleplayAudioHeartbeat, markResponseProcessingIfLeaseOwned, type ClaimedAudioJob } from '../src/lib/roleplay-audio-worker-lease';
+import { claimRoleplayAudioJob, completeRoleplayAudioJobIfLeaseOwned, renewRoleplayAudioHeartbeat, markResponseProcessingIfLeaseOwned, recordRoleplayAudioFailureIfLeaseOwned, type ClaimedAudioJob } from '../src/lib/roleplay-audio-worker-lease';
 
 /** Send signals only to our own forked fixture, never a supplied PID. */
 async function exerciseSignalChild(
@@ -416,6 +416,71 @@ async function main() {
     assert.deepEqual(await producerState(webm.scenarioId), ready);
     assert.equal(await claim(second, 'ci-conversion-new'), null);
     console.log('Real FFmpeg conversion and transactional publication verified with synthetic storage: valid MP3, lost acknowledgement, distinct retry object and stale lease fencing.');
+
+    // Exercise the worker's real failure transaction, including a retry
+    // claimed by the same process ID (attempt fencing), and terminal failure.
+    await observer.query("INSERT INTO public.roleplay_scenarios VALUES ('ci-failure-retry')");
+    const retryInput = producerInput('ci-failure-retry', 'ci/failure-retry.webm');
+    await first.$transaction(tx => persistConfirmedRoleplayAudio(tx, retryInput));
+    const retryState = async () => (await observer.query(
+      'SELECT j.id, j.status::text, j.attempts, j.max_attempts, j.available_at, j.locked_by, j.locked_at, j.last_error, r.audio_status::text, r.processing_error, r.source_audio_path, r.processed_audio_path FROM public.roleplay_audio_jobs j JOIN public.roleplay_responses r ON r.scenario_id=j.scenario_id WHERE j.scenario_id=$1',
+      [retryInput.scenarioId],
+    )).rows[0];
+    const owner = 'ci-retry-owner';
+    const failure = (db: PrismaClient, job: ClaimedAudioJob, worker: string, error: unknown, at: Date) =>
+      db.$transaction(tx => recordRoleplayAudioFailureIfLeaseOwned(tx, job, worker, error, at));
+    const expectedDelays = [15, 30, 60, 120, 240];
+    let earlier: ClaimedAudioJob | null = null;
+    for (let attempt = 1; attempt <= 5; attempt++) {
+      const job = await claim(first, owner);
+      assert.ok(job);
+      assert.equal(job.scenarioId, retryInput.scenarioId);
+      assert.equal(job.attempts, attempt);
+      assert.equal(job.maxAttempts, 5);
+      assert.equal(await prepare(first, job, owner), true);
+      const beforeFailure = await retryState();
+      const failedAt = new Date();
+      const privateError = new Error('Failed to upload MP3: fixture-private-provider-detail');
+      assert.equal(await failure(second, job, 'ci-foreign-owner', privateError, failedAt), null);
+      if (earlier) assert.equal(await failure(first, earlier, owner, privateError, failedAt), null);
+      assert.deepEqual(await retryState(), beforeFailure);
+      if (attempt === 2) {
+        await assert.rejects(first.$transaction(async tx => {
+          await recordRoleplayAudioFailureIfLeaseOwned(tx, job, owner, privateError, failedAt);
+          throw new Error('Synthetic failure transaction rollback');
+        }), /Synthetic failure transaction rollback/);
+        assert.deepEqual(await retryState(), beforeFailure);
+      }
+      const outcome = await failure(first, job, owner, privateError, failedAt);
+      assert.deepEqual(outcome, {
+        shouldRetry: attempt < 5, backoffSeconds: expectedDelays[attempt - 1],
+        message: 'Failed to upload processed audio',
+      });
+      const after = await retryState();
+      assert.equal(after.attempts, attempt);
+      assert.equal(after.status, attempt < 5 ? 'PENDING' : 'FAILED');
+      assert.equal(after.audio_status, attempt < 5 ? 'PROCESSING' : 'FAILED');
+      assert.equal(after.last_error, 'Failed to upload processed audio');
+      assert.equal(after.processing_error, attempt < 5 ? null : 'Failed to upload processed audio');
+      assert.equal(after.locked_by, null);
+      assert.equal(after.locked_at, null);
+      assert.equal(after.source_audio_path, retryInput.sourceAudioPath);
+      assert.equal(after.processed_audio_path, null);
+      assert.equal(await failure(first, job, owner, privateError, failedAt), null);
+      assert.deepEqual(await retryState(), after);
+      assert.equal(await claim(second, 'ci-retry-observer'), null);
+      if (attempt < 5) {
+        assert.equal(after.available_at.getTime(), failedAt.getTime() + expectedDelays[attempt - 1] * 1000);
+        // Advance only this disposable fixture; do not sleep through backoff.
+        await observer.query("UPDATE public.roleplay_audio_jobs SET available_at=now()-interval '1 second' WHERE id=$1", [job.id]);
+      }
+      earlier = job;
+    }
+    assert.equal((await retryState()).status, 'FAILED');
+    assert.equal(await claim(second, owner), null);
+    assert.deepEqual(await producerState(webm.scenarioId), ready);
+    assert.deepEqual(await producerState(lost.scenarioId), final);
+    console.log('Worker failure transaction verified: real retry backoff, attempt and owner fencing, rollback, redacted errors, terminal failure and no further claim.');
 
     console.log('Frontend audio producer and worker consumer verified on isolated PostgreSQL: commit visibility, WebM handoff, direct MP3, rollback and duplicate source fencing.');
 
