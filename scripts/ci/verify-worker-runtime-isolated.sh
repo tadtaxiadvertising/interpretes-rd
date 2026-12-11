@@ -10,6 +10,7 @@ migration=prisma/migrations/20261108143000_roleplay_audio_job_queue/migration.sq
 pg_image="$(docker_local image inspect --format '{{.Id}}' postgres:16)"
 worker_image="$(docker_local image inspect --format '{{.Id}}' roleplay-audio-worker:ci)"
 [[ "$pg_image" =~ ^sha256:[a-f0-9]{64}$ && "$worker_image" =~ ^sha256:[a-f0-9]{64}$ ]] || exit 78
+[[ "$(docker_local image inspect --format '{{len .Config.Volumes}}' "$worker_image")" == 0 ]]
 bash scripts/ci/verify-worker-image-offline.sh "$worker_image" "$GITHUB_SHA"
 nonce="$(od -An -N8 -tx1 /dev/urandom | tr -d ' \n')"
 [[ "$nonce" =~ ^[a-f0-9]{16}$ ]] || exit 78
@@ -56,7 +57,7 @@ INSERT INTO public.roleplay_sessions VALUES('ci-session');
 INSERT INTO public.roleplay_scenarios VALUES('ci-scenario');
 INSERT INTO public.roleplay_responses(id,scenario_id,source_audio_path) VALUES('ci-response','ci-scenario','ci/source.webm');
 SQL
-query --single-transaction < "$migration"
+query --single-transaction -f - < "$migration"
 query -c "INSERT INTO public.roleplay_audio_jobs(id,session_id,scenario_id,source_audio_path,updated_at) VALUES('ci-job','ci-session','ci-scenario','ci/source.webm',now())"
 echo 'CI worker runtime: disposable PostgreSQL and reviewed queue migration prepared.'
 # Share only the network namespace of the network-none PostgreSQL container.
