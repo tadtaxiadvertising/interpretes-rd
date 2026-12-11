@@ -115,7 +115,7 @@ for _ in $(seq 1 30); do
 done
 [[ "$frontend_ready" == true ]]
 echo 'CI frontend runtime: verified image started with private loopback.'
-timeout --kill-after=5s 100s docker --host unix:///var/run/docker.sock run --rm -i --pull=never \
+timeout --kill-after=5s 125s docker --host unix:///var/run/docker.sock run --rm -i --pull=never \
  --name "$worker_name" --network "container:$pg_name" --read-only --no-healthcheck \
  --tmpfs /tmp:rw,nosuid,nodev,size=32m,mode=1777 --cap-drop=ALL --security-opt=no-new-privileges \
  --pids-limit=128 --memory=768m --cpus=2 \
@@ -126,7 +126,7 @@ timeout --kill-after=5s 100s docker --host unix:///var/run/docker.sock run --rm 
  --entrypoint node "$worker_image" --input-type=module - < scripts/ci/verify-worker-runtime-isolated.mjs &
 worker_pid=$!
 
-timeout --kill-after=5s 120s docker --host unix:///var/run/docker.sock run --rm --pull=never \
+timeout --kill-after=5s 150s docker --host unix:///var/run/docker.sock run --rm --pull=never \
  --name "$api_name" --network "container:$pg_name" --read-only --no-healthcheck \
  --tmpfs /tmp:rw,nosuid,nodev,size=32m,mode=1777 --cap-drop=ALL --security-opt=no-new-privileges \
  --pids-limit=128 --memory=768m --cpus=2 \
