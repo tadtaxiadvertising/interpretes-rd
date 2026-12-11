@@ -11,6 +11,30 @@ const result = (status, manifestVisible=false, imagePulled=false) => Object.free
   applicationStarted:false, compatibilityVerified:false, provenanceVerified:false,
   deploymentAuthorized:false, rollbackAuthorized:false,
 });
+// Keep the historical-image probe identical to the publication probe.
+// A regression test compares this program with verify-worker-image-offline.sh.
+export const workerOfflineProbe = `
+    import assert from "node:assert/strict";
+    import {execFileSync} from "node:child_process";
+    import {statSync} from "node:fs";
+    try {
+      assert.ok(process.getuid() > 0);
+      for (const path of ["/app", "/app/dist", "/app/dist/build-revision.json", "/app/dist/worker-build-identity.mjs", "/app/dist/roleplay-audio-worker.mjs"]) {
+        const info = statSync(path);
+        assert.equal(info.uid, 0);
+        assert.equal(info.mode & 0o022, 0);
+      }
+      const value = JSON.parse(execFileSync(process.execPath, ["/app/dist/worker-build-identity.mjs"], {encoding:"utf8",timeout:5000}));
+      assert.equal(value.component, "worker");
+      assert.equal(value.status, "VERIFIED_LOCAL");
+      assert.equal(value.buildId, process.env.EXPECTED_BUILD_SHA);
+      assert.equal(typeof value.bundleSha256, "string");
+      assert.equal(value.bundleSha256.length, 64);
+      assert.doesNotMatch(value.bundleSha256, /[^a-f0-9]/);
+    } catch {
+      process.exitCode = 1;
+    }
+  `;
 const imageId = value => typeof value==='string' && value.length===71 &&
   value.startsWith('sha256:') && !/[^a-f0-9]/.test(value.slice(7));
 const validContext = env => env.GITHUB_ACTIONS==='true' &&
@@ -30,7 +54,7 @@ export function rehearseRecoveryImage(receipt, expected, env=process.env, run=sp
     const clientEnv={PATH:env.PATH,HOME:env.HOME,DOCKER_CONFIG:env.DOCKER_CONFIG};
     const command=(args,timeout=15000)=> {
       const response=run('docker',args,{env:clientEnv,encoding:'utf8',timeout,
-        maxBuffer:1024*1024,shell:false,stdio:['ignore','pipe','pipe']});
+        maxBuffer:1024*1024,killSignal:'SIGKILL',shell:false,stdio:['ignore','pipe','pipe']});
       if (!response || response.error || response.signal || response.status!==0) throw new Error('CLIENT_FAILED');
       return response.stdout;
     };
@@ -56,16 +80,17 @@ export function rehearseRecoveryImage(receipt, expected, env=process.env, run=sp
     // the image healthcheck as well as networking; no mounts or secrets.
     const args=['run','--rm','--pull=never','--network','none','--read-only','--no-healthcheck',
       '--cap-drop=ALL','--security-opt=no-new-privileges','--pids-limit=128',
-      '--memory=512m','--cpus=1','--user','1001:1001',
+      '--memory=512m','--cpus=1',
       '-e','GIT_SHA=0000000000000000000000000000000000000000',
       '-e','DATABASE_URL=','-e','NEXT_PUBLIC_SUPABASE_URL=','-e','SUPABASE_SERVICE_ROLE_KEY=',
       '-e','JWT_SECRET=','-e','EXPECTED_BUILD_SHA='+expected.buildId,
       '--entrypoint','node',metadata.Id];
     if (expected.component==='worker') {
-      const output=JSON.parse(local([...args,'/app/dist/worker-build-identity.mjs'],60000));
-      if (output?.component!=='worker' || output.status!=='VERIFIED_LOCAL' ||
-          output.buildId!==expected.buildId || !imageId('sha256:'+output.bundleSha256))
-        return result('UNRESOLVED',visible,pulled);
+      // Use the inspected image's configured USER, not a forced uid.
+      // The exact publication probe verifies nonroot execution, root-owned
+      // non-writable metadata and the compiled bundle identity.
+      const output=local([...args,'--input-type=module','-e',workerOfflineProbe],60000);
+      if (typeof output!=='string' || output.trim()!=='') return result('UNRESOLVED',visible,pulled);
     } else {
       const output=local([...args,'/opt/interpreters-image-identity.mjs','verify',expected.component],60000);
       if (output.trim()!=='Offline component identity confirmed.') return result('UNRESOLVED',visible,pulled);
