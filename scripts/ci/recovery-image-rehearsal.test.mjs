@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
 import {readFileSync} from 'node:fs';
-import {rehearseRecoveryImage} from './recovery-image-rehearsal.mjs';
+import {rehearseRecoveryImage,workerOfflineProbe} from './recovery-image-rehearsal.mjs';
 import {createPublicationReceipt} from './verify-published-image-digest.mjs';
 
 const repository='tadtaxiadvertising/interpretes-rd';
@@ -25,7 +25,7 @@ function fixture(component='api') {
       'org.opencontainers.image.revision':buildId,
     }}};
   const outputs=[digest, 'pulled',JSON.stringify(metadata),
-    component==='worker'?JSON.stringify({component,status:'VERIFIED_LOCAL',buildId,bundleSha256:'d'.repeat(64)}):
+    component==='worker'?'':
       'Offline component identity confirmed.'];
   return {expected,receipt,metadata,outputs,reference:base+'@'+digest};
 }
@@ -51,6 +51,7 @@ test('all components use immutable registry reference and pin inspected local im
       assert.equal(call.command,'docker');
       assert.deepEqual(call.args.slice(0,2),['--host','unix:///var/run/docker.sock']);
       assert.equal(call.opts.shell,false);
+      assert.equal(call.opts.killSignal,'SIGKILL');
       assert.equal(call.opts.env.GITHUB_TOKEN,undefined);
     }
     assert.deepEqual(m.calls[1].args.slice(2),['pull','--platform','linux/amd64',f.reference]);
@@ -59,6 +60,10 @@ test('all components use immutable registry reference and pin inspected local im
     assert.equal(args[args.indexOf('--network')+1],'none');
     assert.equal(args[args.indexOf('--entrypoint')+2],localId);
     assert.ok(!args.includes('-v')&&!args.includes('--mount'));
+    assert.ok(!args.includes('--user')&&!args.includes('-u'));
+    assert.deepEqual(args.slice(args.indexOf(localId)+1),component==='worker'?
+      ['--input-type=module','-e',workerOfflineProbe]:
+      ['/opt/interpreters-image-identity.mjs','verify',component]);
     assert.ok(args.includes('EXPECTED_BUILD_SHA='+buildId));
   }
 });
@@ -130,4 +135,34 @@ test('rehearsal workflow remains explicit, read-only and hosted, with exact atte
   assert.ok(workflow.includes('OFFHOST_REHEARSAL_APPROVED_SHA == inputs.build_sha'));
   assert.ok(workflow.includes('String(r.run_attempt)!==e.runAttempt'));
   assert.ok(workflow.includes('r.path!==".github/workflows/prepare-offhost-image.yml"'));
+});
+
+test('recovery and publication probes share the exact worker verification program and actual image users',()=>{
+  const shell=readFileSync('scripts/ci/verify-worker-image-offline.sh','utf8');
+  const start="--input-type=module -e '";
+  const end="' >/dev/null 2>&1; then";
+  assert.equal(shell.split(start).length,2);
+  const probe=shell.split(start)[1].split(end)[0];
+  assert.equal(workerOfflineProbe,probe);
+  assert.match(probe,/process\.getuid\(\) > 0/);
+  assert.match(probe,/assert\.equal\(info\.uid, 0\)/);
+  assert.match(probe,/assert\.equal\(info\.mode & 0o022, 0\)/);
+  for(const [component,path] of [['frontend','Dockerfile'],['api','Dockerfile.api'],['worker','Dockerfile.worker']]){
+    const dockerfile=readFileSync(path,'utf8');
+    const users=[...dockerfile.matchAll(/^USER (\S+)$/gm)];
+    assert.ok(users.length);
+    assert.equal(users.at(-1)[1],fixture(component).metadata.Config.User);
+  }
+  const web=readFileSync('scripts/ci/web-image-identity.mjs','utf8');
+  assert.ok(web.includes("console.log('Offline component identity confirmed.');"));
+});
+
+test('publication receipt artifact naming and filename match recovery consumer',()=>{
+  const producer=readFileSync('.github/workflows/prepare-offhost-image.yml','utf8');
+  const consumer=readFileSync('.github/workflows/rehearse-offhost-image-recovery.yml','utf8');
+  const artifact=source=>source.split('\n').find(line=>line.trim().startsWith('name: offhost-publication-'))?.trim();
+  assert.equal(artifact(producer),'name: offhost-publication-${{ inputs.component }}-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}');
+  assert.equal(artifact(consumer),'name: offhost-publication-${{ inputs.component }}-${{ inputs.build_sha }}-${{ inputs.publication_run_id }}-${{ inputs.publication_attempt }}');
+  assert.ok(producer.includes('$receipt_dir/publication-receipt.json'));
+  assert.ok(consumer.includes('$RUNNER_TEMP/recovery-receipt/publication-receipt.json'));
 });
