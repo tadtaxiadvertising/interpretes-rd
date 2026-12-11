@@ -10,6 +10,10 @@ docker_local() { docker --host unix:///var/run/docker.sock "$@"; }
 source_id="$CI_POSTGRES_SERVICE_ID"
 pg_image="$(docker_local image inspect --format '{{.Id}}' postgres:16)"
 api_image="$(docker_local image inspect --format '{{.Id}}' interpreters-api:ci)"
+worker_image="$(docker_local image inspect --format '{{.Id}}' roleplay-audio-worker:ci)"
+[[ "$worker_image" =~ ^sha256:[a-f0-9]{64}$ ]]
+[[ "$(docker_local image inspect --format '{{len .Config.Volumes}}' "$worker_image")" == 0 ]]
+bash scripts/ci/verify-worker-image-offline.sh "$worker_image" "$GITHUB_SHA"
 [[ "$pg_image" =~ ^sha256:[a-f0-9]{64}$ && "$api_image" =~ ^sha256:[a-f0-9]{64}$ ]] || exit 78
 [[ "$(docker_local inspect --type container --format '{{.Image}}' "$source_id")" == "$pg_image" ]]
 [[ "$(docker_local inspect --type container --format '{{.State.Running}}' "$source_id")" == true ]]
@@ -23,11 +27,17 @@ nonce="$(od -An -N8 -tx1 /dev/urandom | tr -d '[:space:]')"
 [[ "$nonce" =~ ^[a-f0-9]{16}$ ]] || exit 78
 pg_name="ci-api-pg-$nonce"
 api_name="ci-api-run-$nonce"
+worker_name="ci-joint-worker-$nonce"
+worker_pid=""
 tmp="$(mktemp -d)"
 pg_created=false
 cleanup() {
  local status=$?
  trap - EXIT
+ if docker_local inspect --type container "$worker_name" >/dev/null 2>&1; then
+   docker_local rm -f -v "$worker_name" >/dev/null 2>&1 || status=1
+ fi
+ if [[ -n "$worker_pid" ]]; then wait "$worker_pid" || status=1; fi
  if docker_local inspect --type container "$api_name" >/dev/null 2>&1; then
    docker_local rm -f -v "$api_name" >/dev/null 2>&1 || status=1
  fi
@@ -59,11 +69,36 @@ docker_local exec -i "$pg_name" pg_restore --exit-on-error --single-transaction 
 query() { docker_local exec "$pg_name" psql -X -qAt -v ON_ERROR_STOP=1 -U postgres -d interpreters_e2e -c "$1"; }
 [[ "$(query "SELECT count(*) FROM public.rbac_users")" == 0 ]]
 echo 'CI API runtime: private loopback database restored from schema-only CI archive.'
+# Seed the complete Prisma-generated schema, not the minimal worker fixture.
+docker_local exec -i "$pg_name" psql -X -q -v ON_ERROR_STOP=1 --single-transaction -f - -U postgres -d interpreters_e2e <<'SQL'
+CREATE TABLE public.ci_runtime_barrier(
+ singleton boolean PRIMARY KEY CHECK(singleton),
+ phase text NOT NULL CHECK(phase IN ('WAITING','DOWNLOADING','RELEASED','COMPLETED'))
+);
+INSERT INTO public.ci_runtime_barrier VALUES(true,'WAITING');
+INSERT INTO public.roleplay_sessions(id,base_audio_url,updated_at) VALUES('ci-session','http://127.0.0.1:18081/ci/base.webm',now());
+INSERT INTO public.roleplay_scenarios(id,session_id,"order",title,base_audio_url,expected_keys)
+ VALUES('ci-scenario','ci-session',1,'Synthetic scenario','http://127.0.0.1:18081/ci/base.webm',ARRAY[]::text[]);
+INSERT INTO public.roleplay_responses(id,scenario_id,source_audio_path) VALUES('ci-response','ci-scenario','ci/source.webm');
+INSERT INTO public.roleplay_audio_jobs(id,session_id,scenario_id,source_audio_path,updated_at)
+ VALUES('ci-job','ci-session','ci-scenario','ci/source.webm',now());
+SQL
+timeout --kill-after=5s 100s docker --host unix:///var/run/docker.sock run --rm -i --pull=never \
+ --name "$worker_name" --network "container:$pg_name" --read-only --no-healthcheck \
+ --tmpfs /tmp:rw,nosuid,nodev,size=32m,mode=1777 --cap-drop=ALL --security-opt=no-new-privileges \
+ --pids-limit=128 --memory=768m --cpus=2 \
+ -e CI=true -e CI_WORKER_RUNTIME=true -e CI_API_WORKER_JOINT=true \
+ -e DATABASE_URL=postgresql://postgres:postgres@127.0.0.1:5432/interpreters_e2e \
+ -e NEXT_PUBLIC_SUPABASE_URL=http://127.0.0.1:18081 \
+ -e SUPABASE_SERVICE_ROLE_KEY=ci-synthetic-storage-key-not-production \
+ --entrypoint node "$worker_image" --input-type=module - < scripts/ci/verify-worker-runtime-isolated.mjs &
+worker_pid=$!
+
 timeout --kill-after=5s 120s docker --host unix:///var/run/docker.sock run --rm --pull=never \
  --name "$api_name" --network "container:$pg_name" --read-only --no-healthcheck \
  --tmpfs /tmp:rw,nosuid,nodev,size=32m,mode=1777 --cap-drop=ALL --security-opt=no-new-privileges \
  --pids-limit=128 --memory=768m --cpus=2 \
- -e CI=true -e API_AUTH_SMOKE=true -e CI_API_PRIVATE_LOOPBACK=true \
+ -e CI=true -e API_AUTH_SMOKE=true -e CI_API_PRIVATE_LOOPBACK=true -e CI_API_WORKER_JOINT=true \
  -e EXPECTED_API_BUILD_SHA="$GITHUB_SHA" -e GIT_SHA=0000000000000000000000000000000000000000 \
  -e DATABASE_URL=postgresql://postgres:postgres@127.0.0.1:5432/interpreters_e2e \
  -e JWT_SECRET=synthetic-api-auth-ci-only-not-production-2026 \
@@ -71,4 +106,10 @@ timeout --kill-after=5s 120s docker --host unix:///var/run/docker.sock run --rm 
  --mount "type=bind,source=$PWD/src/lib/api-client.ts,target=/app/ci-frontend-api-client.ts,readonly" \
  --entrypoint node "$api_image" --experimental-strip-types /app/verify-api-auth-runtime.mjs
 [[ "$(query "SELECT count(*) FROM public.rbac_users")" == 0 ]]
+wait "$worker_pid"
+worker_pid=""
+[[ "$(query "SELECT phase FROM public.ci_runtime_barrier WHERE singleton=true")" == COMPLETED ]]
+[[ "$(query "SELECT status::text FROM public.roleplay_audio_jobs WHERE id='ci-job'")" == COMPLETED ]]
+[[ "$(query "SELECT audio_status::text FROM public.roleplay_responses WHERE id='ci-response'")" == READY ]]
 echo 'CI API runtime: authentication, authorization and cleanup verified in private loopback namespace.'
+echo 'CI joint API and worker: shared schema, authenticated download overlap and final audio state verified.'
