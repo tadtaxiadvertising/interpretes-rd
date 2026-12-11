@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import type { Client } from 'pg';
 import type { PrismaClient } from '@prisma/client';
 import { readRoleplayCreationCiTarget } from './roleplay-creation-ci-target.mjs';
+import { ciOutboxNotice, deliverCiAudioOutboxBatch } from './ci-audio-outbox-delivery';
 import { failExhaustedRoleplayAudioLeases, recordRoleplayAudioFailureIfLeaseOwned, type ClaimedAudioJob } from '../src/lib/roleplay-audio-worker-lease';
 
 export async function exerciseCiAudioTerminalOutbox(
@@ -159,4 +160,103 @@ export async function exerciseCiAudioTerminalOutbox(
   assert.deepEqual(await events(),all);
   assert.doesNotMatch(JSON.stringify(all),/fixture-private-outbox-error|ci\/outbox-/);
   console.log('CI-only terminal outbox prototype verified: atomic capture, rollback, old events, same-timestamp transitions, concurrent sweep and cascade retention.');
+
+  // Exercise the consumer against the actual committed capture events and
+  // previously created notification fixtures, including the deleted job.
+  const adminIds = ['123e4567-e89b-42d3-a456-426614174000', '48fb69c9-2ea0-497b-b599-bfd1845ea812'];
+  const ids: string[] = all.map(row => row.event_id);
+  const expected = ids.flatMap(id => adminIds.map(userId => ciOutboxNotice(database,id,userId)));
+  const noticeRows = async () => (await observer.query(
+    'SELECT id,user_id::text,title,message,type,category,link,is_read,created_at FROM public.notifications ORDER BY id'
+  )).rows;
+  const baseline = await noticeRows();
+  const deliver = (db: PrismaClient, limit = 50) => db.$transaction(
+    tx => deliverCiAudioOutboxBatch(tx,database,limit), {maxWait:3000,timeout:15000});
+  assert.equal(new Set(expected.map(row=>row.id)).size,6);
+  // A wrong destination or invalid batch bound cannot acknowledge events.
+  await assert.rejects(first.$transaction(tx => deliverCiAudioOutboxBatch(tx,'interpreters_e2e')));
+  await assert.rejects(deliver(first,51));
+  assert.deepEqual(await events(),all);
+  // No admin is a recoverable condition, not a successful delivery.
+  await observer.query("UPDATE public.user_profiles SET role='interpreter' WHERE lower(role)='admin'");
+  assert.deepEqual(await deliver(first),[]);
+  assert.deepEqual(await events(),all);
+  assert.deepEqual(await noticeRows(),baseline);
+  await observer.query("UPDATE public.user_profiles SET role='admin' WHERE id=$1",[adminIds[0]]);
+  await observer.query("UPDATE public.user_profiles SET role='ADMIN' WHERE id=$1",[adminIds[1]]);
+
+  // Reject the second event's notice after the first event was processed.
+  const rejectId = expected[2].id;
+  assert.match(rejectId,/^[a-f0-9]{64}$/);
+  await observer.query("ALTER TABLE public.notifications ADD CONSTRAINT ci_reject_outbox_notice CHECK (id <> '"+rejectId+"')");
+  await assert.rejects(deliver(first));
+  assert.deepEqual(await events(),all);
+  assert.deepEqual(await noticeRows(),baseline);
+  await observer.query('ALTER TABLE public.notifications DROP CONSTRAINT ci_reject_outbox_notice');
+  // Reject acknowledgement after notice INSERT; both must roll back.
+  await observer.query('ALTER TABLE ci_audio_outbox.events ADD CONSTRAINT ci_reject_outbox_ack CHECK (delivered_at IS NULL)');
+  await assert.rejects(deliver(second));
+  assert.deepEqual(await events(),all);
+  assert.deepEqual(await noticeRows(),baseline);
+  await observer.query('ALTER TABLE ci_audio_outbox.events DROP CONSTRAINT ci_reject_outbox_ack');
+
+  // Existing unexpected data under a stable key is not proof of delivery.
+  await first.notification.createMany({data:[{...expected[0],title:'Unexpected fixture title'}]});
+  const collision = await noticeRows();
+  await assert.rejects(deliver(first),/notification identity mismatch/);
+  assert.deepEqual(await events(),all);
+  assert.deepEqual(await noticeRows(),collision);
+  await observer.query('DELETE FROM public.notifications WHERE id=$1',[expected[0].id]);
+  // An exact replayed notice must preserve its existing read state and date.
+  await first.notification.createMany({data:[{...expected[0],isRead:true}]});
+  const preexisting = (await noticeRows()).find(row => row.id === expected[0].id);
+  assert.equal(preexisting?.is_read,true);
+
+  // A consumer interrupted before commit must leave both rows and events
+  // unchanged, even after an apparently successful in-transaction result.
+  await assert.rejects(first.$transaction(async tx => {
+    assert.deepEqual(await deliverCiAudioOutboxBatch(tx,database,1),[ids[0]]);
+    assert.deepEqual(await events(),all);
+    assert.equal((await noticeRows()).length,baseline.length+1);
+    throw new Error('Synthetic delivery interruption');
+  },{timeout:15000}),/Synthetic delivery interruption/);
+  assert.deepEqual(await events(),all);
+  assert.equal((await noticeRows()).length,baseline.length+1);
+
+  // Hold the first event externally while two consumers lock disjoint rows.
+  await observer.query('BEGIN');
+  try {
+    await observer.query('SELECT event_id FROM ci_audio_outbox.events WHERE event_id=$1 FOR UPDATE',[ids[0]]);
+    await first.$transaction(async tx => {
+      assert.deepEqual(await deliverCiAudioOutboxBatch(tx,database,1),[ids[1]]);
+      assert.deepEqual(await deliver(second,1),[ids[2]]);
+      const visible = await events();
+      assert.equal(visible[0].delivered_at,null);
+      assert.equal(visible[1].delivered_at,null);
+      assert.ok(visible[2].delivered_at);
+    },{timeout:15000});
+    assert.deepEqual(await deliver(second),[]);
+  } finally { await observer.query('ROLLBACK'); }
+  assert.deepEqual(await deliver(first),[ids[0]]);
+  const delivered = await events();
+  assert.equal(delivered.length,3);
+  for (const row of delivered) assert.ok(row.delivered_at instanceof Date);
+  const notices = await noticeRows();
+  assert.equal(notices.length,baseline.length+6);
+  assert.deepEqual(notices.find(row=>row.id===expected[0].id),preexisting);
+  for (const row of expected) {
+    const observed = notices.find(n=>n.id===row.id);
+    assert.ok(observed);
+    assert.equal(observed.user_id,row.userId);
+    assert.equal(observed.title,row.title);
+    assert.equal(observed.message,row.message);
+    assert.equal(observed.link,row.link);
+    if (row.id!==expected[0].id) assert.equal(observed.is_read,false);
+  }
+  assert.deepEqual(notices.filter(row=>!expected.some(n=>n.id===row.id)),baseline);
+  assert.deepEqual(await Promise.all([deliver(first),deliver(second)]),[[],[]]);
+  assert.deepEqual(await events(),delivered);
+  assert.deepEqual(await noticeRows(),notices);
+  console.log('CI outbox delivery verified: atomic rollback, no recipients, key collision rejection, concurrent consumers, read state and durable old events.');
+
 }
