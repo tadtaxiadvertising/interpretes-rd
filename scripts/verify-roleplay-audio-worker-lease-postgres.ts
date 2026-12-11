@@ -12,6 +12,7 @@ import { PrismaPg } from '@prisma/adapter-pg';
 import { readRoleplayCreationCiTarget } from './roleplay-creation-ci-target.mjs';
 import { executeReviewedMigrationTransaction } from './reviewed-migration-source';
 import { exerciseCiAudioTerminalOutbox } from './ci-audio-terminal-outbox';
+import { exerciseCiOutboxRestoreIdentity } from './ci-audio-outbox-restore-identity';
 import { persistConfirmedRoleplayAudio } from '../src/lib/roleplay-audio-enqueue';
 import { audioFailureEventRow, notifyAudioJobFailures, reconcileAudioJobNotifications } from '../src/lib/notifications/notify-audio-job-failures';
 import { claimRoleplayAudioJob, completeRoleplayAudioJobIfLeaseOwned, renewRoleplayAudioHeartbeat, markResponseProcessingIfLeaseOwned, recordRoleplayAudioFailureIfLeaseOwned, failExhaustedRoleplayAudioLeases, ROLEPLAY_EXHAUSTED_SWEEP_BATCH, type ClaimedAudioJob } from '../src/lib/roleplay-audio-worker-lease';
@@ -683,6 +684,7 @@ async function main() {
     console.log('Audio notification persistence verified: partial batch failure, concurrent replay, read state preserved, cursor recovery, recent window and distinct terminal event.');
 
     await exerciseCiAudioTerminalOutbox(name, observer, first, second);
+    await exerciseCiOutboxRestoreIdentity(name, observer);
 
     console.log('Frontend audio producer and worker consumer verified on isolated PostgreSQL: commit visibility, WebM handoff, direct MP3, rollback and duplicate source fencing.');
 
