@@ -171,3 +171,47 @@ export async function recordRoleplayAudioFailureIfLeaseOwned(
   }
   return { shouldRetry, backoffSeconds, message };
 }
+
+export const ROLEPLAY_EXHAUSTED_SWEEP_BATCH = 50;
+
+/** Bound cleanup to a single atomic batch. Concurrent workers skip rows
+ * already locked by a heartbeat, completion, requeue or another sweep.
+ * Only committed transitions may be used to emit notifications. */
+export async function failExhaustedRoleplayAudioLeases(
+  db: Pick<Prisma.TransactionClient, '$queryRaw'>,
+  staleLockMinutes: number,
+): Promise<Array<{ id: string; failedAt: Date }>> {
+  if (!Number.isSafeInteger(staleLockMinutes) || staleLockMinutes < 1 || staleLockMinutes > 1440)
+    throw new Error('Invalid stale lease threshold');
+  return db.$queryRaw<Array<{ id: string; failedAt: Date }>>`
+    WITH candidates AS (
+      SELECT id
+      FROM public.roleplay_audio_jobs
+      WHERE status = 'PROCESSING'
+        AND locked_at < NOW() - (${staleLockMinutes} * INTERVAL '1 minute')
+        AND attempts >= max_attempts
+      ORDER BY locked_at ASC, id ASC
+      FOR UPDATE SKIP LOCKED
+      LIMIT ${ROLEPLAY_EXHAUSTED_SWEEP_BATCH}
+    ), exhausted AS (
+      UPDATE public.roleplay_audio_jobs AS job
+      SET status = 'FAILED',
+          locked_at = NULL,
+          locked_by = NULL,
+          last_error = 'Worker lease expired after maximum attempts',
+          updated_at = NOW()
+      FROM candidates
+      WHERE job.id = candidates.id
+      RETURNING job.id, job.updated_at, job.scenario_id, job.source_audio_path, job.last_error
+    ), responses_updated AS (
+      UPDATE public.roleplay_responses AS response
+      SET audio_status = 'FAILED',
+          processing_error = LEFT(exhausted.last_error, 500)
+      FROM exhausted
+      WHERE response.scenario_id = exhausted.scenario_id
+        AND response.source_audio_path = exhausted.source_audio_path
+      RETURNING response.id
+    )
+    SELECT id, updated_at AS "failedAt" FROM exhausted
+  `;
+}

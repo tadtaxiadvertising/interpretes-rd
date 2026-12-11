@@ -12,7 +12,7 @@ import { PrismaPg } from '@prisma/adapter-pg';
 import { readRoleplayCreationCiTarget } from './roleplay-creation-ci-target.mjs';
 import { executeReviewedMigrationTransaction } from './reviewed-migration-source';
 import { persistConfirmedRoleplayAudio } from '../src/lib/roleplay-audio-enqueue';
-import { claimRoleplayAudioJob, completeRoleplayAudioJobIfLeaseOwned, renewRoleplayAudioHeartbeat, markResponseProcessingIfLeaseOwned, recordRoleplayAudioFailureIfLeaseOwned, type ClaimedAudioJob } from '../src/lib/roleplay-audio-worker-lease';
+import { claimRoleplayAudioJob, completeRoleplayAudioJobIfLeaseOwned, renewRoleplayAudioHeartbeat, markResponseProcessingIfLeaseOwned, recordRoleplayAudioFailureIfLeaseOwned, failExhaustedRoleplayAudioLeases, ROLEPLAY_EXHAUSTED_SWEEP_BATCH, type ClaimedAudioJob } from '../src/lib/roleplay-audio-worker-lease';
 
 /** Send signals only to our own forked fixture, never a supplied PID. */
 async function exerciseSignalChild(
@@ -481,6 +481,96 @@ async function main() {
     assert.deepEqual(await producerState(webm.scenarioId), ready);
     assert.deepEqual(await producerState(lost.scenarioId), final);
     console.log('Worker failure transaction verified: real retry backoff, attempt and owner fencing, rollback, redacted errors, terminal failure and no further claim.');
+
+    // Exercise the real exhausted-lease sweep, including the earlier
+    // exhausted job whose source response is absent.
+    const sweep = (db: PrismaClient) => failExhaustedRoleplayAudioLeases(db, 5);
+    const missingFailures = await sweep(first);
+    assert.deepEqual(missingFailures.map(row => row.id), ['ci-missing-job']);
+    assert.equal((await missingState()).status, 'FAILED');
+    assert.deepEqual(await sweep(second), []);
+
+    await observer.query(`
+      INSERT INTO public.roleplay_scenarios
+        SELECT 'ci-sweep-' || lpad(n::text, 2, '0') FROM generate_series(1, 53) n;
+      INSERT INTO public.roleplay_responses (id, scenario_id, source_audio_path, audio_status)
+        SELECT 'ci-sweep-response-' || lpad(n::text, 2, '0'),
+          'ci-sweep-' || lpad(n::text, 2, '0'),
+          CASE WHEN n = 53 THEN 'ci/sweep-replacement.webm' ELSE 'ci/sweep-' || lpad(n::text, 2, '0') || '.webm' END,
+          'PROCESSING'::public."AudioStatus"
+        FROM generate_series(1, 53) n;
+      INSERT INTO public.roleplay_audio_jobs
+        (id, session_id, scenario_id, source_audio_path, status, attempts, max_attempts, locked_at, locked_by, updated_at, last_error)
+        SELECT 'ci-sweep-job-' || lpad(n::text, 2, '0'), 'ci-session',
+          'ci-sweep-' || lpad(n::text, 2, '0'),
+          'ci/sweep-' || lpad(n::text, 2, '0') || '.webm',
+          'PROCESSING', 5, 5, now()-interval '6 minutes', 'ci-sweep-owner', now(), 'fixture-private-provider-detail'
+        FROM generate_series(1, 53) n;
+      INSERT INTO public.roleplay_scenarios VALUES ('ci-sweep-fresh'), ('ci-sweep-reclaimable');
+      INSERT INTO public.roleplay_responses (id, scenario_id, source_audio_path)
+        VALUES ('ci-sweep-response-fresh','ci-sweep-fresh','ci/sweep-fresh.webm'),
+          ('ci-sweep-response-reclaimable','ci-sweep-reclaimable','ci/sweep-reclaimable.webm');
+      INSERT INTO public.roleplay_audio_jobs
+        (id, session_id, scenario_id, source_audio_path, status, attempts, max_attempts, locked_at, locked_by, updated_at)
+        VALUES ('ci-sweep-job-fresh','ci-session','ci-sweep-fresh','ci/sweep-fresh.webm','PROCESSING',5,5,now(),'ci-fresh-owner',now()),
+          ('ci-sweep-job-reclaimable','ci-session','ci-sweep-reclaimable','ci/sweep-reclaimable.webm','PROCESSING',4,5,now()-interval '6 minutes','ci-reclaim-owner',now());
+    `);
+    const sweepRows = async () => (await observer.query(`
+      SELECT j.id, j.status::text, j.attempts, j.locked_by, j.locked_at,
+        j.last_error, j.updated_at, r.audio_status::text, r.processing_error, r.source_audio_path
+      FROM public.roleplay_audio_jobs j JOIN public.roleplay_responses r ON r.scenario_id=j.scenario_id
+      WHERE j.id LIKE 'ci-sweep-job-%' ORDER BY j.id
+    `)).rows;
+    const beforeSweep = await sweepRows();
+    await assert.rejects(first.$transaction(async tx => {
+      const batch = await failExhaustedRoleplayAudioLeases(tx, 5);
+      assert.equal(batch.length, ROLEPLAY_EXHAUSTED_SWEEP_BATCH);
+      throw new Error('Synthetic sweep rollback');
+    }, {timeout: 15000}), /Synthetic sweep rollback/);
+    assert.deepEqual(await sweepRows(), beforeSweep);
+
+    // Hold one eligible row in a third connection. Two concurrent sweep
+    // transactions must claim disjoint batches without waiting for it.
+    let firstBatch: Array<{id: string; failedAt: Date}> = [];
+    let secondBatch: Array<{id: string; failedAt: Date}> = [];
+    await observer.query('BEGIN');
+    try {
+      await observer.query("SELECT id FROM public.roleplay_audio_jobs WHERE id='ci-sweep-job-01' FOR UPDATE");
+      await first.$transaction(async tx => {
+        firstBatch = await failExhaustedRoleplayAudioLeases(tx, 5);
+        assert.equal(firstBatch.length, ROLEPLAY_EXHAUSTED_SWEEP_BATCH);
+        secondBatch = await sweep(second);
+        assert.equal(secondBatch.length, 2);
+        assert.equal(new Set([...firstBatch, ...secondBatch].map(row => row.id)).size, 52);
+        assert.ok(![...firstBatch, ...secondBatch].some(row => row.id === 'ci-sweep-job-01'));
+      }, {timeout: 15000});
+      assert.equal((await sweepRows()).find(row => row.id === 'ci-sweep-job-01')?.status, 'PROCESSING');
+    } finally { await observer.query('ROLLBACK'); }
+    const thirdBatch = await sweep(first);
+    assert.deepEqual(thirdBatch.map(row => row.id), ['ci-sweep-job-01']);
+    const eventRows = [...firstBatch, ...secondBatch, ...thirdBatch];
+    assert.equal(new Set(eventRows.map(row => row.id)).size, 53);
+    const swept = await sweepRows();
+    for (const event of eventRows) {
+      const row = swept.find(row => row.id === event.id);
+      assert.ok(row);
+      assert.equal(row.status, 'FAILED');
+      assert.equal(row.attempts, 5);
+      assert.equal(row.locked_by, null);
+      assert.equal(row.locked_at, null);
+      assert.equal(row.last_error, 'Worker lease expired after maximum attempts');
+      assert.equal(event.failedAt.getTime(), row.updated_at.getTime());
+      assert.equal(row.audio_status, event.id === 'ci-sweep-job-53' ? 'PROCESSING' : 'FAILED');
+      assert.equal(row.processing_error, event.id === 'ci-sweep-job-53' ? null : row.last_error);
+    }
+    for (const id of ['ci-sweep-job-fresh', 'ci-sweep-job-reclaimable']) {
+      assert.deepEqual(swept.find(row => row.id === id), beforeSweep.find(row => row.id === id));
+    }
+    assert.deepEqual(await sweep(second), []);
+    assert.deepEqual(await sweepRows(), swept);
+    assert.deepEqual(await producerState(webm.scenarioId), ready);
+    assert.deepEqual(await producerState(lost.scenarioId), final);
+    console.log('Exhausted lease sweep verified: bounded batches, locked row skipped, disjoint concurrent transitions, rollback, source binding and stable failure events.');
 
     console.log('Frontend audio producer and worker consumer verified on isolated PostgreSQL: commit visibility, WebM handoff, direct MP3, rollback and duplicate source fencing.');
 

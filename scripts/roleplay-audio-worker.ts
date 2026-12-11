@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import prisma from '@/lib/prisma';
 import { convertAndStoreMp3 } from '@/lib/roleplay-audio-conversion';
 import { findMissingWorkerEnvVars } from '@/lib/roleplay-audio-worker-config';
-import { markResponseProcessingIfLeaseOwned, claimRoleplayAudioJob, completeRoleplayAudioJobIfLeaseOwned, renewRoleplayAudioHeartbeat, recordRoleplayAudioFailureIfLeaseOwned, type ClaimedAudioJob } from '@/lib/roleplay-audio-worker-lease';
+import { markResponseProcessingIfLeaseOwned, claimRoleplayAudioJob, completeRoleplayAudioJobIfLeaseOwned, renewRoleplayAudioHeartbeat, recordRoleplayAudioFailureIfLeaseOwned, failExhaustedRoleplayAudioLeases, type ClaimedAudioJob } from '@/lib/roleplay-audio-worker-lease';
 import { notifyAudioJobFailures, reconcileAudioJobNotifications, AUDIO_NOTIFICATION_RECONCILIATION_MS } from '@/lib/notifications/notify-audio-job-failures';
 import {
   ROLEPLAY_WORKER_BASE_POLL_MS,
@@ -28,30 +28,7 @@ let stopping = false;
 const shutdown = new AbortController();
 
 async function failExhaustedStaleJobs(): Promise<void> {
-  const failures = await prisma.$queryRaw<Array<{ id: string; failedAt: Date }>>`
-    WITH exhausted AS (
-      UPDATE public.roleplay_audio_jobs
-      SET status = 'FAILED',
-          locked_at = NULL,
-          locked_by = NULL,
-          -- Never copy earlier unredacted provider errors to responses.
-          last_error = 'Worker lease expired after maximum attempts',
-          updated_at = NOW()
-      WHERE status = 'PROCESSING'
-        AND locked_at < NOW() - (${STALE_LOCK_MINUTES} * INTERVAL '1 minute')
-        AND attempts >= max_attempts
-      RETURNING id, updated_at, scenario_id, source_audio_path, last_error
-    ), responses_updated AS (
-      UPDATE public.roleplay_responses AS response
-      SET audio_status = 'FAILED',
-          processing_error = LEFT(exhausted.last_error, 500)
-      FROM exhausted
-      WHERE response.scenario_id = exhausted.scenario_id
-        AND response.source_audio_path = exhausted.source_audio_path
-      RETURNING response.id
-    )
-    SELECT id, updated_at AS "failedAt" FROM exhausted
-  `;
+  const failures = await failExhaustedRoleplayAudioLeases(prisma, STALE_LOCK_MINUTES);
   await notifyAudioJobFailures(failures);
 }
 
