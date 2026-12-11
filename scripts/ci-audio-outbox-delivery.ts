@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import type { Prisma } from '@prisma/client';
 import { readRoleplayCreationCiTarget } from './roleplay-creation-ci-target.mjs';
 import { notificationEventRow } from '../src/lib/notifications/notification-event-row';
+import { audioFailureEventRow } from '../src/lib/notifications/notify-audio-job-failures';
 
 export function ciOutboxNotice(database: string, eventId: string, userId: string) {
   assert.match(database, /^rp_worker_ci_[a-f0-9]{12}$/);
@@ -22,18 +23,20 @@ export function ciOutboxNotice(database: string, eventId: string, userId: string
 export async function deliverCiAudioOutboxBatch(
   tx: Pick<Prisma.TransactionClient, '$queryRaw' | '$executeRaw' | 'userProfile' | 'notification'>,
   database: string, limit = 50,
+  mode: 'isolated-event' | 'legacy-compatible' = 'isolated-event',
 ): Promise<string[]> {
   readRoleplayCreationCiTarget(process.env);
   assert.match(database, /^rp_worker_ci_[a-f0-9]{12}$/);
   assert.ok(Number.isSafeInteger(limit) && limit >= 1 && limit <= 50);
+  assert.ok(mode === 'isolated-event' || mode === 'legacy-compatible');
   const identity = await tx.$queryRaw<Array<{name: string}>>`
     SELECT current_database() AS name
   `;
   assert.equal(identity[0]?.name, database);
   await tx.$executeRaw`SET LOCAL lock_timeout = '2s'`;
   await tx.$executeRaw`SET LOCAL statement_timeout = '5s'`;
-  const events = await tx.$queryRaw<Array<{id: string}>>`
-    SELECT event_id::text AS id FROM ci_audio_outbox.events
+  const events = await tx.$queryRaw<Array<{id: string; jobId: string; failedAt: Date}>>`
+    SELECT event_id::text AS id, job_id AS "jobId", failed_at AS "failedAt" FROM ci_audio_outbox.events
     WHERE delivered_at IS NULL
     ORDER BY event_id
     FOR UPDATE SKIP LOCKED
@@ -49,7 +52,21 @@ export async function deliverCiAudioOutboxBatch(
   if (!recipients.length) return [];
   if (recipients.length > 100) throw new Error('CI outbox recipient budget exceeded');
   for (const event of events) {
-    const expected = recipients.map(user => ciOutboxNotice(database, event.id, user.id));
+    // Only bridge an unambiguous captured legacy identity. Date.toISOString
+    // has millisecond precision, so compare at that precision in PostgreSQL.
+    // This does not prevent a later capture from colliding with an earlier
+    // event. Such a later event must stay pending for independent review.
+    if (mode === 'legacy-compatible') {
+      const matches = await tx.$queryRaw<Array<{n: number}>>`
+        SELECT count(*)::int AS n FROM ci_audio_outbox.events
+        WHERE job_id=${event.jobId}
+          AND date_trunc('milliseconds',failed_at)=${event.failedAt}::timestamptz
+      `;
+      if (matches[0]?.n !== 1) throw new Error('CI outbox ambiguous legacy identity');
+    }
+    const expected = recipients.map(user => mode === 'legacy-compatible'
+      ? audioFailureEventRow(user.id,{id:event.jobId,failedAt:event.failedAt})
+      : ciOutboxNotice(database,event.id,user.id));
     await tx.notification.createMany({data: expected, skipDuplicates: true});
     const observed = await tx.notification.findMany({
       where: {id: {in: expected.map(row => row.id)}},
