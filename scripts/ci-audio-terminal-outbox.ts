@@ -285,8 +285,14 @@ export async function exerciseCiAudioTerminalOutbox(
     const pending = (await events()).filter(row=>row.job_id===jobId);
     assert.equal(pending.length,1);
     assert.equal(pending[0].delivered_at,null);
+    assert.equal(pending[0].failed_at.getTime(),at.getTime());
+    const canonical = (await observer.query(
+      "SELECT to_char(failed_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"') AS iso FROM ci_audio_outbox.events WHERE event_id=$1",
+      [pending[0].event_id])).rows[0];
+    assert.equal(canonical?.iso,at.toISOString());
     bridgeFailures.push({job,at,eventId:pending[0].event_id as string});
   }
+  console.log('CI legacy bridge: captured fixture timestamps verified.');
   const [legacyFirst,bridgeFirst,concurrent] = bridgeFailures;
   const legacyNotice = (failure: typeof legacyFirst, userId: string) =>
     audioFailureEventRow(userId,{id:failure.job.id,failedAt:failure.at});
@@ -297,13 +303,16 @@ export async function exerciseCiAudioTerminalOutbox(
   await observer.query('UPDATE public.notifications SET is_read=true WHERE id=$1',[preservedId]);
   const preserved = (await noticeRows()).find(row=>row.id===preservedId);
   assert.equal(preserved?.is_read,true);
+  console.log('CI legacy bridge: historical notice and read state prepared.');
   assert.deepEqual(await bridge(second,1),[legacyFirst.eventId]);
   assert.equal((await noticeRows()).length,bridgeBase.length+2);
   assert.deepEqual((await noticeRows()).find(row=>row.id===preservedId),preserved);
 
+  console.log('CI legacy bridge: legacy-first replay verified.');
   assert.deepEqual(await bridge(first,1),[bridgeFirst.eventId]);
   assert.equal(await legacyDeliver(bridgeFirst,second),true);
   assert.equal((await noticeRows()).length,bridgeBase.length+4);
+  console.log('CI legacy bridge: outbox-first replay verified.');
   const concurrentResults = await Promise.all([bridge(first,1),legacyDeliver(concurrent,second)]);
   assert.deepEqual(concurrentResults,[[concurrent.eventId],true]);
   const bridged = await noticeRows();
@@ -317,6 +326,7 @@ export async function exerciseCiAudioTerminalOutbox(
   assert.deepEqual(await bridge(first),[]);
   assert.deepEqual(await noticeRows(),bridged);
 
+  console.log('CI legacy bridge: concurrent replay verified.');
   // A later transition at the same legacy timestamp is fundamentally
   // ambiguous even when the first event has already been acknowledged.
   await observer.query(
