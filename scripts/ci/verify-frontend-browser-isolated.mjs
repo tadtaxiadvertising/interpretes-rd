@@ -76,10 +76,13 @@ function forwardFrontend(req,res){
   delete headers.connection;
   // Fault injection only for the one candidate confirmation Server Action:
   // allow it to finish on the real frontend, then discard its response.
-  const lose=loseConfirmationResponse&&req.method==='POST'&&
+  const firstLoss=loseConfirmationResponse&&req.method==='POST'&&
     typeof req.headers['next-action']==='string'&&req.url==='/roleplays/'+ownSession&&
     uploads===1&&infos===0&&confirmationSigns===0;
-  if(lose){
+  const secondLoss=lostConfirmationResponses===1&&confirmationRequests===1&&
+    req.method==='POST'&&req.url==='/roleplays/'+ownSession&&req.headers['next-action']===confirmationActionId;
+  const lose=firstLoss||secondLoss;
+  if(firstLoss){
     loseConfirmationResponse=false;
     confirmationActionId=req.headers['next-action'];
   }
@@ -559,14 +562,18 @@ try{
   // Save via the real UI, Server Actions and browser Supabase SDK.
   // Drop only the confirmation reply after the upstream response completed.
   loseConfirmationResponse=true;
-  const lostReply=page.waitForResponse(r=>r.status()===502&&r.headers()['x-ci-lost-confirmation']==='1');
   await page.getByRole('button',{name:'Guardar y Continuar',exact:true}).click();
-  await lostReply;
-  assert.equal(lostConfirmationResponses,1);
-  assert.equal(loseConfirmationResponse,false);
-  // No reload, extra click or additional authorization may be required.
-  await heading('Autoevaluación');
+  await page.getByText('Tu audio ya se subió. Pulsa Guardar y Continuar para confirmar la misma grabación sin volver a subirla.',{exact:true}).waitFor({state:'visible'});
+  await heading('Revisar tu respuesta');
+  assert.equal(lostConfirmationResponses,2);
   assert.equal(confirmationRequests,2);
+  assert.equal(loseConfirmationResponse,false);
+  assert.equal(await page.getByRole('button',{name:'Volver a Grabar',exact:true}).isDisabled(),true);
+  assert.equal(await page.locator('audio').evaluate(a=>a.currentSrc),secondPreview);
+  assert.equal(uploadSigns,1);assert.equal(uploads,1);
+  await page.getByRole('button',{name:'Guardar y Continuar',exact:true}).click();
+  await heading('Autoevaluación');
+  assert.equal(confirmationRequests,3);
   assert.equal(uploadSigns,1);
   assert.equal(uploads,1);
   assert.equal(infos,1);
@@ -591,9 +598,9 @@ try{
   assert.equal(infos,1);
   assert.equal(confirmationSigns,1);
   assert.ok(readSigns>=2);
-  assert.equal(lostConfirmationResponses,1);
-  assert.equal(confirmationRequests,2);
-  console.log('CI browser confirmation recovery: reply lost, one automatic same-action replay recovered Autoevaluación without reload or repeated upload.');
+  assert.equal(lostConfirmationResponses,2);
+  assert.equal(confirmationRequests,3);
+  console.log('CI browser confirmation recovery: both automatic replies lost, manual same-object replay recovered Autoevaluación without repeated upload.');
   console.log('CI browser media: actual UI upload, object metadata, confirmation and reload verified; bytes='+storedBytes.length+' sha256='+createHash('sha256').update(storedBytes).digest('hex'));
   // Release the external CI supervisor only after the browser proved the
   // upload and resume contract. It checks PENDING before starting the image
