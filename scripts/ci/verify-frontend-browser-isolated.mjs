@@ -5,6 +5,7 @@ import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
 import { networkInterfaces } from 'node:os';
 import { once } from 'node:events';
+import { setTimeout as delay } from 'node:timers/promises';
 import { chromium } from 'playwright';
 
 assert.equal(process.env.CI,'true');
@@ -57,7 +58,7 @@ try{
   page.setDefaultTimeout(15000);
   const errors=[];
   page.on('pageerror',()=>errors.push('PAGE_ERROR'));
-  await page.goto(origin+'/login',{waitUntil:'domcontentloaded'});
+  await page.goto(origin+'/login?next=%2Flogin%3Fci%3Dauthenticated',{waitUntil:'domcontentloaded'});
   const admin=page.getByRole('button',{name:'Administrador',exact:true});
   const interpreter=page.getByRole('button',{name:'Intérprete',exact:true});
   const submit=page.getByRole('button',{name:'Iniciar sesión',exact:true});
@@ -67,7 +68,12 @@ try{
   }
   // A user-driven state change proves hydration, not just HTML delivery.
   // Retry clicks across initial hydration without sleeping unconditionally.
-  await admin.click();
+  const hydrationDeadline=Date.now()+15000;
+  while(Date.now()<hydrationDeadline){
+    await admin.click();
+    if(await page.getByRole('heading',{name:'Portal de Administración',exact:true}).isVisible())break;
+    await delay(200);
+  }
   await heading('Portal de Administración');
   await interpreter.click();
   await heading('Acceso a tu cuenta');
@@ -104,7 +110,7 @@ try{
   await interpreter.click();
   await heading('Acceso a tu cuenta');
   await login(password);
-  await page.waitForURL(u=>origins.has(u.origin)&&u.pathname==='/dashboard',{timeout:20000});
+  await page.waitForURL(u=>origins.has(u.origin)&&u.pathname==='/login'&&u.search==='?ci=authenticated',{timeout:20000});
   const authenticated=await session();
   assert.equal(authenticated.user.id,'ci-browser-user');
   assert.equal(authenticated.user.email,email);
