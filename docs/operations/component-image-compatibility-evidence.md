@@ -268,3 +268,10 @@ node scripts/ci/component-compatibility-review.mjs --review-local plan-input.jso
 ```
 
 El primer comando devuelve únicamente PLAN_ONLY, scopeId, cantidades y banderas negativas. Un operador independiente debe revisar la evidencia y aprobar ese alcance antes del segundo comando; no copiar el scope desde la matriz como aprobación. El segundo reconstruye el plan y compara el alcance antes de abrir la matriz. Ambos usan el lector acotado compartido: JSON UTF-8 regular, sin symlinks ni claves duplicadas, máximo 16 KiB por documento (usar JSON compacto). Devuelven REVIEW_ONLY o PLAN_ONLY con código 0, UNRESOLVED con código 78; no imprimen rutas, datos de recibos ni errores crudos. No crean evidencia, consultan registry, ejecutan Docker, realizan pruebas funcionales ni autorizan despliegue o rollback. Las pruebas de CLI usan exclusivamente documentos sintéticos. CI pendiente.
+
+
+## Recuperación tras reemplazo del frontend antes de entrega (ensayo aislado)
+
+El supervisor del ensayo conjunto verifica el estado exacto de la autoevaluación y que aún no exista envío, consumo de invitación ni evento de reclutamiento. Antes de liberar la barrera, elimina únicamente su contenedor frontend sintético y lo vuelve a crear con el mismo ID de imagen previamente verificado y origen loopback; exige nuevo ID de contenedor, salud y las mismas comprobaciones SQL antes de liberar al navegador. PostgreSQL privado y el fixture de Storage permanecen activos. El navegador recarga con su sesión existente, comprueba resumen, cinco criterios, notas, MP3 y ausencia de nuevas cargas, y realiza la entrega real. Se mantienen las comprobaciones finales de un único evento, candidatura ajena intacta y limpieza. Plazos de navegador y barrera aumentan a 450 y 90 s, respectivamente.
+
+CI pendiente. Es un ensayo de interrupción y recuperación del frontend de la misma revisión, no rollback entre versiones, caída simultánea de base de datos/Storage o atomicidad de transacciones de entrega. No se ejecuta sobre VPS ni se cambia código de runtime, esquema o congelación.
