@@ -12,6 +12,7 @@ interface RecorderProps {
   onSave: (audioUrl: string, durationSec: number, blob: Blob) => Promise<void>;
   isLoading?: boolean;
   confirmationPending?: boolean;
+  uploadUncertain?: boolean;
 }
 
 export function Recorder({ 
@@ -19,6 +20,7 @@ export function Recorder({
   onSave, 
   isLoading,
   confirmationPending = false,
+  uploadUncertain = false,
 }: RecorderProps) {
   // A scenario without an explicit per-scenario limit still has the platform
   // maximum. Clamp here so the UI can never record more than the worker and
@@ -350,7 +352,9 @@ export function Recorder({
 
           {confirmationPending && (
             <p role="status" className="text-sm text-amber-300">
-              Tu audio ya se subió. Pulsa Guardar y Continuar para confirmar la misma grabación sin volver a subirla.
+              {uploadUncertain
+                ? 'No se recibió la confirmación de subida. Pulsa Guardar y Continuar para verificar el mismo archivo sin volver a subirlo.'
+                : 'Tu audio ya se subió. Pulsa Guardar y Continuar para confirmar la misma grabación sin volver a subirla.'}
             </p>
           )}
           <div className="flex gap-4">
