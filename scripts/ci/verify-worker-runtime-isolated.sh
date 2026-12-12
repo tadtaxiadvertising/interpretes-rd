@@ -70,5 +70,6 @@ timeout --kill-after=5s 185s docker --host unix:///var/run/docker.sock run --rm 
  -e DATABASE_URL=postgresql://postgres:ci-loopback-only@127.0.0.1:5432/interpreters_e2e \
  -e NEXT_PUBLIC_SUPABASE_URL=http://127.0.0.1:18081 \
  -e SUPABASE_SERVICE_ROLE_KEY=ci-synthetic-storage-key-not-production \
- --entrypoint node "$worker_image" --input-type=module - < scripts/ci/verify-worker-runtime-isolated.mjs
+ --mount "type=bind,source=$PWD/src/lib/roleplay/orphan-mp3-inventory.ts,target=/app/ci-audio-inventory.ts,readonly" \
+ --entrypoint node "$worker_image" --experimental-strip-types --input-type=module - < scripts/ci/verify-worker-runtime-isolated.mjs
 [[ "$(query -Atc "SELECT status::text||':'||attempts FROM public.roleplay_audio_jobs WHERE id='ci-job'")" == COMPLETED:3 ]]
