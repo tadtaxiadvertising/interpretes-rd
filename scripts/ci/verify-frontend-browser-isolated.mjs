@@ -5,6 +5,8 @@ import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
 import { networkInterfaces } from 'node:os';
 import { once } from 'node:events';
+import { mkdtemp, writeFile, rm } from 'node:fs/promises';
+import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { chromium } from 'playwright';
 
@@ -20,7 +22,24 @@ const ownToken='ci-browser-own-roleplay-token';
 const foreignToken='ci-browser-foreign-roleplay-token';
 const ownSession='ci-browser-roleplay-own';
 const foreignSession='ci-browser-roleplay-foreign';
-const ownAudio='https://audio.example.test/ci-own.webm';
+// A fictitious non-Storage path at the exact HTTPS origin allowed by
+// the compiled media-src policy. Chromium fulfils it entirely in-process.
+// Never forward this request or any other request to that origin.
+const ownAudio='https://kzbkygppplknynrwmtmf.supabase.co/__ci_synthetic__/base.wav';
+function toneWav(seconds,frequency){
+  const rate=48000,samples=rate*seconds,bytes=samples*2;
+  const wav=Buffer.alloc(44+bytes);
+  wav.write('RIFF',0);wav.writeUInt32LE(36+bytes,4);wav.write('WAVEfmt ',8);
+  wav.writeUInt32LE(16,16);wav.writeUInt16LE(1,20);wav.writeUInt16LE(1,22);
+  wav.writeUInt32LE(rate,24);wav.writeUInt32LE(rate*2,28);
+  wav.writeUInt16LE(2,32);wav.writeUInt16LE(16,34);
+  wav.write('data',36);wav.writeUInt32LE(bytes,40);
+  for(let i=0;i<samples;i++)wav.writeInt16LE(Math.round(4000*Math.sin(2*Math.PI*frequency*i/rate)),44+i*2);
+  return wav;
+}
+const baseAudio=toneWav(2,440);
+let baseReads=0;
+let mediaTemp;
 const password='Synthetic-Auth-Compatibility-2026!';
 const anon='ci-synthetic-anon-key';
 const service='ci-synthetic-browser-service-key';
@@ -53,11 +72,32 @@ let browser;
 try{
   fixture.listen(18081,'127.0.0.1');
   await once(fixture,'listening');
-  browser=await chromium.launch({headless:true});
+  mediaTemp=await mkdtemp('/tmp/ci-browser-media-');
+  const microphone=join(mediaTemp,'microphone.wav');
+  await writeFile(microphone,toneWav(8,660),{mode:0o600});
+  browser=await chromium.launch({headless:true,args:[
+    '--use-fake-device-for-media-stream',
+    '--use-file-for-fake-audio-capture='+microphone,
+  ]});
   const context=await browser.newContext({viewport:{width:1280,height:800},serviceWorkers:'block'});
   // Defence in depth in addition to network-none. No external browser traffic.
   await context.route('**/*',route=>{
     const target=new URL(route.request().url());
+    if(target.href===ownAudio&&route.request().method()==='GET'){
+      const range=route.request().headers().range;
+      const headers={'content-type':'audio/wav','accept-ranges':'bytes','cache-control':'no-store'};
+      baseReads++;
+      if(range){
+        const match=/^bytes=(\d+)-(\d*)$/.exec(range);
+        if(!match)return route.fulfill({status:416,headers:{'content-range':'bytes */'+baseAudio.length}});
+        const start=Number(match[1]),end=match[2]?Math.min(Number(match[2]),baseAudio.length-1):baseAudio.length-1;
+        if(!Number.isSafeInteger(start)||!Number.isSafeInteger(end)||start>end||start>=baseAudio.length)
+          return route.fulfill({status:416,headers:{'content-range':'bytes */'+baseAudio.length}});
+        const body=baseAudio.subarray(start,end+1);
+        return route.fulfill({status:206,headers:{...headers,'content-range':'bytes '+start+'-'+end+'/'+baseAudio.length,'content-length':String(body.length)},body});
+      }
+      return route.fulfill({status:200,headers:{...headers,'content-length':String(baseAudio.length)},body:baseAudio});
+    }
     return origins.has(target.origin)?route.continue():route.abort();
   });
   const page=await context.newPage();
@@ -217,6 +257,68 @@ try{
   }
   assert.ok(!JSON.stringify(detail).includes('ci-private-evaluator-key'));
   await read(foreignSession,403);
+
+  // Navigate to the actual compiled exercise using the real bound cookie.
+  // CSP remains enforced; only the exact synthetic media request is fulfilled.
+  await context.grantPermissions(['microphone'],{origin});
+  await page.goto(origin+'/roleplays/'+ownSession,{waitUntil:'domcontentloaded'});
+  await heading('Synthetic scenario');
+  const gate=page.getByRole('button',{name:'Escucha el audio completo para continuar',exact:true});
+  await gate.waitFor({state:'visible'});
+  assert.equal(await gate.isDisabled(),true);
+  const seek=page.getByRole('slider',{name:'Posición del audio base',exact:true});
+  assert.equal(await seek.isDisabled(),true);
+  const base=page.locator('audio');
+  assert.equal(await base.count(),1);
+  await page.waitForFunction(()=>{const a=document.querySelector('audio');return a&&a.readyState>=2&&Number.isFinite(a.duration)&&a.duration>1.9;});
+  assert.equal(await base.evaluate(a=>a.currentSrc),ownAudio);
+  await page.getByRole('button',{name:'Reproducir audio base',exact:true}).click();
+  await page.waitForFunction(()=>{const a=document.querySelector('audio');return a&&a.ended&&a.currentTime>=1.9;});
+  const advance=page.getByRole('button',{name:'Grabar respuesta',exact:true});
+  await advance.waitFor({state:'visible'});
+  assert.equal(await advance.isEnabled(),true);
+  assert.equal(await seek.isEnabled(),true);
+  assert.ok(baseReads>0);
+  await advance.click();
+  await heading('Grabar tu respuesta');
+
+  async function beginRecording(){
+    await page.getByRole('button',{name:'Comenzar Grabación',exact:true}).click();
+    await page.getByText('Grabando en curso...',{exact:true}).waitFor({state:'visible'});
+  }
+  async function verifyPreview(){
+    await heading('Revisar tu respuesta');
+    const audio=page.locator('audio');
+    assert.equal(await audio.count(),1);
+    await page.waitForFunction(()=>{const a=document.querySelector('audio');return a&&a.readyState>=2&&a.currentSrc.startsWith('blob:');});
+    const url=await audio.evaluate(a=>a.currentSrc);
+    // Native HTMLMediaElement playback verifies the recorded WebM can
+    // actually be decoded. WebM MediaRecorder blobs may have duration=Infinity.
+    await audio.evaluate(a=>a.play());
+    await page.waitForFunction(()=>{const a=document.querySelector('audio');return a&&a.currentTime>=0.3;});
+    await audio.evaluate(a=>a.pause());
+    assert.equal(await audio.evaluate(a=>a.error===null),true);
+    return url;
+  }
+  await beginRecording();
+  await page.getByText('00:01',{exact:true}).waitFor({state:'visible'});
+  await page.getByRole('button',{name:'Detener Grabación',exact:true}).click();
+  const firstPreview=await verifyPreview();
+  await page.getByRole('button',{name:'Volver a Grabar',exact:true}).click();
+  await heading('Grabar tu respuesta');
+  assert.equal(await page.locator('audio').count(),0);
+  await beginRecording();
+  // The synthetic scenario has a three-second limit. Let the real timer
+  // stop recording automatically, then verify the second distinct preview.
+  const secondPreview=await verifyPreview();
+  assert.notEqual(secondPreview,firstPreview);
+  await page.getByText('Duración: 00:03',{exact:true}).waitFor({state:'visible'});
+  assert.equal(await page.getByRole('button',{name:'Guardar y Continuar',exact:true}).isEnabled(),true);
+  // Stop before upload: this iteration proves listening, microphone capture
+  // and review, not Storage writes or queue insertion.
+  await page.goto(origin+'/login?ci=media-complete',{waitUntil:'domcontentloaded'});
+  console.log('CI browser media: real playback, listen gate, virtual microphone, manual/automatic stop and two playable distinct previews verified.');
+
   // Delete only the roleplay cookie, preserving the valid Auth.js session.
   await context.clearCookies({name:'roleplay_session'});
   assert.equal((await session()).user.id,'ci-browser-candidate-user');
@@ -234,4 +336,5 @@ try{
   if(browser)await browser.close();
   fixture.closeAllConnections();
   await new Promise(resolve=>fixture.close(resolve));
+  if(mediaTemp)await rm(mediaTemp,{recursive:true,force:true});
 }
