@@ -77,6 +77,47 @@ for (const version of ['previous', 'candidate']) {
   }
 }
 
+for (const [name, mutate] of [
+  ['extra root authorization claim', x => { x.deploymentAuthorized = true; }],
+  ['extra component', x => { x.images.extra = x.images.api; }],
+  ['extra version', x => { x.images.api.latest = x.images.api.candidate; }],
+  ['extra image field', x => { x.images.api.candidate.tag = 'latest'; }],
+  ['extra receipt claim', x => { x.receipts[0].rollbackAuthorized = true; }],
+  ['extra selection', x => { x.receipts[0].selection.extra = 'previous'; }],
+  ['extra observation', x => { x.receipts[0].observed.extra = x.receipts[0].observed.api; }],
+  ['extra observed identity field', x => { x.receipts[0].observed.api.tag = 'latest'; }],
+  ['inherited scope', x => { Object.setPrototypeOf(x, { scopeId: x.scopeId }); delete x.scopeId; }],
+  ['inherited image', x => { Object.setPrototypeOf(x.images.api, { previous: x.images.api.previous }); delete x.images.api.previous; }],
+  ['nonenumerable extra field', x => { Object.defineProperty(x.receipts[0], 'hidden', { value: true }); }],
+  ['symbol field', x => { x.receipts[0].checks[Symbol('extra')] = 'PASS'; }],
+  ['sparse receipt array', x => { delete x.receipts[2]; }],
+  ['extra array field', x => { x.receipts.extra = true; }],
+  ['custom array prototype', x => { Object.setPrototypeOf(x.receipts, Object.create(Array.prototype)); }],
+]) {
+  test('rejects ' + name, () => {
+    const input = fixture();
+    mutate(input);
+    assert.deepEqual(inspectComponentCompatibilityMatrix(input), blocked);
+  });
+}
+
+test('rejects accessors without calling them', () => {
+  for (const [target, key] of [
+    [x => x, 'scopeId'],
+    [x => x.receipts, '0'],
+    [x => x.images.api.candidate, 'buildId'],
+    [x => x.receipts[0].checks, 'http-contract'],
+  ]) {
+    const input = fixture();
+    const object = target(input);
+    const original = object[key];
+    let calls = 0;
+    Object.defineProperty(object, key, { enumerable: true, get() { calls++; return original; } });
+    assert.deepEqual(inspectComponentCompatibilityMatrix(input), blocked);
+    assert.equal(calls, 0);
+  }
+});
+
 test('rejects absent or malformed input and never returns private evidence', () => {
   for (const input of [null, {}, { ...fixture(), receipts: null }])
     assert.deepEqual(inspectComponentCompatibilityMatrix(input), blocked);
