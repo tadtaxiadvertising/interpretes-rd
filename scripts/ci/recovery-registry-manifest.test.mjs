@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
-import {inspectRecoveryRegistry} from './recovery-registry-manifest.mjs';
+import {inspectRecoveryRegistry,readEvidence} from './recovery-registry-manifest.mjs';
 import {createPublicationReceipt} from './verify-published-image-digest.mjs';
 import {spawnSync} from 'node:child_process';
 import {mkdtempSync,writeFileSync,chmodSync,rmSync,readFileSync,symlinkSync} from 'node:fs';
@@ -81,10 +81,38 @@ test('explicit local CLI uses bounded evidence files and cannot run implicitly i
     assert.equal(run([args[0],link,expectedFile]).status,78);
     const large=join(dir,'large.json');writeFileSync(large,' '.repeat(16385));
     assert.equal(run([args[0],large,expectedFile]).status,78);
+    const duplicate=join(dir,'duplicate.json');
+    writeFileSync(duplicate,'{"deploymentAuthorized":true,'+JSON.stringify(receipt).slice(1));
+    const rejected=run([args[0],duplicate,expectedFile]);
+    assert.equal(rejected.status,78);
+    assert.deepEqual(JSON.parse(rejected.stdout),unresolved);
     assert.throws(()=>readFileSync(marker));
     const success=run(args);
     assert.equal(success.status,0);
     assert.deepEqual(JSON.parse(success.stdout),visible);
     assert.equal(readFileSync(marker,'utf8'),'called');
+  } finally {rmSync(dir,{recursive:true,force:true});}
+});
+
+
+test('evidence rejects duplicate decoded keys at every object depth',()=>{
+  const dir=mkdtempSync(join(tmpdir(),'registry-duplicate-fixture-'));
+  try {
+    const file=join(dir,'evidence.json');
+    for(const raw of [
+      '{"digest":"first","digest":"second"}',
+      '{"digest":"first","d\\u0069gest":"second"}',
+      '{"images":[{"worker":{"digest":1,"digest":2}}]}',
+      '{"__proto__":1,"__proto__":2}',
+      '{"😀":1,"\\ud83d\\ude00":2}',
+    ]){
+      writeFileSync(file,raw);
+      assert.throws(()=>readEvidence(file),/INVALID_EVIDENCE/);
+    }
+    const valid='{"digest":"literal \\"digest\\": and { [ ] }","nested":[{"digest":1},{"digest":2}],"other":{"digest":3}}';
+    writeFileSync(file,valid);
+    assert.deepEqual(readEvidence(file),JSON.parse(valid));
+    writeFileSync(file,'{"digest":1,}');
+    assert.throws(()=>readEvidence(file),SyntaxError);
   } finally {rmSync(dir,{recursive:true,force:true});}
 });
