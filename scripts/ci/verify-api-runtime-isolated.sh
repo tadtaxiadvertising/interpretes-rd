@@ -217,6 +217,30 @@ timeout --kill-after=5s 450s docker --host unix:///var/run/docker.sock run --rm 
 browser_pid=$!
 # Do not start a worker until the browser has confirmed and reloaded its
 # recording. The control endpoint is a test-only barrier, not a runtime API.
+upload_rejection_control() {
+ docker_local exec "$frontend_name" node -e '
+ const method=process.argv[1],phase=Number(process.argv[2]);
+ const headers={apikey:"ci-synthetic-browser-worker-key",authorization:"Bearer ci-synthetic-browser-worker-key"};
+ if(method==="POST")headers["content-type"]="application/json";
+ fetch("http://127.0.0.1:18081/__ci_upload_rejection_control",{method,headers,
+   ...(method==="POST"?{body:JSON.stringify({phase})}:{}),signal:AbortSignal.timeout(2000)})
+   .then(r=>{if(r.status!==200)process.exitCode=1}).catch(()=>{process.exitCode=1});
+ ' "$@"
+}
+for phase in 1 2; do
+ rejection_ready=false
+ for _ in $(seq 1 150); do
+  kill -0 "$browser_pid" 2>/dev/null || { wait "$browser_pid"; exit 1; }
+  if upload_rejection_control GET "$phase" >/dev/null 2>&1; then rejection_ready=true; break; fi
+  sleep 1
+ done
+ [[ "$rejection_ready" == true ]]
+ [[ "$(query "SELECT count(*) FROM public.roleplay_responses WHERE scenario_id='ci-browser-scenario-own'")" == 0 ]]
+ [[ "$(query "SELECT count(*) FROM public.roleplay_audio_jobs WHERE session_id='ci-browser-roleplay-own'")" == 0 ]]
+ [[ "$(query "SELECT count(*) FROM public.roleplay_sessions s JOIN public.roleplay_access a ON a.session_id=s.id WHERE s.id='ci-browser-roleplay-own' AND s.status IN ('STARTED','IN_PROGRESS') AND s.current_scenario_index=0 AND s.submitted_at IS NULL AND a.used_at IS NULL")" == 1 ]]
+ echo 'CI upload rejection: no response, job, cursor advancement or invitation consumption.'
+ upload_rejection_control POST "$phase"
+done
 conversion_control() {
  docker_local exec "$frontend_name" node -e '
  const method=process.argv[1],path=process.argv[2];
