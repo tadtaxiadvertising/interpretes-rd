@@ -5,9 +5,10 @@ export type PendingAudioConfirmation = Readonly<{
   blob: Blob;
   path: string;
   durationSec: number;
+  uploadAcknowledged?: boolean;
 }>;
 
-/** Only acknowledged uploads may be retained, in component memory only.
+/** Retain an authorized attempt in component memory, even if its upload reply is uncertain.
  * Never share a path between identities, sessions, scenarios or recordings. */
 export function findPendingAudioConfirmation(
   pending: PendingAudioConfirmation | null,
