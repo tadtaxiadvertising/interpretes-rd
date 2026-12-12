@@ -48,6 +48,7 @@ const playbackToken='ci-synthetic-one-object-playback';
 let authorizedPath,storedBytes,uploadSigns=0,uploads=0,infos=0,confirmationSigns=0,readSigns=0;
 const workerKey='ci-synthetic-browser-worker-key';
 let conversionReady=false,committed=false,processedPath,processedBytes,workerReads=0,workerWrites=0,mp3Signs=0,mp3Reads=0;
+let assessmentReady=false,assessmentReleased=false;
 function requireWorker(req){
   assert.equal(req.headers.apikey,workerKey);
   assert.equal(req.headers.authorization,'Bearer '+workerKey);
@@ -85,6 +86,18 @@ const fixture=createServer(async(req,res)=>{
   try{
     const url=new URL(req.url,'http://127.0.0.1:18081');
     assert.ok(req.url.startsWith('/')&&!req.url.startsWith('//'));
+    if(url.pathname==='/__ci_assessment_control'){
+      requireWorker(req);
+      if(req.method==='GET'){
+        res.writeHead(assessmentReady?200:425).end();return;
+      }
+      if(req.method==='POST'){
+        assert.ok(committed&&assessmentReady&&!assessmentReleased);
+        assert.deepEqual(JSON.parse((await bodyBytes(req,1024)).toString()),{phase:'ASSESSMENT_PERSISTED'});
+        assessmentReleased=true;res.writeHead(200).end();return;
+      }
+      throw Error('Unsupported assessment control operation');
+    }
     if(url.pathname==='/__ci_conversion_control'){
       requireWorker(req);
       if(req.method==='GET'){
@@ -600,6 +613,65 @@ try{
   await heading('Autoevaluación');
   assert.equal(uploads,1);assert.equal(confirmationSigns,1);
   console.log('CI browser conversion: original browser WebM processed by real worker; committed MP3 signed, downloaded and decoded in authenticated browser.');
+  // Complete the real five-dimension assessment, including the critical
+  // error toggle and notes, rather than injecting a database score.
+  const complete=page.getByRole('button',{name:'Completar Autoevaluación',exact:true});
+  assert.equal(await complete.isDisabled(),true);
+  const values=[['Protocolo',8],['Interpretación',9],['Idioma',7],['Servicio',10],['Técnico',6]];
+  const expectedScore={protocol:8,interpretation:9,language:7,service:10,technical:6,criticalError:false};
+  const notes='CI synthetic assessment: review complete.';
+  for(let i=0;i<values.length;i++){
+    const [label,value]=values[i];
+    // Each criterion owns a distinct card and ten numeric buttons.
+    const card=page.locator('div.p-4.rounded-2xl').filter({has:page.getByRole('heading',{name:label,exact:true})});
+    assert.equal(await card.count(),1);
+    await card.getByRole('button',{name:String(value),exact:true}).click();
+    assert.equal(await complete.isEnabled(),i===values.length-1);
+  }
+  await page.getByRole('button',{name:'No, sin errores críticos',exact:true}).click();
+  await page.getByRole('button',{name:'Sí, cometí error crítico',exact:true}).click();
+  await page.getByRole('button',{name:'No, sin errores críticos',exact:true}).waitFor({state:'visible'});
+  await page.getByPlaceholder('¿Algo que quieras anotar sobre esta respuesta? Dificultades, dudas, decisiones tomadas...').fill(notes);
+  await complete.click();
+  await heading('Resumen de tu evaluación');
+  const reviewed=(await read(ownSession,200)).data;
+  assert.equal(reviewed.status,'IN_PROGRESS');
+  assert.equal(reviewed.currentScenarioIndex,1);
+  assert.equal(reviewed.scenarios[0].responses.length,1);
+  assert.deepEqual(reviewed.scenarios[0].responses[0].selfScore,expectedScore);
+  assert.equal(reviewed.scenarios[0].responses[0].selfNotes,notes);
+  await page.reload({waitUntil:'domcontentloaded'});
+  await heading('Resumen de tu evaluación');
+  const send=page.getByRole('button',{name:'Enviar para Evaluación QA',exact:true});
+  assert.equal(await send.isEnabled(),true);
+  assessmentReady=true;
+  const assessmentDeadline=Date.now()+25000;
+  while(!assessmentReleased&&Date.now()<assessmentDeadline)await delay(100);
+  assert.equal(assessmentReleased,true,'Supervisor did not verify pre-submission database state');
+  await send.click();
+  await page.waitForURL(u=>origins.has(u.origin)&&u.pathname==='/candidate',{timeout:20000});
+  await heading('Roleplay en evaluación');
+  await heading('Enviado');
+  assert.equal(await page.getByRole('button',{name:'Continuar Roleplay',exact:true}).count(),0);
+  assert.equal(await page.getByRole('button',{name:'Reintentar Roleplay',exact:true}).count(),0);
+  const submitted=(await read(ownSession,200)).data;
+  assert.equal(submitted.status,'SUBMITTED');
+  assert.equal(submitted.currentScenarioIndex,1);
+  assert.equal(submitted.canCompleteSelfAssessment,false);
+  assert.equal(submitted.baseAudioUrl,null);
+  assert.equal(submitted.recordedAudioUrl,null);
+  assert.equal(submitted.scenarios[0].baseAudioUrl,'');
+  assert.equal(submitted.scenarios[0].responses.length,1);
+  assert.deepEqual(submitted.scenarios[0].responses[0].selfScore,expectedScore);
+  assert.equal(submitted.scenarios[0].responses[0].selfNotes,notes);
+  assert.equal(submitted.scenarios[0].responses[0].sourceAudioUrl,mp3Url);
+  assert.ok(!JSON.stringify(submitted).includes('ci-private-evaluator-key'));
+  await page.goto(origin+'/roleplays/'+ownSession,{waitUntil:'domcontentloaded'});
+  await heading('¡Evaluación Enviada!');
+  assert.equal(await page.getByRole('button',{name:'Enviar para Evaluación QA',exact:true}).count(),0);
+  assert.equal(await page.getByRole('button',{name:'Comenzar Grabación',exact:true}).count(),0);
+  assert.equal(uploadSigns,1);assert.equal(uploads,1);assert.equal(confirmationSigns,1);
+  console.log('CI browser submission: five saved criteria, persisted review stage, explicit submission, candidate portal and terminal receipt verified.');
   await page.goto(origin+'/login?ci=media-complete',{waitUntil:'domcontentloaded'});
 
   // Delete only the roleplay cookie, preserving the valid Auth.js session.
