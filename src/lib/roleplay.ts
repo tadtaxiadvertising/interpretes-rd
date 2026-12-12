@@ -5,6 +5,7 @@ import { BILINGUAL_OPENING_BUCKET, isCanonicalBilingualOpeningPath } from '@/lib
 import { requireBilingualOpeningBucket } from '@/lib/roleplay/bilingual-opening-bucket';
 import { isPrivateClinicalReference, privateClinicalObjectPath } from '@/lib/roleplay/private-clinical-reference';
 import { requirePrivateRoleplayAudioBucket } from '@/lib/roleplay/private-audio-bucket-readiness';
+import { matchesExpectedAudioSize } from '@/lib/roleplay/upload-size-evidence';
 
 // The Supabase admin client is created lazily on first use. Creating it (and
 // validating env) at module load time made the module crash during the
@@ -200,7 +201,7 @@ export async function getSignedBilingualOpeningAudioUrl(path: string, expiresIn 
   }
 }
 
-export async function confirmUpload(path: string, maxSizeBytes?: number): Promise<string> {
+export async function confirmUpload(path: string, maxSizeBytes?: number, expectedSizeBytes?: number): Promise<string> {
   // Signing a URL alone does not prove that the upload exists. Verify the
   // stored object before marking a session as ready for playback.
   const { data: objectInfo, error: infoError } = await getSupabaseAdmin().storage
@@ -209,7 +210,16 @@ export async function confirmUpload(path: string, maxSizeBytes?: number): Promis
   if (infoError || !objectInfo) {
     throw new Error('Roleplay audio object was not uploaded or is inaccessible');
   }
-  if (maxSizeBytes !== undefined) {
+  // An uncertain upload is evidence only if its exact declared size matches.
+  // Reject without deleting on this path: an ambiguous operation is not
+  // authority to remove a potentially valid recording.
+  if (expectedSizeBytes !== undefined && !matchesExpectedAudioSize(
+    objectInfo.metadata?.size ?? objectInfo.metadata?.contentLength,
+    expectedSizeBytes, Math.min(maxSizeBytes ?? MAX_FILE_SIZE, MAX_FILE_SIZE)
+  )) {
+    throw new Error('Uploaded audio size does not match the expected recording');
+  }
+  if (maxSizeBytes !== undefined && expectedSizeBytes === undefined) {
     const metadata = objectInfo.metadata;
     const rawSize = metadata?.size ?? metadata?.contentLength;
     const actualSize = typeof rawSize === 'number' ? rawSize : Number(rawSize);
