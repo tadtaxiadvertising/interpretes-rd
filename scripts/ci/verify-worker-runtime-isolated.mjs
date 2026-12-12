@@ -29,7 +29,7 @@ assert.equal(source.status,0);
 assert.ok(source.stdout.length>100);
 const objects=new Map();
 let reads=0,writes=0,unexpected=0;
-let crashedOwner=null, recoveredOwner=null;
+let crashedOwner=null, recoveredOwner=null, finalOwner=null, unconfirmedPath=null;
 const server=createServer(async(req,res)=>{
   try{
     const path=req.url??'';
@@ -43,12 +43,16 @@ const server=createServer(async(req,res)=>{
         // First attempt is held before any bytes are returned. The supervisor
         // kills the real process while the committed lease is still owned.
         if(reads===1)return;
-        assert.equal(reads,2);
+        assert.ok(reads===2||reads===3);
         const claim=(await db.query("SELECT status::text,attempts,locked_by FROM public.roleplay_audio_jobs WHERE id='ci-job'")).rows[0];
         assert.equal(claim.status,'PROCESSING');
-        assert.equal(claim.attempts,2);
+        assert.equal(claim.attempts,reads);
         assert.ok(claim.locked_by&&claim.locked_by!==crashedOwner);
-        recoveredOwner=claim.locked_by;
+        if(reads===2)recoveredOwner=claim.locked_by;
+        else {
+          assert.ok(recoveredOwner&&claim.locked_by!==recoveredOwner);
+          finalOwner=claim.locked_by;
+        }
       }
       if(joint){
         // Hold the real SDK download until a successful authenticated API
@@ -74,6 +78,13 @@ const server=createServer(async(req,res)=>{
       assert.ok(!objects.has(name));
       objects.set(name,Buffer.concat(chunks));
       writes++;
+      if(!joint&&writes===1){
+        // Persist the whole MP3 in the fixture, but withhold the HTTP
+        // acknowledgement. The worker cannot yet publish the DB result.
+        unconfirmedPath=name;
+        return;
+      }
+      assert.equal(writes,joint?1:2);
       res.writeHead(200,{'content-type':'application/json'}).end(JSON.stringify({Key:'roleplay-audio/'+name}));
       return;
     }
@@ -128,8 +139,33 @@ try{
     child=startWorker();
     exited=once(child,'exit');
     console.log('CI worker crash: interrupted private download, preserved source and expired only synthetic lease.');
+    const writeDeadline=Date.now()+45000;
+    while(writes===0&&Date.now()<writeDeadline){
+      assert.equal(child.exitCode,null);
+      assert.equal(child.signalCode,null);
+      await delay(100);
+    }
+    assert.equal(reads,2);assert.equal(writes,1);assert.equal(objects.size,1);
+    assert.ok(unconfirmedPath&&recoveredOwner&&recoveredOwner!==crashedOwner);
+    const unconfirmed=objects.get(unconfirmedPath);
+    assert.ok(unconfirmed?.length>100);
+    const snapshot=Buffer.from(unconfirmed);
+    const afterWrite=await pending();
+    assert.equal(afterWrite.status,'PROCESSING');assert.equal(afterWrite.attempts,2);
+    assert.equal(afterWrite.locked_by,recoveredOwner);assert.equal(afterWrite.locked,true);
+    assert.equal(afterWrite.audio_status,'PROCESSING');
+    assert.equal(afterWrite.source_audio_path,'ci/source.webm');
+    assert.equal(afterWrite.completed_at,null);assert.equal(afterWrite.processed_audio_path,null);
+    assert.equal(child.kill('SIGKILL'),true);
+    assert.deepEqual(await exited,[null,'SIGKILL']);
+    assert.deepEqual(await pending(),afterWrite);
+    assert.deepEqual(objects.get(unconfirmedPath),snapshot);
+    assert.equal((await db.query("UPDATE public.roleplay_audio_jobs SET locked_at=now()-interval '6 minutes' WHERE id='ci-job' AND status='PROCESSING' AND attempts=2 AND locked_by=$1",[recoveredOwner])).rowCount,1);
+    child=startWorker();
+    exited=once(child,'exit');
+    console.log('CI worker crash after storage: MP3 retained without database publication, synthetic lease expired.');
   }
-  const expectedAttempts=joint?1:2;
+  const expectedAttempts=joint?1:3;
   const deadline=Date.now()+(joint?75000:45000);
   let row;
   while(Date.now()<deadline){
@@ -150,14 +186,24 @@ try{
   assert.equal(row.processing_error,null);
   assert.ok(row.completed_at);
   assert.equal(reads,expectedAttempts);
-  if(!joint)assert.ok(recoveredOwner&&recoveredOwner!==crashedOwner);
-  assert.equal(writes,1);
+  if(!joint){
+    assert.ok(recoveredOwner&&finalOwner&&new Set([crashedOwner,recoveredOwner,finalOwner]).size===3);
+    assert.ok(unconfirmedPath&&row.processed_audio_path!==unconfirmedPath);
+    assert.ok(objects.has(unconfirmedPath));
+  }
+  assert.equal(writes,joint?1:2);
+  assert.equal(objects.size,writes);
   assert.equal(unexpected,0);
   const output=objects.get(row.processed_audio_path);
   assert.ok(output?.length>100);
-  const decoded=spawnSync(ffmpeg,['-hide_banner','-loglevel','error','-i','pipe:0','-f','null','-'],
-    {input:output,timeout:10000,maxBuffer:1024*1024});
-  assert.equal(decoded.status,0);
+  for(const bytes of objects.values()){
+    assert.ok(bytes.length>100);
+    const decoded=spawnSync(ffmpeg,['-hide_banner','-loglevel','error','-i','pipe:0','-f','null','-'],
+      {input:bytes,timeout:10000,maxBuffer:1024*1024});
+    assert.equal(decoded.status,0);
+  }
+  const references=(await db.query("SELECT source_audio_path,processed_audio_path,audio_status::text FROM public.roleplay_responses")).rows;
+  assert.deepEqual(references,[{source_audio_path:'ci/source.webm',processed_audio_path:row.processed_audio_path,audio_status:'READY'}]);
   assert.equal((await db.query('SELECT count(*)::int AS n FROM public.notifications')).rows[0].n,0);
   if(joint){
     assert.equal((await db.query("UPDATE public.ci_runtime_barrier SET phase='COMPLETED' WHERE singleton=true AND phase='RELEASED'")).rowCount,1);
@@ -166,7 +212,7 @@ try{
   child.kill('SIGTERM');
   const timer=setTimeout(()=>child.kill('SIGKILL'),10000);
   try{assert.deepEqual(await exited,[0,null]);}finally{clearTimeout(timer);}
-  if(!joint)console.log('CI worker crash recovery: new owner, attempt two, one MP3 write and atomic READY/COMPLETED verified.');
+  if(!joint)console.log('CI worker crash recovery: three distinct owners, third attempt, two retained MP3 objects and only one READY reference verified.');
   console.log('Isolated compiled worker runtime verified: loopback PostgreSQL, actual SDK HTTP storage, WebM to MP3, atomic completion and graceful shutdown.');
 }finally{
   if(child&&child.exitCode===null&&child.signalCode===null)child.kill('SIGKILL');
