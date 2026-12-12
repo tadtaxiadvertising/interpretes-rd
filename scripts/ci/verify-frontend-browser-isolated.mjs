@@ -560,21 +560,36 @@ try{
   assert.equal(converted.scenarios[0].responses[0].durationSec,3);
   // SelfAssessment does not expose a playback control. Decode the URL
   // returned by the actual authorized endpoint using native browser audio.
-  const played=await page.evaluate(async url=>{
+  const downloaded=await page.evaluate(async url=>{
     const result=await fetch(url,{cache:'no-store',signal:AbortSignal.timeout(5000)});
     if(!result.ok||result.headers.get('content-type')!=='audio/mpeg')throw Error('MP3 playback fetch failed');
     const bytes=await result.arrayBuffer();
     const digest=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',bytes)),b=>b.toString(16).padStart(2,'0')).join('');
-    const audio=new Audio();
-    const blob=URL.createObjectURL(new Blob([bytes],{type:'audio/mpeg'}));
-    try{
-      audio.src=blob;
-      await audio.play();
-      const until=Date.now()+8000;
-      while(audio.currentTime<0.3&&Date.now()<until)await new Promise(r=>setTimeout(r,50));
-      return {digest,size:bytes.byteLength,duration:audio.duration,played:audio.currentTime,error:audio.error!==null};
-    }finally{audio.pause();audio.removeAttribute('src');audio.load();URL.revokeObjectURL(blob);}
+    const audio=document.createElement('audio');
+    audio.id='ci-converted-audio';
+    audio.src=URL.createObjectURL(new Blob([bytes],{type:'audio/mpeg'}));
+    const button=document.createElement('button');
+    button.id='ci-converted-play';
+    button.textContent='CI: reproducir MP3 sintético';
+    button.style.cssText='position:fixed;left:8px;bottom:8px;z-index:2147483647';
+    button.addEventListener('click',()=>{void audio.play().catch(()=>{audio.dataset.playFailed='true';});});
+    document.body.append(audio,button);
+    return {digest,size:bytes.byteLength};
   },mp3Url);
+  // An explicit click gives native media playback a user activation even
+  // after reload. This is a harness control, not an application UI feature.
+  await page.getByRole('button',{name:'CI: reproducir MP3 sintético',exact:true}).click();
+  await page.waitForFunction(()=>{
+    const a=document.getElementById('ci-converted-audio');
+    return a&&(a.currentTime>=0.3||a.dataset.playFailed==='true');
+  },undefined,{timeout:10000});
+  const media=await page.locator('#ci-converted-audio').evaluate(a=>{
+    const state={duration:a.duration,played:a.currentTime,error:a.error!==null||a.dataset.playFailed==='true'};
+    a.pause();const url=a.src;a.removeAttribute('src');a.load();URL.revokeObjectURL(url);
+    a.remove();document.getElementById('ci-converted-play').remove();
+    return state;
+  });
+  const played={...downloaded,...media};
   assert.equal(played.digest,createHash('sha256').update(processedBytes).digest('hex'));
   assert.equal(played.size,processedBytes.length);
   assert.ok(played.duration>=2&&played.duration<=4.5);
