@@ -1,6 +1,7 @@
 // Pure, offline plan. No image pulls, application execution or authorization.
 import { createHash } from 'node:crypto';
 import { inspectRecoveryReceipt } from './recovery-receipt-evidence.mjs';
+import { inspectComponentCompatibilityMatrix } from './component-image-compatibility-evidence.mjs';
 
 const components=Object.freeze(['frontend','api','worker']);
 const versions=Object.freeze(['previous','candidate']);
@@ -51,4 +52,34 @@ export function planComponentCompatibility(input){
       environment:'isolated-synthetic',planned:8,required:8,combinations,functionalChecksExecuted:0,
       provenanceVerified:false,deploymentAuthorized:false,rollbackAuthorized:false});
   }catch{return blocked();}
+}
+
+// Review the final matrix against an independently supplied plan and approval.
+// Never generate PASS claims or accept a scope copied solely from the matrix.
+export function inspectPlannedCompatibility(input, approvedScopeId, matrix) {
+  const unresolved = () => Object.freeze({
+    status: 'UNRESOLVED', completed: 0, required: 8,
+    deploymentAuthorized: false, rollbackAuthorized: false,
+  });
+  try {
+    const plan = planComponentCompatibility(input);
+    if (plan.status !== 'PLAN_ONLY' || approvedScopeId !== plan.scopeId)
+      return unresolved();
+    const review = inspectComponentCompatibilityMatrix(matrix);
+    if (review.status !== 'REVIEW_ONLY' || matrix.scopeId !== plan.scopeId ||
+        matrix.schemaDigest !== plan.schemaDigest || matrix.configDigest !== plan.configDigest ||
+        matrix.environment !== plan.environment)
+      return unresolved();
+    for (const combination of plan.combinations) {
+      for (const component of components) {
+        const target = combination.targets[component];
+        const image = matrix.images[component][combination.selection[component]];
+        if (image.component !== target.component || image.buildId !== target.buildId ||
+            image.imageDigest !== target.imageDigest) return unresolved();
+      }
+    }
+    return review;
+  } catch {
+    return unresolved();
+  }
 }
