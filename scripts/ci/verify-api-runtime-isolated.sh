@@ -34,12 +34,16 @@ api_name="ci-api-run-$nonce"
 worker_name="ci-joint-worker-$nonce"
 frontend_name="ci-joint-frontend-$nonce"
 frontend_created=false
+browser_name="ci-joint-browser-$nonce"
 worker_pid=""
 tmp="$(mktemp -d)"
 pg_created=false
 cleanup() {
  local status=$?
  trap - EXIT
+ if docker_local inspect --type container "$browser_name" >/dev/null 2>&1; then
+   docker_local rm -f -v "$browser_name" >/dev/null 2>&1 || status=1
+ fi
  if [[ "$frontend_created" == true ]]; then
    docker_local rm -f -v "$frontend_name" >/dev/null 2>&1 || status=1
  fi
@@ -101,6 +105,7 @@ docker_local run --detach --pull=never --name "$frontend_name" \
  -e CI=true -e HOSTNAME=127.0.0.1 -e PORT=3000 \
  -e DATABASE_URL=postgresql://postgres:postgres@127.0.0.1:5432/interpreters_e2e \
  -e NEXT_PUBLIC_SUPABASE_URL=http://127.0.0.1:18081 -e NEXT_PUBLIC_SUPABASE_ANON_KEY=ci-synthetic-anon-key \
+ -e SUPABASE_SERVICE_ROLE_KEY=ci-synthetic-browser-service-key \
  -e NEXT_PUBLIC_API_URL=http://127.0.0.1:4000 \
  -e AUTH_SECRET=synthetic-next-auth-ci-only-not-production-2026 \
  -e ENCRYPTION_KEY=0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef \
@@ -146,3 +151,32 @@ worker_pid=""
 echo 'CI API runtime: authentication, authorization and cleanup verified in private loopback namespace.'
 [[ "$(docker_local inspect --format '{{.State.Running}}' "$frontend_name")" == true ]]
 echo 'CI joint frontend, API and worker: shared loopback and final audio state verified.'
+# Browser phase uses the still-running frontend after API/worker exit.
+# Port 18081 is now free for the fail-closed synthetic Auth HTTP fixture.
+[[ "$(query "SELECT count(*) FROM public.rbac_users")" == 0 ]]
+[[ "$(query "SELECT count(*) FROM public.user_profiles")" == 0 ]]
+query "INSERT INTO public.rbac_users(id,email,name,password,role,\"createdAt\",\"updatedAt\") VALUES('ci-browser-user','ci-browser@example.test','Synthetic Browser','\$2a\$10\$abcdefghijklmnopqrstuuVXbUTOOH4bACvrZgQpeM.CiieeH/v02','INTERPRETER',now(),now())"
+browser_version="$(node -p "require('./package-lock.json').packages['node_modules/playwright'].version")"
+[[ "$browser_version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+[[ "$(node -p "require('./node_modules/playwright/package.json').version")" == "$browser_version" ]]
+[[ "$(node -p "require('./node_modules/playwright-core/package.json').version")" == "$browser_version" ]]
+browser_image="$(docker_local image inspect --format '{{.Id}}' "mcr.microsoft.com/playwright:v$browser_version-noble")"
+[[ "$browser_image" =~ ^sha256:[a-f0-9]{64}$ ]]
+[[ "$(docker_local image inspect --format '{{len .Config.Volumes}}' "$browser_image")" == 0 ]]
+timeout --kill-after=5s 120s docker --host unix:///var/run/docker.sock run --rm --pull=never \
+ --name "$browser_name" --network "container:$pg_name" --read-only --no-healthcheck \
+ --user pwuser --workdir /fixture --shm-size=256m \
+ --tmpfs /tmp:rw,nosuid,nodev,size=256m,mode=1777 \
+ --cap-drop=ALL --security-opt=no-new-privileges --pids-limit=256 --memory=1536m --cpus=2 \
+ -e CI=true -e CI_PRIVATE_BROWSER=true -e HOME=/tmp \
+ --mount "type=bind,source=$PWD/scripts/ci/verify-frontend-browser-isolated.mjs,target=/fixture/probe.mjs,readonly" \
+ --mount "type=bind,source=$PWD/node_modules/playwright,target=/fixture/node_modules/playwright,readonly" \
+ --mount "type=bind,source=$PWD/node_modules/playwright-core,target=/fixture/node_modules/playwright-core,readonly" \
+ --entrypoint node "$browser_image" /fixture/probe.mjs
+[[ "$(query "SELECT count(*) FROM public.rbac_users WHERE id='ci-browser-user' AND role='INTERPRETER'")" == 1 ]]
+[[ "$(query "SELECT count(*) FROM public.user_profiles")" == 0 ]]
+query "DELETE FROM public.rbac_users WHERE id='ci-browser-user'"
+[[ "$(query "SELECT count(*) FROM public.rbac_users")" == 0 ]]
+[[ "$(query "SELECT status::text FROM public.roleplay_audio_jobs WHERE id='ci-job'")" == COMPLETED ]]
+echo 'CI private browser: synthetic account cleanup and prior audio state preserved.'
+
