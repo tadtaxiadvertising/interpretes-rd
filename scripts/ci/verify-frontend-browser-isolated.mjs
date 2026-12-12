@@ -622,20 +622,32 @@ try{
   assert.equal(unexpected,0);
   infoMode='valid';
   console.log('CI browser upload rejection: absent object metadata and mismatched size blocked; local audio and stored bytes preserved.');
-  // Drop only the confirmation reply after the upstream response completed.
+  // Reload before any response has been committed. Only scoped metadata
+  // may survive in sessionStorage, not the local blob or upload token.
+  const hint=await page.evaluate(()=>JSON.parse(sessionStorage.getItem('roleplay-upload-recovery-v1')));
+  assert.deepEqual(Object.keys(hint).sort(),['createdAt','durationSec','path','scenarioId','sessionId','size','userId']);
+  assert.equal(hint.path,authorizedPath);assert.equal(hint.size,storedBytes.length);
+  assert.equal(hint.durationSec,3);assert.equal(hint.sessionId,ownSession);
+  assert.equal(hint.scenarioId,'ci-browser-scenario-own');
+  assert.equal(hint.userId,'ci-browser-candidate-user');
+  await page.reload({waitUntil:'domcontentloaded'});
+  await heading('Recuperar grabación pendiente');
+  assert.equal(await page.locator('audio').count(),0);
+  assert.equal(infos,0);assert.equal(confirmationSigns,0);
+  assert.equal(uploadSigns,1);assert.equal(uploads,1);
+  // Explicit recovery still uses the same idempotent confirmation action.
   loseConfirmationResponse=true;
-  await page.getByRole('button',{name:'Guardar y Continuar',exact:true}).click();
-  await page.getByText('No se recibió la confirmación de subida. Pulsa Guardar y Continuar para verificar el mismo archivo sin volver a subirlo.',{exact:true}).waitFor({state:'visible'});
+  await page.getByRole('button',{name:'Recuperar grabación',exact:true}).click();
+  await page.getByText('No se pudo recuperar la grabación. Reintenta o consulta el estado antes de iniciar otra.',{exact:true}).waitFor({state:'visible'});
   assert.equal(lostUploadReplies,1);
-  await heading('Revisar tu respuesta');
   assert.equal(lostConfirmationResponses,2);
   assert.equal(confirmationRequests,2);
   assert.equal(loseConfirmationResponse,false);
-  assert.equal(await page.getByRole('button',{name:'Volver a Grabar',exact:true}).isDisabled(),true);
-  assert.equal(await page.locator('audio').evaluate(a=>a.currentSrc),secondPreview);
   assert.equal(uploadSigns,1);assert.equal(uploads,1);
-  await page.getByRole('button',{name:'Guardar y Continuar',exact:true}).click();
+  await page.getByRole('button',{name:'Recuperar grabación',exact:true}).click();
   await heading('Autoevaluación');
+  assert.equal(await page.evaluate(()=>sessionStorage.getItem('roleplay-upload-recovery-v1')),null);
+  console.log('CI browser reload recovery: scoped metadata only, explicit recovery after reload, same object and cleared hint.');
   assert.equal(confirmationRequests,3);
   assert.equal(uploadSigns,1);
   assert.equal(uploads,1);
