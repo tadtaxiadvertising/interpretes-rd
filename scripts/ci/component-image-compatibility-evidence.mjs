@@ -26,6 +26,8 @@ export function inspectComponentCompatibilityMatrix(input) {
 
     const imageMap = new Map();
     const imageDigests = new Set();
+    // The planner binds each version to a single Git revision across all components.
+    const cohortBuildIds = new Map();
     for (const component of components) {
       const pair = input.images[component];
       if (!pair || !pair.previous || !pair.candidate) return result('UNRESOLVED');
@@ -34,6 +36,9 @@ export function inspectComponentCompatibilityMatrix(input) {
         if (image.component !== component || !exactHex(image.buildId, 40) ||
             !digest(image.imageDigest) || imageDigests.has(image.imageDigest))
           return result('UNRESOLVED');
+        if (cohortBuildIds.has(version) && cohortBuildIds.get(version) !== image.buildId)
+          return result('UNRESOLVED');
+        cohortBuildIds.set(version, image.buildId);
         imageDigests.add(image.imageDigest);
         imageMap.set(component + '/' + version, image);
       }
