@@ -246,3 +246,8 @@ El run 48937368644 aprobó el ensayo conjunto anterior de frontend, API y worker
 ## Coherencia de revisiones entre componentes
 
 El validador final exige ahora una única revisión Git para los tres componentes de la cohorte anterior y otra única revisión para los tres candidatos, igual que el planificador. Rechaza una matriz mezclada aunque todas las observaciones coincidan con sus imágenes declaradas. Se añaden seis casos de regresión, uno por componente y versión. No autentica recibos ni acredita ensayos reales; no modifica runtime ni autorización de despliegue o rollback. CI pendiente.
+
+
+## Contrato exacto de datos de la matriz
+
+El validador final exige registros planos con propiedades de datos propias, enumerables y exactamente las claves del contrato; el arreglo de ocho recibos debe ser denso y sin propiedades adicionales. Rechaza metadatos imprevistos, propiedades heredadas, símbolos, prototipos personalizados y accessors sin invocar sus getters ordinarios. Conserva el formato de fixtures válidos y el estado REVIEW_ONLY sin autorización. No es un sandbox para objetos Proxy hostiles, ni autentica documentos ya parseados; emplear datos JSON de canales independientes. Se añaden 16 casos de regresión. CI pendiente; no modifica aplicaciones, esquema, despliegue ni rollback.
