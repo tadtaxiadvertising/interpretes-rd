@@ -248,13 +248,19 @@ export function RoleplayClient({ sessionId, initialIdentity, openingEnabled = fa
         const uploadData = uploadAuthorization.data;
         const supabase = createSupabaseBrowserClient();
         if (!supabase) throw new Error('El servicio de almacenamiento no está configurado en este navegador');
-        const { error: uploadError } = await supabase.storage
-          .from('roleplay-audio')
-          .uploadToSignedUrl(uploadData.path, uploadData.token, blob,
-            { contentType: blob.type || 'audio/webm', upsert: false });
-        if (uploadError) throw new Error('No se pudo subir la grabación. Comprueba tu conexión e inténtalo de nuevo.');
-        // Keep only the acknowledged upload, not its signed upload token.
-        pending = { sessionId, scenarioId: scenario.id, userId, blob, path: uploadData.path, durationSec };
+        let uploadAcknowledged = false;
+        try {
+          const { error: uploadError } = await supabase.storage
+            .from('roleplay-audio')
+            .uploadToSignedUrl(uploadData.path, uploadData.token, blob,
+              { contentType: blob.type || 'audio/webm', upsert: false });
+          uploadAcknowledged = !uploadError;
+        } catch {
+          // A rejected transport promise does not prove that Storage did
+          // not receive the object. The server must verify it independently.
+        }
+        // Keep the exact authorized path, never the signed upload token.
+        pending = { sessionId, scenarioId: scenario.id, userId, blob, path: uploadData.path, durationSec, uploadAcknowledged };
         setPendingAudio(pending);
       }
       const confirmationInput = {
@@ -263,6 +269,7 @@ export function RoleplayClient({ sessionId, initialIdentity, openingEnabled = fa
         recordedAudioUrl: pending.path,
         sourceAudioPath: pending.path,
         durationSec: pending.durationSec,
+        ...(pending.uploadAcknowledged === false ? { expectedSizeBytes: pending.blob.size } : {}),
       };
       // If the response is lost after a commit, the same path is an
       // idempotent replay. Do not request another token or upload again.
@@ -270,6 +277,9 @@ export function RoleplayClient({ sessionId, initialIdentity, openingEnabled = fa
         confirmRoleplayResponse(confirmationInput)
       );
       if (!confirmResult.success || !confirmResult.data) {
+        if (pending.uploadAcknowledged === false) {
+          throw new Error('No se pudo verificar la subida. Reintenta la confirmación de esta grabación o consulta el estado recargando la página antes de iniciar otra.');
+        }
         throw new Error(confirmResult.error || 'No se pudo confirmar la grabación');
       }
 
@@ -541,6 +551,7 @@ export function RoleplayClient({ sessionId, initialIdentity, openingEnabled = fa
               confirmationPending={pendingAudio?.sessionId === sessionId &&
                 pendingAudio.scenarioId === currentScenario.id &&
                 pendingAudio.userId === (initialIdentity?.userId ?? null)}
+              uploadUncertain={pendingAudio?.uploadAcknowledged === false}
             />
           )}
 
