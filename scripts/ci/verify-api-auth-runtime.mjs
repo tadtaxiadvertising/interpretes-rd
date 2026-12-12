@@ -66,7 +66,8 @@ try {
       password: '$2a$10$abcdefghijklmnopqrstuuVXbUTOOH4bACvrZgQpeM.CiieeH/v02',
     },
   });
-  server = app.listen(0, '127.0.0.1');
+  const frontendJoint=process.env.CI_FRONTEND_JOINT==='true';
+  server = app.listen(frontendJoint?4000:0, '127.0.0.1');
   await once(server, 'listening');
   const origin = 'http://127.0.0.1:' + server.address().port;
   async function request(path, { body, token, status = 200, method = body === undefined ? 'GET' : 'POST' } = {}) {
@@ -92,6 +93,56 @@ try {
   assert.deepEqual(await version.json(), { service: 'interpreters-api', buildId: expectedBuild.toLowerCase() });
   assert.notEqual(process.env.GIT_SHA, expectedBuild);
   assert.equal((await request('/ready')).status, 'ready');
+  let frontendBuildToken;
+  async function verifyFrontend(){
+    const frontendOrigin='http://127.0.0.1:3000';
+    const get=path=>fetch(frontendOrigin+path,{signal:AbortSignal.timeout(5000),redirect:'manual'});
+    const health=await get('/api/health');
+    assert.equal(health.status,200);
+    assert.equal((await health.json()).status,'healthy');
+    const version=await get('/api/version');
+    assert.equal(version.status,200);
+    assert.match(version.headers.get('cache-control')??'',/no-store/);
+    assert.equal((await version.json()).buildId,expectedBuild.toLowerCase());
+    const token=version.headers.get('x-app-build-token');
+    assert.match(token??'',/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/);
+    if(frontendBuildToken!==undefined)assert.equal(token,frontendBuildToken);
+    frontendBuildToken=token;
+    const admin=await get('/admin');
+    assert.ok([307,308].includes(admin.status));
+    const redirect=admin.headers.get('location');
+    assert.ok(redirect,'Protected route must return a redirect location');
+    // Next standalone can normalize the loopback hostname to localhost.
+    // This exception applies only to this private CI fixture.
+    const location=new URL(redirect,frontendOrigin);
+    assert.ok(['http://127.0.0.1:3000','http://localhost:3000'].includes(location.origin),
+      'Redirect escaped the private frontend origin');
+    assert.equal(location.pathname,'/login');
+    assert.equal(location.username,'');
+    assert.equal(location.password,'');
+    assert.equal(location.search,'');
+    assert.equal(location.hash,'');
+    const denied=await get('/api/admin/roleplays/library/topics/readiness');
+    assert.equal(denied.status,401);
+    assert.equal((await denied.json()).code,'UNAUTHORIZED');
+  }
+  if(frontendJoint){
+    assert.equal(process.env.CI_API_WORKER_JOINT,'true');
+    assert.equal(origin,'http://127.0.0.1:4000');
+    await verifyFrontend();
+    const login=await fetch('http://127.0.0.1:3000/login',{signal:AbortSignal.timeout(10000),redirect:'error'});
+    assert.equal(login.status,200);
+    assert.match(login.headers.get('content-type')??'',/text\/html/);
+    const html=await login.text();
+    assert.ok(html.includes('Intérpretes RD'));
+    const asset=html.match(/(?:src|href)="(\/_next\/static\/[^"?#]+\.js)"/)?.[1];
+    assert.ok(asset,'Expected compiled login script');
+    const js=await fetch('http://127.0.0.1:3000'+asset,{signal:AbortSignal.timeout(5000),redirect:'error'});
+    assert.equal(js.status,200);
+    assert.match(js.headers.get('content-type')??'',/javascript/);
+    assert.ok((await js.arrayBuffer()).byteLength>100);
+    console.log('CI frontend: login HTML, compiled asset, build identity and anonymous protection verified.');
+  }
   // Use the actual frontend HTTP wrapper, not a second imitation of it.
   // The mounted module is reviewed source, with type-only TS syntax stripped
   // by Node; this does not claim a browser or NextAuth session handshake.
@@ -114,6 +165,7 @@ try {
       await delay(100);
     }
     assert.ok(ready,'Worker did not reach in-flight storage download');
+    if(frontendJoint)await verifyFrontend();
   }
   const clientLogin = await apiClient.post('/api/auth/login', { email: legacyEmail, password }, options);
   assert.equal(clientLogin.ok, true);
@@ -149,6 +201,7 @@ try {
     const afterConversion=await apiClient.get('/api/auth/me',bearer);
     assert.equal(afterConversion.ok,true);
     assert.equal(afterConversion.data?.data?.email,legacyEmail);
+    if(frontendJoint){await verifyFrontend();console.log('CI three-component overlap: Next.js protection and availability verified during and after conversion.');}
     console.log('CI joint API: authenticated session verified during download and after worker completion.');
   }
   const forbiddenClient = await apiClient.get('/api/v1/users', bearer);

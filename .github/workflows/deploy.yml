@@ -410,9 +410,19 @@ jobs:
       - name: Verify exact worker image offline on main CI
         run: bash scripts/ci/verify-worker-image-offline.sh roleplay-audio-worker:ci "$GITHUB_SHA"
 
+      # Build the actual frontend Dockerfile with synthetic public configuration.
+      - name: Build frontend image for isolated three-component rehearsal
+        run: |
+          docker build --file Dockerfile --build-arg GIT_SHA="$GITHUB_SHA" \
+            --build-arg NEXT_PUBLIC_SUPABASE_URL=http://127.0.0.1:18081 \
+            --build-arg NEXT_PUBLIC_SUPABASE_ANON_KEY=ci-synthetic-anon-key \
+            --build-arg NEXT_PUBLIC_API_URL=http://127.0.0.1:4000 \
+            --tag interpreters-frontend:ci .
+          bash scripts/ci/verify-web-image-offline.sh frontend interpreters-frontend:ci "$GITHUB_SHA"
+
       # Restore schema only from the job's own disposable PostgreSQL service.
       # Both compiled components share a separate network-none database namespace.
-      - name: Verify API HTTP authentication and worker overlap on isolated PostgreSQL
+      - name: Verify three compiled components on isolated PostgreSQL
         shell: bash
         env:
           CI_POSTGRES_SERVICE_ID: ${{ job.services.postgres.id }}
