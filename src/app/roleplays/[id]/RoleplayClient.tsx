@@ -15,6 +15,7 @@ import { SelfAssessment } from '@/components/roleplay/SelfAssessment';
 import { RoleplayProgress } from '@/components/roleplay/RoleplayProgress';
 import { RoleplayCompletion } from '@/components/roleplay/RoleplayCompletion';
 import { hasCompleteRoleplaySelfAssessment } from '@/lib/roleplay/self-assessment';
+import { retryAudioConfirmation } from '@/lib/roleplay/retry-audio-confirmation';
 
 type PageState = 'loading' | 'intro' | 'opening' | 'scenario' | 'recording' | 'review' | 'self-assessment' | 'completion' | 'error';
 
@@ -254,13 +255,18 @@ export function RoleplayClient({ sessionId, initialIdentity, openingEnabled = fa
 
       // Confirmation re-checks ownership, scenario order, and object existence
       // before the response becomes immutable and eligible for evaluation.
-      const confirmResult = await confirmRoleplayResponse({
+      const confirmationInput = {
         sessionId,
         scenarioId: scenario.id,
         recordedAudioUrl: uploadData.path,
         sourceAudioPath: uploadData.path,
         durationSec: Math.max(0, Math.round(duration)),
-      });
+      };
+      // If the response is lost after a commit, the same path is an
+      // idempotent replay. Do not request another token or upload again.
+      const confirmResult = await retryAudioConfirmation(() =>
+        confirmRoleplayResponse(confirmationInput)
+      );
       if (!confirmResult.success || !confirmResult.data) {
         throw new Error(confirmResult.error || 'No se pudo confirmar la grabación');
       }
