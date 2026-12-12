@@ -1,5 +1,11 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import { mkdtempSync,writeFileSync,rmSync,symlinkSync } from 'node:fs';
+import { join } from 'node:path';
+import { tmpdir } from 'node:os';
+import { fileURLToPath } from 'node:url';
+import { spawnSync } from 'node:child_process';
+import { reviewLocalEvidence } from './component-compatibility-review.mjs';
 import { planComponentCompatibility, inspectPlannedCompatibility } from './component-compatibility-plan.mjs';
 import { createPublicationReceipt } from './verify-published-image-digest.mjs';
 const components=['frontend','api','worker'];
@@ -130,3 +136,51 @@ for(const [name,mutate] of [
       {status:'UNRESOLVED',completed:0,required:8,deploymentAuthorized:false,rollbackAuthorized:false});
   });
 }
+
+test('offline review CLI accepts exact documents, rejects mismatches and never emits private evidence',()=>{
+  const dir=mkdtempSync(join(tmpdir(),'compatibility-review-fixture-'));
+  try {
+    const input=fixture(), plan=planComponentCompatibility(input), matrix=matrixFixture(plan);
+    const inputFile=join(dir,'private-plan.json'), matrixFile=join(dir,'private-matrix.json');
+    const cli=fileURLToPath(new URL('./component-compatibility-review.mjs',import.meta.url));
+    writeFileSync(inputFile,JSON.stringify(input));writeFileSync(matrixFile,JSON.stringify(matrix));
+    const run=(args)=>spawnSync(process.execPath,[cli,...args],{encoding:'utf8',timeout:5000});
+    const flags={functionalChecksExecuted:0,provenanceVerified:false,deploymentAuthorized:false,rollbackAuthorized:false};
+    const unresolved={status:'UNRESOLVED',completed:0,required:8,...flags};
+    const planned=run(['--plan-local',inputFile]);
+    assert.equal(planned.status,0);assert.equal(planned.stderr,'');
+    assert.deepEqual(JSON.parse(planned.stdout),{status:'PLAN_ONLY',scopeId:plan.scopeId,planned:8,required:8,...flags});
+    const args=['--review-local',inputFile,plan.scopeId,matrixFile];
+    const reviewed=run(args);
+    assert.equal(reviewed.status,0);assert.equal(reviewed.stderr,'');
+    assert.deepEqual(JSON.parse(reviewed.stdout),{status:'REVIEW_ONLY',completed:8,required:8,...flags});
+    const link=join(dir,'link.json');symlinkSync(matrixFile,link);
+    const large=join(dir,'large.json');writeFileSync(large,' '.repeat(16385));
+    const duplicate=join(dir,'duplicate.json');
+    writeFileSync(duplicate,'{"scopeId":"private-fixture",'+JSON.stringify(matrix).slice(1));
+    const malformed=join(dir,'malformed.json');writeFileSync(malformed,'{"private-fixture":');
+    for(const bad of [[],[inputFile],['--plan-local',inputFile,'extra'],['--plan-local',duplicate],
+      ['--review-local',inputFile,'wrong',matrixFile],['--review-local',inputFile,hex(999,64),matrixFile],
+      ...[link,large,duplicate,malformed,join(dir,'missing.json'),dir].map(file=>[args[0],args[1],args[2],file])]){
+      const response=run(bad);
+      assert.equal(response.status,78);assert.equal(response.stderr,'');
+      assert.deepEqual(JSON.parse(response.stdout),unresolved);
+    }
+    matrix.receipts[0].checks['storage-contract']='FAIL';
+    writeFileSync(matrixFile,JSON.stringify(matrix));
+    assert.deepEqual(JSON.parse(run(args).stdout),unresolved);
+  } finally {rmSync(dir,{recursive:true,force:true});}
+});
+
+test('offline review rejects invalid approval before reading the results file',()=>{
+  const input=fixture(), plan=planComponentCompatibility(input), reads=[];
+  const read=path=>{reads.push(path);return input;};
+  const result=reviewLocalEvidence(['--review-local','plan',hex(999,64),'matrix'],read);
+  assert.equal(result.status,'UNRESOLVED');
+  assert.deepEqual(reads,['plan']);
+  reads.length=0;
+  assert.equal(reviewLocalEvidence(['--review-local','plan','invalid','matrix'],read).status,'UNRESOLVED');
+  assert.deepEqual(reads,[]);
+  assert.equal(reviewLocalEvidence(['--plan-local','plan'],read).scopeId,plan.scopeId);
+  assert.deepEqual(reads,['plan']);
+});
