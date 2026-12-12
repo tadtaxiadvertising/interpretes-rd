@@ -256,3 +256,15 @@ El validador final exige registros planos con propiedades de datos propias, enum
 ## Vinculación del resultado al plan aprobado
 
 `inspectPlannedCompatibility(input, approvedScopeId, matrix)` reconstruye el plan desde los seis comprobantes y datos esperados independientes, exige el scope previamente aprobado, aplica el validador completo y contrasta scope, esquema, configuración, entorno y las seis identidades declaradas con el plan. Una matriz internamente coherente de otro ensayo queda bloqueada. No genera comprobaciones PASS ni autentica la aprobación, los recibos o las observaciones. Los fixtures son sintéticos; no se inicia Docker ni se autoriza despliegue o rollback. Once casos de integración añadidos al test del planificador; CI pendiente.
+
+
+## Revisión local explícita de documentos
+
+En una estación autorizada, fuera del VPS, con Node y el checkout revisado, ejecutar:
+
+```bash
+node scripts/ci/component-compatibility-review.mjs --plan-local plan-input.json
+node scripts/ci/component-compatibility-review.mjs --review-local plan-input.json <scope-aprobado-independientemente> matrix.json
+```
+
+El primer comando devuelve únicamente PLAN_ONLY, scopeId, cantidades y banderas negativas. Un operador independiente debe revisar la evidencia y aprobar ese alcance antes del segundo comando; no copiar el scope desde la matriz como aprobación. El segundo reconstruye el plan y compara el alcance antes de abrir la matriz. Ambos usan el lector acotado compartido: JSON UTF-8 regular, sin symlinks ni claves duplicadas, máximo 16 KiB por documento (usar JSON compacto). Devuelven REVIEW_ONLY o PLAN_ONLY con código 0, UNRESOLVED con código 78; no imprimen rutas, datos de recibos ni errores crudos. No crean evidencia, consultan registry, ejecutan Docker, realizan pruebas funcionales ni autorizan despliegue o rollback. Las pruebas de CLI usan exclusivamente documentos sintéticos. CI pendiente.
