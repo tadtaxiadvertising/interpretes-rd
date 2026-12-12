@@ -345,7 +345,10 @@ try{
   const exercise=await page.goto(origin+'/roleplays/'+ownSession,{waitUntil:'domcontentloaded'});
   assert.equal(exercise.status(),200);
   const mediaOrigin=new URL(page.url()).origin;
-  assert.ok(origins.has(mediaOrigin),'Roleplay must stay on the private loopback origin');
+  assert.equal(mediaOrigin,origin,'The browser and compiled Storage SDK must have the same origin');
+  const csp=exercise.headers()['content-security-policy']??'';
+  assert.ok(csp.split(';').some(d=>d.trim().startsWith("connect-src 'self'")),
+    'The compiled connection policy must remain present');
   await context.grantPermissions(['microphone'],{origin:mediaOrigin});
   await heading('Synthetic scenario');
   console.log('CI browser media: exercise loaded, microphone permission scoped to actual origin.');
