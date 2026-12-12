@@ -212,7 +212,51 @@ try{
   child.kill('SIGTERM');
   const timer=setTimeout(()=>child.kill('SIGKILL'),10000);
   try{assert.deepEqual(await exited,[0,null]);}finally{clearTimeout(timer);}
-  if(!joint)console.log('CI worker crash recovery: three distinct owners, third attempt, two retained MP3 objects and only one READY reference verified.');
+  if(!joint){
+    console.log('CI worker crash recovery: three distinct owners, third attempt, two retained MP3 objects and only one READY reference verified.');
+    // Review actual fixture paths and committed DB references with the same
+    // read-only inventory functions used by the maintenance audit. The
+    // standalone CI supervisor alone receives the reviewed TS source mount.
+    const {summarizeRoleplayAudioInventory,summarizeRoleplayMp3Inventory}=
+      await import('file:///app/ci-audio-inventory.ts');
+    const responses=(await db.query('SELECT source_audio_path AS "sourceAudioPath", processed_audio_path AS "processedAudioPath" FROM public.roleplay_responses')).rows;
+    const jobs=(await db.query('SELECT source_audio_path AS "sourceAudioPath" FROM public.roleplay_audio_jobs')).rows;
+    assert.deepEqual(responses,[{sourceAudioPath:'ci/source.webm',processedAudioPath:row.processed_audio_path}]);
+    assert.deepEqual(jobs,[{sourceAudioPath:'ci/source.webm'}]);
+    const retained=new Map([['ci/source.webm',Buffer.from(source.stdout)],...Array.from(objects,([path,bytes])=>[path,Buffer.from(bytes)])]);
+    const observedAt=Date.UTC(2026,0,1);
+    const timestamp=new Date(observedAt).toISOString();
+    // Age metadata is synthetic; the path identities come from actual
+    // successful/ambiguous SDK writes, not invented MP3 names.
+    const inventory=[...retained.keys()].map(path=>({path,createdAt:timestamp,updatedAt:timestamp}));
+    const mp3Paths=[...objects.keys()];
+    assert.deepEqual(summarizeRoleplayMp3Inventory(mp3Paths,responses,jobs),{
+      scannedMp3Objects:2,referencedMp3Objects:1,unreferencedMp3Candidates:1,
+    });
+    assert.deepEqual(summarizeRoleplayAudioInventory(inventory,responses,jobs,observedAt),{
+      scannedAudioObjects:3,referencedAudioObjects:2,unreferencedYoungerThan14Days:1,
+      unreferencedUnknownAge:0,unreferencedOlderThan14Days:0,
+    });
+    const agedAt=observedAt+15*24*60*60*1000;
+    assert.deepEqual(summarizeRoleplayAudioInventory(inventory,responses,jobs,agedAt),{
+      scannedAudioObjects:3,referencedAudioObjects:2,unreferencedYoungerThan14Days:0,
+      unreferencedUnknownAge:0,unreferencedOlderThan14Days:1,
+    });
+    const duplicate=inventory.find(entry=>entry.path===unconfirmedPath);
+    assert.ok(duplicate);
+    assert.deepEqual(summarizeRoleplayAudioInventory([...inventory,duplicate],responses,jobs,agedAt),{
+      scannedAudioObjects:3,referencedAudioObjects:2,unreferencedYoungerThan14Days:0,
+      unreferencedUnknownAge:1,unreferencedOlderThan14Days:0,
+    });
+    // The audit returns counts, not deletion authority; every byte and
+    // committed reference remains unchanged after all three observations.
+    assert.equal(objects.size,2);
+    assert.deepEqual(source.stdout,retained.get('ci/source.webm'));
+    for(const [path,bytes] of objects)assert.deepEqual(bytes,retained.get(path));
+    assert.deepEqual((await db.query('SELECT source_audio_path AS "sourceAudioPath", processed_audio_path AS "processedAudioPath" FROM public.roleplay_responses')).rows,responses);
+    assert.deepEqual((await db.query('SELECT source_audio_path AS "sourceAudioPath" FROM public.roleplay_audio_jobs')).rows,jobs);
+    console.log('CI worker inventory: original and published MP3 referenced, unconfirmed MP3 classified by age, ambiguous listing downgraded; no objects modified.');
+  }
   console.log('Isolated compiled worker runtime verified: loopback PostgreSQL, actual SDK HTTP storage, WebM to MP3, atomic completion and graceful shutdown.');
 }finally{
   if(child&&child.exitCode===null&&child.signalCode===null)child.kill('SIGKILL');
