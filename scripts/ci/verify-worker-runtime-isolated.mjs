@@ -29,6 +29,7 @@ assert.equal(source.status,0);
 assert.ok(source.stdout.length>100);
 const objects=new Map();
 let reads=0,writes=0,unexpected=0;
+let crashedOwner=null, recoveredOwner=null;
 const server=createServer(async(req,res)=>{
   try{
     const path=req.url??'';
@@ -38,6 +39,17 @@ const server=createServer(async(req,res)=>{
     if(req.method==='GET'&&['/storage/v1/object/authenticated/roleplay-audio/ci/source.webm',
       '/storage/v1/object/roleplay-audio/ci/source.webm'].includes(path)){
       reads++;
+      if(!joint){
+        // First attempt is held before any bytes are returned. The supervisor
+        // kills the real process while the committed lease is still owned.
+        if(reads===1)return;
+        assert.equal(reads,2);
+        const claim=(await db.query("SELECT status::text,attempts,locked_by FROM public.roleplay_audio_jobs WHERE id='ci-job'")).rows[0];
+        assert.equal(claim.status,'PROCESSING');
+        assert.equal(claim.attempts,2);
+        assert.ok(claim.locked_by&&claim.locked_by!==crashedOwner);
+        recoveredOwner=claim.locked_by;
+      }
       if(joint){
         // Hold the real SDK download until a successful authenticated API
         // request has observed this in-flight operation in PostgreSQL.
@@ -69,6 +81,15 @@ const server=createServer(async(req,res)=>{
   }catch{unexpected++;res.writeHead(400).end();}
 });
 let child;
+function startWorker(){
+  const processChild=spawn(process.execPath,['/app/dist/roleplay-audio-worker.mjs'],{
+    cwd:'/app',env:{CI:'true',NODE_ENV:'production',PATH:process.env.PATH,HOME:'/tmp',
+      DATABASE_URL:url,NEXT_PUBLIC_SUPABASE_URL:storage,SUPABASE_SERVICE_ROLE_KEY:key,
+      ROLEPLAY_AUDIO_WORKER_ID:'ci-runtime'},stdio:['ignore','pipe','pipe'],
+  });
+  processChild.stdout.resume();processChild.stderr.resume();
+  return processChild;
+}
 try{
   await db.connect();
   const identity=(await db.query("SELECT current_database() AS name,host(inet_server_addr()) AS host")).rows[0];
@@ -76,33 +97,60 @@ try{
   assert.equal((await db.query("SELECT count(*)::int AS n FROM public.roleplay_audio_jobs")).rows[0].n,1);
   server.listen(18081,'127.0.0.1');
   await once(server,'listening');
-  child=spawn(process.execPath,['/app/dist/roleplay-audio-worker.mjs'],{
-    cwd:'/app',env:{CI:'true',NODE_ENV:'production',PATH:process.env.PATH,HOME:'/tmp',
-      DATABASE_URL:url,NEXT_PUBLIC_SUPABASE_URL:storage,SUPABASE_SERVICE_ROLE_KEY:key,
-      ROLEPLAY_AUDIO_WORKER_ID:'ci-runtime'},stdio:['ignore','pipe','pipe'],
-  });
-  // Drain output without exposing arbitrary worker diagnostics.
-  child.stdout.resume();child.stderr.resume();
-  const exited=once(child,'exit');
+  child=startWorker();
+  let exited=once(child,'exit');
+  if(!joint){
+    const claimDeadline=Date.now()+20000;
+    while(reads===0&&Date.now()<claimDeadline){
+      assert.equal(child.exitCode,null);
+      assert.equal(child.signalCode,null);
+      await delay(100);
+    }
+    assert.equal(reads,1);
+    const pending=async()=>(await db.query(`SELECT j.status::text,j.attempts,j.locked_by,
+      j.locked_at IS NOT NULL AS locked,j.completed_at,r.audio_status::text,r.source_audio_path,
+      r.processed_audio_path FROM public.roleplay_audio_jobs j JOIN public.roleplay_responses r
+      ON r.scenario_id=j.scenario_id WHERE j.id='ci-job'`)).rows[0];
+    const before=await pending();
+    assert.equal(before.status,'PROCESSING');assert.equal(before.attempts,1);
+    assert.equal(before.audio_status,'PROCESSING');assert.equal(before.locked,true);
+    assert.equal(before.completed_at,null);assert.equal(before.processed_audio_path,null);
+    assert.equal(before.source_audio_path,'ci/source.webm');
+    assert.ok(before.locked_by?.startsWith('ci-runtime-'));
+    crashedOwner=before.locked_by;
+    assert.equal(writes,0);
+    assert.equal(child.kill('SIGKILL'),true);
+    assert.deepEqual(await exited,[null,'SIGKILL']);
+    assert.deepEqual(await pending(),before);
+    // Age only this exact synthetic lease after observing the process exit.
+    // Keep the production five-minute threshold and claim code unchanged.
+    assert.equal((await db.query("UPDATE public.roleplay_audio_jobs SET locked_at=now()-interval '6 minutes' WHERE id='ci-job' AND status='PROCESSING' AND attempts=1 AND locked_by=$1",[crashedOwner])).rowCount,1);
+    child=startWorker();
+    exited=once(child,'exit');
+    console.log('CI worker crash: interrupted private download, preserved source and expired only synthetic lease.');
+  }
+  const expectedAttempts=joint?1:2;
   const deadline=Date.now()+(joint?75000:45000);
   let row;
   while(Date.now()<deadline){
     assert.equal(child.exitCode,null,'Worker exited before completion');
+    assert.equal(child.signalCode,null,'Worker terminated before completion');
     row=(await db.query(`SELECT j.status::text,j.attempts,j.locked_by,j.locked_at,j.completed_at,
       r.audio_status::text,r.processed_audio_path,r.processing_error FROM public.roleplay_audio_jobs j
       JOIN public.roleplay_responses r ON r.scenario_id=j.scenario_id WHERE j.id='ci-job'`)).rows[0];
     if(row?.status==='COMPLETED')break;
-    if(row?.status==='FAILED'||row?.attempts>1)throw Error('Synthetic worker job failed');
+    if(row?.status==='FAILED'||row?.attempts>expectedAttempts)throw Error('Synthetic worker job failed');
     await delay(250);
   }
   assert.equal(row?.status,'COMPLETED');
   assert.equal(row.audio_status,'READY');
-  assert.equal(row.attempts,1);
+  assert.equal(row.attempts,expectedAttempts);
   assert.equal(row.locked_by,null);
   assert.equal(row.locked_at,null);
   assert.equal(row.processing_error,null);
   assert.ok(row.completed_at);
-  assert.equal(reads,1);
+  assert.equal(reads,expectedAttempts);
+  if(!joint)assert.ok(recoveredOwner&&recoveredOwner!==crashedOwner);
   assert.equal(writes,1);
   assert.equal(unexpected,0);
   const output=objects.get(row.processed_audio_path);
@@ -118,6 +166,7 @@ try{
   child.kill('SIGTERM');
   const timer=setTimeout(()=>child.kill('SIGKILL'),10000);
   try{assert.deepEqual(await exited,[0,null]);}finally{clearTimeout(timer);}
+  if(!joint)console.log('CI worker crash recovery: new owner, attempt two, one MP3 write and atomic READY/COMPLETED verified.');
   console.log('Isolated compiled worker runtime verified: loopback PostgreSQL, actual SDK HTTP storage, WebM to MP3, atomic completion and graceful shutdown.');
 }finally{
   if(child&&child.exitCode===null&&child.signalCode===null)child.kill('SIGKILL');
