@@ -156,6 +156,25 @@ echo 'CI joint frontend, API and worker: shared loopback and final audio state v
 [[ "$(query "SELECT count(*) FROM public.rbac_users")" == 0 ]]
 [[ "$(query "SELECT count(*) FROM public.user_profiles")" == 0 ]]
 query "INSERT INTO public.rbac_users(id,email,name,password,role,\"createdAt\",\"updatedAt\") VALUES('ci-browser-user','ci-browser@example.test','Synthetic Browser','\$2a\$10\$abcdefghijklmnopqrstuuVXbUTOOH4bACvrZgQpeM.CiieeH/v02','INTERPRETER',now(),now())"
+# Synthetic recruitment ownership fixtures. No real candidate or invitation.
+docker_local exec -i "$pg_name" psql -X -q -v ON_ERROR_STOP=1 --single-transaction -f - -U postgres -d interpreters_e2e <<'SQL'
+INSERT INTO public.rbac_users(id,email,name,password,role,"createdAt","updatedAt")
+ VALUES('ci-browser-candidate-user','ci-browser-candidate@example.test','Synthetic Candidate','$2a$10$abcdefghijklmnopqrstuuVXbUTOOH4bACvrZgQpeM.CiieeH/v02','INTERPRETER',now(),now());
+INSERT INTO public.recruitment_candidates(id,name,email) VALUES
+ (910001,'Synthetic Candidate','ci-browser-candidate@example.test'),
+ (910002,'Other Synthetic Candidate','ci-browser-other@example.test');
+INSERT INTO public.recruitment_applications(id,candidate_id,updated_at) VALUES
+ ('ci-browser-application-own',910001,now()),('ci-browser-application-other',910002,now());
+INSERT INTO public.roleplay_sessions(id,recruitment_candidate_id,base_audio_url,status,updated_at) VALUES
+ ('ci-browser-roleplay-own',910001,'https://audio.example.test/ci-own.webm','INVITED',now()),
+ ('ci-browser-roleplay-foreign',910002,'https://audio.example.test/ci-foreign.webm','INVITED',now());
+INSERT INTO public.roleplay_scenarios(id,session_id,"order",title,base_audio_url,expected_keys,studio_language,studio_turn,studio_speaker,source_start_sec,source_end_sec) VALUES
+ ('ci-browser-scenario-own','ci-browser-roleplay-own',1,'Synthetic scenario','https://audio.example.test/ci-own.webm',ARRAY['ci-private-evaluator-key'],'en',1,'Synthetic speaker',0,1),
+ ('ci-browser-scenario-foreign','ci-browser-roleplay-foreign',1,'Other synthetic scenario','https://audio.example.test/ci-foreign.webm',ARRAY['ci-foreign-evaluator-key'],'en',1,'Synthetic speaker',0,1);
+INSERT INTO public.roleplay_access(id,session_id,token_hash,invite_code,expires_at) VALUES
+ ('ci-browser-access-own','ci-browser-roleplay-own',encode(sha256(convert_to('ci-browser-own-roleplay-token','UTF8')),'hex'),'CI-OWN-ONLY',now()+interval '1 hour'),
+ ('ci-browser-access-foreign','ci-browser-roleplay-foreign',encode(sha256(convert_to('ci-browser-foreign-roleplay-token','UTF8')),'hex'),'CI-OTHER-ONLY',now()+interval '1 hour');
+SQL
 browser_version="$(node -p "require('./package-lock.json').packages['node_modules/playwright'].version")"
 [[ "$browser_version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
 [[ "$(node -p "require('./node_modules/playwright/package.json').version")" == "$browser_version" ]]
@@ -163,7 +182,7 @@ browser_version="$(node -p "require('./package-lock.json').packages['node_module
 browser_image="$(docker_local image inspect --format '{{.Id}}' "mcr.microsoft.com/playwright:v$browser_version-noble")"
 [[ "$browser_image" =~ ^sha256:[a-f0-9]{64}$ ]]
 [[ "$(docker_local image inspect --format '{{len .Config.Volumes}}' "$browser_image")" == 0 ]]
-timeout --kill-after=5s 120s docker --host unix:///var/run/docker.sock run --rm --pull=never \
+timeout --kill-after=5s 180s docker --host unix:///var/run/docker.sock run --rm --pull=never \
  --name "$browser_name" --network "container:$pg_name" --read-only --no-healthcheck \
  --user pwuser --workdir /fixture --shm-size=256m \
  --tmpfs /tmp:rw,nosuid,nodev,size=256m,mode=1777 \
@@ -175,7 +194,15 @@ timeout --kill-after=5s 120s docker --host unix:///var/run/docker.sock run --rm 
  --entrypoint node "$browser_image" /fixture/probe.mjs
 [[ "$(query "SELECT count(*) FROM public.rbac_users WHERE id='ci-browser-user' AND role='INTERPRETER'")" == 1 ]]
 [[ "$(query "SELECT count(*) FROM public.user_profiles")" == 0 ]]
-query "DELETE FROM public.rbac_users WHERE id='ci-browser-user'"
+[[ "$(query "SELECT count(*) FROM public.rbac_users WHERE id='ci-browser-candidate-user' AND role='INTERPRETER'")" == 1 ]]
+[[ "$(query "SELECT count(*) FROM public.roleplay_sessions s JOIN public.roleplay_access a ON a.session_id=s.id WHERE s.id='ci-browser-roleplay-own' AND s.status='STARTED' AND a.started_at IS NOT NULL AND a.validated_at>=a.started_at AND a.used_at IS NULL")" == 1 ]]
+[[ "$(query "SELECT count(*) FROM public.roleplay_sessions s JOIN public.roleplay_access a ON a.session_id=s.id WHERE s.id='ci-browser-roleplay-foreign' AND s.status='INVITED' AND a.started_at IS NULL AND a.validated_at IS NULL AND a.used_at IS NULL")" == 1 ]]
+[[ "$(query "SELECT count(*) FROM public.roleplay_responses WHERE scenario_id IN ('ci-browser-scenario-own','ci-browser-scenario-foreign')")" == 0 ]]
+[[ "$(query "SELECT count(*) FROM public.roleplay_audio_jobs")" == 1 ]]
+query "BEGIN; DELETE FROM public.roleplay_sessions WHERE id IN ('ci-browser-roleplay-own','ci-browser-roleplay-foreign'); DELETE FROM public.recruitment_candidates WHERE id IN (910001,910002); DELETE FROM public.rbac_users WHERE id IN ('ci-browser-user','ci-browser-candidate-user'); COMMIT;"
+[[ "$(query "SELECT count(*) FROM public.recruitment_candidates WHERE id IN (910001,910002)")" == 0 ]]
+[[ "$(query "SELECT count(*) FROM public.roleplay_access WHERE id IN ('ci-browser-access-own','ci-browser-access-foreign')")" == 0 ]]
+echo 'CI roleplay entry: own invitation started but not consumed; foreign invitation unchanged; fixtures removed.'
 [[ "$(query "SELECT count(*) FROM public.rbac_users")" == 0 ]]
 [[ "$(query "SELECT status::text FROM public.roleplay_audio_jobs WHERE id='ci-job'")" == COMPLETED ]]
 echo 'CI private browser: synthetic account cleanup and prior audio state preserved.'
