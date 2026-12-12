@@ -2,7 +2,8 @@
 // Real Chromium, real compiled frontend, real Auth.js credentials provider.
 // Supabase Auth is represented only by a fail-closed local HTTP fixture.
 import assert from 'node:assert/strict';
-import { createServer } from 'node:http';
+import { createServer, request as httpRequest } from 'node:http';
+import { createHash } from 'node:crypto';
 import { networkInterfaces } from 'node:os';
 import { once } from 'node:events';
 import { setTimeout as delay } from 'node:timers/promises';
@@ -12,8 +13,8 @@ assert.equal(process.env.CI,'true');
 assert.equal(process.env.CI_PRIVATE_BROWSER,'true');
 assert.ok(process.getuid()>0);
 assert.ok(Object.values(networkInterfaces()).flat().every(x=>x.internal));
-const origin='http://127.0.0.1:3000';
-const origins=new Set([origin,'http://localhost:3000']);
+const origin='http://127.0.0.1:18081';
+const origins=new Set([origin,'http://localhost:18081']);
 const email='ci-browser@example.test';
 const candidateEmail='ci-browser-candidate@example.test';
 const ownToken='ci-browser-own-roleplay-token';
@@ -41,10 +42,95 @@ const password='Synthetic-Auth-Compatibility-2026!';
 const anon='ci-synthetic-anon-key';
 const service='ci-synthetic-browser-service-key';
 let signIns=0,adminReads=0,unexpected=0;
+const objectPattern=/^responses\/ci-browser-roleplay-own\/ci-browser-scenario-own\/[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}\.webm$/;
+const uploadToken='ci-synthetic-one-object-upload';
+const playbackToken='ci-synthetic-one-object-playback';
+let authorizedPath,storedBytes,uploadSigns=0,uploads=0,infos=0,confirmationSigns=0,readSigns=0;
+async function bodyBytes(req,limit){
+  const chunks=[];let size=0;
+  for await(const chunk of req){size+=chunk.length;assert.ok(size<=limit);chunks.push(chunk);}
+  return Buffer.concat(chunks);
+}
+function requireService(req){
+  assert.equal(req.headers.apikey,service);
+  assert.equal(req.headers.authorization,'Bearer '+service);
+}
+function forwardFrontend(req,res){
+  // Fixed private upstream. No proxying to a destination supplied by a client.
+  const headers={...req.headers,host:'127.0.0.1:18081',
+    'x-forwarded-host':'127.0.0.1:18081','x-forwarded-port':'18081',
+    'x-forwarded-proto':'http','x-forwarded-for':'127.0.0.1'};
+  delete headers.connection;
+  const upstream=httpRequest({hostname:'127.0.0.1',port:3000,path:req.url,method:req.method,headers},
+    response=>{
+      res.writeHead(response.statusCode,response.headers);
+      response.pipe(res);
+    });
+  upstream.setTimeout(20000,()=>upstream.destroy());
+  upstream.on('error',()=>{if(!res.headersSent)res.writeHead(502);res.end();});
+  req.on('aborted',()=>upstream.destroy());
+  req.pipe(upstream);
+}
 const fixture=createServer(async(req,res)=>{
   try{
     const url=new URL(req.url,'http://127.0.0.1:18081');
+    assert.ok(req.url.startsWith('/')&&!req.url.startsWith('//'));
+    if(!url.pathname.startsWith('/auth/v1/')&&!url.pathname.startsWith('/storage/v1/')){
+      forwardFrontend(req,res);return;
+    }
     res.setHeader('content-type','application/json');
+    const storage='/storage/v1/object/';
+    if(url.pathname.startsWith(storage)){
+      const relative=url.pathname.slice(storage.length);
+      const signing='upload/sign/roleplay-audio/';
+      const info='info/roleplay-audio/';
+      const playback='sign/roleplay-audio/';
+      if(req.method==='POST'&&relative.startsWith(signing)){
+        requireService(req);
+        const path=relative.slice(signing.length);
+        assert.match(path,objectPattern);
+        assert.equal(authorizedPath,undefined);
+        assert.notEqual(req.headers['x-upsert'],'true');
+        await bodyBytes(req,8192);
+        authorizedPath=path;uploadSigns++;
+        res.writeHead(200).end(JSON.stringify({url:'/object/upload/sign/roleplay-audio/'+path+'?token='+uploadToken}));return;
+      }
+      if(req.method==='PUT'&&relative.startsWith(signing)){
+        assert.equal(relative.slice(signing.length),authorizedPath);
+        assert.ok(authorizedPath);
+        assert.equal(url.searchParams.get('token'),uploadToken);
+        assert.equal(req.headers.apikey,anon);
+        assert.equal(req.headers['x-upsert'],'false');
+        assert.equal(storedBytes,undefined);
+        const raw=await bodyBytes(req,2*1024*1024);
+        if((req.headers['content-type']??'').startsWith('multipart/form-data;')){
+          const form=await new Request(origin,{method:'POST',headers:{'content-type':req.headers['content-type']},body:raw}).formData();
+          const files=[...form.values()].filter(value=>value instanceof Blob);
+          assert.equal(files.length,1);
+          assert.match(files[0].type,/^audio\/webm(?:;.*)?$/);
+          storedBytes=Buffer.from(await files[0].arrayBuffer());
+        }else{
+          assert.match(req.headers['content-type']??'',/^audio\/webm(?:;.*)?$/);
+          storedBytes=raw;
+        }
+        assert.ok(storedBytes.length>100);
+        assert.equal(storedBytes.subarray(0,4).toString('hex'),'1a45dfa3');
+        uploads++;
+        res.writeHead(200).end(JSON.stringify({Key:'roleplay-audio/'+authorizedPath}));return;
+      }
+      if(req.method==='GET'&&relative.startsWith(info)){
+        requireService(req);assert.equal(relative.slice(info.length),authorizedPath);assert.ok(storedBytes);
+        infos++;
+        res.writeHead(200).end(JSON.stringify({id:'ci-audio-object',name:authorizedPath,metadata:{size:storedBytes.length,mimetype:'audio/webm'}}));return;
+      }
+      if(req.method==='POST'&&relative.startsWith(playback)){
+        requireService(req);assert.equal(relative.slice(playback.length),authorizedPath);assert.ok(storedBytes);
+        const data=JSON.parse((await bodyBytes(req,8192)).toString());
+        assert.ok([604800,3600].includes(data.expiresIn));
+        if(data.expiresIn===604800)confirmationSigns++;else readSigns++;
+        res.writeHead(200).end(JSON.stringify({signedURL:'/object/sign/roleplay-audio/'+authorizedPath+'?token='+playbackToken}));return;
+      }
+    }
     if(req.method==='POST'&&url.pathname==='/auth/v1/token'&&url.searchParams.get('grant_type')==='password'){
       assert.equal(req.headers.apikey,anon);
       let body='';
@@ -259,7 +345,10 @@ try{
   const exercise=await page.goto(origin+'/roleplays/'+ownSession,{waitUntil:'domcontentloaded'});
   assert.equal(exercise.status(),200);
   const mediaOrigin=new URL(page.url()).origin;
-  assert.ok(origins.has(mediaOrigin),'Roleplay must stay on the private loopback origin');
+  assert.equal(mediaOrigin,origin,'The browser and compiled Storage SDK must have the same origin');
+  const csp=exercise.headers()['content-security-policy']??'';
+  assert.ok(csp.split(';').some(d=>d.trim().startsWith("connect-src 'self'")),
+    'The compiled connection policy must remain present');
   await context.grantPermissions(['microphone'],{origin:mediaOrigin});
   await heading('Synthetic scenario');
   console.log('CI browser media: exercise loaded, microphone permission scoped to actual origin.');
@@ -369,10 +458,36 @@ try{
   assert.notEqual(secondPreview,firstPreview);
   await page.getByText('Duración: 00:03',{exact:true}).waitFor({state:'visible'});
   assert.equal(await page.getByRole('button',{name:'Guardar y Continuar',exact:true}).isEnabled(),true);
-  // Stop before upload: this iteration proves listening, microphone capture
-  // and review, not Storage writes or queue insertion.
+  assert.equal(uploadSigns,0);
+  assert.equal(uploads,0);
+  // Save via the real UI, Server Actions and browser Supabase SDK.
+  await page.getByRole('button',{name:'Guardar y Continuar',exact:true}).click();
+  await heading('Autoevaluación');
+  assert.equal(uploadSigns,1);
+  assert.equal(uploads,1);
+  assert.equal(infos,1);
+  assert.equal(confirmationSigns,1);
+  assert.ok(storedBytes.length>100);
+  const persisted=(await read(ownSession,200)).data;
+  assert.equal(persisted.status,'IN_PROGRESS');
+  assert.equal(persisted.currentScenarioIndex,0);
+  assert.equal(persisted.scenarios[0].responses.length,1);
+  const response=persisted.scenarios[0].responses[0];
+  assert.equal(response.durationSec,3);
+  assert.equal(response.selfScore,null);
+  assert.equal(response.sourceAudioUrl,origin+'/storage/v1/object/sign/roleplay-audio/'+authorizedPath+'?token='+playbackToken);
+  assert.ok(!Object.hasOwn(response,'sourceAudioPath'));
+  assert.ok(!Object.hasOwn(response,'processedAudioPath'));
+  // Reload must restore the existing recording, not upload or enqueue again.
+  await page.reload({waitUntil:'domcontentloaded'});
+  await heading('Autoevaluación');
+  assert.equal(uploadSigns,1);
+  assert.equal(uploads,1);
+  assert.equal(infos,1);
+  assert.equal(confirmationSigns,1);
+  assert.ok(readSigns>=2);
+  console.log('CI browser media: actual UI upload, object metadata, confirmation and reload verified; bytes='+storedBytes.length+' sha256='+createHash('sha256').update(storedBytes).digest('hex'));
   await page.goto(origin+'/login?ci=media-complete',{waitUntil:'domcontentloaded'});
-  console.log('CI browser media: real playback, listen gate, virtual microphone, manual/automatic stop and two playable distinct previews verified.');
 
   // Delete only the roleplay cookie, preserving the valid Auth.js session.
   await context.clearCookies({name:'roleplay_session'});

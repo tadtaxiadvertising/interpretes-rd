@@ -98,6 +98,9 @@ INSERT INTO public.roleplay_audio_jobs(id,session_id,scenario_id,source_audio_pa
 SQL
 # Run the actual Next standalone entrypoint in the same private namespace.
 # Readiness probes execute inside this container, never on the host network.
+start_frontend() {
+ local auth_origin="$1"
+ [[ "$auth_origin" == http://127.0.0.1:3000 || "$auth_origin" == http://127.0.0.1:18081 ]] || return 78
 docker_local run --detach --pull=never --name "$frontend_name" \
  --network "container:$pg_name" --read-only --no-healthcheck \
  --tmpfs /tmp:rw,nosuid,nodev,size=32m,mode=1777 \
@@ -109,7 +112,7 @@ docker_local run --detach --pull=never --name "$frontend_name" \
  -e NEXT_PUBLIC_API_URL=http://127.0.0.1:4000 \
  -e AUTH_SECRET=synthetic-next-auth-ci-only-not-production-2026 \
  -e ENCRYPTION_KEY=0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef \
- -e AUTH_URL=http://127.0.0.1:3000 -e NEXTAUTH_URL=http://127.0.0.1:3000 \
+ -e AUTH_URL="$auth_origin" -e NEXTAUTH_URL="$auth_origin" \
  -e NEXT_TELEMETRY_DISABLED=1 "$frontend_image" >/dev/null
 frontend_created=true
 [[ "$(docker_local inspect --format '{{.Image}}' "$frontend_name")" == "$frontend_image" ]]
@@ -119,6 +122,8 @@ for _ in $(seq 1 30); do
  sleep 1
 done
 [[ "$frontend_ready" == true ]]
+}
+start_frontend http://127.0.0.1:3000
 echo 'CI frontend runtime: verified image started with private loopback.'
 timeout --kill-after=5s 125s docker --host unix:///var/run/docker.sock run --rm -i --pull=never \
  --name "$worker_name" --network "container:$pg_name" --read-only --no-healthcheck \
@@ -151,8 +156,14 @@ worker_pid=""
 echo 'CI API runtime: authentication, authorization and cleanup verified in private loopback namespace.'
 [[ "$(docker_local inspect --format '{{.State.Running}}' "$frontend_name")" == true ]]
 echo 'CI joint frontend, API and worker: shared loopback and final audio state verified.'
-# Browser phase uses the still-running frontend after API/worker exit.
-# Port 18081 is now free for the fail-closed synthetic Auth HTTP fixture.
+# Restart the exact verified frontend image with the browser-facing origin.
+# The private fixture now serves Auth/Storage and forwards all other paths
+# to the fixed frontend loopback port. CSP 'self' permits SDK uploads without
+# modifying the compiled policy or using an external origin.
+docker_local rm -f -v "$frontend_name" >/dev/null
+frontend_created=false
+start_frontend http://127.0.0.1:18081
+
 [[ "$(query "SELECT count(*) FROM public.rbac_users")" == 0 ]]
 [[ "$(query "SELECT count(*) FROM public.user_profiles")" == 0 ]]
 query "INSERT INTO public.rbac_users(id,email,name,password,role,\"createdAt\",\"updatedAt\") VALUES('ci-browser-user','ci-browser@example.test','Synthetic Browser','\$2a\$10\$abcdefghijklmnopqrstuuVXbUTOOH4bACvrZgQpeM.CiieeH/v02','INTERPRETER',now(),now())"
@@ -171,7 +182,7 @@ INSERT INTO public.roleplay_sessions(id,recruitment_candidate_id,base_audio_url,
 INSERT INTO public.roleplay_scenarios(id,session_id,"order",title,base_audio_url,expected_keys,studio_language,studio_turn,studio_speaker,source_start_sec,source_end_sec) VALUES
  ('ci-browser-scenario-own','ci-browser-roleplay-own',1,'Synthetic scenario','https://kzbkygppplknynrwmtmf.supabase.co/__ci_synthetic__/base.wav',ARRAY['ci-private-evaluator-key'],'en',1,'Synthetic speaker',0,1),
  ('ci-browser-scenario-foreign','ci-browser-roleplay-foreign',1,'Other synthetic scenario','https://audio.example.test/ci-foreign.webm',ARRAY['ci-foreign-evaluator-key'],'en',1,'Synthetic speaker',0,1);
-UPDATE public.roleplay_scenarios SET duration_limit_sec=3 WHERE id='ci-browser-scenario-own';
+UPDATE public.roleplay_scenarios SET duration_limit_sec=3,"order"=0 WHERE id='ci-browser-scenario-own';
 INSERT INTO public.roleplay_access(id,session_id,token_hash,invite_code,expires_at) VALUES
  ('ci-browser-access-own','ci-browser-roleplay-own',encode(sha256(convert_to('ci-browser-own-roleplay-token','UTF8')),'hex'),'CI-OWN-ONLY',now()+interval '1 hour'),
  ('ci-browser-access-foreign','ci-browser-roleplay-foreign',encode(sha256(convert_to('ci-browser-foreign-roleplay-token','UTF8')),'hex'),'CI-OTHER-ONLY',now()+interval '1 hour');
@@ -196,15 +207,19 @@ timeout --kill-after=5s 210s docker --host unix:///var/run/docker.sock run --rm 
 [[ "$(query "SELECT count(*) FROM public.rbac_users WHERE id='ci-browser-user' AND role='INTERPRETER'")" == 1 ]]
 [[ "$(query "SELECT count(*) FROM public.user_profiles")" == 0 ]]
 [[ "$(query "SELECT count(*) FROM public.rbac_users WHERE id='ci-browser-candidate-user' AND role='INTERPRETER'")" == 1 ]]
-[[ "$(query "SELECT count(*) FROM public.roleplay_sessions s JOIN public.roleplay_access a ON a.session_id=s.id WHERE s.id='ci-browser-roleplay-own' AND s.status='STARTED' AND a.started_at IS NOT NULL AND a.validated_at>=a.started_at AND a.used_at IS NULL")" == 1 ]]
+[[ "$(query "SELECT count(*) FROM public.roleplay_sessions s JOIN public.roleplay_access a ON a.session_id=s.id WHERE s.id='ci-browser-roleplay-own' AND s.status='IN_PROGRESS' AND s.current_scenario_index=0 AND a.started_at IS NOT NULL AND a.validated_at>=a.started_at AND a.used_at IS NULL")" == 1 ]]
 [[ "$(query "SELECT count(*) FROM public.roleplay_sessions s JOIN public.roleplay_access a ON a.session_id=s.id WHERE s.id='ci-browser-roleplay-foreign' AND s.status='INVITED' AND a.started_at IS NULL AND a.validated_at IS NULL AND a.used_at IS NULL")" == 1 ]]
-[[ "$(query "SELECT count(*) FROM public.roleplay_responses WHERE scenario_id IN ('ci-browser-scenario-own','ci-browser-scenario-foreign')")" == 0 ]]
-[[ "$(query "SELECT count(*) FROM public.roleplay_audio_jobs")" == 1 ]]
+[[ "$(query "SELECT count(*) FROM public.roleplay_responses WHERE scenario_id='ci-browser-scenario-foreign'")" == 0 ]]
+[[ "$(query "SELECT count(*) FROM public.roleplay_responses r JOIN public.roleplay_audio_jobs j ON j.scenario_id=r.scenario_id AND j.source_audio_path=r.source_audio_path WHERE r.scenario_id='ci-browser-scenario-own' AND r.audio_status='UPLOADED' AND r.duration_sec=3 AND r.submitted_at IS NOT NULL AND r.processed_audio_path IS NULL AND r.processing_error IS NULL AND j.session_id='ci-browser-roleplay-own' AND j.status='PENDING' AND j.attempts=0 AND j.locked_at IS NULL AND j.locked_by IS NULL AND j.completed_at IS NULL AND r.source_audio_path ~ '^responses/ci-browser-roleplay-own/ci-browser-scenario-own/[a-f0-9-]{36}[.]webm$'")" == 1 ]]
+[[ "$(query "SELECT count(*) FROM public.roleplay_responses WHERE scenario_id='ci-browser-scenario-own'")" == 1 ]]
+[[ "$(query "SELECT count(*) FROM public.roleplay_audio_jobs")" == 2 ]]
 query "BEGIN; DELETE FROM public.roleplay_sessions WHERE id IN ('ci-browser-roleplay-own','ci-browser-roleplay-foreign'); DELETE FROM public.recruitment_candidates WHERE id IN (910001,910002); DELETE FROM public.rbac_users WHERE id IN ('ci-browser-user','ci-browser-candidate-user'); COMMIT;"
 [[ "$(query "SELECT count(*) FROM public.recruitment_candidates WHERE id IN (910001,910002)")" == 0 ]]
 [[ "$(query "SELECT count(*) FROM public.roleplay_access WHERE id IN ('ci-browser-access-own','ci-browser-access-foreign')")" == 0 ]]
-echo 'CI roleplay entry: own invitation started but not consumed; foreign invitation unchanged; fixtures removed.'
+echo 'CI roleplay entry: own audio UPLOADED with exactly one PENDING job; invitation not consumed; foreign invitation unchanged; fixtures removed.'
 [[ "$(query "SELECT count(*) FROM public.rbac_users")" == 0 ]]
+[[ "$(query "SELECT count(*) FROM public.roleplay_audio_jobs")" == 1 ]]
+[[ "$(query "SELECT count(*) FROM public.roleplay_responses WHERE scenario_id='ci-browser-scenario-own'")" == 0 ]]
 [[ "$(query "SELECT status::text FROM public.roleplay_audio_jobs WHERE id='ci-job'")" == COMPLETED ]]
 echo 'CI private browser: synthetic account cleanup and prior audio state preserved.'
 
