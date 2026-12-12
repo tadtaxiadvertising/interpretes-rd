@@ -17,8 +17,9 @@ import { RoleplayCompletion } from '@/components/roleplay/RoleplayCompletion';
 import { hasCompleteRoleplaySelfAssessment } from '@/lib/roleplay/self-assessment';
 import { retryAudioConfirmation } from '@/lib/roleplay/retry-audio-confirmation';
 import { findPendingAudioConfirmation, type PendingAudioConfirmation } from '@/lib/roleplay/pending-audio-confirmation';
+import { readUploadRecovery, saveUploadRecovery, clearUploadRecovery, tabRecoveryStorage, type UploadRecovery } from '@/lib/roleplay/reload-upload-recovery';
 
-type PageState = 'loading' | 'intro' | 'opening' | 'scenario' | 'recording' | 'review' | 'self-assessment' | 'completion' | 'error';
+type PageState = 'loading' | 'intro' | 'opening' | 'scenario' | 'recording' | 'review' | 'self-assessment' | 'completion' | 'recover-upload' | 'error';
 
 interface Scenario {
   id: string;
@@ -91,6 +92,7 @@ export function RoleplayClient({ sessionId, initialIdentity, openingEnabled = fa
   const [accessErrorStatus, setAccessErrorStatus] = useState<number | null>(null);
   const [isLoading, setIsLoading] = useState(false);
   const [pendingAudio, setPendingAudio] = useState<PendingAudioConfirmation | null>(null);
+  const [reloadRecovery, setReloadRecovery] = useState<UploadRecovery | null>(null);
   const audioSaveInFlight = useRef(false);
   const [completedScenarios, setCompletedScenarios] = useState<number[]>([]);
   const [scenarioResponses, setScenarioResponses] = useState<Record<string, {
@@ -123,7 +125,7 @@ export function RoleplayClient({ sessionId, initialIdentity, openingEnabled = fa
   useEffect(() => {
     async function fetchSession() {
       try {
-        const res = await fetch(`/api/roleplay/session/${sessionId}`);
+        const res = await fetch(`/api/roleplay/session/${sessionId}`, { cache: 'no-store' });
         const data = await res.json();
         if (data.success && data.data) {
           setSession(data.data);
@@ -173,8 +175,19 @@ export function RoleplayClient({ sessionId, initialIdentity, openingEnabled = fa
           } else if (currentIndex >= data.data.scenarios.length) {
             setPageState('completion');
           } else {
-            const currentResponse = data.data.scenarios[currentIndex]?.responses?.[0];
-            if (currentResponse?.sourceAudioUrl && !currentResponse.selfScore) {
+            const current = data.data.scenarios[currentIndex] as Scenario | undefined;
+            const currentResponse = current?.responses?.[0];
+            const recovery = current && !currentResponse && !data.data.openingPlaybackLocked &&
+              ['STARTED', 'IN_PROGRESS'].includes(data.data.status)
+              ? readUploadRecovery(tabRecoveryStorage(), initialIdentity?.userId ?? null, sessionId, current.id)
+              : null;
+            if (currentResponse && current) {
+              clearUploadRecovery(tabRecoveryStorage(), initialIdentity?.userId ?? null, sessionId, current.id);
+            }
+            if (recovery) {
+              setReloadRecovery(recovery);
+              setPageState('recover-upload');
+            } else if (currentResponse?.sourceAudioUrl && !currentResponse.selfScore) {
               setPageState('self-assessment');
             } else if (['STARTED', 'IN_PROGRESS'].includes(data.data.status)) {
               setPageState('scenario');
@@ -194,7 +207,7 @@ export function RoleplayClient({ sessionId, initialIdentity, openingEnabled = fa
       }
     }
     fetchSession();
-  }, [sessionId, openingEnabled]);
+  }, [sessionId, openingEnabled, initialIdentity?.userId]);
 
   const handleVolumeChange = useCallback((vol: number) => {
     setBaseAudioVolume(vol);
@@ -248,6 +261,10 @@ export function RoleplayClient({ sessionId, initialIdentity, openingEnabled = fa
         const uploadData = uploadAuthorization.data;
         const supabase = createSupabaseBrowserClient();
         if (!supabase) throw new Error('El servicio de almacenamiento no está configurado en este navegador');
+        if (userId && !openingEnabled) {
+          saveUploadRecovery(tabRecoveryStorage(), { userId, sessionId, scenarioId: scenario.id,
+            path: uploadData.path, size: blob.size, durationSec, createdAt: Date.now() });
+        }
         let uploadAcknowledged = false;
         try {
           const { error: uploadError } = await supabase.storage
@@ -301,6 +318,7 @@ export function RoleplayClient({ sessionId, initialIdentity, openingEnabled = fa
           notes: prev[scenario.id]?.notes ?? '',
         }
       }));
+      clearUploadRecovery(tabRecoveryStorage(), userId, sessionId, scenario.id, pending.path);
       setPendingAudio(null);
       setPageState('self-assessment');
     } catch (err) {
@@ -310,7 +328,39 @@ export function RoleplayClient({ sessionId, initialIdentity, openingEnabled = fa
       audioSaveInFlight.current = false;
       setIsLoading(false);
     }
-  }, [sessionId, currentScenarioIndex, session, initialIdentity?.userId, pendingAudio]);
+  }, [sessionId, currentScenarioIndex, session, initialIdentity?.userId, pendingAudio, openingEnabled]);
+
+  const handleReloadRecovery = useCallback(async () => {
+    if (!reloadRecovery || audioSaveInFlight.current) return;
+    const scenario = session?.scenarios[currentScenarioIndex];
+    const userId = initialIdentity?.userId ?? null;
+    if (!scenario || openingEnabled || session?.openingPlaybackLocked ||
+        !['STARTED', 'IN_PROGRESS'].includes(session?.status ?? '') ||
+        scenario.responses?.length || !userId) return;
+    const current = readUploadRecovery(tabRecoveryStorage(), userId, sessionId, scenario.id);
+    if (!current || current.path !== reloadRecovery.path || current.createdAt !== reloadRecovery.createdAt) {
+      setError('La recuperación ha expirado. Recarga la página para consultar el estado.');
+      return;
+    }
+    audioSaveInFlight.current = true;
+    setIsLoading(true);
+    setError(null);
+    try {
+      const result = await retryAudioConfirmation(() => confirmRoleplayResponse({
+        sessionId, scenarioId: scenario.id, recordedAudioUrl: current.path,
+        sourceAudioPath: current.path, durationSec: current.durationSec, expectedSizeBytes: current.size,
+      }));
+      if (!result.success || !result.data) throw new Error('No se pudo verificar el archivo. Puedes reintentar la recuperación.');
+      // Re-read the authoritative stage, rather than assuming it is unchanged.
+      clearUploadRecovery(tabRecoveryStorage(), userId, sessionId, scenario.id, current.path);
+      window.location.reload();
+    } catch {
+      setError('No se pudo recuperar la grabación. Reintenta o consulta el estado antes de iniciar otra.');
+    } finally {
+      audioSaveInFlight.current = false;
+      setIsLoading(false);
+    }
+  }, [reloadRecovery, session, currentScenarioIndex, initialIdentity?.userId, openingEnabled, sessionId]);
 
   const handleSelfAssessmentComplete = useCallback(async (
     scores: {
@@ -438,7 +488,7 @@ export function RoleplayClient({ sessionId, initialIdentity, openingEnabled = fa
   const offset = openingEnabled ? 1 : 0;
   const currentStep = pageState === 'intro' ? 0 : pageState === 'opening' ? 1 :
     pageState === 'scenario' ? 1 + offset :
-    pageState === 'recording' ? 2 + offset :
+    (pageState === 'recording' || pageState === 'recover-upload') ? 2 + offset :
     pageState === 'self-assessment' ? 3 + offset : 4 + offset;
 
   if (pageState === 'loading') {
@@ -541,6 +591,25 @@ export function RoleplayClient({ sessionId, initialIdentity, openingEnabled = fa
               onVolumeChange={handleVolumeChange}
               isLoading={isLoading}
             />
+          )}
+
+          {pageState === 'recover-upload' && reloadRecovery && (
+            <section className="glass p-6 rounded-3xl border border-white/10 space-y-4">
+              <h2 className="text-2xl font-bold">Recuperar grabación pendiente</h2>
+              <p className="text-slate-400">Hay una subida anterior pendiente de verificar. Puedes confirmar el archivo existente sin volver a grabar.</p>
+              <button type="button" disabled={isLoading} onClick={handleReloadRecovery}
+                className="w-full rounded-xl bg-green-600 py-3 font-semibold text-white disabled:opacity-50">
+                {isLoading ? 'Verificando...' : 'Recuperar grabación'}
+              </button>
+              <p className="text-sm text-slate-400">Si descartas esta recuperación, podrías tener que grabar de nuevo. No se eliminará ningún archivo.</p>
+              <button type="button" disabled={isLoading} onClick={() => {
+                if (audioSaveInFlight.current) return;
+                clearUploadRecovery(tabRecoveryStorage(), initialIdentity?.userId ?? null, sessionId, reloadRecovery.scenarioId, reloadRecovery.path);
+                window.location.reload();
+              }} className="w-full rounded-xl border border-white/10 py-3 disabled:opacity-50">
+                Descartar recuperación y consultar estado
+              </button>
+            </section>
           )}
 
           {pageState === 'recording' && currentScenario && (
