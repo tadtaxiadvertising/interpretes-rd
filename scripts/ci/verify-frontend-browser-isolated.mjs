@@ -645,9 +645,23 @@ try{
   const send=page.getByRole('button',{name:'Enviar para Evaluación QA',exact:true});
   assert.equal(await send.isEnabled(),true);
   assessmentReady=true;
-  const assessmentDeadline=Date.now()+25000;
+  const assessmentDeadline=Date.now()+90000;
   while(!assessmentReleased&&Date.now()<assessmentDeadline)await delay(100);
-  assert.equal(assessmentReleased,true,'Supervisor did not verify pre-submission database state');
+  assert.equal(assessmentReleased,true,'Supervisor did not verify recovered pre-submission database state');
+  // The supervisor replaced the frontend container after the assessment
+  // committed. Reload with the existing session and obtain current actions.
+  await page.reload({waitUntil:'domcontentloaded'});
+  await heading('Resumen de tu evaluación');
+  const recovered=(await read(ownSession,200)).data;
+  assert.equal(recovered.status,'IN_PROGRESS');
+  assert.equal(recovered.currentScenarioIndex,1);
+  assert.equal(recovered.scenarios[0].responses.length,1);
+  assert.deepEqual(recovered.scenarios[0].responses[0].selfScore,expectedScore);
+  assert.equal(recovered.scenarios[0].responses[0].selfNotes,notes);
+  assert.equal(recovered.scenarios[0].responses[0].sourceAudioUrl,mp3Url);
+  assert.equal(uploadSigns,1);assert.equal(uploads,1);assert.equal(confirmationSigns,1);
+  assert.equal(await send.isEnabled(),true);
+  console.log('CI browser recovery: existing session and assessment recovered after frontend replacement, no repeated upload.');
   await send.click();
   await page.waitForURL(u=>origins.has(u.origin)&&u.pathname==='/candidate',{timeout:20000});
   await heading('Roleplay en evaluación');

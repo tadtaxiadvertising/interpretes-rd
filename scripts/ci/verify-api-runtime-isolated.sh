@@ -204,7 +204,7 @@ browser_version="$(node -p "require('./package-lock.json').packages['node_module
 browser_image="$(docker_local image inspect --format '{{.Id}}' "mcr.microsoft.com/playwright:v$browser_version-noble")"
 [[ "$browser_image" =~ ^sha256:[a-f0-9]{64}$ ]]
 [[ "$(docker_local image inspect --format '{{len .Config.Volumes}}' "$browser_image")" == 0 ]]
-timeout --kill-after=5s 360s docker --host unix:///var/run/docker.sock run --rm --pull=never \
+timeout --kill-after=5s 450s docker --host unix:///var/run/docker.sock run --rm --pull=never \
  --name "$browser_name" --network "container:$pg_name" --read-only --no-healthcheck \
  --user pwuser --workdir /fixture --shm-size=256m \
  --tmpfs /tmp:rw,nosuid,nodev,size=256m,mode=1777 \
@@ -284,9 +284,24 @@ for _ in $(seq 1 45); do
  sleep 1
 done
 [[ "$assessment_ready" == true ]]
-[[ "$(query "SELECT count(*) FROM public.roleplay_sessions s JOIN public.roleplay_access a ON a.session_id=s.id JOIN public.recruitment_applications p ON p.candidate_id=s.recruitment_candidate_id JOIN public.roleplay_scenarios sc ON sc.session_id=s.id JOIN public.roleplay_responses r ON r.scenario_id=sc.id WHERE s.id='ci-browser-roleplay-own' AND s.status='IN_PROGRESS' AND s.current_scenario_index=1 AND s.submitted_at IS NULL AND a.used_at IS NULL AND p.status='ROLEPLAY_IN_PROGRESS' AND p.\"currentStep\"='ROLEPLAY' AND p.version=0 AND r.\"selfScore\"::jsonb=jsonb_build_object('protocol',8,'interpretation',9,'language',7,'service',10,'technical',6,'criticalError',false) AND r.self_notes='CI synthetic assessment: review complete.'")" == 1 ]]
-[[ "$(query "SELECT count(*) FROM public.recruitment_events WHERE application_id IN ('ci-browser-application-own','ci-browser-application-other')")" == 0 ]]
+assert_assessment_pending() {
+ [[ "$(query "SELECT count(*) FROM public.roleplay_sessions s JOIN public.roleplay_access a ON a.session_id=s.id JOIN public.recruitment_applications p ON p.candidate_id=s.recruitment_candidate_id JOIN public.roleplay_scenarios sc ON sc.session_id=s.id JOIN public.roleplay_responses r ON r.scenario_id=sc.id WHERE s.id='ci-browser-roleplay-own' AND s.status='IN_PROGRESS' AND s.current_scenario_index=1 AND s.submitted_at IS NULL AND a.used_at IS NULL AND p.status='ROLEPLAY_IN_PROGRESS' AND p.\"currentStep\"='ROLEPLAY' AND p.version=0 AND r.\"selfScore\"::jsonb=jsonb_build_object('protocol',8,'interpretation',9,'language',7,'service',10,'technical',6,'criticalError',false) AND r.self_notes='CI synthetic assessment: review complete.'")" == 1 ]]
+ [[ "$(query "SELECT count(*) FROM public.recruitment_events WHERE application_id IN ('ci-browser-application-own','ci-browser-application-other')")" == 0 ]]
+}
+assert_assessment_pending
 echo 'CI browser submission: assessed but not yet submitted; invitation and pipeline unchanged.'
+# Replace only the synthetic frontend, using the same pinned image and origin.
+# Browser fixture and isolated PostgreSQL stay alive across the interruption.
+prior_frontend_id="$(docker_local inspect --type container --format '{{.Id}}' "$frontend_name")"
+[[ "$prior_frontend_id" =~ ^[a-f0-9]{64}$ ]]
+docker_local rm -f -v "$frontend_name" >/dev/null
+frontend_created=false
+start_frontend http://127.0.0.1:18081
+next_frontend_id="$(docker_local inspect --type container --format '{{.Id}}' "$frontend_name")"
+[[ "$next_frontend_id" =~ ^[a-f0-9]{64}$ && "$next_frontend_id" != "$prior_frontend_id" ]]
+[[ "$(docker_local inspect --type container --format '{{.Image}}' "$frontend_name")" == "$frontend_image" ]]
+assert_assessment_pending
+echo 'CI browser recovery: replaced private frontend; pending assessment and invitation preserved.'
 assessment_control POST
 wait "$browser_pid"
 browser_pid=""
