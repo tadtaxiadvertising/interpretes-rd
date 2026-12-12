@@ -47,6 +47,7 @@ const uploadToken='ci-synthetic-one-object-upload';
 const playbackToken='ci-synthetic-one-object-playback';
 let authorizedPath,storedBytes,uploadSigns=0,uploads=0,infos=0,confirmationSigns=0,readSigns=0;
 let lostUploadReplies=0;
+let infoMode='absent', rejectedInfos=0, rejectionReady=0, rejectionReleased=0;
 const workerKey='ci-synthetic-browser-worker-key';
 let conversionReady=false,committed=false,processedPath,processedBytes,workerReads=0,workerWrites=0,mp3Signs=0,mp3Reads=0;
 let assessmentReady=false,assessmentReleased=false;
@@ -79,7 +80,7 @@ function forwardFrontend(req,res){
   // allow it to finish on the real frontend, then discard its response.
   const firstLoss=loseConfirmationResponse&&req.method==='POST'&&
     typeof req.headers['next-action']==='string'&&req.url==='/roleplays/'+ownSession&&
-    uploads===1&&infos===0&&confirmationSigns===0;
+    uploads===1&&infos===0&&rejectedInfos===2&&rejectionReleased===2&&confirmationSigns===0;
   const secondLoss=lostConfirmationResponses===1&&confirmationRequests===1&&
     req.method==='POST'&&req.url==='/roleplays/'+ownSession&&req.headers['next-action']===confirmationActionId;
   const lose=firstLoss||secondLoss;
@@ -118,6 +119,21 @@ const fixture=createServer(async(req,res)=>{
   try{
     const url=new URL(req.url,'http://127.0.0.1:18081');
     assert.ok(req.url.startsWith('/')&&!req.url.startsWith('//'));
+    if(url.pathname==='/__ci_upload_rejection_control'){
+      requireWorker(req);
+      if(req.method==='GET'){
+        res.writeHead(rejectionReady>rejectionReleased?200:425).end();return;
+      }
+      if(req.method==='POST'){
+        assert.equal(rejectionReady,rejectionReleased+1);
+        assert.deepEqual(JSON.parse((await bodyBytes(req,1024)).toString()),{phase:rejectionReady});
+        assert.equal(rejectedInfos,rejectionReady);
+        assert.equal(infos,0);assert.equal(confirmationSigns,0);
+        rejectionReleased=rejectionReady;
+        res.writeHead(200).end();return;
+      }
+      throw Error('Unsupported rejection control operation');
+    }
     if(url.pathname==='/__ci_assessment_control'){
       requireWorker(req);
       if(req.method==='GET'){
@@ -215,6 +231,15 @@ const fixture=createServer(async(req,res)=>{
       }
       if(req.method==='GET'&&relative.startsWith(info)){
         requireService(req);assert.equal(relative.slice(info.length),authorizedPath);assert.ok(storedBytes);
+        if(infoMode==='absent'){
+          rejectedInfos++;
+          res.writeHead(404).end(JSON.stringify({statusCode:'404',error:'not_found',message:'Synthetic object unavailable'}));return;
+        }
+        if(infoMode==='mismatch'){
+          rejectedInfos++;
+          res.writeHead(200).end(JSON.stringify({id:'ci-audio-object',name:authorizedPath,metadata:{size:storedBytes.length-1,mimetype:'audio/webm'}}));return;
+        }
+        assert.equal(infoMode,'valid');
         infos++;
         res.writeHead(200).end(JSON.stringify({id:'ci-audio-object',name:authorizedPath,metadata:{size:storedBytes.length,mimetype:'audio/webm'}}));return;
       }
@@ -563,6 +588,40 @@ try{
   assert.equal(uploadSigns,0);
   assert.equal(uploads,0);
   // Save via the real UI, Server Actions and browser Supabase SDK.
+  // Reject unavailable metadata, then a mismatched size, without
+  // discarding the local recording or permitting DB writes. Only the fixture
+  // metadata changes; the stored bytes stay unchanged throughout.
+  const saveAudio=page.getByRole('button',{name:'Guardar y Continuar',exact:true});
+  const uncertainMessage='No se recibió la confirmación de subida. Pulsa Guardar y Continuar para verificar el mismo archivo sin volver a subirlo.';
+  const rejectionMessage='No se pudo verificar la subida. Reintenta la confirmación de esta grabación o consulta el estado recargando la página antes de iniciar otra.';
+  async function checkRejectedUpload(phase){
+    await saveAudio.click();
+    await page.getByText(uncertainMessage,{exact:true}).waitFor({state:'visible'});
+    await page.getByText(rejectionMessage,{exact:true}).first().waitFor({state:'visible'});
+    await heading('Revisar tu respuesta');
+    assert.equal(await saveAudio.isEnabled(),true);
+    assert.equal(await page.getByRole('heading',{name:'Autoevaluación',exact:true}).count(),0);
+    assert.equal(await page.getByRole('button',{name:'Volver a Grabar',exact:true}).isDisabled(),true);
+    assert.equal(await page.locator('audio').evaluate(a=>a.currentSrc),secondPreview);
+    assert.equal(uploadSigns,1);assert.equal(uploads,1);assert.equal(lostUploadReplies,1);
+    assert.equal(rejectedInfos,phase);assert.equal(infos,0);assert.equal(confirmationSigns,0);
+    const notConfirmed=(await read(ownSession,200)).data;
+    assert.equal(notConfirmed.currentScenarioIndex,0);
+    assert.ok(['STARTED','IN_PROGRESS'].includes(notConfirmed.status));
+    assert.equal(notConfirmed.scenarios[0].responses.length,0);
+    rejectionReady=phase;
+    const until=Date.now()+25000;
+    while(rejectionReleased!==phase&&Date.now()<until)await delay(100);
+    assert.equal(rejectionReleased,phase,'Supervisor did not verify rejected upload database state');
+  }
+  await checkRejectedUpload(1);
+  const storedDigest=createHash('sha256').update(storedBytes).digest('hex');
+  infoMode='mismatch';
+  await checkRejectedUpload(2);
+  assert.equal(createHash('sha256').update(storedBytes).digest('hex'),storedDigest);
+  assert.equal(unexpected,0);
+  infoMode='valid';
+  console.log('CI browser upload rejection: absent object metadata and mismatched size blocked; local audio and stored bytes preserved.');
   // Drop only the confirmation reply after the upstream response completed.
   loseConfirmationResponse=true;
   await page.getByRole('button',{name:'Guardar y Continuar',exact:true}).click();
@@ -605,6 +664,7 @@ try{
   assert.equal(lostConfirmationResponses,2);
   assert.equal(confirmationRequests,3);
   assert.equal(lostUploadReplies,1);
+  assert.equal(rejectedInfos,2);assert.equal(rejectionReleased,2);
   console.log('CI browser upload recovery: stored WebM reply lost, exact-size verification and same-object confirmation recovered without another upload.');
   console.log('CI browser confirmation recovery: both automatic replies lost, manual same-object replay recovered Autoevaluación without repeated upload.');
   console.log('CI browser media: actual UI upload, object metadata, confirmation and reload verified; bytes='+storedBytes.length+' sha256='+createHash('sha256').update(storedBytes).digest('hex'));
