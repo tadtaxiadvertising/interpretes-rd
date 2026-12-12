@@ -17,7 +17,7 @@ import { RoleplayCompletion } from '@/components/roleplay/RoleplayCompletion';
 import { hasCompleteRoleplaySelfAssessment } from '@/lib/roleplay/self-assessment';
 import { retryAudioConfirmation } from '@/lib/roleplay/retry-audio-confirmation';
 import { findPendingAudioConfirmation, type PendingAudioConfirmation } from '@/lib/roleplay/pending-audio-confirmation';
-import { readUploadRecovery, saveUploadRecovery, clearUploadRecovery, tabRecoveryStorage, type UploadRecovery } from '@/lib/roleplay/reload-upload-recovery';
+import { readActiveUploadRecovery, saveUploadRecovery, clearUploadRecovery, tabRecoveryStorage, type UploadRecovery } from '@/lib/roleplay/reload-upload-recovery';
 
 type PageState = 'loading' | 'intro' | 'opening' | 'scenario' | 'recording' | 'review' | 'self-assessment' | 'completion' | 'recover-upload' | 'error';
 
@@ -111,13 +111,31 @@ export function RoleplayClient({ sessionId, initialIdentity, openingEnabled = fa
     const fresh = result.data as SessionData | undefined;
     if (!res.ok || !result.success || !fresh || fresh.id !== sessionId ||
         fresh.openingPlaybackLocked || !['STARTED', 'IN_PROGRESS'].includes(fresh.status) ||
-        fresh.currentScenarioIndex !== currentScenarioIndex ||
-        (openingReturnState === 'scenario' && !fresh.scenarios[currentScenarioIndex]?.baseAudioUrl)) {
+        fresh.currentScenarioIndex !== currentScenarioIndex) {
+      throw new Error('No se pudo actualizar el audio de la conversación. Consulta el estado nuevamente.');
+    }
+    const scenario = fresh.scenarios[currentScenarioIndex];
+    const userId = initialIdentity?.userId ?? null;
+    const recovery = openingReturnState === 'scenario'
+      ? readActiveUploadRecovery(tabRecoveryStorage(), userId, sessionId, fresh, currentScenarioIndex)
+      : null;
+    if (scenario?.responses?.length) {
+      clearUploadRecovery(tabRecoveryStorage(), userId, sessionId, scenario.id);
+      // A concurrent confirmation may have committed while opening was
+      // being checked. Reload the authoritative assessment stage.
+      if (openingReturnState === 'scenario' && scenario.responses[0]?.sourceAudioUrl &&
+          !scenario.responses[0]?.selfScore) {
+        window.location.reload();
+        return;
+      }
+    }
+    if (!recovery && openingReturnState === 'scenario' && !scenario?.baseAudioUrl) {
       throw new Error('No se pudo actualizar el audio de la conversación. Consulta el estado nuevamente.');
     }
     setSession(fresh);
-    setPageState(openingReturnState);
-  }, [sessionId, currentScenarioIndex, openingReturnState]);
+    setReloadRecovery(recovery);
+    setPageState(recovery ? 'recover-upload' : openingReturnState);
+  }, [sessionId, currentScenarioIndex, openingReturnState, initialIdentity?.userId]);
 
   const stepLabels = openingEnabled ? ['Intro', 'Apertura', 'Escuchar', 'Grabar', 'Autoeval', 'Enviar'] : ['Intro', 'Escuchar', 'Grabar', 'Autoeval', 'Enviar'];
 
@@ -177,10 +195,8 @@ export function RoleplayClient({ sessionId, initialIdentity, openingEnabled = fa
           } else {
             const current = data.data.scenarios[currentIndex] as Scenario | undefined;
             const currentResponse = current?.responses?.[0];
-            const recovery = current && !currentResponse && !data.data.openingPlaybackLocked &&
-              ['STARTED', 'IN_PROGRESS'].includes(data.data.status)
-              ? readUploadRecovery(tabRecoveryStorage(), initialIdentity?.userId ?? null, sessionId, current.id)
-              : null;
+            const recovery = readActiveUploadRecovery(tabRecoveryStorage(),
+              initialIdentity?.userId ?? null, sessionId, data.data, currentIndex);
             if (currentResponse && current) {
               clearUploadRecovery(tabRecoveryStorage(), initialIdentity?.userId ?? null, sessionId, current.id);
             }
@@ -261,7 +277,7 @@ export function RoleplayClient({ sessionId, initialIdentity, openingEnabled = fa
         const uploadData = uploadAuthorization.data;
         const supabase = createSupabaseBrowserClient();
         if (!supabase) throw new Error('El servicio de almacenamiento no está configurado en este navegador');
-        if (userId && !openingEnabled) {
+        if (userId && !session.openingPlaybackLocked) {
           saveUploadRecovery(tabRecoveryStorage(), { userId, sessionId, scenarioId: scenario.id,
             path: uploadData.path, size: blob.size, durationSec, createdAt: Date.now() });
         }
@@ -328,16 +344,14 @@ export function RoleplayClient({ sessionId, initialIdentity, openingEnabled = fa
       audioSaveInFlight.current = false;
       setIsLoading(false);
     }
-  }, [sessionId, currentScenarioIndex, session, initialIdentity?.userId, pendingAudio, openingEnabled]);
+  }, [sessionId, currentScenarioIndex, session, initialIdentity?.userId, pendingAudio]);
 
   const handleReloadRecovery = useCallback(async () => {
-    if (!reloadRecovery || audioSaveInFlight.current) return;
+    if (pageState !== 'recover-upload' || !reloadRecovery || audioSaveInFlight.current) return;
     const scenario = session?.scenarios[currentScenarioIndex];
     const userId = initialIdentity?.userId ?? null;
-    if (!scenario || openingEnabled || session?.openingPlaybackLocked ||
-        !['STARTED', 'IN_PROGRESS'].includes(session?.status ?? '') ||
-        scenario.responses?.length || !userId) return;
-    const current = readUploadRecovery(tabRecoveryStorage(), userId, sessionId, scenario.id);
+    if (!scenario || !userId) return;
+    const current = readActiveUploadRecovery(tabRecoveryStorage(), userId, sessionId, session, currentScenarioIndex);
     if (!current || current.path !== reloadRecovery.path || current.createdAt !== reloadRecovery.createdAt) {
       setError('La recuperación ha expirado. Recarga la página para consultar el estado.');
       return;
@@ -360,7 +374,7 @@ export function RoleplayClient({ sessionId, initialIdentity, openingEnabled = fa
       audioSaveInFlight.current = false;
       setIsLoading(false);
     }
-  }, [reloadRecovery, session, currentScenarioIndex, initialIdentity?.userId, openingEnabled, sessionId]);
+  }, [reloadRecovery, session, currentScenarioIndex, initialIdentity?.userId, pageState, sessionId]);
 
   const handleSelfAssessmentComplete = useCallback(async (
     scores: {

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { clearUploadRecovery, readUploadRecovery, saveUploadRecovery, UPLOAD_RECOVERY_KEY, type UploadRecovery } from './reload-upload-recovery';
+import { clearUploadRecovery, readUploadRecovery, readActiveUploadRecovery, saveUploadRecovery, UPLOAD_RECOVERY_KEY, type UploadRecovery } from './reload-upload-recovery';
 const now = 1700000000000;
 const record: UploadRecovery = {userId:'user',sessionId:'session',scenarioId:'scenario',path:'responses/session/scenario/11111111-1111-4111-8111-111111111111.webm',size:123,durationSec:3,createdAt:now};
 function fixture(){
@@ -38,5 +38,40 @@ describe('tab upload recovery',()=>{
     expect(readUploadRecovery(unavailable,'user','session','scenario',now)).toBeNull();
     expect(()=>saveUploadRecovery(unavailable,record,now)).not.toThrow();
     expect(()=>clearUploadRecovery(unavailable,'user','session','scenario')).not.toThrow();
+  });
+});
+
+describe('recovery after authoritative opening refresh', () => {
+  const active = {id:'session', status:'IN_PROGRESS', currentScenarioIndex:0,
+    scenarios:[{id:'scenario', responses:[] as unknown[]}]};
+  it('offers a scoped hint only when opening is unlocked and the response is absent', () => {
+    const s=fixture();saveUploadRecovery(s,record,now);
+    expect(readActiveUploadRecovery(s,'user','session',active,0,now)).toEqual(record);
+    expect(readActiveUploadRecovery(s,'user','session',{...active,openingPlaybackLocked:false},0,now)).toEqual(record);
+  });
+  it('does not offer recovery through a locked opening or a stale stage', () => {
+    const s=fixture();saveUploadRecovery(s,record,now);
+    for(const session of [
+      {...active,openingPlaybackLocked:true},
+      {...active,id:'foreign'},
+      {...active,status:'INVITED'},
+      {...active,status:'SUBMITTED'},
+      {...active,status:'CANCELLED'},
+      {...active,status:'EXPIRED'},
+      {...active,currentScenarioIndex:1},
+      {...active,scenarios:[]},
+      {...active,scenarios:[{id:'scenario'}]},
+      {...active,scenarios:[{id:'scenario',responses:[{sourceAudioUrl:null}]}]},
+      {...active,scenarios:[{id:'foreign',responses:[]}]},
+    ]) expect(readActiveUploadRecovery(s,'user','session',session,0,now)).toBeNull();
+    expect(readActiveUploadRecovery(s,'user','session',active,-1,now)).toBeNull();
+    expect(readActiveUploadRecovery(s,'other','session',active,0,now)).toBeNull();
+    expect(readActiveUploadRecovery(s,'user','session',null,0,now)).toBeNull();
+    expect(s.entries.size).toBe(1);
+  });
+  it('does not restore an expired hint after opening completes', () => {
+    const s=fixture();saveUploadRecovery(s,record,now);
+    expect(readActiveUploadRecovery(s,'user','session',active,0,now+1800001)).toBeNull();
+    expect(s.entries.size).toBe(0);
   });
 });
