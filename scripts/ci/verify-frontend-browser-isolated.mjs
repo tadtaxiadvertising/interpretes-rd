@@ -5,8 +5,6 @@ import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
 import { networkInterfaces } from 'node:os';
 import { once } from 'node:events';
-import { mkdtemp, writeFile, rm } from 'node:fs/promises';
-import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { chromium } from 'playwright';
 
@@ -39,7 +37,6 @@ function toneWav(seconds,frequency){
 }
 const baseAudio=toneWav(2,440);
 let baseReads=0;
-let mediaTemp;
 const password='Synthetic-Auth-Compatibility-2026!';
 const anon='ci-synthetic-anon-key';
 const service='ci-synthetic-browser-service-key';
@@ -72,12 +69,11 @@ let browser;
 try{
   fixture.listen(18081,'127.0.0.1');
   await once(fixture,'listening');
-  mediaTemp=await mkdtemp('/tmp/ci-browser-media-');
-  const microphone=join(mediaTemp,'microphone.wav');
-  await writeFile(microphone,toneWav(8,660),{mode:0o600});
-  browser=await chromium.launch({headless:true,args:[
+  // Use full Chromium's new headless mode and its built-in synthetic
+  // audio device, avoiding the headless shell/file-capture combination.
+  // Permission remains explicitly scoped to the actual loopback page.
+  browser=await chromium.launch({channel:'chromium',headless:true,args:[
     '--use-fake-device-for-media-stream',
-    '--use-file-for-fake-audio-capture='+microphone,
   ]});
   const context=await browser.newContext({viewport:{width:1280,height:800},serviceWorkers:'block'});
   // Defence in depth in addition to network-none. No external browser traffic.
@@ -260,9 +256,13 @@ try{
 
   // Navigate to the actual compiled exercise using the real bound cookie.
   // CSP remains enforced; only the exact synthetic media request is fulfilled.
-  await context.grantPermissions(['microphone'],{origin});
-  await page.goto(origin+'/roleplays/'+ownSession,{waitUntil:'domcontentloaded'});
+  const exercise=await page.goto(origin+'/roleplays/'+ownSession,{waitUntil:'domcontentloaded'});
+  assert.equal(exercise.status(),200);
+  const mediaOrigin=new URL(page.url()).origin;
+  assert.ok(origins.has(mediaOrigin),'Roleplay must stay on the private loopback origin');
+  await context.grantPermissions(['microphone'],{origin:mediaOrigin});
   await heading('Synthetic scenario');
+  console.log('CI browser media: exercise loaded, microphone permission scoped to actual origin.');
   const gate=page.getByRole('button',{name:'Escucha el audio completo para continuar',exact:true});
   await gate.waitFor({state:'visible'});
   assert.equal(await gate.isDisabled(),true);
@@ -281,10 +281,65 @@ try{
   assert.ok(baseReads>0);
   await advance.click();
   await heading('Grabar tu respuesta');
+  console.log('CI browser media: native base playback ended and recording gate opened.');
+
+  // Independently exercise the same native browser APIs and constraints as
+  // Recorder before interacting with it. This is diagnostic, not a fallback:
+  // the real UI must still perform both recordings below. No API is replaced.
+  const capability=await page.evaluate(async()=>{
+    const knownNames=['NotAllowedError','NotFoundError','NotReadableError',
+      'OverconstrainedError','AbortError','SecurityError','TypeError',
+      'NotSupportedError','InvalidStateError','TimeoutError'];
+    let stage='permission',stream,recorder;
+    const state={secure:window.isSecureContext,permission:'unknown',policy:'unknown'};
+    const policy=document.permissionsPolicy??document.featurePolicy;
+    if(policy)state.policy=policy.allowsFeature('microphone')?'allowed':'denied';
+    try{
+      const permission=await navigator.permissions.query({name:'microphone'});
+      state.permission=permission.state;
+      stage='capture';
+      stream=await Promise.race([
+        navigator.mediaDevices.getUserMedia({audio:{
+          echoCancellation:true,noiseSuppression:true,autoGainControl:true,
+        }}),
+        new Promise((_,reject)=>setTimeout(()=>reject(new DOMException('Capture deadline','TimeoutError')),8000)),
+      ]);
+      const track=stream.getAudioTracks()[0];
+      if(!track||track.readyState!=='live')return {...state,ok:false,stage:'track',error:'NO_LIVE_TRACK'};
+      stage='recorder';
+      const mime=MediaRecorder.isTypeSupported('audio/webm;codecs=opus')?'audio/webm;codecs=opus':'audio/webm';
+      recorder=new MediaRecorder(stream,{mimeType:mime});
+      let bytes=0;
+      recorder.ondataavailable=event=>{bytes+=event.data.size;};
+      await new Promise((resolve,reject)=>{
+        const timer=setTimeout(()=>reject(new DOMException('Recorder deadline','TimeoutError')),5000);
+        recorder.onstop=()=>{clearTimeout(timer);resolve();};
+        recorder.onerror=()=>{clearTimeout(timer);reject(new DOMException('Recorder error','NotReadableError'));};
+        recorder.start(100);
+        setTimeout(()=>{if(recorder.state!=='inactive')recorder.stop();},700);
+      });
+      return {...state,ok:bytes>100,stage:'recorder',bytes};
+    }catch(error){
+      return {...state,ok:false,stage,error:knownNames.includes(error?.name)?error.name:'OTHER'};
+    }finally{
+      if(recorder&&recorder.state!=='inactive')recorder.stop();
+      stream?.getTracks().forEach(track=>track.stop());
+    }
+  });
+  // Fixed diagnostics: no URLs, labels, device IDs, tokens or raw errors.
+  console.log('CI browser media capability: '+JSON.stringify(capability));
+  assert.equal(capability.secure,true);
+  assert.equal(capability.permission,'granted');
+  assert.notEqual(capability.policy,'denied');
+  assert.equal(capability.ok,true,'Native synthetic microphone preflight failed');
 
   async function beginRecording(){
     await page.getByRole('button',{name:'Comenzar Grabación',exact:true}).click();
-    await page.getByText('Grabando en curso...',{exact:true}).waitFor({state:'visible'});
+    const recording=page.getByText('Grabando en curso...',{exact:true});
+    const rejected=page.getByText('Acceso al micrófono denegado. Permite el uso del micrófono en tu navegador.',{exact:true});
+    await recording.or(rejected).waitFor({state:'visible'});
+    assert.equal(await rejected.isVisible(),false,'Recorder UI reported a microphone error after native preflight');
+    assert.equal(await recording.isVisible(),true,'Recorder UI did not enter recording state');
   }
   async function verifyPreview(){
     await heading('Revisar tu respuesta');
@@ -336,5 +391,4 @@ try{
   if(browser)await browser.close();
   fixture.closeAllConnections();
   await new Promise(resolve=>fixture.close(resolve));
-  if(mediaTemp)await rm(mediaTemp,{recursive:true,force:true});
 }
