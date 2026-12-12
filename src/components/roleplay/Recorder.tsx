@@ -11,12 +11,14 @@ interface RecorderProps {
   durationLimitSec?: number | null;
   onSave: (audioUrl: string, durationSec: number, blob: Blob) => Promise<void>;
   isLoading?: boolean;
+  confirmationPending?: boolean;
 }
 
 export function Recorder({ 
   durationLimitSec, 
   onSave, 
-  isLoading 
+  isLoading,
+  confirmationPending = false,
 }: RecorderProps) {
   // A scenario without an explicit per-scenario limit still has the platform
   // maximum. Clamp here so the UI can never record more than the worker and
@@ -164,6 +166,7 @@ export function Recorder({
   }, []);
 
   const handleReRecord = () => {
+    if (confirmationPending || isUploading || isLoading) return;
     if (recordingUrlRef.current) URL.revokeObjectURL(recordingUrlRef.current);
     recordingUrlRef.current = '';
     setRecordingBlob(null);
@@ -345,10 +348,16 @@ export function Recorder({
             </div>
           </div>
 
+          {confirmationPending && (
+            <p role="status" className="text-sm text-amber-300">
+              Tu audio ya se subió. Pulsa Guardar y Continuar para confirmar la misma grabación sin volver a subirla.
+            </p>
+          )}
           <div className="flex gap-4">
             <button
               onClick={handleReRecord}
-              className="flex-1 py-4 rounded-xl font-bold border border-white/10 text-gray-300 hover:bg-white/5 transition-colors flex items-center justify-center gap-2"
+              disabled={confirmationPending || isUploading || isLoading}
+              className="flex-1 py-4 rounded-xl font-bold border border-white/10 text-gray-300 hover:bg-white/5 transition-colors flex items-center justify-center gap-2 disabled:opacity-50 disabled:cursor-not-allowed"
             >
               <RotateCcw size={20} />
               Volver a Grabar

@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback, useRef } from 'react';
 import { useRouter } from 'next/navigation';
 import { Loader2, AlertCircle, ChevronLeft, ChevronRight, X } from 'lucide-react';
 import { cn } from '@/lib/utils';
@@ -16,6 +16,7 @@ import { RoleplayProgress } from '@/components/roleplay/RoleplayProgress';
 import { RoleplayCompletion } from '@/components/roleplay/RoleplayCompletion';
 import { hasCompleteRoleplaySelfAssessment } from '@/lib/roleplay/self-assessment';
 import { retryAudioConfirmation } from '@/lib/roleplay/retry-audio-confirmation';
+import { findPendingAudioConfirmation, type PendingAudioConfirmation } from '@/lib/roleplay/pending-audio-confirmation';
 
 type PageState = 'loading' | 'intro' | 'opening' | 'scenario' | 'recording' | 'review' | 'self-assessment' | 'completion' | 'error';
 
@@ -89,6 +90,8 @@ export function RoleplayClient({ sessionId, initialIdentity, openingEnabled = fa
   const [error, setError] = useState<string | null>(null);
   const [accessErrorStatus, setAccessErrorStatus] = useState<number | null>(null);
   const [isLoading, setIsLoading] = useState(false);
+  const [pendingAudio, setPendingAudio] = useState<PendingAudioConfirmation | null>(null);
+  const audioSaveInFlight = useRef(false);
   const [completedScenarios, setCompletedScenarios] = useState<number[]>([]);
   const [scenarioResponses, setScenarioResponses] = useState<Record<string, {
     audioUrl: string;
@@ -224,43 +227,42 @@ export function RoleplayClient({ sessionId, initialIdentity, openingEnabled = fa
     const scenario = session.scenarios[currentScenarioIndex];
     if (!scenario) return;
 
+    if (audioSaveInFlight.current) throw new Error('La grabación se está guardando.');
+    audioSaveInFlight.current = true;
     setIsLoading(true);
     setError(null);
     try {
-      // Ask the server to authorize this exact candidate/session/scenario and
-      // issue a one-object upload token. Audio bytes never pass through Next.js.
-      const uploadAuthorization = await createRoleplayResponseUpload({
-        sessionId,
-        scenarioId: scenario.id,
-        mimeType: blob.type || 'audio/webm',
-        size: blob.size,
-      });
-      if (!uploadAuthorization.success || !uploadAuthorization.data) {
-        throw new Error(uploadAuthorization.error || 'No se pudo autorizar la grabación');
+      const durationSec = Math.max(0, Math.round(duration));
+      const userId = initialIdentity?.userId ?? null;
+      let pending = findPendingAudioConfirmation(pendingAudio, sessionId, scenario.id, userId, blob, durationSec);
+      if (!pending) {
+        const uploadAuthorization = await createRoleplayResponseUpload({
+          sessionId,
+          scenarioId: scenario.id,
+          mimeType: blob.type || 'audio/webm',
+          size: blob.size,
+        });
+        if (!uploadAuthorization.success || !uploadAuthorization.data) {
+          throw new Error(uploadAuthorization.error || 'No se pudo autorizar la grabación');
+        }
+        const uploadData = uploadAuthorization.data;
+        const supabase = createSupabaseBrowserClient();
+        if (!supabase) throw new Error('El servicio de almacenamiento no está configurado en este navegador');
+        const { error: uploadError } = await supabase.storage
+          .from('roleplay-audio')
+          .uploadToSignedUrl(uploadData.path, uploadData.token, blob,
+            { contentType: blob.type || 'audio/webm', upsert: false });
+        if (uploadError) throw new Error('No se pudo subir la grabación. Comprueba tu conexión e inténtalo de nuevo.');
+        // Keep only the acknowledged upload, not its signed upload token.
+        pending = { sessionId, scenarioId: scenario.id, userId, blob, path: uploadData.path, durationSec };
+        setPendingAudio(pending);
       }
-      const uploadData = uploadAuthorization.data;
-
-      const supabase = createSupabaseBrowserClient();
-      if (!supabase) throw new Error('El servicio de almacenamiento no está configurado en este navegador');
-
-      const { error: uploadError } = await supabase.storage
-        .from('roleplay-audio')
-        .uploadToSignedUrl(
-          uploadData.path,
-          uploadData.token,
-          blob,
-          { contentType: blob.type || 'audio/webm', upsert: false }
-        );
-      if (uploadError) throw new Error('No se pudo subir la grabación. Comprueba tu conexión e inténtalo de nuevo.');
-
-      // Confirmation re-checks ownership, scenario order, and object existence
-      // before the response becomes immutable and eligible for evaluation.
       const confirmationInput = {
         sessionId,
         scenarioId: scenario.id,
-        recordedAudioUrl: uploadData.path,
-        sourceAudioPath: uploadData.path,
-        durationSec: Math.max(0, Math.round(duration)),
+        recordedAudioUrl: pending.path,
+        sourceAudioPath: pending.path,
+        durationSec: pending.durationSec,
       };
       // If the response is lost after a commit, the same path is an
       // idempotent replay. Do not request another token or upload again.
@@ -289,14 +291,16 @@ export function RoleplayClient({ sessionId, initialIdentity, openingEnabled = fa
           notes: prev[scenario.id]?.notes ?? '',
         }
       }));
+      setPendingAudio(null);
       setPageState('self-assessment');
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to save response');
       throw err;
     } finally {
+      audioSaveInFlight.current = false;
       setIsLoading(false);
     }
-  }, [sessionId, currentScenarioIndex, session]);
+  }, [sessionId, currentScenarioIndex, session, initialIdentity?.userId, pendingAudio]);
 
   const handleSelfAssessmentComplete = useCallback(async (
     scores: {
@@ -534,6 +538,9 @@ export function RoleplayClient({ sessionId, initialIdentity, openingEnabled = fa
               durationLimitSec={currentScenario.durationLimitSec}
               onSave={handleScenarioAudioSave}
               isLoading={isLoading}
+              confirmationPending={pendingAudio?.sessionId === sessionId &&
+                pendingAudio.scenarioId === currentScenario.id &&
+                pendingAudio.userId === (initialIdentity?.userId ?? null)}
             />
           )}
 
