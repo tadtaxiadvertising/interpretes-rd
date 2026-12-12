@@ -62,7 +62,7 @@ query -c "INSERT INTO public.roleplay_audio_jobs(id,session_id,scenario_id,sourc
 echo 'CI worker runtime: disposable PostgreSQL and reviewed queue migration prepared.'
 # Share only the network namespace of the network-none PostgreSQL container.
 # The worker, fixture server and DB communicate through private loopback.
-timeout --kill-after=5s 100s docker --host unix:///var/run/docker.sock run --rm -i --pull=never \
+timeout --kill-after=5s 130s docker --host unix:///var/run/docker.sock run --rm -i --pull=never \
  --name "$worker_name" --network "container:$pg_name" --read-only --no-healthcheck \
  --tmpfs /tmp:rw,nosuid,nodev,size=32m,mode=1777 --cap-drop=ALL --security-opt=no-new-privileges \
  --pids-limit=128 --memory=768m --cpus=2 \
@@ -71,4 +71,4 @@ timeout --kill-after=5s 100s docker --host unix:///var/run/docker.sock run --rm 
  -e NEXT_PUBLIC_SUPABASE_URL=http://127.0.0.1:18081 \
  -e SUPABASE_SERVICE_ROLE_KEY=ci-synthetic-storage-key-not-production \
  --entrypoint node "$worker_image" --input-type=module - < scripts/ci/verify-worker-runtime-isolated.mjs
-[[ "$(query -Atc "SELECT status::text FROM public.roleplay_audio_jobs WHERE id='ci-job'")" == COMPLETED ]]
+[[ "$(query -Atc "SELECT status::text||':'||attempts FROM public.roleplay_audio_jobs WHERE id='ci-job'")" == COMPLETED:2 ]]
