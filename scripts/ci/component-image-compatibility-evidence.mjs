@@ -11,6 +11,28 @@ const result = (status, completed = 0) => Object.freeze({
   status, completed, required: 8, deploymentAuthorized: false, rollbackAuthorized: false,
 });
 
+const scopeFields = ['scopeId', 'schemaDigest', 'configDigest', 'environment'];
+const imageFields = ['component', 'buildId', 'imageDigest'];
+const receiptFields = [...scopeFields, 'receiptId', 'selection', 'observed', 'checks'];
+
+function exactRecord(value, keys) {
+  if (!value || typeof value !== 'object' || Object.getPrototypeOf(value) !== Object.prototype)
+    return false;
+  const descriptors = Object.getOwnPropertyDescriptors(value);
+  return Reflect.ownKeys(descriptors).length === keys.length && keys.every(key =>
+    Object.hasOwn(descriptors, key) && Object.hasOwn(descriptors[key], 'value') &&
+    descriptors[key].enumerable);
+}
+
+function exactReceiptArray(value) {
+  if (!Array.isArray(value) || Object.getPrototypeOf(value) !== Array.prototype) return false;
+  const descriptors = Object.getOwnPropertyDescriptors(value);
+  return descriptors.length?.value === 8 && Reflect.ownKeys(descriptors).length === 9 &&
+    Array.from({ length: 8 }, (_, i) => String(i)).every(key =>
+      Object.hasOwn(descriptors, key) && Object.hasOwn(descriptors[key], 'value') &&
+      descriptors[key].enumerable);
+}
+
 /**
  * Accept only a complete set of eight exact old/new image combinations under
  * the same synthetic schema and configuration scope. Receipt claims must be
@@ -19,9 +41,10 @@ const result = (status, completed = 0) => Object.freeze({
  */
 export function inspectComponentCompatibilityMatrix(input) {
   try {
-    if (!input || !exactHex(input.scopeId, 64) || !digest(input.schemaDigest) ||
+    if (!exactRecord(input, [...scopeFields, 'images', 'receipts']) ||
+        !exactHex(input.scopeId, 64) || !digest(input.schemaDigest) ||
         !digest(input.configDigest) || input.environment !== 'isolated-synthetic' ||
-        !input.images || !Array.isArray(input.receipts) || input.receipts.length !== 8)
+        !exactRecord(input.images, components) || !exactReceiptArray(input.receipts))
       return result('UNRESOLVED');
 
     const imageMap = new Map();
@@ -30,10 +53,10 @@ export function inspectComponentCompatibilityMatrix(input) {
     const cohortBuildIds = new Map();
     for (const component of components) {
       const pair = input.images[component];
-      if (!pair || !pair.previous || !pair.candidate) return result('UNRESOLVED');
+      if (!exactRecord(pair, ['previous', 'candidate'])) return result('UNRESOLVED');
       for (const version of ['previous', 'candidate']) {
         const image = pair[version];
-        if (image.component !== component || !exactHex(image.buildId, 40) ||
+        if (!exactRecord(image, imageFields) || image.component !== component || !exactHex(image.buildId, 40) ||
             !digest(image.imageDigest) || imageDigests.has(image.imageDigest))
           return result('UNRESOLVED');
         if (cohortBuildIds.has(version) && cohortBuildIds.get(version) !== image.buildId)
@@ -47,11 +70,11 @@ export function inspectComponentCompatibilityMatrix(input) {
     const combinations = new Set();
     const receiptIds = new Set();
     for (const receipt of input.receipts) {
-      if (!receipt || !exactHex(receipt.receiptId, 64) || receiptIds.has(receipt.receiptId) ||
+      if (!exactRecord(receipt, receiptFields) || !exactHex(receipt.receiptId, 64) || receiptIds.has(receipt.receiptId) ||
           receipt.scopeId !== input.scopeId || receipt.schemaDigest !== input.schemaDigest ||
           receipt.configDigest !== input.configDigest || receipt.environment !== input.environment ||
-          !receipt.selection || !receipt.observed || !receipt.checks ||
-          Object.keys(receipt.checks).length !== requiredChecks.length)
+          !exactRecord(receipt.selection, components) || !exactRecord(receipt.observed, components) ||
+          !exactRecord(receipt.checks, requiredChecks))
         return result('UNRESOLVED');
       const bits = [];
       for (const component of components) {
@@ -59,7 +82,7 @@ export function inspectComponentCompatibilityMatrix(input) {
         if (version !== 'previous' && version !== 'candidate') return result('UNRESOLVED');
         const expected = imageMap.get(component + '/' + version);
         const actual = receipt.observed[component];
-        if (!actual || actual.component !== component || actual.buildId !== expected.buildId ||
+        if (!exactRecord(actual, imageFields) || actual.component !== component || actual.buildId !== expected.buildId ||
             actual.imageDigest !== expected.imageDigest) return result('UNRESOLVED');
         bits.push(version === 'candidate' ? '1' : '0');
       }
