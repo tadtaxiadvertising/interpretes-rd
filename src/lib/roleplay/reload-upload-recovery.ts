@@ -56,3 +56,27 @@ export function tabRecoveryStorage(): RecoveryStorage | null {
   try { return typeof window === 'undefined' ? null : window.sessionStorage; }
   catch { return null; }
 }
+
+
+type RecoverySession = Readonly<{
+  id: string;
+  status: string;
+  openingPlaybackLocked?: boolean;
+  currentScenarioIndex: number;
+  scenarios: readonly { id: string; responses?: readonly unknown[] }[];
+}>;
+
+/** Only offer a hint after an authorized session read, never as proof of
+ * opening completion or permission. In bilingual mode the caller must first
+ * finish the opening flow and refresh the authoritative session. */
+export function readActiveUploadRecovery(storage: RecoveryStorage | null, userId: string | null,
+  sessionId: string, session: RecoverySession | null, expectedIndex: number, now = Date.now()): UploadRecovery | null {
+  if (!session || session.id !== sessionId ||
+      !['STARTED', 'IN_PROGRESS'].includes(session.status) ||
+      (session.openingPlaybackLocked !== undefined && session.openingPlaybackLocked !== false) ||
+      !Number.isSafeInteger(expectedIndex) || expectedIndex < 0 ||
+      session.currentScenarioIndex !== expectedIndex || !Array.isArray(session.scenarios)) return null;
+  const scenario = session.scenarios[expectedIndex];
+  if (!scenario || !Array.isArray(scenario.responses) || scenario.responses.length !== 0) return null;
+  return readUploadRecovery(storage, userId, sessionId, scenario.id, now);
+}
