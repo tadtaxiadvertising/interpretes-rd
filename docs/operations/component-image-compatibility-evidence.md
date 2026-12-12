@@ -251,3 +251,8 @@ El validador final exige ahora una única revisión Git para los tres componente
 ## Contrato exacto de datos de la matriz
 
 El validador final exige registros planos con propiedades de datos propias, enumerables y exactamente las claves del contrato; el arreglo de ocho recibos debe ser denso y sin propiedades adicionales. Rechaza metadatos imprevistos, propiedades heredadas, símbolos, prototipos personalizados y accessors sin invocar sus getters ordinarios. Conserva el formato de fixtures válidos y el estado REVIEW_ONLY sin autorización. No es un sandbox para objetos Proxy hostiles, ni autentica documentos ya parseados; emplear datos JSON de canales independientes. Se añaden 16 casos de regresión. CI pendiente; no modifica aplicaciones, esquema, despliegue ni rollback.
+
+
+## Vinculación del resultado al plan aprobado
+
+`inspectPlannedCompatibility(input, approvedScopeId, matrix)` reconstruye el plan desde los seis comprobantes y datos esperados independientes, exige el scope previamente aprobado, aplica el validador completo y contrasta scope, esquema, configuración, entorno y las seis identidades declaradas con el plan. Una matriz internamente coherente de otro ensayo queda bloqueada. No genera comprobaciones PASS ni autentica la aprobación, los recibos o las observaciones. Los fixtures son sintéticos; no se inicia Docker ni se autoriza despliegue o rollback. Once casos de integración añadidos al test del planificador; CI pendiente.
