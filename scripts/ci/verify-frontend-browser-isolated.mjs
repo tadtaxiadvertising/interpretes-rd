@@ -62,7 +62,16 @@ try{
   const admin=page.getByRole('button',{name:'Administrador',exact:true});
   const interpreter=page.getByRole('button',{name:'Intérprete',exact:true});
   const submit=page.getByRole('button',{name:'Iniciar sesión',exact:true});
-  const alert=page.getByRole('alert');
+  // Next.js also renders a route-announcer with role=alert. Match
+  // the precise authentication message rather than choosing an index
+  // or accepting an unrelated alert.
+  const authAlert=message=>page.getByRole('alert').filter({hasText:message});
+  async function expectAuthAlert(message){
+    const alert=authAlert(message);
+    await alert.waitFor({state:'visible'});
+    assert.equal(await alert.count(),1);
+    assert.equal((await alert.innerText()).trim(),message);
+  }
   async function heading(name){
     await page.getByRole('heading',{name,exact:true}).waitFor({state:'visible'});
   }
@@ -97,14 +106,12 @@ try{
   }
   assert.equal(await protectedStatus(),401);
   await login('incorrect-password');
-  await alert.waitFor({state:'visible'});
-  assert.match(await alert.innerText(),/Credenciales inválidas/);
+  await expectAuthAlert('Credenciales inválidas o error de autenticación.');
   assert.ok(!(await session())?.user?.id);
   await admin.click();
   await heading('Portal de Administración');
   await login(password);
-  await alert.waitFor({state:'visible'});
-  assert.match(await alert.innerText(),/no corresponden al portal seleccionado/);
+  await expectAuthAlert('Estas credenciales no corresponden al portal seleccionado.');
   assert.ok(!(await session())?.user?.id);
   assert.equal(await protectedStatus(),401);
   await interpreter.click();
