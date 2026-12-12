@@ -182,6 +182,10 @@ INSERT INTO public.recruitment_candidates(id,name,email) VALUES
  (910002,'Other Synthetic Candidate','ci-browser-other@example.test');
 INSERT INTO public.recruitment_applications(id,candidate_id,updated_at) VALUES
  ('ci-browser-application-own',910001,now()),('ci-browser-application-other',910002,now());
+UPDATE public.recruitment_applications SET status='ROLEPLAY_IN_PROGRESS',"currentStep"='ROLEPLAY'
+ WHERE id='ci-browser-application-own';
+UPDATE public.recruitment_applications SET status='ROLEPLAY_PENDING',"currentStep"='ROLEPLAY'
+ WHERE id='ci-browser-application-other';
 INSERT INTO public.roleplay_sessions(id,recruitment_candidate_id,base_audio_url,status,updated_at) VALUES
  ('ci-browser-roleplay-own',910001,'https://kzbkygppplknynrwmtmf.supabase.co/__ci_synthetic__/base.wav','INVITED',now()),
  ('ci-browser-roleplay-foreign',910002,'https://audio.example.test/ci-foreign.webm','INVITED',now());
@@ -200,7 +204,7 @@ browser_version="$(node -p "require('./package-lock.json').packages['node_module
 browser_image="$(docker_local image inspect --format '{{.Id}}' "mcr.microsoft.com/playwright:v$browser_version-noble")"
 [[ "$browser_image" =~ ^sha256:[a-f0-9]{64}$ ]]
 [[ "$(docker_local image inspect --format '{{len .Config.Volumes}}' "$browser_image")" == 0 ]]
-timeout --kill-after=5s 300s docker --host unix:///var/run/docker.sock run --rm --pull=never \
+timeout --kill-after=5s 360s docker --host unix:///var/run/docker.sock run --rm --pull=never \
  --name "$browser_name" --network "container:$pg_name" --read-only --no-healthcheck \
  --user pwuser --workdir /fixture --shm-size=256m \
  --tmpfs /tmp:rw,nosuid,nodev,size=256m,mode=1777 \
@@ -263,22 +267,52 @@ docker_local stop --time 10 "$worker_name" >/dev/null
 docker_local rm -v "$worker_name" >/dev/null
 conversion_worker_created=false
 conversion_control POST "$processed_path"
+assessment_control() {
+ docker_local exec "$frontend_name" node -e '
+ const method=process.argv[1];
+ const headers={apikey:"ci-synthetic-browser-worker-key",authorization:"Bearer ci-synthetic-browser-worker-key"};
+ if(method==="POST")headers["content-type"]="application/json";
+ fetch("http://127.0.0.1:18081/__ci_assessment_control",{method,headers,
+   ...(method==="POST"?{body:JSON.stringify({phase:"ASSESSMENT_PERSISTED"})}:{}),signal:AbortSignal.timeout(2000)})
+   .then(r=>{if(r.status!==200)process.exitCode=1}).catch(()=>{process.exitCode=1});
+ ' "$1"
+}
+assessment_ready=false
+for _ in $(seq 1 45); do
+ kill -0 "$browser_pid" 2>/dev/null || { wait "$browser_pid"; exit 1; }
+ if assessment_control GET >/dev/null 2>&1; then assessment_ready=true; break; fi
+ sleep 1
+done
+[[ "$assessment_ready" == true ]]
+[[ "$(query "SELECT count(*) FROM public.roleplay_sessions s JOIN public.roleplay_access a ON a.session_id=s.id JOIN public.recruitment_applications p ON p.candidate_id=s.recruitment_candidate_id JOIN public.roleplay_scenarios sc ON sc.session_id=s.id JOIN public.roleplay_responses r ON r.scenario_id=sc.id WHERE s.id='ci-browser-roleplay-own' AND s.status='IN_PROGRESS' AND s.current_scenario_index=1 AND s.submitted_at IS NULL AND a.used_at IS NULL AND p.status='ROLEPLAY_IN_PROGRESS' AND p.\"currentStep\"='ROLEPLAY' AND p.version=0 AND r.\"selfScore\"::jsonb=jsonb_build_object('protocol',8,'interpretation',9,'language',7,'service',10,'technical',6,'criticalError',false) AND r.self_notes='CI synthetic assessment: review complete.'")" == 1 ]]
+[[ "$(query "SELECT count(*) FROM public.recruitment_events WHERE application_id IN ('ci-browser-application-own','ci-browser-application-other')")" == 0 ]]
+echo 'CI browser submission: assessed but not yet submitted; invitation and pipeline unchanged.'
+assessment_control POST
 wait "$browser_pid"
 browser_pid=""
 echo 'CI browser conversion: committed READY/COMPLETED with one attempt and graceful worker exit.'
 [[ "$(query "SELECT count(*) FROM public.rbac_users WHERE id='ci-browser-user' AND role='INTERPRETER'")" == 1 ]]
 [[ "$(query "SELECT count(*) FROM public.user_profiles")" == 0 ]]
 [[ "$(query "SELECT count(*) FROM public.rbac_users WHERE id='ci-browser-candidate-user' AND role='INTERPRETER'")" == 1 ]]
-[[ "$(query "SELECT count(*) FROM public.roleplay_sessions s JOIN public.roleplay_access a ON a.session_id=s.id WHERE s.id='ci-browser-roleplay-own' AND s.status='IN_PROGRESS' AND s.current_scenario_index=0 AND a.started_at IS NOT NULL AND a.validated_at>=a.started_at AND a.used_at IS NULL")" == 1 ]]
+[[ "$(query "SELECT count(*) FROM public.roleplay_sessions s JOIN public.roleplay_access a ON a.session_id=s.id WHERE s.id='ci-browser-roleplay-own' AND s.status='SUBMITTED' AND s.current_scenario_index=1 AND s.submitted_at IS NOT NULL AND s.evaluator_id IS NULL AND s.qa_score_id IS NULL AND a.started_at IS NOT NULL AND a.validated_at>=a.started_at AND a.used_at>=s.submitted_at")" == 1 ]]
 [[ "$(query "SELECT count(*) FROM public.roleplay_sessions s JOIN public.roleplay_access a ON a.session_id=s.id WHERE s.id='ci-browser-roleplay-foreign' AND s.status='INVITED' AND a.started_at IS NULL AND a.validated_at IS NULL AND a.used_at IS NULL")" == 1 ]]
 [[ "$(query "SELECT count(*) FROM public.roleplay_responses WHERE scenario_id='ci-browser-scenario-foreign'")" == 0 ]]
 [[ "$(query "SELECT count(*) FROM public.roleplay_responses r JOIN public.roleplay_audio_jobs j ON j.scenario_id=r.scenario_id AND j.source_audio_path=r.source_audio_path WHERE r.scenario_id='ci-browser-scenario-own' AND r.audio_status='READY' AND r.duration_sec=3 AND r.submitted_at IS NOT NULL AND r.processed_audio_path IS NOT NULL AND r.processing_error IS NULL AND j.session_id='ci-browser-roleplay-own' AND j.status='COMPLETED' AND j.attempts=1 AND j.locked_at IS NULL AND j.locked_by IS NULL AND j.completed_at IS NOT NULL AND r.source_audio_path ~ '^responses/ci-browser-roleplay-own/ci-browser-scenario-own/[a-f0-9-]{36}[.]webm$'")" == 1 ]]
 [[ "$(query "SELECT count(*) FROM public.roleplay_responses WHERE scenario_id='ci-browser-scenario-own'")" == 1 ]]
+[[ "$(query "SELECT count(*) FROM public.roleplay_responses r WHERE r.scenario_id='ci-browser-scenario-own' AND r.\"selfScore\"::jsonb=jsonb_build_object('protocol',8,'interpretation',9,'language',7,'service',10,'technical',6,'criticalError',false) AND r.self_notes='CI synthetic assessment: review complete.' AND r.processed_audio_path='$processed_path'")" == 1 ]]
+[[ "$(query "SELECT count(*) FROM public.recruitment_applications WHERE id='ci-browser-application-own' AND status='ROLEPLAY_REVIEW' AND \"currentStep\"='ROLEPLAY_REVIEW' AND version=1 AND last_actor_id='910001'")" == 1 ]]
+[[ "$(query "SELECT count(*) FROM public.recruitment_events WHERE application_id='ci-browser-application-own' AND event_type='ROLEPLAY_SUBMITTED' AND from_status='ROLEPLAY_IN_PROGRESS' AND to_status='ROLEPLAY_REVIEW' AND actor_type='candidate' AND actor_id='910001'")" == 1 ]]
+[[ "$(query "SELECT count(*) FROM public.recruitment_events WHERE application_id IN ('ci-browser-application-own','ci-browser-application-other')")" == 1 ]]
+[[ "$(query "SELECT count(*) FROM public.recruitment_applications WHERE id='ci-browser-application-other' AND status='ROLEPLAY_PENDING' AND \"currentStep\"='ROLEPLAY' AND version=0")" == 1 ]]
+[[ "$(query "SELECT count(*) FROM public.recruitment_candidates WHERE id IN (910001,910002) AND result_roleplay IS NULL")" == 2 ]]
+[[ "$(query "SELECT count(*) FROM public.notifications")" == 0 ]]
 [[ "$(query "SELECT count(*) FROM public.roleplay_audio_jobs")" == 2 ]]
 query "BEGIN; DELETE FROM public.roleplay_sessions WHERE id IN ('ci-browser-roleplay-own','ci-browser-roleplay-foreign'); DELETE FROM public.recruitment_candidates WHERE id IN (910001,910002); DELETE FROM public.rbac_users WHERE id IN ('ci-browser-user','ci-browser-candidate-user'); COMMIT;"
 [[ "$(query "SELECT count(*) FROM public.recruitment_candidates WHERE id IN (910001,910002)")" == 0 ]]
+[[ "$(query "SELECT count(*) FROM public.recruitment_applications WHERE id IN ('ci-browser-application-own','ci-browser-application-other')")" == 0 ]]
+[[ "$(query "SELECT count(*) FROM public.recruitment_events WHERE application_id IN ('ci-browser-application-own','ci-browser-application-other')")" == 0 ]]
 [[ "$(query "SELECT count(*) FROM public.roleplay_access WHERE id IN ('ci-browser-access-own','ci-browser-access-foreign')")" == 0 ]]
-echo 'CI roleplay entry: own audio READY with exactly one COMPLETED job; invitation not consumed; foreign invitation unchanged; fixtures removed.'
+echo 'CI roleplay entry: own audio READY, assessment persisted, invitation consumed at submission, one review event; foreign invitation unchanged; fixtures removed.'
 [[ "$(query "SELECT count(*) FROM public.rbac_users")" == 0 ]]
 [[ "$(query "SELECT count(*) FROM public.roleplay_audio_jobs")" == 1 ]]
 [[ "$(query "SELECT count(*) FROM public.roleplay_responses WHERE scenario_id='ci-browser-scenario-own'")" == 0 ]]
