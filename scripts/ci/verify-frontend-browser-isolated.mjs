@@ -46,6 +46,16 @@ const objectPattern=/^responses\/ci-browser-roleplay-own\/ci-browser-scenario-ow
 const uploadToken='ci-synthetic-one-object-upload';
 const playbackToken='ci-synthetic-one-object-playback';
 let authorizedPath,storedBytes,uploadSigns=0,uploads=0,infos=0,confirmationSigns=0,readSigns=0;
+const workerKey='ci-synthetic-browser-worker-key';
+let conversionReady=false,committed=false,processedPath,processedBytes,workerReads=0,workerWrites=0,mp3Signs=0,mp3Reads=0;
+function requireWorker(req){
+  assert.equal(req.headers.apikey,workerKey);
+  assert.equal(req.headers.authorization,'Bearer '+workerKey);
+}
+function validProcessedPath(path){
+  return typeof authorizedPath==='string'&&path.startsWith(authorizedPath.slice(0,-5)+'.')&&
+    /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}\.mp3$/.test(path.slice(authorizedPath.length-4));
+}
 async function bodyBytes(req,limit){
   const chunks=[];let size=0;
   for await(const chunk of req){size+=chunk.length;assert.ok(size<=limit);chunks.push(chunk);}
@@ -75,6 +85,19 @@ const fixture=createServer(async(req,res)=>{
   try{
     const url=new URL(req.url,'http://127.0.0.1:18081');
     assert.ok(req.url.startsWith('/')&&!req.url.startsWith('//'));
+    if(url.pathname==='/__ci_conversion_control'){
+      requireWorker(req);
+      if(req.method==='GET'){
+        res.writeHead(conversionReady?200:425).end();return;
+      }
+      if(req.method==='POST'){
+        assert.ok(conversionReady&&!committed&&processedBytes);
+        const data=JSON.parse((await bodyBytes(req,8192)).toString());
+        assert.deepEqual(data,{path:processedPath});
+        committed=true;res.writeHead(200).end();return;
+      }
+      throw Error('Unsupported control operation');
+    }
     if(!url.pathname.startsWith('/auth/v1/')&&!url.pathname.startsWith('/storage/v1/')){
       forwardFrontend(req,res);return;
     }
@@ -85,6 +108,31 @@ const fixture=createServer(async(req,res)=>{
       const signing='upload/sign/roleplay-audio/';
       const info='info/roleplay-audio/';
       const playback='sign/roleplay-audio/';
+      const rawPrefix='roleplay-audio/';
+      if(req.method==='GET'&&[rawPrefix+authorizedPath,'authenticated/'+rawPrefix+authorizedPath].includes(relative)){
+        requireWorker(req);assert.ok(conversionReady&&storedBytes);
+        assert.equal(workerReads,0);workerReads++;
+        res.writeHead(200,{'content-type':'audio/webm','content-length':String(storedBytes.length)}).end(storedBytes);return;
+      }
+      if(req.method==='POST'&&relative.startsWith(rawPrefix)){
+        requireWorker(req);assert.ok(conversionReady&&storedBytes&&workerReads===1);
+        const path=relative.slice(rawPrefix.length);
+        assert.ok(validProcessedPath(path));
+        assert.equal(req.headers['content-type'],'audio/mpeg');
+        assert.equal(req.headers['x-upsert'],'false');
+        assert.equal(processedBytes,undefined);
+        processedBytes=await bodyBytes(req,2*1024*1024);
+        assert.ok(processedBytes.length>100);
+        processedPath=path;workerWrites++;
+        res.writeHead(200).end(JSON.stringify({Key:rawPrefix+path}));return;
+      }
+      if(req.method==='GET'&&relative.startsWith(playback)){
+        assert.ok(committed&&processedBytes);
+        assert.equal(relative.slice(playback.length),processedPath);
+        assert.equal(url.searchParams.get('token'),playbackToken);
+        mp3Reads++;
+        res.writeHead(200,{'content-type':'audio/mpeg','content-length':String(processedBytes.length),'cache-control':'no-store'}).end(processedBytes);return;
+      }
       if(req.method==='POST'&&relative.startsWith(signing)){
         requireService(req);
         const path=relative.slice(signing.length);
@@ -124,11 +172,18 @@ const fixture=createServer(async(req,res)=>{
         res.writeHead(200).end(JSON.stringify({id:'ci-audio-object',name:authorizedPath,metadata:{size:storedBytes.length,mimetype:'audio/webm'}}));return;
       }
       if(req.method==='POST'&&relative.startsWith(playback)){
-        requireService(req);assert.equal(relative.slice(playback.length),authorizedPath);assert.ok(storedBytes);
+        requireService(req);
+        const path=relative.slice(playback.length);
         const data=JSON.parse((await bodyBytes(req,8192)).toString());
-        assert.ok([604800,3600].includes(data.expiresIn));
-        if(data.expiresIn===604800)confirmationSigns++;else readSigns++;
-        res.writeHead(200).end(JSON.stringify({signedURL:'/object/sign/roleplay-audio/'+authorizedPath+'?token='+playbackToken}));return;
+        if(path===authorizedPath){
+          assert.ok(storedBytes);assert.ok(!committed);
+          assert.ok([604800,3600].includes(data.expiresIn));
+          if(data.expiresIn===604800)confirmationSigns++;else readSigns++;
+        }else{
+          assert.equal(path,processedPath);assert.ok(processedBytes);
+          assert.equal(data.expiresIn,3600);mp3Signs++;
+        }
+        res.writeHead(200).end(JSON.stringify({signedURL:'/object/sign/roleplay-audio/'+path+'?token='+playbackToken}));return;
       }
     }
     if(req.method==='POST'&&url.pathname==='/auth/v1/token'&&url.searchParams.get('grant_type')==='password'){
@@ -487,6 +542,64 @@ try{
   assert.equal(confirmationSigns,1);
   assert.ok(readSigns>=2);
   console.log('CI browser media: actual UI upload, object metadata, confirmation and reload verified; bytes='+storedBytes.length+' sha256='+createHash('sha256').update(storedBytes).digest('hex'));
+  // Release the external CI supervisor only after the browser proved the
+  // upload and resume contract. It checks PENDING before starting the image
+  // and signals completion only after checking the committed database row.
+  conversionReady=true;
+  const deadline=Date.now()+65000;
+  while(!committed&&Date.now()<deadline)await delay(100);
+  assert.equal(committed,true,'Worker completion was not verified by CI supervisor');
+  assert.equal(workerReads,1);
+  assert.equal(workerWrites,1);
+  const converted=(await read(ownSession,200)).data;
+  assert.equal(converted.status,'IN_PROGRESS');
+  assert.equal(converted.currentScenarioIndex,0);
+  assert.equal(converted.scenarios[0].responses.length,1);
+  const mp3Url=origin+'/storage/v1/object/sign/roleplay-audio/'+processedPath+'?token='+playbackToken;
+  assert.equal(converted.scenarios[0].responses[0].sourceAudioUrl,mp3Url);
+  assert.equal(converted.scenarios[0].responses[0].durationSec,3);
+  // SelfAssessment does not expose a playback control. Decode the URL
+  // returned by the actual authorized endpoint using native browser audio.
+  const downloaded=await page.evaluate(async url=>{
+    const result=await fetch(url,{cache:'no-store',signal:AbortSignal.timeout(5000)});
+    if(!result.ok||result.headers.get('content-type')!=='audio/mpeg')throw Error('MP3 playback fetch failed');
+    const bytes=await result.arrayBuffer();
+    const digest=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',bytes)),b=>b.toString(16).padStart(2,'0')).join('');
+    const audio=document.createElement('audio');
+    audio.id='ci-converted-audio';
+    audio.src=URL.createObjectURL(new Blob([bytes],{type:'audio/mpeg'}));
+    const button=document.createElement('button');
+    button.id='ci-converted-play';
+    button.textContent='CI: reproducir MP3 sintético';
+    button.style.cssText='position:fixed;left:8px;bottom:8px;z-index:2147483647';
+    button.addEventListener('click',()=>{void audio.play().catch(()=>{audio.dataset.playFailed='true';});});
+    document.body.append(audio,button);
+    return {digest,size:bytes.byteLength};
+  },mp3Url);
+  // An explicit click gives native media playback a user activation even
+  // after reload. This is a harness control, not an application UI feature.
+  await page.getByRole('button',{name:'CI: reproducir MP3 sintético',exact:true}).click();
+  await page.waitForFunction(()=>{
+    const a=document.getElementById('ci-converted-audio');
+    return a&&(a.currentTime>=0.3||a.dataset.playFailed==='true');
+  },undefined,{timeout:10000});
+  const media=await page.locator('#ci-converted-audio').evaluate(a=>{
+    const state={duration:a.duration,played:a.currentTime,error:a.error!==null||a.dataset.playFailed==='true'};
+    a.pause();const url=a.src;a.removeAttribute('src');a.load();URL.revokeObjectURL(url);
+    a.remove();document.getElementById('ci-converted-play').remove();
+    return state;
+  });
+  const played={...downloaded,...media};
+  assert.equal(played.digest,createHash('sha256').update(processedBytes).digest('hex'));
+  assert.equal(played.size,processedBytes.length);
+  assert.ok(played.duration>=2&&played.duration<=4.5);
+  assert.ok(played.played>=0.3&&!played.error);
+  assert.equal(mp3Reads,1);
+  assert.ok(mp3Signs>=1);
+  await page.reload({waitUntil:'domcontentloaded'});
+  await heading('Autoevaluación');
+  assert.equal(uploads,1);assert.equal(confirmationSigns,1);
+  console.log('CI browser conversion: original browser WebM processed by real worker; committed MP3 signed, downloaded and decoded in authenticated browser.');
   await page.goto(origin+'/login?ci=media-complete',{waitUntil:'domcontentloaded'});
 
   // Delete only the roleplay cookie, preserving the valid Auth.js session.
