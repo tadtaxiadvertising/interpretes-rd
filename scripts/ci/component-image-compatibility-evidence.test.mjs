@@ -62,6 +62,21 @@ for (const [name, mutate] of [
     assert.deepEqual(inspectComponentCompatibilityMatrix(input), blocked);
   });
 }
+// Even internally consistent observations cannot certify a mixed release cohort.
+for (const version of ['previous', 'candidate']) {
+  for (const component of components) {
+    test('rejects mixed ' + version + ' cohort in ' + component, () => {
+      const input = fixture();
+      input.images[component][version].buildId = hex(900, 40);
+      for (const receipt of input.receipts) {
+        if (receipt.selection[component] === version)
+          receipt.observed[component].buildId = hex(900, 40);
+      }
+      assert.deepEqual(inspectComponentCompatibilityMatrix(input), blocked);
+    });
+  }
+}
+
 test('rejects absent or malformed input and never returns private evidence', () => {
   for (const input of [null, {}, { ...fixture(), receipts: null }])
     assert.deepEqual(inspectComponentCompatibilityMatrix(input), blocked);
