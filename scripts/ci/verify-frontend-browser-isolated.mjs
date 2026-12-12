@@ -50,6 +50,7 @@ const workerKey='ci-synthetic-browser-worker-key';
 let conversionReady=false,committed=false,processedPath,processedBytes,workerReads=0,workerWrites=0,mp3Signs=0,mp3Reads=0;
 let assessmentReady=false,assessmentReleased=false;
 let loseConfirmationResponse=false, lostConfirmationResponses=0;
+let confirmationActionId, confirmationRequests=0;
 function requireWorker(req){
   assert.equal(req.headers.apikey,workerKey);
   assert.equal(req.headers.authorization,'Bearer '+workerKey);
@@ -78,7 +79,12 @@ function forwardFrontend(req,res){
   const lose=loseConfirmationResponse&&req.method==='POST'&&
     typeof req.headers['next-action']==='string'&&req.url==='/roleplays/'+ownSession&&
     uploads===1&&infos===0&&confirmationSigns===0;
-  if(lose)loseConfirmationResponse=false;
+  if(lose){
+    loseConfirmationResponse=false;
+    confirmationActionId=req.headers['next-action'];
+  }
+  if(confirmationActionId&&req.method==='POST'&&req.url==='/roleplays/'+ownSession&&
+      req.headers['next-action']===confirmationActionId)confirmationRequests++;
   const upstream=httpRequest({hostname:'127.0.0.1',port:3000,path:req.url,method:req.method,headers},
     response=>{
       if(lose){
@@ -558,10 +564,9 @@ try{
   await lostReply;
   assert.equal(lostConfirmationResponses,1);
   assert.equal(loseConfirmationResponse,false);
-  await heading('Revisar tu respuesta');
-  await page.getByRole('button',{name:'Guardar y Continuar',exact:true}).waitFor({state:'visible'});
-  assert.equal(await page.getByRole('heading',{name:'Autoevaluación',exact:true}).count(),0);
-  assert.equal(await page.locator('audio').evaluate(a=>a.currentSrc),secondPreview);
+  // No reload, extra click or additional authorization may be required.
+  await heading('Autoevaluación');
+  assert.equal(confirmationRequests,2);
   assert.equal(uploadSigns,1);
   assert.equal(uploads,1);
   assert.equal(infos,1);
@@ -577,8 +582,8 @@ try{
   assert.equal(response.sourceAudioUrl,origin+'/storage/v1/object/sign/roleplay-audio/'+authorizedPath+'?token='+playbackToken);
   assert.ok(!Object.hasOwn(response,'sourceAudioPath'));
   assert.ok(!Object.hasOwn(response,'processedAudioPath'));
-  // The authenticated session read above proves the committed response
-  // exists despite the failed action reply. Recover without a second save.
+  // After automatic recovery, the normal reload must still restore the
+  // response without another confirmation or upload.
   await page.reload({waitUntil:'domcontentloaded'});
   await heading('Autoevaluación');
   assert.equal(uploadSigns,1);
@@ -587,7 +592,8 @@ try{
   assert.equal(confirmationSigns,1);
   assert.ok(readSigns>=2);
   assert.equal(lostConfirmationResponses,1);
-  console.log('CI browser confirmation recovery: upstream action completed, reply lost, existing recording recovered without repeated upload.');
+  assert.equal(confirmationRequests,2);
+  console.log('CI browser confirmation recovery: reply lost, one automatic same-action replay recovered Autoevaluación without reload or repeated upload.');
   console.log('CI browser media: actual UI upload, object metadata, confirmation and reload verified; bytes='+storedBytes.length+' sha256='+createHash('sha256').update(storedBytes).digest('hex'));
   // Release the external CI supervisor only after the browser proved the
   // upload and resume contract. It checks PENDING before starting the image
