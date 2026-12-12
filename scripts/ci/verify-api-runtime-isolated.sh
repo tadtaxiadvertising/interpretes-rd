@@ -205,6 +205,7 @@ browser_image="$(docker_local image inspect --format '{{.Id}}' "mcr.microsoft.co
 [[ "$browser_image" =~ ^sha256:[a-f0-9]{64}$ ]]
 [[ "$(docker_local image inspect --format '{{len .Config.Volumes}}' "$browser_image")" == 0 ]]
 timeout --kill-after=5s 420s docker --host unix:///var/run/docker.sock run --rm --pull=never \
+timeout --kill-after=5s 450s docker --host unix:///var/run/docker.sock run --rm --pull=never \
  --name "$browser_name" --network "container:$pg_name" --read-only --no-healthcheck \
  --user pwuser --workdir /fixture --shm-size=256m \
  --tmpfs /tmp:rw,nosuid,nodev,size=256m,mode=1777 \
@@ -217,6 +218,30 @@ timeout --kill-after=5s 420s docker --host unix:///var/run/docker.sock run --rm 
 browser_pid=$!
 # Do not start a worker until the browser has confirmed and reloaded its
 # recording. The control endpoint is a test-only barrier, not a runtime API.
+upload_rejection_control() {
+ docker_local exec "$frontend_name" node -e '
+ const method=process.argv[1],phase=Number(process.argv[2]);
+ const headers={apikey:"ci-synthetic-browser-worker-key",authorization:"Bearer ci-synthetic-browser-worker-key"};
+ if(method==="POST")headers["content-type"]="application/json";
+ fetch("http://127.0.0.1:18081/__ci_upload_rejection_control",{method,headers,
+   ...(method==="POST"?{body:JSON.stringify({phase})}:{}),signal:AbortSignal.timeout(2000)})
+   .then(r=>{if(r.status!==200)process.exitCode=1}).catch(()=>{process.exitCode=1});
+ ' "$@"
+}
+for phase in 1 2; do
+ rejection_ready=false
+ for _ in $(seq 1 150); do
+  kill -0 "$browser_pid" 2>/dev/null || { wait "$browser_pid"; exit 1; }
+  if upload_rejection_control GET "$phase" >/dev/null 2>&1; then rejection_ready=true; break; fi
+  sleep 1
+ done
+ [[ "$rejection_ready" == true ]]
+ [[ "$(query "SELECT count(*) FROM public.roleplay_responses WHERE scenario_id='ci-browser-scenario-own'")" == 0 ]]
+ [[ "$(query "SELECT count(*) FROM public.roleplay_audio_jobs WHERE session_id='ci-browser-roleplay-own'")" == 0 ]]
+ [[ "$(query "SELECT count(*) FROM public.roleplay_sessions s JOIN public.roleplay_access a ON a.session_id=s.id WHERE s.id='ci-browser-roleplay-own' AND s.status IN ('STARTED','IN_PROGRESS') AND s.current_scenario_index=0 AND s.submitted_at IS NULL AND a.used_at IS NULL")" == 1 ]]
+ echo 'CI upload rejection: no response, job, cursor advancement or invitation consumption.'
+ upload_rejection_control POST "$phase"
+done
 conversion_control() {
  docker_local exec "$frontend_name" node -e '
  const method=process.argv[1],path=process.argv[2];
@@ -284,8 +309,11 @@ for _ in $(seq 1 45); do
  sleep 1
 done
 [[ "$assessment_ready" == true ]]
-[[ "$(query "SELECT count(*) FROM public.roleplay_sessions s JOIN public.roleplay_access a ON a.session_id=s.id JOIN public.recruitment_applications p ON p.candidate_id=s.recruitment_candidate_id JOIN public.roleplay_scenarios sc ON sc.session_id=s.id JOIN public.roleplay_responses r ON r.scenario_id=sc.id WHERE s.id='ci-browser-roleplay-own' AND s.status='IN_PROGRESS' AND s.current_scenario_index=1 AND s.submitted_at IS NULL AND a.used_at IS NULL AND p.status='ROLEPLAY_IN_PROGRESS' AND p.\"currentStep\"='ROLEPLAY' AND p.version=0 AND r.\"selfScore\"::jsonb=jsonb_build_object('protocol',8,'interpretation',9,'language',7,'service',10,'technical',6,'criticalError',false) AND r.self_notes='CI synthetic assessment: review complete.'")" == 1 ]]
-[[ "$(query "SELECT count(*) FROM public.recruitment_events WHERE application_id IN ('ci-browser-application-own','ci-browser-application-other')")" == 0 ]]
+assert_assessment_pending() {
+ [[ "$(query "SELECT count(*) FROM public.roleplay_sessions s JOIN public.roleplay_access a ON a.session_id=s.id JOIN public.recruitment_applications p ON p.candidate_id=s.recruitment_candidate_id JOIN public.roleplay_scenarios sc ON sc.session_id=s.id JOIN public.roleplay_responses r ON r.scenario_id=sc.id WHERE s.id='ci-browser-roleplay-own' AND s.status='IN_PROGRESS' AND s.current_scenario_index=1 AND s.submitted_at IS NULL AND a.used_at IS NULL AND p.status='ROLEPLAY_IN_PROGRESS' AND p.\"currentStep\"='ROLEPLAY' AND p.version=0 AND r.\"selfScore\"::jsonb=jsonb_build_object('protocol',8,'interpretation',9,'language',7,'service',10,'technical',6,'criticalError',false) AND r.self_notes='CI synthetic assessment: review complete.'")" == 1 ]]
+ [[ "$(query "SELECT count(*) FROM public.recruitment_events WHERE application_id IN ('ci-browser-application-own','ci-browser-application-other')")" == 0 ]]
+}
+assert_assessment_pending
 echo 'CI browser submission: assessed but not yet submitted; invitation and pipeline unchanged.'
 # Provision only synthetic linked profiles after the original capture tests.
 # These are the actual notification recipients and admin layout identity.
@@ -296,6 +324,18 @@ INSERT INTO public.user_profiles(id,email,display_name,role) VALUES
  ('00000000-0000-4000-8000-000000000091','ci-browser-admin@example.test','Synthetic QA Admin','admin'),
  ('00000000-0000-4000-8000-000000000092','ci-browser-candidate@example.test','Synthetic Candidate','candidate');
 SQL
+# Replace only the synthetic frontend, using the same pinned image and origin.
+# Browser fixture and isolated PostgreSQL stay alive across the interruption.
+prior_frontend_id="$(docker_local inspect --type container --format '{{.Id}}' "$frontend_name")"
+[[ "$prior_frontend_id" =~ ^[a-f0-9]{64}$ ]]
+docker_local rm -f -v "$frontend_name" >/dev/null
+frontend_created=false
+start_frontend http://127.0.0.1:18081
+next_frontend_id="$(docker_local inspect --type container --format '{{.Id}}' "$frontend_name")"
+[[ "$next_frontend_id" =~ ^[a-f0-9]{64}$ && "$next_frontend_id" != "$prior_frontend_id" ]]
+[[ "$(docker_local inspect --type container --format '{{.Image}}' "$frontend_name")" == "$frontend_image" ]]
+assert_assessment_pending
+echo 'CI browser recovery: replaced private frontend; pending assessment and invitation preserved.'
 assessment_control POST
 qa_control() {
  docker_local exec "$frontend_name" node -e '

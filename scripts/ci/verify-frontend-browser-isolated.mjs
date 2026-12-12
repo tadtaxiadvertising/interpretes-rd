@@ -47,9 +47,14 @@ const objectPattern=/^responses\/ci-browser-roleplay-own\/ci-browser-scenario-ow
 const uploadToken='ci-synthetic-one-object-upload';
 const playbackToken='ci-synthetic-one-object-playback';
 let authorizedPath,storedBytes,uploadSigns=0,uploads=0,infos=0,confirmationSigns=0,readSigns=0;
+let lostUploadReplies=0;
+let infoMode='absent', rejectedInfos=0, rejectionReady=0, rejectionReleased=0;
 const workerKey='ci-synthetic-browser-worker-key';
 let conversionReady=false,committed=false,processedPath,processedBytes,workerReads=0,workerWrites=0,mp3Signs=0,mp3Reads=0;
 let assessmentReady=false,assessmentReleased=false,qaReady=false,qaReleased=false,adminSigns=0;
+let assessmentReady=false,assessmentReleased=false;
+let loseConfirmationResponse=false, lostConfirmationResponses=0;
+let confirmationActionId, confirmationRequests=0;
 function requireWorker(req){
   assert.equal(req.headers.apikey,workerKey);
   assert.equal(req.headers.authorization,'Bearer '+workerKey);
@@ -73,8 +78,37 @@ function forwardFrontend(req,res){
     'x-forwarded-host':'127.0.0.1:18081','x-forwarded-port':'18081',
     'x-forwarded-proto':'http','x-forwarded-for':'127.0.0.1'};
   delete headers.connection;
+  // Fault injection only for the one candidate confirmation Server Action:
+  // allow it to finish on the real frontend, then discard its response.
+  const firstLoss=loseConfirmationResponse&&req.method==='POST'&&
+    typeof req.headers['next-action']==='string'&&req.url==='/roleplays/'+ownSession&&
+    uploads===1&&infos===0&&rejectedInfos===2&&rejectionReleased===2&&confirmationSigns===0;
+  const secondLoss=lostConfirmationResponses===1&&confirmationRequests===1&&
+    req.method==='POST'&&req.url==='/roleplays/'+ownSession&&req.headers['next-action']===confirmationActionId;
+  const lose=firstLoss||secondLoss;
+  if(firstLoss){
+    loseConfirmationResponse=false;
+    confirmationActionId=req.headers['next-action'];
+  }
+  if(confirmationActionId&&req.method==='POST'&&req.url==='/roleplays/'+ownSession&&
+      req.headers['next-action']===confirmationActionId)confirmationRequests++;
   const upstream=httpRequest({hostname:'127.0.0.1',port:3000,path:req.url,method:req.method,headers},
     response=>{
+      if(lose){
+        response.once('end',()=>{
+          if(response.statusCode!==200||infos!==1||confirmationSigns!==1){
+            unexpected++;
+            res.writeHead(502,{'content-type':'text/plain'}).end('Synthetic upstream failure');
+            return;
+          }
+          lostConfirmationResponses++;
+          res.writeHead(502,{'content-type':'text/plain','cache-control':'no-store','x-ci-lost-confirmation':'1'})
+            .end('Synthetic confirmation response unavailable');
+        });
+        response.once('error',()=>{unexpected++;if(!res.headersSent)res.writeHead(502);res.end();});
+        response.resume();
+        return;
+      }
       res.writeHead(response.statusCode,response.headers);
       response.pipe(res);
     });
@@ -96,6 +130,20 @@ const fixture=createServer(async(req,res)=>{
         qaReleased=true;res.writeHead(200).end();return;
       }
       throw Error('Unsupported QA control operation');
+    if(url.pathname==='/__ci_upload_rejection_control'){
+      requireWorker(req);
+      if(req.method==='GET'){
+        res.writeHead(rejectionReady>rejectionReleased?200:425).end();return;
+      }
+      if(req.method==='POST'){
+        assert.equal(rejectionReady,rejectionReleased+1);
+        assert.deepEqual(JSON.parse((await bodyBytes(req,1024)).toString()),{phase:rejectionReady});
+        assert.equal(rejectedInfos,rejectionReady);
+        assert.equal(infos,0);assert.equal(confirmationSigns,0);
+        rejectionReleased=rejectionReady;
+        res.writeHead(200).end();return;
+      }
+      throw Error('Unsupported rejection control operation');
     }
     if(url.pathname==='/__ci_assessment_control'){
       requireWorker(req);
@@ -200,10 +248,21 @@ const fixture=createServer(async(req,res)=>{
         assert.ok(storedBytes.length>100);
         assert.equal(storedBytes.subarray(0,4).toString('hex'),'1a45dfa3');
         uploads++;
-        res.writeHead(200).end(JSON.stringify({Key:'roleplay-audio/'+authorizedPath}));return;
+        // The full object was stored, but the browser sees a failed reply.
+        lostUploadReplies++;
+        res.writeHead(502).end(JSON.stringify({message:'Synthetic upload reply unavailable'}));return;
       }
       if(req.method==='GET'&&relative.startsWith(info)){
         requireService(req);assert.equal(relative.slice(info.length),authorizedPath);assert.ok(storedBytes);
+        if(infoMode==='absent'){
+          rejectedInfos++;
+          res.writeHead(404).end(JSON.stringify({statusCode:'404',error:'not_found',message:'Synthetic object unavailable'}));return;
+        }
+        if(infoMode==='mismatch'){
+          rejectedInfos++;
+          res.writeHead(200).end(JSON.stringify({id:'ci-audio-object',name:authorizedPath,metadata:{size:storedBytes.length-1,mimetype:'audio/webm'}}));return;
+        }
+        assert.equal(infoMode,'valid');
         infos++;
         res.writeHead(200).end(JSON.stringify({id:'ci-audio-object',name:authorizedPath,metadata:{size:storedBytes.length,mimetype:'audio/webm'}}));return;
       }
@@ -553,8 +612,67 @@ try{
   assert.equal(uploadSigns,0);
   assert.equal(uploads,0);
   // Save via the real UI, Server Actions and browser Supabase SDK.
-  await page.getByRole('button',{name:'Guardar y Continuar',exact:true}).click();
+  // Reject unavailable metadata, then a mismatched size, without
+  // discarding the local recording or permitting DB writes. Only the fixture
+  // metadata changes; the stored bytes stay unchanged throughout.
+  const saveAudio=page.getByRole('button',{name:'Guardar y Continuar',exact:true});
+  const uncertainMessage='No se recibió la confirmación de subida. Pulsa Guardar y Continuar para verificar el mismo archivo sin volver a subirlo.';
+  const rejectionMessage='No se pudo verificar la subida. Reintenta la confirmación de esta grabación o consulta el estado recargando la página antes de iniciar otra.';
+  async function checkRejectedUpload(phase){
+    await saveAudio.click();
+    await page.getByText(uncertainMessage,{exact:true}).waitFor({state:'visible'});
+    await page.getByText(rejectionMessage,{exact:true}).first().waitFor({state:'visible'});
+    await heading('Revisar tu respuesta');
+    assert.equal(await saveAudio.isEnabled(),true);
+    assert.equal(await page.getByRole('heading',{name:'Autoevaluación',exact:true}).count(),0);
+    assert.equal(await page.getByRole('button',{name:'Volver a Grabar',exact:true}).isDisabled(),true);
+    assert.equal(await page.locator('audio').evaluate(a=>a.currentSrc),secondPreview);
+    assert.equal(uploadSigns,1);assert.equal(uploads,1);assert.equal(lostUploadReplies,1);
+    assert.equal(rejectedInfos,phase);assert.equal(infos,0);assert.equal(confirmationSigns,0);
+    const notConfirmed=(await read(ownSession,200)).data;
+    assert.equal(notConfirmed.currentScenarioIndex,0);
+    assert.ok(['STARTED','IN_PROGRESS'].includes(notConfirmed.status));
+    assert.equal(notConfirmed.scenarios[0].responses.length,0);
+    rejectionReady=phase;
+    const until=Date.now()+25000;
+    while(rejectionReleased!==phase&&Date.now()<until)await delay(100);
+    assert.equal(rejectionReleased,phase,'Supervisor did not verify rejected upload database state');
+  }
+  await checkRejectedUpload(1);
+  const storedDigest=createHash('sha256').update(storedBytes).digest('hex');
+  infoMode='mismatch';
+  await checkRejectedUpload(2);
+  assert.equal(createHash('sha256').update(storedBytes).digest('hex'),storedDigest);
+  assert.equal(unexpected,0);
+  infoMode='valid';
+  console.log('CI browser upload rejection: absent object metadata and mismatched size blocked; local audio and stored bytes preserved.');
+  // Reload before any response has been committed. Only scoped metadata
+  // may survive in sessionStorage, not the local blob or upload token.
+  const hint=await page.evaluate(()=>JSON.parse(sessionStorage.getItem('roleplay-upload-recovery-v1')));
+  assert.deepEqual(Object.keys(hint).sort(),['createdAt','durationSec','path','scenarioId','sessionId','size','userId']);
+  assert.equal(hint.path,authorizedPath);assert.equal(hint.size,storedBytes.length);
+  assert.equal(hint.durationSec,3);assert.equal(hint.sessionId,ownSession);
+  assert.equal(hint.scenarioId,'ci-browser-scenario-own');
+  assert.equal(hint.userId,'ci-browser-candidate-user');
+  await page.reload({waitUntil:'domcontentloaded'});
+  await heading('Recuperar grabación pendiente');
+  assert.equal(await page.locator('audio').count(),0);
+  assert.equal(infos,0);assert.equal(confirmationSigns,0);
+  assert.equal(uploadSigns,1);assert.equal(uploads,1);
+  // Explicit recovery still uses the same idempotent confirmation action.
+  loseConfirmationResponse=true;
+  await page.getByRole('button',{name:'Recuperar grabación',exact:true}).click();
+  await page.getByText('No se pudo recuperar la grabación. Reintenta o consulta el estado antes de iniciar otra.',{exact:true}).waitFor({state:'visible'});
+  assert.equal(lostUploadReplies,1);
+  assert.equal(lostConfirmationResponses,2);
+  assert.equal(confirmationRequests,2);
+  assert.equal(loseConfirmationResponse,false);
+  assert.equal(uploadSigns,1);assert.equal(uploads,1);
+  await page.getByRole('button',{name:'Recuperar grabación',exact:true}).click();
   await heading('Autoevaluación');
+  assert.equal(await page.evaluate(()=>sessionStorage.getItem('roleplay-upload-recovery-v1')),null);
+  console.log('CI browser reload recovery: scoped metadata only, explicit recovery after reload, same object and cleared hint.');
+  assert.equal(confirmationRequests,3);
   assert.equal(uploadSigns,1);
   assert.equal(uploads,1);
   assert.equal(infos,1);
@@ -570,7 +688,8 @@ try{
   assert.equal(response.sourceAudioUrl,origin+'/storage/v1/object/sign/roleplay-audio/'+authorizedPath+'?token='+playbackToken);
   assert.ok(!Object.hasOwn(response,'sourceAudioPath'));
   assert.ok(!Object.hasOwn(response,'processedAudioPath'));
-  // Reload must restore the existing recording, not upload or enqueue again.
+  // After automatic recovery, the normal reload must still restore the
+  // response without another confirmation or upload.
   await page.reload({waitUntil:'domcontentloaded'});
   await heading('Autoevaluación');
   assert.equal(uploadSigns,1);
@@ -578,6 +697,12 @@ try{
   assert.equal(infos,1);
   assert.equal(confirmationSigns,1);
   assert.ok(readSigns>=2);
+  assert.equal(lostConfirmationResponses,2);
+  assert.equal(confirmationRequests,3);
+  assert.equal(lostUploadReplies,1);
+  assert.equal(rejectedInfos,2);assert.equal(rejectionReleased,2);
+  console.log('CI browser upload recovery: stored WebM reply lost, exact-size verification and same-object confirmation recovered without another upload.');
+  console.log('CI browser confirmation recovery: both automatic replies lost, manual same-object replay recovered Autoevaluación without repeated upload.');
   console.log('CI browser media: actual UI upload, object metadata, confirmation and reload verified; bytes='+storedBytes.length+' sha256='+createHash('sha256').update(storedBytes).digest('hex'));
   // Release the external CI supervisor only after the browser proved the
   // upload and resume contract. It checks PENDING before starting the image
@@ -669,9 +794,23 @@ try{
   const send=page.getByRole('button',{name:'Enviar para Evaluación QA',exact:true});
   assert.equal(await send.isEnabled(),true);
   assessmentReady=true;
-  const assessmentDeadline=Date.now()+25000;
+  const assessmentDeadline=Date.now()+90000;
   while(!assessmentReleased&&Date.now()<assessmentDeadline)await delay(100);
-  assert.equal(assessmentReleased,true,'Supervisor did not verify pre-submission database state');
+  assert.equal(assessmentReleased,true,'Supervisor did not verify recovered pre-submission database state');
+  // The supervisor replaced the frontend container after the assessment
+  // committed. Reload with the existing session and obtain current actions.
+  await page.reload({waitUntil:'domcontentloaded'});
+  await heading('Resumen de tu evaluación');
+  const recovered=(await read(ownSession,200)).data;
+  assert.equal(recovered.status,'IN_PROGRESS');
+  assert.equal(recovered.currentScenarioIndex,1);
+  assert.equal(recovered.scenarios[0].responses.length,1);
+  assert.deepEqual(recovered.scenarios[0].responses[0].selfScore,expectedScore);
+  assert.equal(recovered.scenarios[0].responses[0].selfNotes,notes);
+  assert.equal(recovered.scenarios[0].responses[0].sourceAudioUrl,mp3Url);
+  assert.equal(uploadSigns,1);assert.equal(uploads,1);assert.equal(confirmationSigns,1);
+  assert.equal(await send.isEnabled(),true);
+  console.log('CI browser recovery: existing session and assessment recovered after frontend replacement, no repeated upload.');
   await send.click();
   await page.waitForURL(u=>origins.has(u.origin)&&u.pathname==='/candidate',{timeout:20000});
   await heading('Roleplay en evaluación');

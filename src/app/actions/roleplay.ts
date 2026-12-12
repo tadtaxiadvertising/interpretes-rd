@@ -642,6 +642,7 @@ const ConfirmResponseSchema = z.object({
   scenarioId: z.string().min(1),
   recordedAudioUrl: z.string().min(1),
   sourceAudioPath: z.string().min(1).max(1024),
+  expectedSizeBytes: z.number().int().positive().max(15 * 1024 * 1024).optional(),
   durationSec: z.number().int().min(0).max(ROLEPLAY_RESPONSE_MAX_DURATION_SEC).optional(),
 }).strict();
 
@@ -760,7 +761,9 @@ export async function confirmRoleplayResponse(rawInput: ConfirmResponseInput) {
 
       // Sign the uploaded object server-side. Never trust a client-supplied URL
       // as proof that an audio recording exists in the roleplay bucket.
-      const confirmedAudioUrl = await confirmUpload(input.sourceAudioPath, 15 * 1024 * 1024);
+      const confirmedAudioUrl = input.expectedSizeBytes === undefined
+        ? await confirmUpload(input.sourceAudioPath, 15 * 1024 * 1024)
+        : await confirmUpload(input.sourceAudioPath, 15 * 1024 * 1024, input.expectedSizeBytes);
 
       // Compare-and-set locks the session row within this transaction. Another
       // upload, assessment, cancellation or QA claim cannot change this stage

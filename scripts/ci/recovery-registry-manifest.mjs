@@ -32,6 +32,28 @@ export function inspectRecoveryRegistry(receipt, expected, run = spawnSync) {
   }
 }
 
+// JSON.parse validates syntax first, but silently accepts duplicate object keys.
+// Scan the original JSON tokens (including escaped keys) before trusting it.
+function parseUnambiguousEvidence(source) {
+  const parsed = JSON.parse(source);
+  const frames = [];
+  const tokens = /"(?:[^"\\]|\\.)*"|[{}\[\]]/gs;
+  for (const match of source.matchAll(tokens)) {
+    const token = match[0];
+    if (token === '{') frames.push(new Set());
+    else if (token === '[') frames.push(null);
+    else if (token === '}' || token === ']') frames.pop();
+    else if (frames.at(-1) instanceof Set &&
+        /^[ \t\r\n]*:/.test(source.slice(match.index + token.length))) {
+      const key = JSON.parse(token);
+      const keys = frames.at(-1);
+      if (keys.has(key)) throw new Error('INVALID_EVIDENCE');
+      keys.add(key);
+    }
+  }
+  return parsed;
+}
+
 // Bounded local JSON input. No paths or parsed fields are emitted.
 export function readEvidence(path) {
   const fd = openSync(path,constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
@@ -46,7 +68,7 @@ export function readEvidence(path) {
       count += n;
     }
     if (count !== stat.size || count > 16384) throw new Error('INVALID_EVIDENCE');
-    return JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(bytes.subarray(0,count)));
+    return parseUnambiguousEvidence(new TextDecoder('utf-8',{fatal:true}).decode(bytes.subarray(0,count)));
   } finally { closeSync(fd); }
 }
 

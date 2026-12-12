@@ -251,3 +251,90 @@ El administrador inicia sesión mediante el formulario y proveedor Auth.js reale
 SQL final exige exactamente una QA score con total 85.75, cinco dimensiones, comentarios, auditor sintético y sin asociación operativa, evaluator_id correcto, fechas de revisión y evaluación ordenadas, resultado candidato redondeado 86, INTERVIEW_PENDING/INTERVIEW versión 2 y dos eventos ROLEPLAY_SUBMITTED y ROLEPLAY_PASSED con actores correctos. Exige cuatro notificaciones de reclutamiento a los dos perfiles previstos (revisión y entrevista), sin avisos adicionales, conserva la autoevaluación, audio y trabajo COMPLETED, candidatura ajena intacta y limpieza completa de perfiles, notificaciones y score. El límite de navegador aumenta a 420 s. CI pendiente.
 
 Alcance: caso aprobado de un escenario sin apertura bilingüe, no evaluación fallida, error crítico persistido, doble evaluación concurrente o transición fallida entre transacciones. La vista previa crítica no es una calificación persistida. Se prueban registros de avisos internos, no entrega de correo, push ni lectura de los avisos por el candidato. El cambio de identidad utiliza limpieza de cookies, no revocación de sesión del lado servidor. No se modifica código runtime, esquema, producción, Supabase ni VPS, ni se publican/despliegan imágenes. Contención externa y matriz histórica de ocho combinaciones siguen pendientes.
+
+## Coherencia de revisiones entre componentes
+
+El validador final exige ahora una única revisión Git para los tres componentes de la cohorte anterior y otra única revisión para los tres candidatos, igual que el planificador. Rechaza una matriz mezclada aunque todas las observaciones coincidan con sus imágenes declaradas. Se añaden seis casos de regresión, uno por componente y versión. No autentica recibos ni acredita ensayos reales; no modifica runtime ni autorización de despliegue o rollback. CI pendiente.
+
+
+## Contrato exacto de datos de la matriz
+
+El validador final exige registros planos con propiedades de datos propias, enumerables y exactamente las claves del contrato; el arreglo de ocho recibos debe ser denso y sin propiedades adicionales. Rechaza metadatos imprevistos, propiedades heredadas, símbolos, prototipos personalizados y accessors sin invocar sus getters ordinarios. Conserva el formato de fixtures válidos y el estado REVIEW_ONLY sin autorización. No es un sandbox para objetos Proxy hostiles, ni autentica documentos ya parseados; emplear datos JSON de canales independientes. Se añaden 16 casos de regresión. CI pendiente; no modifica aplicaciones, esquema, despliegue ni rollback.
+
+
+## Vinculación del resultado al plan aprobado
+
+`inspectPlannedCompatibility(input, approvedScopeId, matrix)` reconstruye el plan desde los seis comprobantes y datos esperados independientes, exige el scope previamente aprobado, aplica el validador completo y contrasta scope, esquema, configuración, entorno y las seis identidades declaradas con el plan. Una matriz internamente coherente de otro ensayo queda bloqueada. No genera comprobaciones PASS ni autentica la aprobación, los recibos o las observaciones. Los fixtures son sintéticos; no se inicia Docker ni se autoriza despliegue o rollback. Once casos de integración añadidos al test del planificador; CI pendiente.
+
+
+## Revisión local explícita de documentos
+
+En una estación autorizada, fuera del VPS, con Node y el checkout revisado, ejecutar:
+
+```bash
+node scripts/ci/component-compatibility-review.mjs --plan-local plan-input.json
+node scripts/ci/component-compatibility-review.mjs --review-local plan-input.json <scope-aprobado-independientemente> matrix.json
+```
+
+El primer comando devuelve únicamente PLAN_ONLY, scopeId, cantidades y banderas negativas. Un operador independiente debe revisar la evidencia y aprobar ese alcance antes del segundo comando; no copiar el scope desde la matriz como aprobación. El segundo reconstruye el plan y compara el alcance antes de abrir la matriz. Ambos usan el lector acotado compartido: JSON UTF-8 regular, sin symlinks ni claves duplicadas, máximo 16 KiB por documento (usar JSON compacto). Devuelven REVIEW_ONLY o PLAN_ONLY con código 0, UNRESOLVED con código 78; no imprimen rutas, datos de recibos ni errores crudos. No crean evidencia, consultan registry, ejecutan Docker, realizan pruebas funcionales ni autorizan despliegue o rollback. Las pruebas de CLI usan exclusivamente documentos sintéticos. CI pendiente.
+
+
+## Recuperación tras reemplazo del frontend antes de entrega (ensayo aislado)
+
+El supervisor del ensayo conjunto verifica el estado exacto de la autoevaluación y que aún no exista envío, consumo de invitación ni evento de reclutamiento. Antes de liberar la barrera, elimina únicamente su contenedor frontend sintético y lo vuelve a crear con el mismo ID de imagen previamente verificado y origen loopback; exige nuevo ID de contenedor, salud y las mismas comprobaciones SQL antes de liberar al navegador. PostgreSQL privado y el fixture de Storage permanecen activos. El navegador recarga con su sesión existente, comprueba resumen, cinco criterios, notas, MP3 y ausencia de nuevas cargas, y realiza la entrega real. Se mantienen las comprobaciones finales de un único evento, candidatura ajena intacta y limpieza. Plazos de navegador y barrera aumentan a 450 y 90 s, respectivamente.
+
+CI pendiente. Es un ensayo de interrupción y recuperación del frontend de la misma revisión, no rollback entre versiones, caída simultánea de base de datos/Storage o atomicidad de transacciones de entrega. No se ejecuta sobre VPS ni se cambia código de runtime, esquema o congelación.
+
+
+## Recuperación de proceso worker interrumpido durante descarga (solo CI)
+
+El ensayo independiente del worker conserva el contenedor de pruebas, PostgreSQL privado y Storage sintético. El primer proceso compilado reclama el trabajo y queda detenido en la descarga antes de recibir bytes; el supervisor comprueba PROCESSING, intento 1, identidad del propietario, respuesta sin MP3 y cero escrituras, envía SIGKILL y exige su salida real. Comprueba persistencia de esos estados y envejece exclusivamente el lease del fixture confirmado a seis minutos. Arranca un segundo proceso con el mismo prefijo, exige propietario distinto y segundo intento en la descarga, un único MP3 almacenado y decodificable, READY/COMPLETED atómicos, lease liberado y salida limpia. El ensayo conjunto conserva su camino exitoso de un intento. Timeout independiente 130 s. CI pendiente.
+
+No espera cinco minutos reales, no simula pérdida del host completo ni caída después de escribir MP3, ni acredita RLS, disponibilidad real de Storage o compatibilidad histórica. Sin cambios runtime, esquema, producción ni congelación.
+
+
+## Recuperación tras escritura MP3 sin confirmación de Storage (solo CI)
+
+Se conserva la caída durante la primera descarga. En el segundo intento, el fixture HTTP recibe y conserva el MP3 completo pero retiene la confirmación HTTP; el supervisor comprueba el trabajo PROCESSING, intento 2, propietario, respuesta aún sin ruta procesada y objeto existente. Termina ese proceso, confirma salida real y persistencia, compara bytes del objeto retenido y envejece únicamente su lease sintético. El tercer proceso debe adquirir con otro propietario, convertir a una ruta nueva, publicar READY/COMPLETED y liberar el lease. Se exigen tres propietarios distintos, exactamente dos objetos MP3 decodificables y una sola respuesta referenciada al MP3 confirmado; se conserva el original y el objeto sin referencia. El camino conjunto sigue teniendo un intento y una escritura. Timeout independiente 185 s.
+
+CI pendiente. No se afirma que exista una sola escritura física tras pérdida de confirmación: el primer objeto queda sin referencia y requiere reconciliación segura separada. El fixture conserva bytes en memoria, no acredita durabilidad real de Storage, caída posterior a recepción del ACK o recuperación entre revisiones. No se ejecuta limpieza de objetos, no modifica runtime, esquema o producción.
+
+
+## Inventario real de rutas producidas por la recuperación del worker (solo CI)
+
+El supervisor independiente, tras la salida limpia del tercer proceso, importa el módulo real `orphan-mp3-inventory.ts` desde un montaje de solo lectura y usa las rutas efectivamente generadas por el fixture SDK, el WebM original y las referencias persistidas de PostgreSQL. Comprueba dos MP3 inventariados (uno referenciado), tres objetos de audio (dos referenciados), un candidato joven y después un candidato envejecido mediante fechas sintéticas; una entrada duplicada degrada su edad a desconocida. Contrasta bytes de los objetos y referencias antes y después. El camino conjunto no recibe el montaje ni importa el módulo. No modifica el audit productivo, no lista Storage real, no acredita cobertura global ni antigüedad real, y no elimina ni autoriza eliminar objetos. CI pendiente; congelación intacta.
+
+
+## Recuperación del navegador tras pérdida de respuesta de confirmación (solo CI)
+
+El proxy HTTP privado permite que la acción real de confirmación termine en el frontend compilado, consume su respuesta y sustituye exclusivamente esa respuesta por un 502 sintético tras comprobar el HTTP 200 de origen y las operaciones esperadas de Storage. Chromium comprueba el fallo, la vista de revisión con el mismo blob y la respuesta persistida mediante lectura autorizada. Recarga para recuperar Autoevaluación sin otra subida ni confirmación; el supervisor existente exige un único trabajo PENDING antes de iniciar el worker y conserva las comprobaciones de conversión, entrega y limpieza. CI pendiente. No simula pérdida anterior al commit, corte durante transferencia de bytes, reintento manual o recuperación automática sin recarga. No modifica runtime, esquema, VPS ni Storage real.
+
+
+## Recuperación automática de confirmación incierta del candidato
+
+El cliente reutiliza exactamente el mismo input de confirmación después de una excepción de la llamada, con un único reintento automático; no repite autorización ni carga, ni reintenta rechazos de negocio devueltos por el servidor. La acción existente conserva sus validaciones de identidad/estado y el replay idempotente de la misma ruta. Si ambas llamadas rechazan la promesa, se muestra una instrucción de recarga antes de volver a subir sin afirmar éxito. El ensayo Chromium ahora exige llegar a Autoevaluación sin recarga ni segundo clic tras el 502 sintético, exactamente dos invocaciones de la acción y una carga/confirmación Storage, y conserva las comprobaciones SQL y recarga normal posterior. Cinco pruebas unitarias añadidas. CI pendiente. No cubre pérdida de ACK de la subida, reintentos manuales que soliciten otro objeto, ni cancelación o timeout de una promesa que no se resuelva. No altera la acción de servidor, esquema, Storage o producción.
+
+
+## Reintento manual de una subida confirmada
+
+El cliente conserva solo en memoria una subida cuyo SDK confirmó éxito, vinculada a identidad, sesión, escenario, Blob exacto y duración. No conserva token firmado. Un reintento manual de la misma grabación reutiliza la ruta y las validaciones de servidor; no autoriza ni sube otra vez. Mientras esté pendiente, Recorder muestra orientación y deshabilita volver a grabar; una sustitución de Blob dentro del mismo ámbito falla cerrada. Un guard ref evita guardados simultáneos. El ensayo Chromium pierde dos respuestas consecutivas de la misma acción y exige recuperación mediante un clic, tres llamadas de confirmación y una subida, sin recarga previa; se mantienen comprobaciones de DB y entrega. Cuatro pruebas unitarias del ámbito añadidas. CI pendiente. No persiste tras desmontar la página, no recupera ACK perdido de la subida, no modifica servidor, esquema, Storage real o VPS.
+
+
+## Recuperación de respuesta de subida incierta
+
+El cliente retiene en memoria la ruta autorizada y el Blob aunque el SDK devuelva error o rechace la promesa. No conserva token ni repite PUT. Solicita confirmación al servidor con tamaño esperado exacto; la acción mantiene sus guardas de identidad, sesión, escenario y estado, verifica existencia y tamaño entero positivo coincidente dentro de 15 MiB antes de firmar y persistir. La rama de tamaño exacto nunca elimina objetos. Clientes anteriores conservan su contrato. Si no hay objeto válido, no se afirma éxito: se conserva la vista de revisión y se instruye verificar/reintentar o recargar antes de iniciar otra grabación. El ensayo Chromium almacena el WebM completo, pierde su respuesta HTTP y las dos respuestas de confirmación, y exige recuperación con una sola carga y un trabajo. Pruebas unitarias de tamaño añadidas; CI pendiente. No acredita contenido criptográfico, transferencia parcial recuperable, persistencia entre recargas, durabilidad real Storage ni permisos globales. Sin despliegue, migración o modificación VPS.
+
+
+## Rechazo integral de evidencia de subida insuficiente (solo CI)
+
+En el mismo flujo real de Chromium, después de almacenar los bytes y perder el ACK, el fixture devuelve primero HTTP 404 a la consulta de metadatos y luego un tamaño inferior al Blob original. Cada rechazo conserva la revisión, el mismo Blob y los controles de reintento, sin firmar playback de confirmación ni iniciar otra carga. El supervisor verifica directamente, en dos barreras independientes, ausencia de respuesta y trabajo de audio, cursor cero e invitación sin consumir. Solo después de esas verificaciones el fixture devuelve metadatos correctos y continúa el ensayo de respuestas de confirmación perdidas, conversión y entrega. Se comprueba el hash de los bytes retenidos antes y después de los rechazos. La ruta DELETE no está habilitada y cualquier operación inesperada falla el ensayo. CI pendiente. Se simula indisponibilidad del objeto y tamaño inconsistente mediante metadatos HTTP; no se altera físicamente un archivo ni se demuestra durabilidad, RLS o integridad criptográfica de Storage real. Sin cambios de runtime, esquema o VPS.
+
+
+## Recuperación explícita tras recarga antes del commit
+
+Para el flujo sin apertura bilingüe, se conserva una sola pista temporal en sessionStorage de la pestaña durante un máximo lógico de 30 minutos: identidad, sesión, escenario, ruta autorizada, tamaño, duración y fecha. No se guardan Blob, tokens, URLs firmadas ni credenciales. Se escribe antes del PUT; se valida alcance y formato después de la lectura autorizada de sesión, únicamente sin respuesta existente y con estado activo. La confirmación requiere clic explícito, tamaño exacto y todas las guardas del servidor; tras éxito se elimina la pista y se recarga el estado de servidor. Descartar la pista no elimina objetos. Storage deshabilitado conserva comportamiento en memoria. Chromium verifica recarga tras dos rechazos antes del commit, ausencia de audio local, siete campos exactos, dos respuestas perdidas y recuperación explícita con una subida. CI pendiente. No recupera bytes que nunca llegaron, no cubre apertura bilingüe, no protege contra scripts del mismo origen, ni asegura eliminación física inmediata de una pista expirada si no se vuelve a leer. No cambia servidor, esquema o VPS.
+
+
+## Recuperación de respuesta clínica después de la apertura bilingüe
+
+El registro temporal de subida de respuesta se conserva también cuando la apertura está habilitada y el snapshot no la bloquea. En una recarga bilingüe se mantiene primero RoleplayOpeningFlow; solo su callback, después de refrescar la sesión autorizada sin bloqueo y con cursor coincidente, puede ofrecer recuperación. La función compartida exige estado activo, sesión y cursor exactos, escenario presente y arreglo de respuestas explícitamente vacío; una respuesta ya existente limpia su pista y tiene prioridad. El clic vuelve a validar la pista y el snapshot, y la acción de servidor conserva sus guardas transaccionales, incluida la apertura. No se cambia el mecanismo de reservas de la propia apertura, ni sus banderas. Pruebas unitarias de selección positiva, bloqueo, respuesta existente, identidad, cursor y caducidad; CI pendiente. El ensayo Chromium existente sigue siendo sin apertura bilingüe: falta un ensayo integral con apertura requerida real, no se acredita despliegue ni se activa la funcionalidad en producción.
