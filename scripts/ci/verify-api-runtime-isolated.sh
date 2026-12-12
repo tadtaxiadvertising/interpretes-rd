@@ -166,11 +166,12 @@ INSERT INTO public.recruitment_candidates(id,name,email) VALUES
 INSERT INTO public.recruitment_applications(id,candidate_id,updated_at) VALUES
  ('ci-browser-application-own',910001,now()),('ci-browser-application-other',910002,now());
 INSERT INTO public.roleplay_sessions(id,recruitment_candidate_id,base_audio_url,status,updated_at) VALUES
- ('ci-browser-roleplay-own',910001,'https://audio.example.test/ci-own.webm','INVITED',now()),
+ ('ci-browser-roleplay-own',910001,'https://kzbkygppplknynrwmtmf.supabase.co/__ci_synthetic__/base.wav','INVITED',now()),
  ('ci-browser-roleplay-foreign',910002,'https://audio.example.test/ci-foreign.webm','INVITED',now());
 INSERT INTO public.roleplay_scenarios(id,session_id,"order",title,base_audio_url,expected_keys,studio_language,studio_turn,studio_speaker,source_start_sec,source_end_sec) VALUES
- ('ci-browser-scenario-own','ci-browser-roleplay-own',1,'Synthetic scenario','https://audio.example.test/ci-own.webm',ARRAY['ci-private-evaluator-key'],'en',1,'Synthetic speaker',0,1),
+ ('ci-browser-scenario-own','ci-browser-roleplay-own',1,'Synthetic scenario','https://kzbkygppplknynrwmtmf.supabase.co/__ci_synthetic__/base.wav',ARRAY['ci-private-evaluator-key'],'en',1,'Synthetic speaker',0,1),
  ('ci-browser-scenario-foreign','ci-browser-roleplay-foreign',1,'Other synthetic scenario','https://audio.example.test/ci-foreign.webm',ARRAY['ci-foreign-evaluator-key'],'en',1,'Synthetic speaker',0,1);
+UPDATE public.roleplay_scenarios SET duration_limit_sec=3 WHERE id='ci-browser-scenario-own';
 INSERT INTO public.roleplay_access(id,session_id,token_hash,invite_code,expires_at) VALUES
  ('ci-browser-access-own','ci-browser-roleplay-own',encode(sha256(convert_to('ci-browser-own-roleplay-token','UTF8')),'hex'),'CI-OWN-ONLY',now()+interval '1 hour'),
  ('ci-browser-access-foreign','ci-browser-roleplay-foreign',encode(sha256(convert_to('ci-browser-foreign-roleplay-token','UTF8')),'hex'),'CI-OTHER-ONLY',now()+interval '1 hour');
@@ -182,7 +183,7 @@ browser_version="$(node -p "require('./package-lock.json').packages['node_module
 browser_image="$(docker_local image inspect --format '{{.Id}}' "mcr.microsoft.com/playwright:v$browser_version-noble")"
 [[ "$browser_image" =~ ^sha256:[a-f0-9]{64}$ ]]
 [[ "$(docker_local image inspect --format '{{len .Config.Volumes}}' "$browser_image")" == 0 ]]
-timeout --kill-after=5s 180s docker --host unix:///var/run/docker.sock run --rm --pull=never \
+timeout --kill-after=5s 210s docker --host unix:///var/run/docker.sock run --rm --pull=never \
  --name "$browser_name" --network "container:$pg_name" --read-only --no-healthcheck \
  --user pwuser --workdir /fixture --shm-size=256m \
  --tmpfs /tmp:rw,nosuid,nodev,size=256m,mode=1777 \
