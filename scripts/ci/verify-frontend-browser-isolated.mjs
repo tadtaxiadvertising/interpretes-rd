@@ -49,6 +49,7 @@ let authorizedPath,storedBytes,uploadSigns=0,uploads=0,infos=0,confirmationSigns
 const workerKey='ci-synthetic-browser-worker-key';
 let conversionReady=false,committed=false,processedPath,processedBytes,workerReads=0,workerWrites=0,mp3Signs=0,mp3Reads=0;
 let assessmentReady=false,assessmentReleased=false;
+let loseConfirmationResponse=false, lostConfirmationResponses=0;
 function requireWorker(req){
   assert.equal(req.headers.apikey,workerKey);
   assert.equal(req.headers.authorization,'Bearer '+workerKey);
@@ -72,8 +73,29 @@ function forwardFrontend(req,res){
     'x-forwarded-host':'127.0.0.1:18081','x-forwarded-port':'18081',
     'x-forwarded-proto':'http','x-forwarded-for':'127.0.0.1'};
   delete headers.connection;
+  // Fault injection only for the one candidate confirmation Server Action:
+  // allow it to finish on the real frontend, then discard its response.
+  const lose=loseConfirmationResponse&&req.method==='POST'&&
+    typeof req.headers['next-action']==='string'&&req.url==='/roleplays/'+ownSession&&
+    uploads===1&&infos===0&&confirmationSigns===0;
+  if(lose)loseConfirmationResponse=false;
   const upstream=httpRequest({hostname:'127.0.0.1',port:3000,path:req.url,method:req.method,headers},
     response=>{
+      if(lose){
+        response.once('end',()=>{
+          if(response.statusCode!==200||infos!==1||confirmationSigns!==1){
+            unexpected++;
+            res.writeHead(502,{'content-type':'text/plain'}).end('Synthetic upstream failure');
+            return;
+          }
+          lostConfirmationResponses++;
+          res.writeHead(502,{'content-type':'text/plain','cache-control':'no-store','x-ci-lost-confirmation':'1'})
+            .end('Synthetic confirmation response unavailable');
+        });
+        response.once('error',()=>{unexpected++;if(!res.headersSent)res.writeHead(502);res.end();});
+        response.resume();
+        return;
+      }
       res.writeHead(response.statusCode,response.headers);
       response.pipe(res);
     });
@@ -529,8 +551,17 @@ try{
   assert.equal(uploadSigns,0);
   assert.equal(uploads,0);
   // Save via the real UI, Server Actions and browser Supabase SDK.
+  // Drop only the confirmation reply after the upstream response completed.
+  loseConfirmationResponse=true;
+  const lostReply=page.waitForResponse(r=>r.status()===502&&r.headers()['x-ci-lost-confirmation']==='1');
   await page.getByRole('button',{name:'Guardar y Continuar',exact:true}).click();
-  await heading('Autoevaluación');
+  await lostReply;
+  assert.equal(lostConfirmationResponses,1);
+  assert.equal(loseConfirmationResponse,false);
+  await heading('Revisar tu respuesta');
+  await page.getByRole('button',{name:'Guardar y Continuar',exact:true}).waitFor({state:'visible'});
+  assert.equal(await page.getByRole('heading',{name:'Autoevaluación',exact:true}).count(),0);
+  assert.equal(await page.locator('audio').evaluate(a=>a.currentSrc),secondPreview);
   assert.equal(uploadSigns,1);
   assert.equal(uploads,1);
   assert.equal(infos,1);
@@ -546,7 +577,8 @@ try{
   assert.equal(response.sourceAudioUrl,origin+'/storage/v1/object/sign/roleplay-audio/'+authorizedPath+'?token='+playbackToken);
   assert.ok(!Object.hasOwn(response,'sourceAudioPath'));
   assert.ok(!Object.hasOwn(response,'processedAudioPath'));
-  // Reload must restore the existing recording, not upload or enqueue again.
+  // The authenticated session read above proves the committed response
+  // exists despite the failed action reply. Recover without a second save.
   await page.reload({waitUntil:'domcontentloaded'});
   await heading('Autoevaluación');
   assert.equal(uploadSigns,1);
@@ -554,6 +586,8 @@ try{
   assert.equal(infos,1);
   assert.equal(confirmationSigns,1);
   assert.ok(readSigns>=2);
+  assert.equal(lostConfirmationResponses,1);
+  console.log('CI browser confirmation recovery: upstream action completed, reply lost, existing recording recovered without repeated upload.');
   console.log('CI browser media: actual UI upload, object metadata, confirmation and reload verified; bytes='+storedBytes.length+' sha256='+createHash('sha256').update(storedBytes).digest('hex'));
   // Release the external CI supervisor only after the browser proved the
   // upload and resume contract. It checks PENDING before starting the image
