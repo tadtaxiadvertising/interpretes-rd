@@ -420,9 +420,17 @@ jobs:
             --tag interpreters-frontend:ci .
           bash scripts/ci/verify-web-image-offline.sh frontend interpreters-frontend:ci "$GITHUB_SHA"
 
+      - name: Prepare matching Playwright browser image for private CI rehearsal
+        shell: bash
+        run: |
+          set -euo pipefail
+          version="$(node -p "require('./package-lock.json').packages['node_modules/playwright'].version")"
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          docker --host unix:///var/run/docker.sock pull --platform linux/amd64 "mcr.microsoft.com/playwright:v$version-noble"
+
       # Restore schema only from the job's own disposable PostgreSQL service.
       # Both compiled components share a separate network-none database namespace.
-      - name: Verify three compiled components on isolated PostgreSQL
+      - name: Verify three compiled components and private browser on isolated PostgreSQL
         shell: bash
         env:
           CI_POSTGRES_SERVICE_ID: ${{ job.services.postgres.id }}
@@ -430,6 +438,7 @@ jobs:
           bash -n scripts/ci/verify-api-runtime-isolated.sh
           node --check scripts/ci/verify-api-auth-runtime.mjs
           node --check scripts/ci/verify-worker-runtime-isolated.mjs
+          node --check scripts/ci/verify-frontend-browser-isolated.mjs
           bash scripts/ci/verify-api-runtime-isolated.sh
 
       - name: Verify compiled worker with isolated PostgreSQL and HTTP storage
