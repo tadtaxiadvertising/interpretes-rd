@@ -46,6 +46,7 @@ const objectPattern=/^responses\/ci-browser-roleplay-own\/ci-browser-scenario-ow
 const uploadToken='ci-synthetic-one-object-upload';
 const playbackToken='ci-synthetic-one-object-playback';
 let authorizedPath,storedBytes,uploadSigns=0,uploads=0,infos=0,confirmationSigns=0,readSigns=0;
+let lostUploadReplies=0;
 const workerKey='ci-synthetic-browser-worker-key';
 let conversionReady=false,committed=false,processedPath,processedBytes,workerReads=0,workerWrites=0,mp3Signs=0,mp3Reads=0;
 let assessmentReady=false,assessmentReleased=false;
@@ -208,7 +209,9 @@ const fixture=createServer(async(req,res)=>{
         assert.ok(storedBytes.length>100);
         assert.equal(storedBytes.subarray(0,4).toString('hex'),'1a45dfa3');
         uploads++;
-        res.writeHead(200).end(JSON.stringify({Key:'roleplay-audio/'+authorizedPath}));return;
+        // The full object was stored, but the browser sees a failed reply.
+        lostUploadReplies++;
+        res.writeHead(502).end(JSON.stringify({message:'Synthetic upload reply unavailable'}));return;
       }
       if(req.method==='GET'&&relative.startsWith(info)){
         requireService(req);assert.equal(relative.slice(info.length),authorizedPath);assert.ok(storedBytes);
@@ -563,7 +566,8 @@ try{
   // Drop only the confirmation reply after the upstream response completed.
   loseConfirmationResponse=true;
   await page.getByRole('button',{name:'Guardar y Continuar',exact:true}).click();
-  await page.getByText('Tu audio ya se subió. Pulsa Guardar y Continuar para confirmar la misma grabación sin volver a subirla.',{exact:true}).waitFor({state:'visible'});
+  await page.getByText('No se recibió la confirmación de subida. Pulsa Guardar y Continuar para verificar el mismo archivo sin volver a subirlo.',{exact:true}).waitFor({state:'visible'});
+  assert.equal(lostUploadReplies,1);
   await heading('Revisar tu respuesta');
   assert.equal(lostConfirmationResponses,2);
   assert.equal(confirmationRequests,2);
@@ -600,6 +604,8 @@ try{
   assert.ok(readSigns>=2);
   assert.equal(lostConfirmationResponses,2);
   assert.equal(confirmationRequests,3);
+  assert.equal(lostUploadReplies,1);
+  console.log('CI browser upload recovery: stored WebM reply lost, exact-size verification and same-object confirmation recovered without another upload.');
   console.log('CI browser confirmation recovery: both automatic replies lost, manual same-object replay recovered Autoevaluación without repeated upload.');
   console.log('CI browser media: actual UI upload, object metadata, confirmation and reload verified; bytes='+storedBytes.length+' sha256='+createHash('sha256').update(storedBytes).digest('hex'));
   // Release the external CI supervisor only after the browser proved the
