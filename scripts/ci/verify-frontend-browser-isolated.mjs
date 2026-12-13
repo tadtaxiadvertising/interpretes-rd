@@ -139,6 +139,22 @@ function classifyPageError(error){
   return allowed.includes(error?.name)?error.name:'other';
 }
 
+// Extract only the known React mismatch kind and bounded build-local
+// chunk positions. Never log raw messages, stacks, URLs or decoded diffs.
+function hydrationEvidence(error){
+  const message=typeof error?.message==='string'?error.message.slice(0,8192):'';
+  const match=/https:\/\/react\.dev\/errors\/418\?(?:[^\s&]*&)*?args(?:\[\]|%5[Bb]%5[Dd])=(HTML|text)(?=&|\s|$)/.exec(message);
+  const mismatch=match?match[1].toLowerCase():'unknown';
+  const stack=typeof error?.stack==='string'?error.stack.slice(0,16384):'';
+  const frames=[];
+  for(const frame of stack.matchAll(/\/_next\/static\/chunks\/([A-Za-z0-9_.-]{1,128}\.js):([0-9]{1,8}):([0-9]{1,8})\b/g)){
+    const location={chunk:frame[1],line:Number(frame[2]),column:Number(frame[3])};
+    if(!frames.some(previous=>JSON.stringify(previous)===JSON.stringify(location)))frames.push(location);
+    if(frames.length===3)break;
+  }
+  return {mismatch,frames};
+}
+
 function requireWorker(req){
   assert.equal(req.headers.apikey,workerKey);
   assert.equal(req.headers.authorization,'Bearer '+workerKey);
@@ -525,13 +541,33 @@ try{
   page.setDefaultTimeout(15000);
   const errors=[];
   function observePageErrors(target,actor){
+    let navigation=0,documentRequest,startedAt=0,documentState='none',domReady=false,loaded=false;
+    target.on('request',request=>{
+      if(!request.isNavigationRequest()||request.resourceType()!=='document')return;
+      try{if(request.frame()!==target.mainFrame())return;}catch{return;}
+      navigation++;
+      documentRequest=request;
+      startedAt=Date.now();
+      documentState='requested';
+      domReady=false;loaded=false;
+    });
+    target.on('response',response=>{if(response.request()===documentRequest)documentState='headers';});
+    target.on('requestfinished',request=>{if(request===documentRequest)documentState='complete';});
+    target.on('requestfailed',request=>{if(request===documentRequest)documentState='failed';});
+    target.on('domcontentloaded',()=>{domReady=true;});
+    target.on('load',()=>{loaded=true;});
     target.on('pageerror',error=>{
       const category=classifyPageError(error);
-      const path=new URL(target.url()).pathname;
+      let path;
+      try{path=new URL(target.url()).pathname;}catch{path='';}
       const surface=path==='/admin/roleplays/'+ownSession?'qa':
+        path==='/admin/roleplays/'+lowSession?'qa-low':
+        path==='/admin/roleplays/'+criticalSession?'qa-critical':
         path==='/roleplays/'+ownSession?'roleplay':path==='/candidate'?'candidate':
         path==='/login'?'login':'other';
-      const entry={actor,surface,stage:qaStage,category};
+      const entry={actor,surface,stage:qaStage,category,navigation,documentState,domReady,loaded,
+        elapsedMs:startedAt?Math.min(120000,Math.max(0,Date.now()-startedAt)):null,
+        ...(category==='react-418'?hydrationEvidence(error):{})};
       errors.push(entry);
       console.error('CI browser exception: '+JSON.stringify(entry));
     });
@@ -1308,6 +1344,27 @@ try{
   await verifyNonpassing({id:lowSession,critical:false,total:50,dimension:5,ordinal:5,outcome:'low-score'});
   await verifyNonpassing({id:criticalSession,critical:true,total:0,dimension:10,ordinal:6,outcome:'critical-score'});
   console.log('CI administrative QA nonpassing: low score and critical error persisted; both panels evaluated.');
+  // Additional GET navigations retain every earlier error and never retry
+  // an evaluation. Final SQL checks also cover ordinary notification refresh.
+  for(const {id,score,surface} of [
+    {id:ownSession,score:'86.5%',surface:'approved'},
+    {id:lowSession,score:'50.0%',surface:'low'},
+    {id:criticalSession,score:'0.0%',surface:'critical'},
+  ]){
+    markQa('hydration-revisit-'+surface);
+    const navigation=await otherPage.goto(origin+'/admin/roleplays/'+id,{waitUntil:'load',timeout:15000});
+    assert.equal(navigation?.status(),200);
+    await otherPage.getByRole('heading',{name:'Ya evaluado',exact:true}).waitFor({state:'visible'});
+    await otherPage.getByText(score,{exact:true}).waitFor({state:'visible'});
+    assert.equal(await otherPage.getByRole('button',{name:'Enviar evaluación',exact:true}).count(),0);
+    await otherPage.getByRole('button',{name:'Modo oscuro',exact:true}).click();
+    await otherPage.waitForFunction(()=>document.documentElement.dataset.theme==='dark');
+    await otherPage.getByRole('button',{name:'Modo claro',exact:true}).click();
+    await otherPage.waitForFunction(()=>document.documentElement.dataset.theme==='light');
+  }
+  assert.equal(qaRequests,6);
+  assert.equal(qaReplies,6);
+  console.log('CI administrative QA hydration: three evaluated routes revisited, client theme interaction verified, no extra evaluation requests.');
   markQa('await-nonpassing-database');
   await qaBarrier(5);
   markQa('close-secondary-context');
