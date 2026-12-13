@@ -208,6 +208,14 @@ test.describe('complete isolated editor',()=>{
       await expect(summary).toContainText('Intérprete de prueba · Intérprete');
       await expect(summary).toContainText('2 de 2');
       await expect(page.getByRole('button',{name:'Revisar destinatario',exact:true})).toBeVisible();
+      const reviewActions=summary.getByRole('group',{name:'Accesos de revisión de asignación'});
+      await reviewActions.getByRole('button',{name:'Revisar escenarios',exact:true}).tap();
+      await expect(page.getByRole('heading',{name:/^Escenarios \(2\//})).toBeFocused();
+      await reviewActions.getByRole('button',{name:'Revisar selección del destinatario',exact:true}).tap();
+      await expect(page.getByRole('heading',{name:'¿A quién se asignará?'})).toBeFocused();
+      await expect(summary).toContainText('Intérprete de prueba · Intérprete');
+      await expect(summary).toContainText('2 de 2');
+      expect(requests).toHaveLength(0);
       if(keyedMode){
         // All publication and receipt requests are intercepted locally above.
         await page.getByRole('button',{name:'Crear roleplay',exact:true}).tap();
