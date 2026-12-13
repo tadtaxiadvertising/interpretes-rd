@@ -1,6 +1,8 @@
 'use client';
 
 import React, { useState, useCallback, useEffect, useRef } from 'react';
+import { flushSync } from 'react-dom';
+import guidedStyles from '../studio/studio-guided.module.css';
 import Link from 'next/link';
 import { Mic2, Loader2, User, UserPlus, AlertCircle, Plus } from 'lucide-react';
 import { cn } from '@/lib/utils';
@@ -111,6 +113,8 @@ export default function NewRoleplayForm({ interpreters, candidates, initialCandi
   const [participantType, setParticipantType] = useState<'interpreter' | 'candidate' | 'all-active-interpreters' | 'all-candidates' | CustomRoleplayRecipientType>(initialCandidateId ? 'candidate' : 'interpreter');
   const [selectedParticipantId, setSelectedParticipantId] = useState<string>(initialCandidateId ? String(initialCandidateId) : '');
   const [participantSearch, setParticipantSearch] = useState('');
+  const [assignmentGuided, setAssignmentGuided] = useState(false);
+  const [assignmentStage, setAssignmentStage] = useState<'recipient' | 'package' | 'review'>('recipient');
   const [verifiedGroup,setVerifiedGroup]=useState<VerifiedCustomGroup|null>(null);
   const [requiresOpening, setRequiresOpening] = useState(openingAssignmentEnabled && !librarySource);
   const [scenarios, setScenarios] = useState<Scenario[]>([
@@ -285,7 +289,13 @@ export default function NewRoleplayForm({ interpreters, candidates, initialCandi
     setSelectedParticipantId(id);
     setError(null);
   };
+  // Recovery and uncertain attempts always retain the full form and its warnings.
+  const guidedAssignment = assignmentGuided && !submissionUncertain && !directLocked && keyedStatus === null;
+  const revealAssignmentStage = (stage: typeof assignmentStage) => {
+    if (guidedAssignment && stage !== assignmentStage) flushSync(() => setAssignmentStage(stage));
+  };
   const focusReviewSection = (id: 'roleplay-recipient-heading' | 'roleplay-scenarios-heading' | 'roleplay-package-heading' | 'roleplay-review-heading') => {
+    revealAssignmentStage(id === 'roleplay-recipient-heading' ? 'recipient' : id === 'roleplay-review-heading' ? 'review' : 'package');
     const heading = document.getElementById(id);
     if (!heading || heading.closest('[hidden], [inert]')) return;
     heading.focus({ preventScroll: true });
@@ -575,22 +585,26 @@ export default function NewRoleplayForm({ interpreters, candidates, initialCandi
     if (!isCustomGroup && !isBulk && !selectedParticipantId) {
       pendingFieldValidation.current = null;
       setError('Selecciona el intérprete o candidato que recibirá el roleplay.');
+      revealAssignmentStage('recipient');
       document.getElementById('roleplay-participant-select')?.focus();
       return false;
     }
     if (isCandidateBulk && (eligibilityLoading || !eligibility || eligibility.eligibleCount === 0)) {
       setError('Comprueba que haya candidatos elegibles antes de iniciar la asignación masiva.');
+      if (guidedAssignment) focusReviewSection('roleplay-recipient-heading');
       return false;
     }
     if (librarySource) {
       if (librarySource.scenarios.length === 0) {
         setError('La plantilla no contiene escenarios. Elige otra plantilla antes de asignar.');
+        if (guidedAssignment) focusReviewSection('roleplay-package-heading');
         return false;
       }
       return true;
     }
     if (scenarios.length === 0 || scenarios.length > ROLEPLAY_MAX_SCENARIOS) {
       setError(`Agrega entre 1 y ${ROLEPLAY_MAX_SCENARIOS} escenarios antes de crear el roleplay.`);
+      if (guidedAssignment) focusReviewSection('roleplay-package-heading');
       return false;
     }
     for (const [index, scenario] of scenarios.entries()) {
@@ -598,6 +612,7 @@ export default function NewRoleplayForm({ interpreters, candidates, initialCandi
         const message = `El escenario ${index + 1} necesita un título.`;
         pendingFieldValidation.current = { scenarioId: scenario.id, field: 'title', message };
         setError(message);
+        revealAssignmentStage('package');
         setValidationFocus({
           scenarioId: scenario.id, field: 'title', requestId: ++validationFocusSequence.current,
         });
@@ -607,6 +622,7 @@ export default function NewRoleplayForm({ interpreters, candidates, initialCandi
         const message = `El escenario ${index + 1} necesita un audio válido.`;
         pendingFieldValidation.current = { scenarioId: scenario.id, field: 'audio', message };
         setError(message);
+        revealAssignmentStage('package');
         setValidationFocus({
           scenarioId: scenario.id, field: 'audio', requestId: ++validationFocusSequence.current,
         });
@@ -622,6 +638,7 @@ export default function NewRoleplayForm({ interpreters, candidates, initialCandi
       const scenario = scenarios[index];
       pendingFieldValidation.current = scenario ? { scenarioId: scenario.id, field: 'audio', message } : null;
       setError(message);
+      revealAssignmentStage('package');
       if (scenario) setValidationFocus({
         scenarioId: scenario.id, field: 'audio', requestId: ++validationFocusSequence.current,
       });
@@ -1017,21 +1034,30 @@ export default function NewRoleplayForm({ interpreters, candidates, initialCandi
       )}
       <fieldset disabled={directLocked || keyedStatus !== null || (isCustomGroup && (isCreating || submissionUncertain))} className="min-w-0 space-y-5">
       <nav aria-label="Etapas de asignación" className="space-y-2 rounded-xl border border-[var(--border)] bg-[var(--theme-panel)] p-3">
-        <p className="text-sm font-semibold text-[var(--foreground)]">Flujo de asignación</p>
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <p className="text-sm font-semibold text-[var(--foreground)]">Flujo de asignación</p>
+          <button type="button" disabled={reviewNavigationBlocked} aria-pressed={guidedAssignment}
+            onClick={()=>{if (guidedAssignment) setAssignmentGuided(false); else {
+              const initial = studioTransfer && importedTransfer !== studioTransfer && manualRecoveryTransfer !== studioTransfer ? 'package' : 'recipient';
+              setAssignmentStage(initial); setAssignmentGuided(true);
+            }}}
+            className="theme-action-secondary min-h-11 rounded-lg px-3 py-2 text-sm font-semibold disabled:opacity-50">{guidedAssignment ? 'Vista completa de asignación' : 'Activar vista guiada de asignación'}</button>
+        </div>
         <ol className="grid grid-cols-1 gap-2 sm:grid-cols-3">
           {([
-            {id:'roleplay-recipient-heading',title:'1. Destinatario',detail:recipientReviewDetail},
-            {id:'roleplay-package-heading',title:'2. Paquete y escenarios',detail:`${readyScenarioCount} de ${scenarioCount} escenarios con título y audio`},
-            {id:'roleplay-review-heading',title:'3. Revisión final',detail:'Comprobar antes de crear'},
+            {id:'roleplay-recipient-heading',stage:'recipient',title:'1. Destinatario',detail:recipientReviewDetail},
+            {id:'roleplay-package-heading',stage:'package',title:'2. Paquete y escenarios',detail:`${readyScenarioCount} de ${scenarioCount} escenarios con título y audio`},
+            {id:'roleplay-review-heading',stage:'review',title:'3. Revisión final',detail:'Comprobar antes de crear'},
           ] as const).map(step=><li key={step.id} className="min-w-0">
-            <button type="button" disabled={reviewNavigationBlocked} onClick={()=>focusReviewSection(step.id)} className="min-h-11 w-full rounded-lg border border-[var(--theme-control-border)] p-2 text-left text-xs disabled:opacity-50">
+            <button type="button" aria-current={guidedAssignment && assignmentStage === step.stage ? 'step' : undefined} disabled={reviewNavigationBlocked} onClick={()=>focusReviewSection(step.id)} className={cn('min-h-11 w-full rounded-lg border border-[var(--theme-control-border)] p-2 text-left text-xs disabled:opacity-50',guidedAssignment && assignmentStage === step.stage && 'ring-1 ring-[var(--theme-link)]')}>
               <span className="block font-semibold text-[var(--foreground)]">{step.title}</span>
               <span className="block break-words text-[var(--text-secondary)]">{step.detail}</span>
             </button>
           </li>)}
         </ol>
-        <p className="text-xs text-[var(--text-secondary)]">Estos accesos solo cambian el foco. La creación y sus validaciones son independientes.</p>
+        <p className="text-xs text-[var(--text-secondary)]">{guidedAssignment ? 'Cambia de etapa sin perder tus datos. La creación y sus validaciones son independientes.' : 'Estos accesos solo cambian el foco. La creación y sus validaciones son independientes.'}</p>
       </nav>
+      <div id="roleplay-assignment-recipient" hidden={guidedAssignment && assignmentStage !== 'recipient'} className={cn('space-y-5',guidedAssignment && guidedStyles.enter)}>
       <div>
         <h3 id="roleplay-recipient-heading" tabIndex={-1} className="scroll-mt-6 text-lg font-bold text-[var(--foreground)] mb-2 focus-visible:outline-2 focus-visible:outline-[var(--theme-focus)]">¿A quién se asignará?</h3>
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
@@ -1202,6 +1228,9 @@ export default function NewRoleplayForm({ interpreters, candidates, initialCandi
       )}
       <button type="button" disabled={reviewNavigationBlocked} onClick={()=>focusReviewSection('roleplay-package-heading')}
         className="theme-action-secondary min-h-11 rounded-lg px-3 py-2 text-sm font-semibold disabled:opacity-50">Ir a paquete y escenarios</button>
+      </div>
+      <div id="roleplay-assignment-package" hidden={guidedAssignment && assignmentStage !== 'package'} className={cn('space-y-5',guidedAssignment && guidedStyles.enter)}>
+      {guidedAssignment && <button type="button" disabled={reviewNavigationBlocked} onClick={()=>focusReviewSection('roleplay-recipient-heading')} className="theme-action-secondary min-h-11 rounded-lg px-3 py-2 text-sm font-semibold disabled:opacity-50">Volver a destinatario</button>}
       {librarySource ? (
         <section className="space-y-3 rounded-2xl border border-[var(--border)] bg-[var(--theme-panel)] p-4 sm:p-5">
           <h3 id="roleplay-package-heading" tabIndex={-1} className="scroll-mt-6 text-lg font-semibold text-[var(--foreground)] focus-visible:outline-2 focus-visible:outline-[var(--theme-focus)]">Plantilla seleccionada</h3>
@@ -1411,6 +1440,9 @@ export default function NewRoleplayForm({ interpreters, candidates, initialCandi
 
       <button type="button" disabled={reviewNavigationBlocked} onClick={()=>focusReviewSection('roleplay-review-heading')}
         className="theme-action-secondary min-h-11 rounded-lg px-3 py-2 text-sm font-semibold disabled:opacity-50">Ir a revisión final</button>
+      </div>
+      <div id="roleplay-assignment-review" hidden={guidedAssignment && assignmentStage !== 'review'} className={cn('space-y-5',guidedAssignment && guidedStyles.enter)}>
+      {guidedAssignment && <button type="button" disabled={reviewNavigationBlocked} onClick={()=>focusReviewSection('roleplay-package-heading')} className="theme-action-secondary min-h-11 rounded-lg px-3 py-2 text-sm font-semibold disabled:opacity-50">Volver a paquete y escenarios</button>}
       <section aria-label="Resumen de asignación" className="rounded-xl border border-[var(--border)] bg-[var(--theme-surface-muted)] p-3 sm:p-4 space-y-2">
         <h3 id="roleplay-review-heading" tabIndex={-1} className="scroll-mt-6 text-sm font-semibold text-[var(--foreground)] focus-visible:outline-2 focus-visible:outline-[var(--theme-focus)]">Revisión antes de crear</h3>
         <p className="text-sm text-[var(--text-secondary)]">
@@ -1466,6 +1498,7 @@ export default function NewRoleplayForm({ interpreters, candidates, initialCandi
           </p>
         )}
       </section>
+      </div>
 
       </fieldset>
       {(useDirectUpload || directLocked) && <section aria-label="Progreso de publicación privada" className="space-y-2 rounded-xl border border-[var(--border)] bg-[var(--theme-surface-muted)] p-4">
@@ -1592,6 +1625,7 @@ export default function NewRoleplayForm({ interpreters, candidates, initialCandi
         </p>
       )}
 
+      <div hidden={guidedAssignment && assignmentStage !== 'review'}>
       <button
         onClick={handleCreate}
         disabled={customBlocked || isCreating || isImporting || keyedStatus !== null || directReview !== null || directObservation === 'CHECKING'}
@@ -1604,6 +1638,7 @@ export default function NewRoleplayForm({ interpreters, candidates, initialCandi
       >
         {isCreating ? <><Loader2 className="animate-spin" size={24} /> Creando...</> : <><Mic2 size={24} /> {isCustomGroup ? (customGroupPublicationEnabled ? 'Crear para grupo seleccionado' : 'Publicación personalizada aún no habilitada') : directReview ? 'Reserva pendiente de revisión' : directLocked ? 'Continuar creación' : librarySource ? 'Asignar plantilla' : isCandidateBulk ? 'Crear para todos los candidatos elegibles' : isBulk ? 'Crear para todos los intérpretes activos' : 'Crear roleplay'}</>}
       </button>
+      </div>
     </div>
   );
 }

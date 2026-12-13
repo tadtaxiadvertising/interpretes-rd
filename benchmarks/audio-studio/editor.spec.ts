@@ -229,6 +229,35 @@ test.describe('complete isolated editor',()=>{
       await expect(page.getByRole('heading',{name:'¿A quién se asignará?'})).toBeFocused();
       await expect(summary).toContainText('Intérprete de prueba · Intérprete');
       await expect(summary).toContainText('2 de 2');
+      await assignmentNav.getByRole('button',{name:'Activar vista guiada de asignación'}).tap();
+      const recipientScreen=page.locator('#roleplay-assignment-recipient');
+      const packageScreen=page.locator('#roleplay-assignment-package');
+      const reviewScreen=page.locator('#roleplay-assignment-review');
+      await expect(recipientScreen).toBeVisible();
+      await expect(packageScreen).toBeHidden();
+      await expect(reviewScreen).toBeHidden();
+      await expect(page.getByRole('button',{name:'Crear roleplay',exact:true})).toHaveCount(0);
+      await page.getByRole('button',{name:'Quitar selección'}).tap();
+      await page.getByRole('button',{name:'Ir a paquete y escenarios',exact:true}).tap();
+      await expect(packageScreen).toBeVisible();
+      await expect(recipientScreen).toBeHidden();
+      await page.getByRole('button',{name:'Ir a revisión final',exact:true}).tap();
+      await expect(reviewScreen).toBeVisible();
+      await expect(packageScreen).toBeHidden();
+      await page.getByRole('button',{name:'Crear roleplay',exact:true}).tap();
+      await expect(recipientScreen).toBeVisible();
+      await expect(page.locator('#roleplay-participant-select')).toBeFocused();
+      await page.getByRole('button',{name:'Seleccionar a Intérprete de prueba'}).tap();
+      await page.getByRole('button',{name:'Ir a paquete y escenarios',exact:true}).tap();
+      await page.getByRole('button',{name:'Ir a revisión final',exact:true}).tap();
+      await expect(summary).toContainText('Intérprete de prueba · Intérprete');
+      await expect(summary).toContainText('2 de 2');
+      await page.getByRole('button',{name:'Volver a paquete y escenarios',exact:true}).tap();
+      await expect(packageScreen).toBeVisible();
+      await assignmentNav.getByRole('button',{name:'Vista completa de asignación'}).tap();
+      await expect(recipientScreen).toBeVisible();
+      await expect(packageScreen).toBeVisible();
+      await expect(reviewScreen).toBeVisible();
       expect(requests).toHaveLength(0);
       if(keyedMode){
         // All publication and receipt requests are intercepted locally above.
