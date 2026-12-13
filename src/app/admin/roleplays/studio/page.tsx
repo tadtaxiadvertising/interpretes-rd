@@ -2694,6 +2694,33 @@ export default function RoleplayStudioPage() {
   };
   const guidedDesk = activeGuideStage === 'edit' && focusMode && !workspaceActive;
   const toolsVisible = guidedToolsOpen || timelineOpen || reviewCenterOpen || trashOpen || focusBatchToolsOpen;
+  const [guidedToolFocus, setGuidedToolFocus] = useState<'studio-review-center' | 'studio-focused-timeline' | 'studio-editorial-trash' | null>(null);
+  useEffect(() => {
+    if (!guidedToolFocus) return;
+    setGuidedToolFocus(null);
+    if (!guidedDesk) return;
+    const target = document.getElementById(guidedToolFocus);
+    if (!target || target.closest('[hidden], [inert]')) return;
+    target.focus({preventScroll:true});
+    target.scrollIntoView?.({block:'nearest'});
+  }, [guidedDesk, guidedToolFocus]);
+  // In the guided desk, an explicit tool selection opens just that panel.
+  // Full view and immersive workspace retain their existing independent toggles.
+  const toggleReviewTool = (tool: 'review' | 'timeline' | 'trash') => {
+    if (busy || draftBusy || analyzingSilences) return;
+    if (!guidedDesk) {
+      if (tool === 'review') { setReviewCenterOpen(previous => !previous); setTrashOpen(false); }
+      else if (tool === 'timeline') setTimelineOpen(previous => !previous);
+      else { setTrashOpen(previous => !previous); setReviewCenterOpen(false); }
+      return;
+    }
+    const opening = !(tool === 'review' ? reviewCenterOpen : tool === 'timeline' ? timelineOpen : trashOpen);
+    setReviewCenterOpen(opening && tool === 'review');
+    setTimelineOpen(opening && tool === 'timeline');
+    setTrashOpen(opening && tool === 'trash');
+    setFocusBatchToolsOpen(false);
+    if (opening) setGuidedToolFocus(tool === 'review' ? 'studio-review-center' : tool === 'timeline' ? 'studio-focused-timeline' : 'studio-editorial-trash');
+  };
   const guidedCueReview = activeGuideStage === 'transcript' && !guidedCueList;
   const focusedCue = visibleCues.find(entry => entry.index === guidedCueIndex) ??
     visibleCues.find(entry => guidedCueIndex !== null && entry.index > guidedCueIndex) ?? visibleCues[0];
@@ -3981,7 +4008,7 @@ export default function RoleplayStudioPage() {
             <div role="group" aria-label="Herramientas de revisión" className="flex min-w-0 shrink-0 flex-wrap items-center gap-1.5">
               {segments.length > 0 && <>
                 <button type="button" aria-expanded={reviewCenterOpen} aria-controls="studio-review-center"
-                  onClick={() => { setReviewCenterOpen(previous => !previous); setTrashOpen(false); }}
+                  disabled={busy || draftBusy || analyzingSilences} onClick={() => toggleReviewTool('review')}
                   className="min-h-11 rounded-lg border border-[var(--border)] px-3 py-2 text-xs font-semibold text-[var(--theme-link)]">
                   Centro de revisión ({issueTurns.length})
                 </button>
@@ -3990,13 +4017,13 @@ export default function RoleplayStudioPage() {
               </>}
               {focusMode && (segments.length > 0 || excludedTurns.length > 0) && (
                 <button type="button" aria-expanded={timelineOpen} aria-controls="studio-focused-timeline"
-                  onClick={() => setTimelineOpen(previous => !previous)}
+                  disabled={busy || draftBusy || analyzingSilences} onClick={() => toggleReviewTool('timeline')}
                   className="min-h-11 rounded-lg border border-[var(--border)] px-3 py-2 text-xs font-semibold text-[var(--theme-link)]">
                   {timelineOpen ? 'Ocultar línea de tiempo' : 'Mostrar línea de tiempo'}
                 </button>
               )}
               {excludedTurns.length > 0 && (
-                <button type="button" aria-expanded={trashOpen} aria-controls="studio-editorial-trash" onClick={() => { setTrashOpen(previous => !previous); setReviewCenterOpen(false); }}
+                <button type="button" aria-expanded={trashOpen} aria-controls="studio-editorial-trash" disabled={busy || draftBusy || analyzingSilences} onClick={() => toggleReviewTool('trash')}
                   className="min-h-11 rounded-lg border border-[var(--border)] px-3 py-2 text-xs font-semibold text-[var(--theme-link)]">Papelera editorial ({excludedTurns.length})</button>
               )}
               {segments.length > 0 && <span className="min-w-0 text-xs text-[var(--text-secondary)]">{issueTurns.length} con incidencias · {readyUnconfirmedCount} listas para confirmar</span>}
@@ -4084,7 +4111,7 @@ export default function RoleplayStudioPage() {
           </div>}
           <div id="studio-guided-tools" hidden={guidedDesk && !toolsVisible} className="space-y-3">
           {focusMode && timelineOpen && (segments.length > 0 || excludedTurns.length > 0) && (
-            <div id="studio-focused-timeline">
+            <div id="studio-focused-timeline" tabIndex={-1} className="scroll-mt-4 focus-visible:outline-2 focus-visible:outline-[var(--theme-focus)]">
               <FocusTimeline duration={duration} playhead={playhead} active={segments}
                 excluded={excludedTimelineTurns} selectedId={focusedTurn?.segment.id}
                 onSeek={seconds => { stopPreview(); stopPairPreview(); seekAudio(seconds); }}
@@ -4104,7 +4131,7 @@ export default function RoleplayStudioPage() {
             </div>
           )}
           {reviewCenterOpen && segments.length > 0 && (
-            <section id="studio-review-center" tabIndex={-1} aria-label="Centro de revisión editorial" className="space-y-2 rounded-lg border border-[var(--border)] p-3">
+            <section id="studio-review-center" tabIndex={-1} aria-label="Centro de revisión editorial" className="scroll-mt-4 focus-visible:outline-2 focus-visible:outline-[var(--theme-focus)] space-y-2 rounded-lg border border-[var(--border)] p-3">
               <h3 className="text-sm font-semibold text-[var(--foreground)]">Incidencias de todo el proyecto</h3>
               <p className="text-xs text-[var(--text-secondary)]">Incluye intervenciones ocultas por búsqueda o filtros. No modifica los cortes ni confirma automáticamente las voces.</p>
               <label className="block text-xs text-[var(--text-secondary)]">Tipo de incidencia
@@ -4137,7 +4164,7 @@ export default function RoleplayStudioPage() {
               </div>
             </section>
           )}
-          {trashOpen && excludedTurns.length > 0 && <section id="studio-editorial-trash" aria-label="Intervenciones excluidas" className="space-y-2 rounded-lg border border-[var(--border)] p-3">
+          {trashOpen && excludedTurns.length > 0 && <section id="studio-editorial-trash" tabIndex={-1} aria-label="Intervenciones excluidas" className="scroll-mt-4 focus-visible:outline-2 focus-visible:outline-[var(--theme-focus)] space-y-2 rounded-lg border border-[var(--border)] p-3">
             <h3 className="text-sm font-semibold text-[var(--foreground)]">Intervenciones excluidas</h3>
             <p className="text-xs text-[var(--text-secondary)]">No forman parte del roleplay publicable. Recupera un corte si es compatible con los tiempos actuales. El respaldo local opcional conserva la papelera (hasta 100 cortes) sin referencias privadas. Si un corte es inválido o el respaldo supera su tamaño máximo, se conserva el último respaldo válido.</p>
             <div className="max-h-64 space-y-2 overflow-y-auto">
