@@ -210,7 +210,7 @@ browser_version="$(node -p "require('./package-lock.json').packages['node_module
 browser_image="$(docker_local image inspect --format '{{.Id}}' "mcr.microsoft.com/playwright:v$browser_version-noble")"
 [[ "$browser_image" =~ ^sha256:[a-f0-9]{64}$ ]]
 [[ "$(docker_local image inspect --format '{{len .Config.Volumes}}' "$browser_image")" == 0 ]]
-timeout --kill-after=5s 450s docker --host unix:///var/run/docker.sock run --rm --pull=never \
+timeout --kill-after=5s 540s docker --host unix:///var/run/docker.sock run --rm --pull=never \
  --name "$browser_name" --network "container:$pg_name" --read-only --no-healthcheck \
  --user pwuser --workdir /fixture --shm-size=256m \
  --tmpfs /tmp:rw,nosuid,nodev,size=256m,mode=1777 \
@@ -337,8 +337,26 @@ next_frontend_id="$(docker_local inspect --type container --format '{{.Id}}' "$f
 assert_assessment_pending
 echo 'CI browser recovery: replaced private frontend; pending assessment and invitation preserved.'
 assessment_control POST
-wait "$browser_pid"
-browser_pid=""
+qa_control() {
+ docker_local exec "$frontend_name" node -e '
+ const method=process.argv[1],phase=Number(process.argv[2]);
+ const headers={apikey:"ci-synthetic-browser-worker-key",authorization:"Bearer ci-synthetic-browser-worker-key"};
+ if(method==="POST")headers["content-type"]="application/json";
+ fetch("http://127.0.0.1:18081/__ci_qa_control",{method,headers,
+   ...(method==="POST"?{body:JSON.stringify({phase})}:{}),signal:AbortSignal.timeout(2000)})
+   .then(r=>{if(r.status!==200)process.exitCode=1}).catch(()=>{process.exitCode=1});
+ ' "$@"
+}
+wait_qa_phase() {
+ local phase="$1" ready=false
+ for _ in $(seq 1 90); do
+  kill -0 "$browser_pid" 2>/dev/null || { wait "$browser_pid"; exit 1; }
+  if qa_control GET "$phase" >/dev/null 2>&1; then ready=true; break; fi
+  sleep 1
+ done
+ [[ "$ready" == true ]]
+}
+wait_qa_phase 1
 echo 'CI browser conversion: committed READY/COMPLETED with one attempt and graceful worker exit.'
 [[ "$(query "SELECT count(*) FROM public.rbac_users WHERE id='ci-browser-user' AND role='INTERPRETER'")" == 1 ]]
 [[ "$(query "SELECT count(*) FROM public.user_profiles")" == 0 ]]
@@ -356,14 +374,51 @@ echo 'CI browser conversion: committed READY/COMPLETED with one attempt and grac
 [[ "$(query "SELECT count(*) FROM public.recruitment_candidates WHERE id IN (910001,910002) AND result_roleplay IS NULL")" == 2 ]]
 [[ "$(query "SELECT count(*) FROM public.notifications")" == 0 ]]
 [[ "$(query "SELECT count(*) FROM public.roleplay_audio_jobs")" == 2 ]]
-query "BEGIN; DELETE FROM public.roleplay_sessions WHERE id IN ('ci-browser-roleplay-own','ci-browser-roleplay-foreign'); DELETE FROM public.recruitment_candidates WHERE id IN (910001,910002); DELETE FROM public.rbac_users WHERE id IN ('ci-browser-user','ci-browser-candidate-user'); COMMIT;"
+# Provision admin only after the original candidate-only assertions.
+[[ "$(query "SELECT count(*) FROM public.qa_scores")" == 0 ]]
+[[ "$(query "SELECT count(*) FROM public.roleplay_bilingual_opening_reviews")" == 0 ]]
+docker_local exec -i "$pg_name" psql -X -q -v ON_ERROR_STOP=1 --single-transaction -f - -U postgres -d interpreters_e2e <<'SQL'
+INSERT INTO public.rbac_users(id,email,name,password,role,"createdAt","updatedAt")
+ VALUES('ci-browser-qa-user','ci-browser-qa@example.test','Synthetic QA','$2a$10$abcdefghijklmnopqrstuuVXbUTOOH4bACvrZgQpeM.CiieeH/v02','ADMIN',now(),now());
+INSERT INTO public.user_profiles(id,email,display_name,role,onboarding_complete)
+ VALUES('11111111-1111-4111-8111-111111111111','ci-browser-qa@example.test','Synthetic QA','admin',true);
+SQL
+qa_control POST 1
+wait_qa_phase 2
+[[ "$(query "SELECT count(*) FROM public.roleplay_sessions WHERE id='ci-browser-roleplay-own' AND status='SUBMITTED' AND evaluator_id IS NULL AND qa_score_id IS NULL AND review_started_at IS NULL")" == 1 ]]
+[[ "$(query "SELECT count(*) FROM public.qa_scores")" == 0 ]]
+[[ "$(query "SELECT count(*) FROM public.roleplay_bilingual_opening_reviews")" == 0 ]]
+[[ "$(query "SELECT count(*) FROM public.recruitment_applications WHERE id='ci-browser-application-own' AND status='ROLEPLAY_REVIEW' AND version=1")" == 1 ]]
+[[ "$(query "SELECT count(*) FROM public.recruitment_events WHERE application_id='ci-browser-application-own'")" == 1 ]]
+[[ "$(query "SELECT count(*) FROM public.recruitment_candidates WHERE id=910001 AND result_roleplay IS NULL")" == 1 ]]
+echo 'CI administrative QA rejection: incomplete opening rubric left session, scores and recruitment unchanged.'
+qa_control POST 2
+wait "$browser_pid"
+browser_pid=""
+qa_id="$(query "SELECT qa_score_id FROM public.roleplay_sessions WHERE id='ci-browser-roleplay-own' AND status='EVALUATED' AND evaluator_id='ci-browser-qa-user' AND evaluated_at IS NOT NULL AND review_started_at IS NOT NULL")"
+[[ "$qa_id" =~ ^[0-9]+$ ]]
+[[ "$(query "SELECT count(*) FROM public.qa_scores WHERE id=$qa_id AND auditor='ci-browser-qa@example.test' AND interpreter_id IS NULL AND protocol_score=8 AND interpretation_score=9 AND language_score=9 AND service_score=10 AND technical_score=8 AND total_score=86.5 AND critical_error=false AND comentarios='CI synthetic QA: independent clinical review.' AND accion_requerida='Ninguna'")" == 1 ]]
+[[ "$(query "SELECT count(*) FROM public.qa_scores")" == 1 ]]
+[[ "$(query "SELECT count(*) FROM public.roleplay_bilingual_opening_reviews WHERE session_id='ci-browser-roleplay-own' AND reviewer_id='ci-browser-qa-user' AND english_intro AND NOT spanish_intro AND professional_role AND consecutive_guidance AND clarity AND notes='CI synthetic QA: independent opening review.'")" == 1 ]]
+[[ "$(query "SELECT count(*) FROM public.roleplay_bilingual_opening_reviews")" == 1 ]]
+[[ "$(query "SELECT count(*) FROM public.recruitment_candidates WHERE id=910001 AND result_roleplay=87")" == 1 ]]
+[[ "$(query "SELECT count(*) FROM public.recruitment_applications WHERE id='ci-browser-application-own' AND status='INTERVIEW_PENDING' AND \"currentStep\"='INTERVIEW' AND version=2 AND last_actor_id='ci-browser-qa-user'")" == 1 ]]
+[[ "$(query "SELECT count(*) FROM public.recruitment_events WHERE application_id='ci-browser-application-own' AND event_type='ROLEPLAY_PASSED' AND from_status='ROLEPLAY_REVIEW' AND to_status='INTERVIEW_PENDING' AND actor_type='admin' AND actor_id='ci-browser-qa-user'")" == 1 ]]
+[[ "$(query "SELECT count(*) FROM public.recruitment_events WHERE application_id IN ('ci-browser-application-own','ci-browser-application-other')")" == 2 ]]
+[[ "$(query "SELECT count(*) FROM public.recruitment_applications WHERE id='ci-browser-application-other' AND status='ROLEPLAY_PENDING' AND version=0")" == 1 ]]
+echo 'CI administrative QA: one score, one independent opening rubric, candidate result and one interview transition verified.'
+query "BEGIN; DELETE FROM public.roleplay_sessions WHERE id IN ('ci-browser-roleplay-own','ci-browser-roleplay-foreign'); DELETE FROM public.qa_scores WHERE id=$qa_id; DELETE FROM public.recruitment_candidates WHERE id IN (910001,910002); DELETE FROM public.notifications WHERE user_id='11111111-1111-4111-8111-111111111111'; DELETE FROM public.user_profiles WHERE id='11111111-1111-4111-8111-111111111111'; DELETE FROM public.rbac_users WHERE id IN ('ci-browser-user','ci-browser-candidate-user','ci-browser-qa-user'); COMMIT;"
+[[ "$(query "SELECT count(*) FROM public.qa_scores")" == 0 ]]
+[[ "$(query "SELECT count(*) FROM public.roleplay_bilingual_opening_reviews")" == 0 ]]
+[[ "$(query "SELECT count(*) FROM public.user_profiles")" == 0 ]]
+[[ "$(query "SELECT count(*) FROM public.notifications")" == 0 ]]
 [[ "$(query "SELECT count(*) FROM public.recruitment_candidates WHERE id IN (910001,910002)")" == 0 ]]
 [[ "$(query "SELECT count(*) FROM public.recruitment_applications WHERE id IN ('ci-browser-application-own','ci-browser-application-other')")" == 0 ]]
 [[ "$(query "SELECT count(*) FROM public.recruitment_events WHERE application_id IN ('ci-browser-application-own','ci-browser-application-other')")" == 0 ]]
 [[ "$(query "SELECT count(*) FROM public.roleplay_access WHERE id IN ('ci-browser-access-own','ci-browser-access-foreign')")" == 0 ]]
 [[ "$(query "SELECT count(*) FROM public.roleplay_bilingual_openings")" == 0 ]]
 [[ "$(query "SELECT count(*) FROM public.roleplay_bilingual_opening_reservations")" == 0 ]]
-echo 'CI roleplay entry: own audio READY, assessment persisted, invitation consumed at submission, one review event; foreign invitation unchanged; fixtures removed.'
+echo 'CI roleplay entry: own audio READY, assessment and QA persisted, submission and interview events verified; foreign invitation unchanged; fixtures removed.'
 [[ "$(query "SELECT count(*) FROM public.rbac_users")" == 0 ]]
 [[ "$(query "SELECT count(*) FROM public.roleplay_audio_jobs")" == 1 ]]
 [[ "$(query "SELECT count(*) FROM public.roleplay_responses WHERE scenario_id='ci-browser-scenario-own'")" == 0 ]]
