@@ -584,3 +584,60 @@ test.describe('guided editorial trash handoff',()=>{
     });
   }
 });
+
+
+test.describe('immersive editing and finalization round trip',()=>{
+  for(const width of [390,1280]){
+    test('returns to pending cuts and exits to the correct stage at '+width+'px',async({page,context})=>{
+      const blocked:string[]=[];
+      await context.route('**/*',route=>{
+        const url=new URL(route.request().url());
+        if(url.origin==='http://127.0.0.1:4178'&&!url.pathname.startsWith('/api/'))return route.continue();
+        blocked.push(url.pathname);return route.abort();
+      });
+      await page.setViewportSize({width,height:844});
+      await page.emulateMedia({reducedMotion:'reduce'});
+      await page.goto('/editor.html');
+      await page.locator('#studio-audio').setInputFiles({name:'synthetic.wav',mimeType:'audio/wav',buffer:wav()});
+      await page.getByRole('button',{name:'Continuar a transcripción',exact:true}).click();
+      await page.locator('#studio-transcript').setInputFiles({name:'synthetic.srt',mimeType:'application/x-subrip',buffer:srt});
+      const profile=page.getByRole('group',{name:/Perfil de intervención /});
+      const selector=page.getByRole('combobox',{name:'Ir a intervención'});
+      const confirmations=page.getByRole('status',{name:'Confirmaciones editoriales'});
+      await profile.getByRole('button',{name:'Cliente · EN',exact:true}).click();
+      await page.getByRole('button',{name:'Confirmar y avanzar'}).click();
+      await profile.getByRole('button',{name:'Hispanohablante · ES',exact:true}).click();
+      const pendingId=await selector.inputValue();
+      const options=await selector.locator('option').allTextContents();
+      await expect(confirmations).toContainText('1/3');
+      await page.getByRole('button',{name:'Abrir escritorio de edición',exact:true}).click();
+      const workspace=page.getByRole('group',{name:'Etapas del escritorio'});
+      const finish=workspace.getByRole('button',{name:'Finalizar y exportar',exact:true});
+      const edit=workspace.getByRole('button',{name:'Editar proyecto',exact:true});
+      const exit=workspace.getByRole('button',{name:'Salir del escritorio',exact:true});
+      await expect(exit).toBeFocused();
+      await finish.click();
+      await expect(finish).toHaveAttribute('aria-pressed','true');
+      await expect(page.getByRole('region',{name:'Calidad antes de publicar'})).toBeVisible();
+      await page.getByRole('button',{name:'Ver todas las pendientes',exact:true}).click();
+      await expect(edit).toHaveAttribute('aria-pressed','true');
+      const review=page.getByRole('region',{name:'Centro de revisión editorial'});
+      await expect(review).toBeFocused();
+      await expect(confirmations).toContainText('1/3');
+      await expect(selector).toHaveValue(pendingId);
+      expect(await selector.locator('option').allTextContents()).toEqual(options);
+      await page.getByRole('button',{name:'Confirmar y avanzar'}).click();
+      await expect(confirmations).toContainText('2/3');
+      await finish.click();
+      await edit.click();
+      await exit.click();
+      const nav=page.getByRole('navigation',{name:'Etapas del flujo guiado'});
+      await expect(nav.getByRole('progressbar')).toHaveAttribute('aria-valuenow','3');
+      await expect(page.getByRole('button',{name:'Abrir escritorio de edición',exact:true})).toBeFocused();
+      await expect(confirmations).toContainText('2/3');
+      expect(await selector.locator('option').allTextContents()).toEqual(options);
+      await expect(page.locator('main[data-studio-workspace="active"]')).toHaveCount(0);
+      expect(blocked).toHaveLength(0);
+    });
+  }
+});
