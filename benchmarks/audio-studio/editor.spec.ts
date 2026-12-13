@@ -220,7 +220,7 @@ test.describe('complete isolated editor',()=>{
       await expect(page.getByRole('heading',{name:'¿A quién se asignará?'})).toBeFocused();
       await page.getByRole('button',{name:'Ir a paquete y escenarios',exact:true}).tap();
       await expect(page.getByRole('heading',{name:'Paquete y escenarios',exact:true})).toBeFocused();
-      await assignmentNav.getByRole('button',{name:/3\. Revisión final/})).tap();
+      await assignmentNav.getByRole('button',{name:/3\. Revisión final/}).tap();
       await expect(page.getByRole('heading',{name:'Revisión antes de crear',exact:true})).toBeFocused();
       const reviewActions=summary.getByRole('group',{name:'Accesos de revisión de asignación'});
       await reviewActions.getByRole('button',{name:'Revisar escenarios',exact:true}).tap();
