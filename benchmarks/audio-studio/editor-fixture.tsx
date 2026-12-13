@@ -35,7 +35,7 @@ root.render(mobileShell ? <div style={{height:'100dvh',display:'flex',flexDirect
 // Substitute only the Next.js navigation/server-provided props. Keep the
 // in-memory handoff and the actual assignment form import logic intact.
 window.mountEditorAssignment=(token,keyed=false,receipt=keyed)=>{
-  root.render(<NewRoleplayForm studioTransfer={token} creationRecoveryEnabled={keyed} receiptRecoveryEnabled={receipt}
+  root.render(<NewRoleplayForm studioTransfer={token} preferGuidedStudioTransfer creationRecoveryEnabled={keyed} receiptRecoveryEnabled={receipt}
     interpreters={[{id:101,name:'Intérprete de prueba',status:'Activo'}]}
     candidates={[]}/>);
 };
