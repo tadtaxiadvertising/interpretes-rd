@@ -1465,6 +1465,16 @@ export default function NewRoleplayForm({ interpreters, candidates, initialCandi
         <p className="text-sm text-[var(--text-secondary)]">
           {librarySource ? 'Escenarios de la plantilla:' : 'Escenarios listos:'} <span className="font-medium text-[var(--foreground)]">{librarySource ? scenarioCount : `${readyScenarioCount} de ${scenarioCount}`}</span>
         </p>
+        <dl aria-label="Requisitos y transferencia" className="grid gap-2 sm:grid-cols-2">
+          <div className="min-w-0 rounded-lg border border-[var(--border)] p-3">
+            <dt className="text-xs text-[var(--text-secondary)]">Apertura bilingüe</dt>
+            <dd className="mt-1 text-sm font-semibold text-[var(--foreground)]">{librarySource?.requiresOpening ? 'Obligatoria por la plantilla' : !openingAssignmentEnabled ? 'Configuración no habilitada' : requiresOpening ? 'Obligatoria para este ejercicio' : 'No requerida en este ejercicio'}</dd>
+          </div>
+          <div className="min-w-0 rounded-lg border border-[var(--border)] p-3">
+            <dt className="text-xs text-[var(--text-secondary)]">Transferencia de audio prevista</dt>
+            <dd className="mt-1 text-sm font-semibold text-[var(--foreground)]">{librarySource ? 'Reutilizar audio de la biblioteca' : useDirectUpload ? 'Subida directa privada' : 'Envío de archivos al servidor'}<span className="mt-1 block text-xs font-normal text-[var(--text-secondary)]">{librarySource ? 'No se requiere una nueva carga.' : useDirectUpload ? 'Los archivos se transfieren individualmente.' : 'La carga se realiza al crear el roleplay.'}</span></dd>
+          </div>
+        </dl>
         <div role="group" aria-label="Accesos de revisión de asignación" className="flex flex-wrap gap-2">
           <button type="button" disabled={isCreating || isImporting || directLocked || keyedStatus !== null || submissionUncertain}
             onClick={() => focusReviewSection('roleplay-recipient-heading')}
@@ -1494,6 +1504,8 @@ export default function NewRoleplayForm({ interpreters, candidates, initialCandi
         )}
         {isCustomGroup && !customGroupPublicationEnabled ? <p className="text-xs text-[var(--theme-warning)]">Esta modalidad solo permite comprobar elegibilidad. Para crear una sesión, elige una modalidad de asignación habilitada.</p> : isCustomGroup && !customReady ? <p className="text-xs text-[var(--theme-warning)]">Verifica el grupo y comprueba que haya al menos un destinatario elegible.</p> : (!isCustomGroup && !isBulk && !selectedParticipantId) ? (
           <p className="text-xs text-[var(--theme-warning)]">Elige un destinatario antes de crear. El formulario te llevará al primer dato pendiente.</p>
+        ) : isCandidateBulk && (eligibilityLoading || !eligibility || eligibility.eligibleCount === 0) ? (
+          <p className="text-xs text-[var(--theme-warning)]">Comprueba que haya candidatos elegibles antes de crear. La elegibilidad se volverá a verificar en el servidor.</p>
         ) : readyScenarioCount !== scenarioCount || scenarioCount === 0 ? (
           <p className="text-xs text-[var(--theme-warning)]">Completa el título y audio de cada escenario antes de crear.</p>
         ) : (

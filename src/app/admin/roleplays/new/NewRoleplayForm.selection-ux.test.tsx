@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import type { ReactNode } from 'react';
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import NewRoleplayForm from './NewRoleplayForm';
 
@@ -29,6 +29,44 @@ afterEach(() => {
 });
 
 describe('Crear roleplay: selección y resumen simplificados', () => {
+  it('refleja el requisito de apertura y la ruta prevista sin iniciar una publicación', () => {
+    const fetchSpy = vi.fn();
+    vi.stubGlobal('fetch', fetchSpy);
+    render(<NewRoleplayForm interpreters={interpreters} candidates={candidates} openingAssignmentEnabled directUploadEnabled />);
+    const review = within(screen.getByRole('region', { name: 'Resumen de asignación' }));
+    const opening = screen.getByRole('checkbox', { name: 'Requerir protocolo de apertura bilingüe' });
+    expect(review.getByText('Obligatoria para este ejercicio')).toBeTruthy();
+    expect(review.getByText('Subida directa privada')).toBeTruthy();
+    fireEvent.click(opening);
+    expect(review.getByText('No requerida en este ejercicio')).toBeTruthy();
+    expect(review.getByText('Envío de archivos al servidor')).toBeTruthy();
+    fireEvent.click(opening);
+    fireEvent.click(screen.getByRole('button', { name: 'Candidato', exact: true }));
+    expect(review.getByText('Obligatoria para este ejercicio')).toBeTruthy();
+    expect(review.getByText('Envío de archivos al servidor')).toBeTruthy();
+    expect(fetchSpy).not.toHaveBeenCalled();
+  });
+
+  it('distingue la apertura obligatoria de una plantilla y la reutilización del audio', () => {
+    render(<NewRoleplayForm interpreters={interpreters} candidates={candidates} openingAssignmentEnabled directUploadEnabled
+      librarySource={{id:'fixture-template',fingerprint:'a'.repeat(64),audioKind:'private',requiresOpening:true,
+        scenarios:[{title:'Consulta médica',durationLimitSec:120,scriptPrompt:null}]}} />);
+    const review = within(screen.getByRole('region', { name: 'Resumen de asignación' }));
+    expect(review.getByText('Obligatoria por la plantilla')).toBeTruthy();
+    expect(review.getByText('Reutilizar audio de la biblioteca')).toBeTruthy();
+    expect(review.getByText('No se requiere una nueva carga.')).toBeTruthy();
+    const opening = screen.getByRole('checkbox', { name: 'Requerir protocolo de apertura bilingüe' }) as HTMLInputElement;
+    expect(opening.checked).toBe(true);
+    expect(opening.disabled).toBe(true);
+  });
+
+  it('no presenta una configuración de apertura deshabilitada como una autorización', () => {
+    render(<NewRoleplayForm interpreters={interpreters} candidates={candidates} />);
+    const review = within(screen.getByRole('region', { name: 'Resumen de asignación' }));
+    expect(review.getByText('Configuración no habilitada')).toBeTruthy();
+    expect(review.getByText('Envío de archivos al servidor')).toBeTruthy();
+  });
+
   it('busca por identificador, conserva el destinatario al filtrar y no cambia una selección implícitamente', () => {
     render(<NewRoleplayForm interpreters={interpreters} candidates={candidates} />);
     const search = screen.getByRole('searchbox', { name: 'Buscar intérprete' });
