@@ -23,6 +23,60 @@ describe('NotificationBell interactions', () => {
     m.markNotificationAsRead.mockResolvedValue({ success: true });
   });
 
+  it('keeps the server snapshot and defers automatic refresh until document load settles', async () => {
+    vi.useFakeTimers();
+    const readyState = vi.spyOn(document, 'readyState', 'get').mockReturnValue('loading');
+    try {
+      const { unmount } = render(<NotificationBell initialNotifications={notifications} initialUnreadCount={42} />);
+      expect(screen.getByRole('button', { name: 'Notificaciones' }).getAttribute('aria-description')).toBe('42 sin leer');
+      fireEvent(window, new Event('focus'));
+      fireEvent(document, new Event('visibilitychange'));
+      await act(async () => { await vi.advanceTimersByTimeAsync(1000); });
+      expect(m.getMyNotifications).not.toHaveBeenCalled();
+      readyState.mockReturnValue('complete');
+      fireEvent(window, new Event('load'));
+      await act(async () => { await vi.advanceTimersByTimeAsync(499); });
+      expect(m.getMyNotifications).not.toHaveBeenCalled();
+      await act(async () => { await vi.advanceTimersByTimeAsync(1); });
+      expect(m.getMyNotifications).toHaveBeenCalledTimes(1);
+      unmount();
+    } finally {
+      readyState.mockRestore();
+      vi.useRealTimers();
+    }
+  });
+
+  it('refreshes immediately on opening and cancels the pending startup request', async () => {
+    vi.useFakeTimers();
+    const readyState = vi.spyOn(document, 'readyState', 'get').mockReturnValue('complete');
+    try {
+      const { unmount } = render(<NotificationBell initialNotifications={notifications} />);
+      expect(m.getMyNotifications).not.toHaveBeenCalled();
+      fireEvent.click(screen.getByRole('button', { name: 'Notificaciones' }));
+      expect(m.getMyNotifications).toHaveBeenCalledTimes(1);
+      await act(async () => { await vi.advanceTimersByTimeAsync(1000); });
+      expect(m.getMyNotifications).toHaveBeenCalledTimes(1);
+      unmount();
+    } finally {
+      readyState.mockRestore();
+      vi.useRealTimers();
+    }
+  });
+
+  it('cancels startup refresh on unmount before the settling interval', async () => {
+    vi.useFakeTimers();
+    const readyState = vi.spyOn(document, 'readyState', 'get').mockReturnValue('complete');
+    try {
+      const { unmount } = render(<NotificationBell initialNotifications={notifications} />);
+      unmount();
+      await act(async () => { await vi.advanceTimersByTimeAsync(1000); });
+      expect(m.getMyNotifications).not.toHaveBeenCalled();
+    } finally {
+      readyState.mockRestore();
+      vi.useRealTimers();
+    }
+  });
+
   it('opens the panel and provides a functional close button, not an inert activity link', () => {
     render(<NotificationBell initialNotifications={notifications} />);
     const bell = screen.getByRole('button', { name: 'Notificaciones' });

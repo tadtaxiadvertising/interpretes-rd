@@ -105,8 +105,9 @@ SQL
 # Run the actual Next standalone entrypoint in the same private namespace.
 # Readiness probes execute inside this container, never on the host network.
 start_frontend() {
- local auth_origin="$1"
+ local auth_origin="$1" opening=false
  [[ "$auth_origin" == http://127.0.0.1:3000 || "$auth_origin" == http://127.0.0.1:18081 ]] || return 78
+ if [[ "$auth_origin" == http://127.0.0.1:18081 ]]; then opening=true; fi
 docker_local run --detach --pull=never --name "$frontend_name" \
  --network "container:$pg_name" --read-only --no-healthcheck \
  --tmpfs /tmp:rw,nosuid,nodev,size=32m,mode=1777 \
@@ -119,6 +120,7 @@ docker_local run --detach --pull=never --name "$frontend_name" \
  -e AUTH_SECRET=synthetic-next-auth-ci-only-not-production-2026 \
  -e ENCRYPTION_KEY=0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef \
  -e AUTH_URL="$auth_origin" -e NEXTAUTH_URL="$auth_origin" \
+ -e ROLEPLAY_BILINGUAL_OPENING_API_ENABLED="$opening" -e ROLEPLAY_BILINGUAL_OPENING_UI_ENABLED="$opening" \
  -e NEXT_TELEMETRY_DISABLED=1 "$frontend_image" >/dev/null
 frontend_created=true
 [[ "$(docker_local inspect --format '{{.Image}}' "$frontend_name")" == "$frontend_image" ]]
@@ -168,6 +170,10 @@ echo 'CI joint frontend, API and worker: shared loopback and final audio state v
 # modifying the compiled policy or using an external origin.
 docker_local rm -f -v "$frontend_name" >/dev/null
 frontend_created=false
+# Apply reviewed staged SQL only to the disposable network-none clone.
+[[ "$(query "SELECT to_regclass('public.roleplay_bilingual_openings') IS NULL")" == t ]]
+docker_local exec -i "$pg_name" psql -X -q -v ON_ERROR_STOP=1 -U postgres -d interpreters_e2e < docs/operations/staged-sql/roleplay-bilingual-openings.sql
+[[ "$(query "SELECT count(*) FROM public.roleplay_bilingual_openings")" == 0 ]]
 start_frontend http://127.0.0.1:18081
 
 [[ "$(query "SELECT count(*) FROM public.rbac_users")" == 0 ]]
@@ -186,9 +192,9 @@ UPDATE public.recruitment_applications SET status='ROLEPLAY_IN_PROGRESS',"curren
  WHERE id='ci-browser-application-own';
 UPDATE public.recruitment_applications SET status='ROLEPLAY_PENDING',"currentStep"='ROLEPLAY'
  WHERE id='ci-browser-application-other';
-INSERT INTO public.roleplay_sessions(id,recruitment_candidate_id,base_audio_url,status,updated_at) VALUES
- ('ci-browser-roleplay-own',910001,'https://kzbkygppplknynrwmtmf.supabase.co/__ci_synthetic__/base.wav','INVITED',now()),
- ('ci-browser-roleplay-foreign',910002,'https://audio.example.test/ci-foreign.webm','INVITED',now());
+INSERT INTO public.roleplay_sessions(id,recruitment_candidate_id,base_audio_url,status,updated_at,requires_bilingual_opening) VALUES
+ ('ci-browser-roleplay-own',910001,'https://kzbkygppplknynrwmtmf.supabase.co/__ci_synthetic__/base.wav','INVITED',now(),true),
+ ('ci-browser-roleplay-foreign',910002,'https://audio.example.test/ci-foreign.webm','INVITED',now(),true);
 INSERT INTO public.roleplay_scenarios(id,session_id,"order",title,base_audio_url,expected_keys,studio_language,studio_turn,studio_speaker,source_start_sec,source_end_sec) VALUES
  ('ci-browser-scenario-own','ci-browser-roleplay-own',1,'Synthetic scenario','https://kzbkygppplknynrwmtmf.supabase.co/__ci_synthetic__/base.wav',ARRAY['ci-private-evaluator-key'],'en',1,'Synthetic speaker',0,1),
  ('ci-browser-scenario-foreign','ci-browser-roleplay-foreign',1,'Other synthetic scenario','https://audio.example.test/ci-foreign.webm',ARRAY['ci-foreign-evaluator-key'],'en',1,'Synthetic speaker',0,1);
@@ -206,6 +212,7 @@ browser_image="$(docker_local image inspect --format '{{.Id}}' "mcr.microsoft.co
 [[ "$(docker_local image inspect --format '{{len .Config.Volumes}}' "$browser_image")" == 0 ]]
 timeout --kill-after=5s 420s docker --host unix:///var/run/docker.sock run --rm --pull=never \
 timeout --kill-after=5s 450s docker --host unix:///var/run/docker.sock run --rm --pull=never \
+timeout --kill-after=5s 720s docker --host unix:///var/run/docker.sock run --rm --pull=never \
  --name "$browser_name" --network "container:$pg_name" --read-only --no-healthcheck \
  --user pwuser --workdir /fixture --shm-size=256m \
  --tmpfs /tmp:rw,nosuid,nodev,size=256m,mode=1777 \
@@ -259,6 +266,10 @@ for _ in $(seq 1 150); do
  sleep 1
 done
 [[ "$conversion_ready" == true ]]
+[[ "$(query "SELECT count(*) FROM public.roleplay_bilingual_openings o JOIN public.roleplay_bilingual_opening_reservations r ON r.session_id=o.session_id AND r.source_audio_path=o.source_audio_path JOIN public.roleplay_sessions s ON s.id=o.session_id WHERE o.session_id='ci-browser-roleplay-own' AND s.requires_bilingual_opening AND o.duration_sec BETWEEN 1 AND 10 AND o.confirmed_at IS NOT NULL AND r.verification_id IS NOT NULL")" == 1 ]]
+[[ "$(query "SELECT count(*) FROM public.roleplay_bilingual_openings")" == 1 ]]
+[[ "$(query "SELECT count(*) FROM public.roleplay_bilingual_opening_reservations")" == 1 ]]
+echo 'CI bilingual opening: one decoded opening, matching reservation and no foreign opening.'
 [[ "$(query "SELECT count(*) FROM public.roleplay_responses r JOIN public.roleplay_audio_jobs j ON j.scenario_id=r.scenario_id AND j.source_audio_path=r.source_audio_path WHERE r.scenario_id='ci-browser-scenario-own' AND r.audio_status='UPLOADED' AND r.duration_sec=3 AND r.processed_audio_path IS NULL AND j.status='PENDING' AND j.attempts=0 AND j.locked_by IS NULL")" == 1 ]]
 [[ "$(query "SELECT count(*) FROM public.roleplay_audio_jobs WHERE status <> 'COMPLETED'")" == 1 ]]
 docker_local run --detach --pull=never --name "$worker_name" \
@@ -365,6 +376,32 @@ echo 'CI browser QA: submission committed and correctly addressed notifications 
 qa_control POST
 wait "$browser_pid"
 browser_pid=""
+ const command=process.argv[1],phase=Number(process.argv[2]),diagnostics=command==="DIAG";
+ const method=diagnostics?"GET":command;
+ const headers={apikey:"ci-synthetic-browser-worker-key",authorization:"Bearer ci-synthetic-browser-worker-key"};
+ if(method==="POST")headers["content-type"]="application/json";
+ fetch("http://127.0.0.1:18081/__ci_qa_control"+(diagnostics?"?diagnostics=1":""),{method,headers,
+   ...(method==="POST"?{body:JSON.stringify({phase})}:{}),signal:AbortSignal.timeout(2000)})
+   .then(async r=>{if(r.status!==200){process.exitCode=1;return;}if(diagnostics)console.log(await r.text());}).catch(()=>{process.exitCode=1});
+ ' "$@"
+}
+wait_qa_phase() {
+ local phase="$1" ready=false
+ for _ in $(seq 1 90); do
+  # A browser failure is also a diagnostic event. Do not exit before
+  # collecting the isolated DB counts, even if the fixture already closed.
+  if ! kill -0 "$browser_pid" 2>/dev/null; then break; fi
+  if qa_control GET "$phase" >/dev/null 2>&1; then ready=true; break; fi
+  sleep 1
+ done
+ if [[ "$ready" != true ]]; then
+  echo "CI administrative QA: phase $phase not reached; collecting bounded synthetic diagnostics."
+  qa_control DIAG "$phase" || true
+  echo "CI administrative QA timeout state: evaluated=$(query "SELECT count(*) FROM public.roleplay_sessions WHERE id='ci-browser-roleplay-own' AND status='EVALUATED'") scores=$(query "SELECT count(*) FROM public.qa_scores") rubrics=$(query "SELECT count(*) FROM public.roleplay_bilingual_opening_reviews") interview=$(query "SELECT count(*) FROM public.recruitment_applications WHERE id='ci-browser-application-own' AND status='INTERVIEW_PENDING'")"
+  return 1
+ fi
+}
+wait_qa_phase 1
 echo 'CI browser conversion: committed READY/COMPLETED with one attempt and graceful worker exit.'
 [[ "$(query "SELECT count(*) FROM public.rbac_users WHERE id='ci-browser-user' AND role='INTERPRETER'")" == 1 ]]
 [[ "$(query "SELECT count(*) FROM public.user_profiles")" == 2 ]]
@@ -395,6 +432,155 @@ query "BEGIN; DELETE FROM public.roleplay_sessions WHERE id IN ('ci-browser-role
 [[ "$(query "SELECT count(*) FROM public.recruitment_events WHERE application_id IN ('ci-browser-application-own','ci-browser-application-other')")" == 0 ]]
 [[ "$(query "SELECT count(*) FROM public.roleplay_access WHERE id IN ('ci-browser-access-own','ci-browser-access-foreign')")" == 0 ]]
 echo 'CI roleplay entry: own audio READY, assessment persisted, invitation consumed at submission, QA score persisted, interview transition and two audit events; foreign invitation unchanged; fixtures removed.'
+# Provision admin only after the original candidate-only assertions.
+[[ "$(query "SELECT count(*) FROM public.qa_scores")" == 0 ]]
+[[ "$(query "SELECT count(*) FROM public.roleplay_bilingual_opening_reviews")" == 0 ]]
+docker_local exec -i "$pg_name" psql -X -q -v ON_ERROR_STOP=1 --single-transaction -f - -U postgres -d interpreters_e2e <<'SQL'
+INSERT INTO public.rbac_users(id,email,name,password,role,"createdAt","updatedAt")
+ VALUES('ci-browser-qa-user','ci-browser-qa@example.test','Synthetic QA','$2a$10$abcdefghijklmnopqrstuuVXbUTOOH4bACvrZgQpeM.CiieeH/v02','ADMIN',now(),now()),
+ ('ci-browser-qa-other-user','ci-browser-qa-other@example.test','Synthetic QA Other','$2a$10$abcdefghijklmnopqrstuuVXbUTOOH4bACvrZgQpeM.CiieeH/v02','ADMIN',now(),now());
+INSERT INTO public.user_profiles(id,email,display_name,role,onboarding_complete)
+ VALUES('11111111-1111-4111-8111-111111111111','ci-browser-qa@example.test','Synthetic QA','admin',true),
+ ('22222222-2222-4222-8222-222222222222','ci-browser-qa-other@example.test','Synthetic QA Other','admin',true);
+SQL
+qa_control POST 1
+wait_qa_phase 2
+[[ "$(query "SELECT count(*) FROM public.roleplay_sessions WHERE id='ci-browser-roleplay-own' AND status='SUBMITTED' AND evaluator_id IS NULL AND qa_score_id IS NULL AND review_started_at IS NULL")" == 1 ]]
+[[ "$(query "SELECT count(*) FROM public.qa_scores")" == 0 ]]
+[[ "$(query "SELECT count(*) FROM public.roleplay_bilingual_opening_reviews")" == 0 ]]
+[[ "$(query "SELECT count(*) FROM public.recruitment_applications WHERE id='ci-browser-application-own' AND status='ROLEPLAY_REVIEW' AND version=1")" == 1 ]]
+[[ "$(query "SELECT count(*) FROM public.recruitment_events WHERE application_id='ci-browser-application-own'")" == 1 ]]
+[[ "$(query "SELECT count(*) FROM public.recruitment_candidates WHERE id=910001 AND result_roleplay IS NULL")" == 1 ]]
+echo 'CI administrative QA rejection: incomplete opening rubric left session, scores and recruitment unchanged.'
+# Inject a real SQL failure after the action has attempted the complete QA
+# writes and the application UPDATE. This exists ONLY in the disposable
+# network-none CI database. The trigger validates the in-transaction state,
+# then increments a nontransactional sequence as proof the fault was reached.
+docker_local exec -i "$pg_name" psql -X -q -v ON_ERROR_STOP=1 --single-transaction -f - -U postgres -d interpreters_e2e <<'SQL'
+CREATE SEQUENCE public.ci_qa_rollback_fault_reached START WITH 1;
+CREATE FUNCTION public.ci_qa_rollback_fault() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+  IF NEW.application_id = 'ci-browser-application-own' AND NEW.event_type::text = 'ROLEPLAY_PASSED' THEN
+    IF NOT EXISTS (
+      SELECT 1 FROM public.roleplay_sessions s
+      JOIN public.qa_scores q ON q.id=s.qa_score_id
+      JOIN public.roleplay_bilingual_opening_reviews r ON r.session_id=s.id
+      JOIN public.recruitment_candidates c ON c.id=s.recruitment_candidate_id
+      JOIN public.recruitment_applications a ON a.candidate_id=c.id
+      WHERE s.id='ci-browser-roleplay-own' AND s.status='EVALUATED'
+        AND s.evaluator_id='ci-browser-qa-user' AND r.reviewer_id=s.evaluator_id
+        AND q.total_score=86.5 AND c.result_roleplay=87
+        AND a.id=NEW.application_id AND a.status='INTERVIEW_PENDING' AND a.version=2
+    ) THEN
+      RAISE EXCEPTION 'CI rollback precondition not reached';
+    END IF;
+    PERFORM nextval('public.ci_qa_rollback_fault_reached');
+    RAISE EXCEPTION 'CI synthetic recruitment event failure';
+  END IF;
+  RETURN NEW;
+END;
+$$;
+CREATE TRIGGER ci_qa_rollback_fault BEFORE INSERT ON public.recruitment_events
+FOR EACH ROW EXECUTE FUNCTION public.ci_qa_rollback_fault();
+SQL
+[[ "$(query "SELECT is_called FROM public.ci_qa_rollback_fault_reached")" == f ]]
+qa_control POST 2
+wait_qa_phase 3
+[[ "$(query "SELECT last_value::text || ':' || is_called::text FROM public.ci_qa_rollback_fault_reached")" == 1:true ]]
+[[ "$(query "SELECT count(*) FROM public.roleplay_sessions WHERE id='ci-browser-roleplay-own' AND status='SUBMITTED' AND evaluator_id IS NULL AND qa_score_id IS NULL AND review_started_at IS NULL AND evaluated_at IS NULL AND submitted_at IS NOT NULL AND current_scenario_index=1")" == 1 ]]
+[[ "$(query "SELECT count(*) FROM public.qa_scores")" == 0 ]]
+[[ "$(query "SELECT count(*) FROM public.roleplay_bilingual_opening_reviews")" == 0 ]]
+[[ "$(query "SELECT count(*) FROM public.recruitment_candidates WHERE id=910001 AND result_roleplay IS NULL")" == 1 ]]
+[[ "$(query "SELECT count(*) FROM public.recruitment_applications WHERE id='ci-browser-application-own' AND status='ROLEPLAY_REVIEW' AND \"currentStep\"='ROLEPLAY_REVIEW' AND version=1 AND last_actor_id='910001'")" == 1 ]]
+[[ "$(query "SELECT count(*) FROM public.recruitment_events WHERE application_id IN ('ci-browser-application-own','ci-browser-application-other')")" == 1 ]]
+[[ "$(query "SELECT count(*) FROM public.recruitment_events WHERE application_id='ci-browser-application-own' AND event_type='ROLEPLAY_SUBMITTED'")" == 1 ]]
+[[ "$(query "SELECT count(*) FROM public.recruitment_applications WHERE id='ci-browser-application-other' AND status='ROLEPLAY_PENDING' AND version=0")" == 1 ]]
+[[ "$(query "SELECT count(*) FROM public.notifications WHERE title='Entrevista pendiente'")" == 0 ]]
+[[ "$(query "SELECT count(*) FROM public.roleplay_responses WHERE scenario_id='ci-browser-scenario-own' AND audio_status='READY' AND processed_audio_path='$processed_path' AND self_notes='CI synthetic assessment: review complete.'")" == 1 ]]
+[[ "$(query "SELECT count(*) FROM public.roleplay_bilingual_openings WHERE session_id='ci-browser-roleplay-own'")" == 1 ]]
+[[ "$(query "SELECT count(*) FROM public.roleplay_access WHERE session_id='ci-browser-roleplay-own' AND used_at IS NOT NULL")" == 1 ]]
+query "BEGIN; DROP TRIGGER ci_qa_rollback_fault ON public.recruitment_events; DROP FUNCTION public.ci_qa_rollback_fault(); DROP SEQUENCE public.ci_qa_rollback_fault_reached; COMMIT;"
+[[ "$(query "SELECT to_regclass('public.ci_qa_rollback_fault_reached') IS NULL")" == t ]]
+echo 'CI administrative QA rollback: fault reached after all tentative writes; no partial QA, interview event or notice; submitted audio preserved; trigger removed.'
+qa_control POST 3
+wait_qa_phase 4
+# Record only bounded synthetic counts/status, not form values or raw errors.
+echo "CI administrative QA committed state: evaluated=$(query "SELECT count(*) FROM public.roleplay_sessions WHERE id='ci-browser-roleplay-own' AND status='EVALUATED'") scores=$(query "SELECT count(*) FROM public.qa_scores") rubrics=$(query "SELECT count(*) FROM public.roleplay_bilingual_opening_reviews") interview=$(query "SELECT count(*) FROM public.recruitment_applications WHERE id='ci-browser-application-own' AND status='INTERVIEW_PENDING'")"
+qa_winner="$(query "SELECT evaluator_id FROM public.roleplay_sessions WHERE id='ci-browser-roleplay-own' AND status='EVALUATED' AND evaluated_at IS NOT NULL AND review_started_at IS NOT NULL")"
+case "$qa_winner" in
+ ci-browser-qa-user) qa_auditor=ci-browser-qa@example.test ;;
+ ci-browser-qa-other-user) qa_auditor=ci-browser-qa-other@example.test ;;
+ *) echo 'CI administrative QA: invalid winning evaluator'; exit 1 ;;
+esac
+qa_id="$(query "SELECT qa_score_id FROM public.roleplay_sessions WHERE id='ci-browser-roleplay-own' AND status='EVALUATED' AND evaluator_id='$qa_winner' AND evaluated_at IS NOT NULL AND review_started_at IS NOT NULL")"
+[[ "$qa_id" =~ ^[0-9]+$ ]]
+[[ "$(query "SELECT count(*) FROM public.qa_scores WHERE id=$qa_id AND auditor='$qa_auditor' AND interpreter_id IS NULL AND protocol_score=8 AND interpretation_score=9 AND language_score=9 AND service_score=10 AND technical_score=8 AND total_score=86.5 AND critical_error=false AND comentarios='CI synthetic QA: independent clinical review.' AND accion_requerida='Ninguna'")" == 1 ]]
+[[ "$(query "SELECT count(*) FROM public.qa_scores")" == 1 ]]
+[[ "$(query "SELECT count(*) FROM public.roleplay_bilingual_opening_reviews WHERE session_id='ci-browser-roleplay-own' AND reviewer_id='$qa_winner' AND english_intro AND NOT spanish_intro AND professional_role AND consecutive_guidance AND clarity AND notes='CI synthetic QA: independent opening review.'")" == 1 ]]
+[[ "$(query "SELECT count(*) FROM public.roleplay_bilingual_opening_reviews")" == 1 ]]
+[[ "$(query "SELECT count(*) FROM public.recruitment_candidates WHERE id=910001 AND result_roleplay=87")" == 1 ]]
+[[ "$(query "SELECT count(*) FROM public.recruitment_applications WHERE id='ci-browser-application-own' AND status='INTERVIEW_PENDING' AND \"currentStep\"='INTERVIEW' AND version=2 AND last_actor_id='$qa_winner'")" == 1 ]]
+[[ "$(query "SELECT count(*) FROM public.recruitment_events WHERE application_id='ci-browser-application-own' AND event_type='ROLEPLAY_PASSED' AND from_status='ROLEPLAY_REVIEW' AND to_status='INTERVIEW_PENDING' AND actor_type='admin' AND actor_id='$qa_winner'")" == 1 ]]
+[[ "$(query "SELECT count(*) FROM public.recruitment_events WHERE application_id IN ('ci-browser-application-own','ci-browser-application-other')")" == 2 ]]
+[[ "$(query "SELECT count(*) FROM public.recruitment_applications WHERE id='ci-browser-application-other' AND status='ROLEPLAY_PENDING' AND version=0")" == 1 ]]
+# Verify post-commit recruitment notification delivery to both authorized
+# synthetic profiles. The feed may also contain earlier review milestones.
+[[ "$(query "SELECT count(*) FROM public.notifications WHERE title='Entrevista pendiente' AND category='recruitment' AND link='/recruitment'")" == 2 ]]
+[[ "$(query "SELECT count(DISTINCT user_id) FROM public.notifications WHERE title='Entrevista pendiente' AND category='recruitment' AND link='/recruitment' AND user_id IN ('11111111-1111-4111-8111-111111111111','22222222-2222-4222-8222-222222222222')")" == 2 ]]
+echo 'CI administrative QA notifications: exactly one interview notice for each synthetic admin.'
+echo 'CI administrative QA race: one winning evaluator consistent across session, score, rubric and interview transition.'
+# Separate already-submitted legacy/exempt candidates. No reuse or reset
+# of the evaluated required-opening session or the untouched foreign invite.
+docker_local exec -i "$pg_name" psql -X -q -v ON_ERROR_STOP=1 --single-transaction -f - -U postgres -d interpreters_e2e <<'SQL'
+INSERT INTO public.recruitment_candidates(id,name,email) VALUES
+ (910003,'Synthetic Low Score','ci-browser-low@example.test'),
+ (910004,'Synthetic Critical Error','ci-browser-critical@example.test');
+INSERT INTO public.recruitment_applications(id,candidate_id,status,"currentStep",version,last_actor_id,last_activity_at,updated_at) VALUES
+ ('ci-browser-application-low',910003,'ROLEPLAY_REVIEW','ROLEPLAY_REVIEW',1,'910003',now(),now()),
+ ('ci-browser-application-critical',910004,'ROLEPLAY_REVIEW','ROLEPLAY_REVIEW',1,'910004',now(),now());
+INSERT INTO public.recruitment_events(id,application_id,event_type,from_status,to_status,actor_type,actor_id) VALUES
+ ('ci-browser-event-low','ci-browser-application-low','ROLEPLAY_SUBMITTED','ROLEPLAY_IN_PROGRESS','ROLEPLAY_REVIEW','candidate','910003'),
+ ('ci-browser-event-critical','ci-browser-application-critical','ROLEPLAY_SUBMITTED','ROLEPLAY_IN_PROGRESS','ROLEPLAY_REVIEW','candidate','910004');
+INSERT INTO public.roleplay_sessions(id,recruitment_candidate_id,base_audio_url,status,updated_at,requires_bilingual_opening,current_scenario_index,submitted_at) VALUES
+ ('ci-browser-roleplay-low-score',910003,'https://kzbkygppplknynrwmtmf.supabase.co/__ci_synthetic__/base.wav','SUBMITTED',now(),false,1,now()),
+ ('ci-browser-roleplay-critical',910004,'https://kzbkygppplknynrwmtmf.supabase.co/__ci_synthetic__/base.wav','SUBMITTED',now(),false,1,now());
+INSERT INTO public.roleplay_scenarios(id,session_id,"order",title,base_audio_url,expected_keys) VALUES
+ ('ci-browser-scenario-low','ci-browser-roleplay-low-score',0,'Synthetic low score','https://kzbkygppplknynrwmtmf.supabase.co/__ci_synthetic__/base.wav',ARRAY['ci-low']),
+ ('ci-browser-scenario-critical','ci-browser-roleplay-critical',0,'Synthetic critical error','https://kzbkygppplknynrwmtmf.supabase.co/__ci_synthetic__/base.wav',ARRAY['ci-critical']);
+INSERT INTO public.roleplay_responses(id,scenario_id,source_audio_url,audio_status,duration_sec,"selfScore",self_notes,submitted_at) VALUES
+ ('ci-browser-response-low','ci-browser-scenario-low','https://kzbkygppplknynrwmtmf.supabase.co/__ci_synthetic__/base.wav','READY',2,'{"protocol":8,"interpretation":8,"language":8,"service":8,"technical":8,"criticalError":false}','CI synthetic legacy assessment',now()),
+ ('ci-browser-response-critical','ci-browser-scenario-critical','https://kzbkygppplknynrwmtmf.supabase.co/__ci_synthetic__/base.wav','READY',2,'{"protocol":8,"interpretation":8,"language":8,"service":8,"technical":8,"criticalError":false}','CI synthetic legacy assessment',now());
+SQL
+qa_control POST 4
+wait_qa_phase 5
+[[ "$(query "SELECT count(*) FROM public.roleplay_sessions s JOIN public.qa_scores q ON q.id=s.qa_score_id JOIN public.recruitment_candidates c ON c.id=s.recruitment_candidate_id WHERE s.id='ci-browser-roleplay-low-score' AND s.status='EVALUATED' AND s.evaluator_id='ci-browser-qa-other-user' AND s.evaluated_at IS NOT NULL AND q.auditor='ci-browser-qa-other@example.test' AND q.protocol_score=5 AND q.interpretation_score=5 AND q.language_score=5 AND q.service_score=5 AND q.technical_score=5 AND q.total_score=50 AND q.critical_error=false AND q.accion_requerida='Advertencia / Coaching' AND q.comentarios='CI synthetic QA: below threshold.' AND c.result_roleplay=50")" == 1 ]]
+[[ "$(query "SELECT count(*) FROM public.roleplay_sessions s JOIN public.qa_scores q ON q.id=s.qa_score_id JOIN public.recruitment_candidates c ON c.id=s.recruitment_candidate_id WHERE s.id='ci-browser-roleplay-critical' AND s.status='EVALUATED' AND s.evaluator_id='ci-browser-qa-other-user' AND s.evaluated_at IS NOT NULL AND q.auditor='ci-browser-qa-other@example.test' AND q.protocol_score=10 AND q.interpretation_score=10 AND q.language_score=10 AND q.service_score=10 AND q.technical_score=10 AND q.total_score=0 AND q.critical_error=true AND q.accion_requerida='Advertencia / Coaching' AND q.comentarios='CI synthetic QA: critical error.' AND c.result_roleplay=0")" == 1 ]]
+[[ "$(query "SELECT count(*) FROM public.recruitment_applications WHERE (id='ci-browser-application-low' AND last_actor_id='910003' OR id='ci-browser-application-critical' AND last_actor_id='910004') AND status='ROLEPLAY_REVIEW' AND \"currentStep\"='ROLEPLAY_REVIEW' AND version=1 AND rejection_reason IS NULL")" == 2 ]]
+[[ "$(query "SELECT count(*) FROM public.recruitment_events WHERE application_id IN ('ci-browser-application-low','ci-browser-application-critical')")" == 2 ]]
+[[ "$(query "SELECT count(*) FROM public.recruitment_events WHERE application_id IN ('ci-browser-application-low','ci-browser-application-critical') AND event_type='ROLEPLAY_SUBMITTED'")" == 2 ]]
+[[ "$(query "SELECT count(*) FROM public.qa_scores")" == 3 ]]
+[[ "$(query "SELECT count(*) FROM public.roleplay_bilingual_opening_reviews")" == 1 ]]
+[[ "$(query "SELECT count(*) FROM public.notifications WHERE title='Entrevista pendiente'")" == 2 ]]
+[[ "$(query "SELECT count(*) FROM public.recruitment_applications WHERE id='ci-browser-application-own' AND status='INTERVIEW_PENDING' AND version=2")" == 1 ]]
+[[ "$(query "SELECT count(*) FROM public.recruitment_applications WHERE id='ci-browser-application-other' AND status='ROLEPLAY_PENDING' AND version=0")" == 1 ]]
+echo 'CI administrative QA nonpassing: scores 50 and 0, critical flag preserved, both applications unchanged in review, no new interview notices or events.'
+qa_control POST 5
+wait "$browser_pid"
+browser_pid=""
+nonpassing_qa_ids="$(query "SELECT string_agg(qa_score_id::text,',' ORDER BY qa_score_id) FROM public.roleplay_sessions WHERE id IN ('ci-browser-roleplay-low-score','ci-browser-roleplay-critical')")"
+[[ "$nonpassing_qa_ids" =~ ^[0-9]+,[0-9]+$ ]]
+query "BEGIN; DELETE FROM public.roleplay_sessions WHERE id IN ('ci-browser-roleplay-own','ci-browser-roleplay-foreign','ci-browser-roleplay-low-score','ci-browser-roleplay-critical'); DELETE FROM public.qa_scores WHERE id IN ($qa_id,$nonpassing_qa_ids); DELETE FROM public.recruitment_candidates WHERE id IN (910001,910002,910003,910004); DELETE FROM public.notifications WHERE user_id IN ('11111111-1111-4111-8111-111111111111','22222222-2222-4222-8222-222222222222'); DELETE FROM public.user_profiles WHERE id IN ('11111111-1111-4111-8111-111111111111','22222222-2222-4222-8222-222222222222'); DELETE FROM public.rbac_users WHERE id IN ('ci-browser-user','ci-browser-candidate-user','ci-browser-qa-user','ci-browser-qa-other-user'); COMMIT;"
+[[ "$(query "SELECT count(*) FROM public.qa_scores")" == 0 ]]
+[[ "$(query "SELECT count(*) FROM public.roleplay_bilingual_opening_reviews")" == 0 ]]
+[[ "$(query "SELECT count(*) FROM public.user_profiles")" == 0 ]]
+[[ "$(query "SELECT count(*) FROM public.notifications")" == 0 ]]
+[[ "$(query "SELECT count(*) FROM public.recruitment_candidates WHERE id IN (910001,910002,910003,910004)")" == 0 ]]
+[[ "$(query "SELECT count(*) FROM public.recruitment_applications WHERE id IN ('ci-browser-application-own','ci-browser-application-other','ci-browser-application-low','ci-browser-application-critical')")" == 0 ]]
+[[ "$(query "SELECT count(*) FROM public.recruitment_events WHERE application_id IN ('ci-browser-application-own','ci-browser-application-other','ci-browser-application-low','ci-browser-application-critical')")" == 0 ]]
+[[ "$(query "SELECT count(*) FROM public.roleplay_access WHERE id IN ('ci-browser-access-own','ci-browser-access-foreign')")" == 0 ]]
+[[ "$(query "SELECT count(*) FROM public.roleplay_bilingual_openings")" == 0 ]]
+[[ "$(query "SELECT count(*) FROM public.roleplay_bilingual_opening_reservations")" == 0 ]]
+echo 'CI roleplay entry: own audio READY, assessment and QA persisted, submission and interview events verified; foreign invitation unchanged; fixtures removed.'
 [[ "$(query "SELECT count(*) FROM public.rbac_users")" == 0 ]]
 [[ "$(query "SELECT count(*) FROM public.user_profiles")" == 0 ]]
 [[ "$(query "SELECT count(*) FROM public.notifications")" == 0 ]]

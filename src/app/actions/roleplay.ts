@@ -18,7 +18,9 @@ import { hasPersistedRoleplayRecording } from '@/lib/roleplay/recording-presence
 import { candidateCanUploadRoleplayAudio } from '@/lib/roleplay/recording-invite-guard';
 import { canProgressPastBilingualOpening, OPENING_REQUIRED_MESSAGE } from '@/lib/roleplay/bilingual-opening-guard';
 import { rateLimit, RATE_LIMITS } from '@/lib/security/rate-limit';
-import { advanceApplication } from '@/services/recruitment/transitions';
+import { advanceApplication, type AdvanceApplicationSuccess } from '@/services/recruitment/transitions';
+import { notifyRecruitmentAdmins } from '@/lib/notifications/notify-recruitment';
+import { notifyCandidateMilestone } from '@/lib/notifications/notify-candidate';
 import { publicRoleplayActionError, roleplayBusinessError } from '@/lib/roleplay/action-errors';
 import { prepareOpeningEvaluation, persistOpeningEvaluation } from '@/lib/roleplay/bilingual-opening-evaluation';
 import { insertOpeningRequiredSession, openingAssignmentEnabled } from '@/lib/roleplay/bilingual-opening-assignment';
@@ -1328,41 +1330,63 @@ export async function evaluateRoleplay(_prevState: any, formData: FormData) {
         });
       }
 
+      // Commit the eligible interview transition and its event together
+      // with QA. A database exception or lost optimistic write rolls back
+      // the complete evaluation; the administrator can retry safely.
+      let interview: AdvanceApplicationSuccess['data'] | null = null;
+      if (session.recruitmentCandidateId !== null && score.passed) {
+        const advance = await advanceApplication({
+          candidateId: session.recruitmentCandidateId,
+          fromStatuses: ['ROLEPLAY_PENDING', 'ROLEPLAY_IN_PROGRESS', 'ROLEPLAY_REVIEW'],
+          toStatus: 'INTERVIEW_PENDING',
+          toStep: 'INTERVIEW',
+          eventType: 'ROLEPLAY_PASSED',
+          actorType: 'admin',
+          actorId: auth.user.userId,
+          db: tx,
+        });
+        if (advance.success) {
+          if (advance.data.advanced) interview = advance.data;
+        } else if (advance.code === 'CONFLICT') {
+          throw roleplayBusinessError('Concurrent evaluation detected or session not available');
+        } else if (advance.code !== 'NOT_FOUND' && advance.code !== 'INVALID_STATE') {
+          throw new Error('Unexpected recruitment transition failure');
+        }
+        // Historical candidates may have no application, or a status with
+        // no legal interview edge. Preserve QA without creating, regressing
+        // or overriding those applications. Failed scores never advance.
+      }
+
       return {
-        qaScoreId: qaScore.id,
-        totalScore,
-        actionRequired,
-        interpreterId: session.interpreterId,
-        recruitmentCandidateId: session.recruitmentCandidateId,
+        data: {
+          qaScoreId: qaScore.id,
+          totalScore,
+          actionRequired,
+          interpreterId: session.interpreterId,
+          recruitmentCandidateId: session.recruitmentCandidateId,
+        },
+        interview,
       };
     });
 
-    // Pipeline bookkeeping: a passing evaluation advances the application to
-    // interview. A failed evaluation intentionally leaves the application at
-    // ROLEPLAY_REVIEW so rejection stays an explicit admin decision.
-    // Guarded + best-effort (see advanceApplicationPipeline).
-    if (result.recruitmentCandidateId && score.passed) {
-      await advanceApplicationPipeline({
-        candidateId: result.recruitmentCandidateId,
-        fromStatuses: [
-          'ROLEPLAY_PENDING',
-          'ROLEPLAY_IN_PROGRESS',
-          'ROLEPLAY_REVIEW',
-        ],
-        toStatus: 'INTERVIEW_PENDING',
-        toStep: 'INTERVIEW',
-        eventType: 'ROLEPLAY_PASSED',
-        actorType: 'admin',
-        actorId: auth.user.userId,
-      });
+    // The state machine intentionally suppresses notifications in
+    // caller-owned transactions. Restore them only after the outer commit.
+    const { data: evaluation, interview } = result;
+    if (interview) {
+      try {
+        await notifyRecruitmentAdmins({ kind: 'interview-pending', applicationId: interview.applicationId, version: interview.version });
+        await notifyCandidateMilestone({ applicationId: interview.applicationId, status: interview.toStatus, version: interview.version });
+      } catch (error) {
+        logRoleplayActionError('Roleplay interview saved but notification failed:', error);
+      }
     }
 
     await notifyRoleplayEvaluation({
       sessionId: input.sessionId,
-      interpreterId: result.interpreterId,
-      recruitmentCandidateId: result.recruitmentCandidateId,
-      totalScore: result.totalScore,
-      actionRequired: result.actionRequired,
+      interpreterId: evaluation.interpreterId,
+      recruitmentCandidateId: evaluation.recruitmentCandidateId,
+      totalScore: evaluation.totalScore,
+      actionRequired: evaluation.actionRequired,
       passed: score.passed,
     });
 
@@ -1374,7 +1398,7 @@ export async function evaluateRoleplay(_prevState: any, formData: FormData) {
         logRoleplayActionError('Roleplay evaluation saved but cache refresh failed:', error);
       }
     }
-    return { success: true, data: result };
+    return { success: true, data: evaluation };
   } catch (error: unknown) {
     logRoleplayActionError('Evaluate Roleplay Error:', error);
     return { success: false, ...publicRoleplayActionError(error, 'No fue posible evaluar el roleplay. Inténtalo nuevamente.') };

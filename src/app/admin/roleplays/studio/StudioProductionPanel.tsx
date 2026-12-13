@@ -21,10 +21,11 @@ export default function StudioProductionPanel({
 }: Props) {
   // A missing receipt is only pending for a known package identity. A prepared
   // package is still active even before its first transfer is recorded.
-  const tracked = parts.flatMap(part => {
+  const rows = parts.map(part => {
     const key = activeProductionKeys.get(part.key);
-    return key ? [{ part, status: productionStatus(key), prepared: preparedPartKey === part.key }] : [];
+    return { part, tracked: Boolean(key), status: key ? productionStatus(key) : undefined, prepared: preparedPartKey === part.key };
   });
+  const tracked = rows.filter(item => item.tracked);
   const pending = tracked.filter(item => !item.status && !item.prepared);
   const uncertain = tracked.filter(item => item.status === 'unconfirmed');
   const created = tracked.filter(item => item.status === 'created');
@@ -38,7 +39,7 @@ export default function StudioProductionPanel({
       <h4 className="text-sm font-semibold text-[var(--foreground)]">Seguimiento de producción</h4>
       <p className="text-xs text-[var(--text-secondary)]">{localOnly ? 'Preparación local.' : 'Preparación en servidor.'} "Creado" significa que al menos una asignación quedó guardada. Con respaldo local activo se conservan los intentos; los archivos preparados no sobreviven a recargar la página. Revisa tus sesiones antes de repetir un intento.</p>
       <p role="status" aria-label="Resumen de producción" className="text-xs text-[var(--text-secondary)]">
-        {tracked.length} de {parts.length} partes · {pending.length} pendientes de procesar · {prepared.length} listos para asignar · {transferred.length} transferidos a destinatarios · {verified.length} verificados · {created.length} confirmados · {uncertain.length} con estado pendiente por confirmar.
+        {tracked.length} de {parts.length} partes · {pending.length} pendientes de procesar · {prepared.length} listos para asignar · {transferred.length} transferidos al formulario · {verified.length} verificados · {created.length} confirmados · {uncertain.length} con estado pendiente por confirmar.
       </p>
       {parts.length > 1 && <div className="space-y-1">
         <p className="text-xs font-semibold text-[var(--foreground)]">{created.length} de {parts.length} partes con creación confirmada</p>
@@ -54,18 +55,20 @@ export default function StudioProductionPanel({
       {transferred.length + verified.length > 0 && <p className="text-xs text-[var(--text-secondary)]">Las partes transferidas o verificadas todavía no tienen creación confirmada.</p>}
       {preparedPartKey !== null && parts.length > 1 && <p className="text-xs text-[var(--text-secondary)]">Hay un paquete listo para asignar. Continúa la asignación antes de elegir otra parte; cambiar de parte puede descartar el paquete temporalmente.</p>}
       <ul className="max-h-64 space-y-1 overflow-y-auto text-xs sm:max-h-40">
-        {tracked.map(({ part, status, prepared }) => {
-          const label = status === 'created' ? 'Creación confirmada' : status === 'unconfirmed' ? 'Intento sin confirmar' :
+        {rows.map(({ part, tracked: hasTracking, status, prepared }) => {
+          const label = !hasTracking ? 'Estado desconocido' : status === 'created' ? 'Creación confirmada' : status === 'unconfirmed' ? 'Intento sin confirmar' :
             prepared ? 'Preparado' : status === 'verified' ? 'Importado y verificado' : status === 'transferred' ? 'Transferido' : 'Pendiente';
           return <li key={part.key} className={`flex flex-wrap items-center justify-between gap-2 rounded border p-2 ${selectedPartKey === part.key ? 'border-[var(--theme-link)] bg-[var(--theme-surface-muted)]' : 'border-[var(--border)]'}`}>
             <span>Parte {part.number} · {part.first}–{part.last}{selectedPartKey === part.key && <span className="ml-2 font-semibold text-[var(--theme-link)]">Seleccionada</span>}</span>
-            <span className={status === 'created' ? 'text-[var(--theme-success)]' : status === 'unconfirmed' ? 'text-[var(--theme-warning)]' : 'text-[var(--text-secondary)]'}>{label}</span>
+            <span className={status === 'created' ? 'text-[var(--theme-success)]' : !hasTracking || status === 'unconfirmed' ? 'text-[var(--theme-warning)]' : 'text-[var(--text-secondary)]'}>{label}</span>
+            {!hasTracking && prepared && <span className="text-[var(--text-secondary)]">Paquete disponible sin seguimiento</span>}
             {prepared && (status === 'created' || status === 'unconfirmed') && <span className="text-[var(--text-secondary)]">Nuevo paquete preparado</span>}
-            {parts.length > 1 && <button type="button" aria-pressed={selectedPartKey === part.key} disabled={disabled}
+            {parts.length > 1 && hasTracking && <button type="button" aria-pressed={selectedPartKey === part.key} disabled={disabled}
               className="theme-action-secondary min-h-11 rounded px-2 py-1 disabled:opacity-50 sm:min-h-0" onClick={() => onSelectPart(part.key)}>Seleccionar parte {part.number}</button>}
           </li>;
         })}
       </ul>
+      {parts.length > 1 && !next && preparedPartKey === null && <p className="text-xs text-[var(--text-secondary)]">No hay otra parte pendiente identificada. Revisa los intentos anteriores y las partes sin seguimiento antes de preparar nuevamente.</p>}
       {parts.length > 1 && next && <button type="button" disabled={disabled}
         onClick={() => onSelectPart(next.key)}
         className="theme-action-secondary min-h-11 w-full rounded px-3 py-2 text-xs font-semibold disabled:opacity-50 sm:min-h-0 sm:w-auto">Elegir siguiente parte pendiente ({next.number})</button>}

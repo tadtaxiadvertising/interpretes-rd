@@ -38,18 +38,39 @@ describe('production package guidance', () => {
     expect(summary.textContent).toContain('5 de 6 partes');
     expect(summary.textContent).toContain('1 pendientes de procesar');
     expect(summary.textContent).toContain('0 listos para asignar');
-    expect(summary.textContent).toContain('1 transferidos a destinatarios');
+    expect(summary.textContent).toContain('1 transferidos al formulario');
     expect(summary.textContent).toContain('1 verificados');
     expect(summary.textContent).toContain('1 confirmados');
     expect(summary.textContent).toContain('1 con estado pendiente por confirmar');
     expect(screen.getByText(/1 parte sin seguimiento/)).toBeTruthy();
     expect(screen.getByText(/Creación confirmada|Pendiente por confirmar/)).toBeTruthy();
-    expect(summary.textContent).toContain('transferidos a destinatarios');
+    expect(summary.textContent).toContain('transferidos al formulario');
     expect(screen.getByText(/verificados|Verificado/)).toBeTruthy();
     expect(screen.getByText(/Revisa tus sesiones/)).toBeTruthy();
     expect(screen.queryByRole('button', { name: 'Seleccionar parte 5' })).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: 'Elegir siguiente parte pendiente (6)' }));
     expect(props.onSelectPart).toHaveBeenCalledExactlyOnceWith('6');
+  });
+
+  it('shows every part in order without recommending or selecting an unknown identity', () => {
+    setup({ selectedPartKey: '5', preparedPartKey: '5' });
+    const region = within(screen.getByRole('region', { name: 'Seguimiento de producción' }));
+    const rows = region.getAllByRole('listitem');
+    expect(rows).toHaveLength(6);
+    expect(rows.map(row => row.textContent?.match(/Parte (\d+)/)?.[1])).toEqual(['1', '2', '3', '4', '5', '6']);
+    const unknown = within(rows[4]);
+    expect(unknown.getByText('Estado desconocido')).toBeTruthy();
+    expect(unknown.getByText('Seleccionada')).toBeTruthy();
+    expect(unknown.getByText('Paquete disponible sin seguimiento')).toBeTruthy();
+    expect(unknown.queryByRole('button')).toBeNull();
+    expect(region.queryByRole('button', { name: /Elegir siguiente parte pendiente/ })).toBeNull();
+  });
+
+  it('does not imply completion when only attempted or unknown parts remain', () => {
+    setup({ activeProductionKeys: new Map([['1', 'created'], ['2', 'unconfirmed'], ['3', 'transferred']]) });
+    expect(screen.getByText(/No hay otra parte pendiente identificada/)).toBeTruthy();
+    expect(screen.queryByRole('button', { name: /Elegir siguiente parte pendiente/ })).toBeNull();
+    expect(screen.getAllByText('Estado desconocido')).toHaveLength(3);
   });
 
   it.each(['6', '1', '2', '5'])('does not recommend another part while package %s is prepared', preparedPartKey => {

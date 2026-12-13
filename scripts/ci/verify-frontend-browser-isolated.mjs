@@ -18,10 +18,16 @@ const origins=new Set([origin,'http://localhost:18081']);
 const email='ci-browser@example.test';
 const candidateEmail='ci-browser-candidate@example.test';
 const adminEmail='ci-browser-admin@example.test';
+const qaEmail='ci-browser-qa@example.test';
+const qaId='ci-browser-qa-user';
+const qaOtherEmail='ci-browser-qa-other@example.test';
+const qaOtherId='ci-browser-qa-other-user';
 const ownToken='ci-browser-own-roleplay-token';
 const foreignToken='ci-browser-foreign-roleplay-token';
 const ownSession='ci-browser-roleplay-own';
 const foreignSession='ci-browser-roleplay-foreign';
+const lowSession='ci-browser-roleplay-low-score';
+const criticalSession='ci-browser-roleplay-critical';
 // A fictitious non-Storage path at the exact HTTPS origin allowed by
 // the compiled media-src policy. Chromium fulfils it entirely in-process.
 // Never forward this request or any other request to that origin.
@@ -48,6 +54,7 @@ const uploadToken='ci-synthetic-one-object-upload';
 const playbackToken='ci-synthetic-one-object-playback';
 let authorizedPath,storedBytes,uploadSigns=0,uploads=0,infos=0,confirmationSigns=0,readSigns=0;
 let lostUploadReplies=0;
+let openingPath, openingBytes, openingSigns=0, openingUploads=0, openingReadSigns=0, openingReads=0, openingBucketChecks=0;
 let infoMode='absent', rejectedInfos=0, rejectionReady=0, rejectionReleased=0;
 const workerKey='ci-synthetic-browser-worker-key';
 let conversionReady=false,committed=false,processedPath,processedBytes,workerReads=0,workerWrites=0,mp3Signs=0,mp3Reads=0;
@@ -55,6 +62,203 @@ let assessmentReady=false,assessmentReleased=false,qaReady=false,qaReleased=fals
 let assessmentReady=false,assessmentReleased=false;
 let loseConfirmationResponse=false, lostConfirmationResponses=0;
 let confirmationActionId, confirmationRequests=0;
+let qaReady=0,qaReleased=0,qaOpeningSigns=0,qaOpeningReads=0,qaMp3Signs=0;
+let qaStage='not-started', qaActionId, qaRequests=0, qaReplies=0;
+let qaNativeSubmits=0;
+const qaRaceRequests=[];
+let qaRaceReleased=false;
+const qaStatuses=[],qaOutcomes=[];
+let qaAuxiliaryRequests=0;
+const qaDimensions={protocolScore:8,interpretationScore:9,languageScore:9,serviceScore:10,technicalScore:8};
+const expectedQaFields={sessionId:ownSession,
+  ...Object.fromEntries(Object.entries(qaDimensions).map(([key,value])=>[key,String(value)])),
+  comments:'CI synthetic QA: independent clinical review.',
+  opening_notes:'CI synthetic QA: independent opening review.',
+  opening_englishIntro:'yes',opening_spanishIntro:'no',opening_professionalRole:'yes',
+  opening_consecutiveGuidance:'yes',opening_clarity:'yes'};
+// Resolve the actual action emitted by the compiled, server-rendered form.
+// React can emit a direct reference or a bound reference for useActionState.
+// Never infer the action identity from unrelated POST requests on the page.
+function resolveQaActionReference(entries){
+  if(!Array.isArray(entries)||entries.length>64)return null;
+  const markers=entries.filter(([name])=>name.startsWith('$ACTION_ID_')||name.startsWith('$ACTION_REF_'));
+  if(markers.length!==1)return null;
+  const marker=markers[0][0];
+  let id;
+  if(marker.startsWith('$ACTION_ID_')){
+    id=marker.slice('$ACTION_ID_'.length);
+  }else{
+    const prefix=marker.slice('$ACTION_REF_'.length);
+    if(!/^[A-Za-z0-9_-]{1,64}$/.test(prefix))return null;
+    const roots=entries.filter(([name])=>name==='$ACTION_'+prefix+':0');
+    if(roots.length!==1||typeof roots[0][1]!=='string'||roots[0][1].length>8192)return null;
+    try{
+      const root=JSON.parse(roots[0][1]);
+      if(!root||typeof root!=='object'||Array.isArray(root))return null;
+      id=root.id;
+    }catch{return null;}
+  }
+  return typeof id==='string'&&/^[a-f0-9]{40,64}$/i.test(id)?id:null;
+}
+function classifyQaReply(body){
+  // Flight action results are JSON records. Do not classify arbitrary page
+  // text as an action result or expose raw RSC payloads in CI logs.
+  const outcomes=new Set();
+  for(const line of body.split('\n')){
+    const match=/^[a-f0-9]+:(\{.*\})$/i.exec(line.trim());
+    if(!match)continue;
+    let value;
+    try{value=JSON.parse(match[1]);}catch{continue;}
+    if(value.success===false&&typeof value.error==='string'){
+      if(value.code==='INVALID_STATE'&&value.error==='Completa los cinco criterios de apertura bilingüe.')outcomes.add('rubric-rejected');
+      else if(value.code==='VALIDATION_ERROR')outcomes.add('validation-error');
+      else if(value.code==='UNAUTHORIZED'||value.code==='FORBIDDEN')outcomes.add('authorization-error');
+      else if(value.code==='CONFLICT')outcomes.add('conflict');
+      else if(value.code==='INTERNAL_ERROR'&&value.error==='No fue posible evaluar el roleplay. Inténtalo nuevamente.')outcomes.add('evaluation-write-failed');
+      else outcomes.add('other-rejection');
+    }else if(value.success===true&&value.data&&Number.isInteger(value.data.qaScoreId)&&typeof value.data.totalScore==='number'){
+      outcomes.add(value.data.totalScore===86.5?'expected-score':value.data.totalScore===50?'low-score':value.data.totalScore===0?'critical-score':'other-score');
+    }
+  }
+  return outcomes.size===1?[...outcomes][0]:outcomes.size?'ambiguous':'unclassified';
+}
+function markQa(stage){qaStage=stage;console.log('CI administrative QA stage: '+stage);}
+// Browser exceptions remain fatal. Log only stable classifications, not
+// error messages, stacks, URLs, action payloads or account identifiers.
+function classifyPageError(error){
+  const message=typeof error?.message==='string'?error.message.slice(0,8192):'';
+  const react=/Minified React error #([0-9]{1,4})(?:;|\b)/.exec(message);
+  if(react)return 'react-'+react[1];
+  if(/hydration failed|hydration mismatch|hydrated but|server rendered html/i.test(message))return 'hydration';
+  if(/failed to find server action|unrecognizedactionerror|server action.*not found/i.test(message))return 'action-reference';
+  if(/failed to fetch|networkerror|network request failed|load failed/i.test(message))return 'network';
+  if(/play\(\) request was interrupted|media.*aborted|playback.*aborted/i.test(message))return 'media-interrupted';
+  if(/cannot read properties of (?:undefined|null)/i.test(message))return 'null-property';
+  if(/is not a function/i.test(message))return 'not-a-function';
+  if(/is not defined/i.test(message))return 'undefined-reference';
+  if(/maximum update depth exceeded/i.test(message))return 'update-depth';
+  const allowed=['Error','TypeError','ReferenceError','RangeError','SyntaxError','AbortError','NotAllowedError','NotSupportedError','DOMException'];
+  return allowed.includes(error?.name)?error.name:'other';
+}
+
+// Extract only the known React mismatch kind and bounded build-local
+// chunk positions. Never log raw messages, stacks, URLs or decoded diffs.
+function hydrationEvidence(error){
+  const message=typeof error?.message==='string'?error.message.slice(0,8192):'';
+  const match=/https:\/\/react\.dev\/errors\/418\?(?:[^\s&]*&)*?args(?:\[\]|%5[Bb]%5[Dd])=(HTML|text)(?=&|\s|$)/.exec(message);
+  const mismatch=match?match[1].toLowerCase():'unknown';
+  const stack=typeof error?.stack==='string'?error.stack.slice(0,16384):'';
+  const frames=[];
+  for(const frame of stack.matchAll(/\/_next\/static\/chunks\/([A-Za-z0-9_.-]{1,128}\.js):([0-9]{1,8}):([0-9]{1,8})\b/g)){
+    const location={chunk:frame[1],line:Number(frame[2]),column:Number(frame[3])};
+    if(!frames.some(previous=>JSON.stringify(previous)===JSON.stringify(location)))frames.push(location);
+    if(frames.length===3)break;
+  }
+  return {mismatch,frames};
+}
+
+// Build-local diagnostic only. These positions were identical in the
+// failing CI runs 49066065530, 49071499669 and 49072697586. Never infer
+// hydration success from a breakpoint that is absent or not reached.
+const hydrationChunk='4bd1b696-100b9d70ed4e49c1.js';
+const hydrationColumn=35061; // CDP is zero-based; stack column is 35062.
+function describeHydrationFiber(){
+  const own=(value,key)=>{
+    if(value===null||typeof value!=='object')return undefined;
+    const descriptor=Object.getOwnPropertyDescriptor(value,key);
+    return descriptor&&Object.prototype.hasOwnProperty.call(descriptor,'value')?descriptor.value:undefined;
+  };
+  const hostTags=new Set(['html','head','body','main','aside','nav','header','footer','section','article','div','span','p','a','button','input','form','fieldset','legend','label','textarea','ol','ul','li','h1','h2','h3','h4','audio','video','svg','path','img','script','link','meta','style','table','tbody','tr','td','th']);
+  const markers=new Set(['mobile-more-panel','user-account-menu','opening-review-heading','criticalError','studio-source','studio-export']);
+  const roles=new Set(['alert','status','region','group','progressbar','dialog','navigation']);
+  const knownComponents=new Set(['DashboardShell','Sidebar','Navbar','MobileBottomNav','NotificationBell','ThemeSwitcher','RoleplayEvaluationClient','RoleplayOpeningReview','PlatformToaster','VersionGuard']);
+  const seen=new Set(),chain=[];
+  const visit=(fiber,depth)=>{
+    if(depth>=14)return;
+    const tag=own(fiber,'tag'),parent=own(fiber,'return');
+    if(!Number.isInteger(tag)||tag<0||tag>31||parent===undefined||seen.has(fiber))return;
+    seen.add(fiber);
+    const type=own(fiber,'type'),props=own(fiber,'pendingProps');
+    const component=typeof type==='function'?Object.getOwnPropertyDescriptor(type,'name')?.value:undefined;
+    const id=own(props,'id'),role=own(props,'role');
+    chain.push({tag,host:typeof type==='string'&&hostTags.has(type)?type:null,
+      component:knownComponents.has(component)?component:null,
+      marker:markers.has(id)?id:null,role:roles.has(role)?role:null});
+    if(parent!==null)visit(parent,depth+1);
+  };
+  visit(this,0);
+  return chain.length>=2?chain:null;
+}
+async function attachHydrationFiberProbe(context,page,actor){
+  // The protocol breakpoint is observational and only used in this
+  // isolated synthetic browser. It is not a production dependency.
+  const cdp=await context.newCDPSession(page);
+  let breakpointId, hits=0, active=true, pending=Promise.resolve();
+  const pauseHandler=event=>{
+    // Do not stop other debugger pauses or collect arbitrary execution data.
+    if(!breakpointId||!event.hitBreakpoints?.includes(breakpointId))return;
+    pending=(async()=>{
+      try{
+        hits++;
+        if(hits<=3){
+          const frame=event.callFrames?.[0];
+          const local=frame?.scopeChain?.find(scope=>scope.type==='local');
+          const chains=[];
+          if(local?.object?.objectId){
+            const properties=await cdp.send('Runtime.getProperties',{objectId:local.object.objectId,ownProperties:true});
+            for(const prop of properties.result.filter(p=>p.value?.type==='object'&&p.value.objectId).slice(0,12)){
+              const value=await cdp.send('Runtime.callFunctionOn',{
+                objectId:prop.value.objectId,functionDeclaration:describeHydrationFiber.toString(),
+                returnByValue:true,silent:true,objectGroup:'ci-hydration-fiber',
+              });
+              const chain=value.result?.value;
+              if(Array.isArray(chain)&&chain.length>=2&&chain.length<=14&&
+                  !chains.some(previous=>JSON.stringify(previous)===JSON.stringify(chain)))chains.push(chain);
+              if(chains.length===3)break;
+            }
+          }
+          console.log('CI hydration fiber evidence: '+JSON.stringify({actor,stage:qaStage,hit:hits,chains}));
+        }
+      }catch{
+        console.log('CI hydration fiber evidence unavailable: '+actor);
+      }finally{
+        // The underlying React throw must continue; never swallow it.
+        try{await cdp.send('Runtime.releaseObjectGroup',{objectGroup:'ci-hydration-fiber'});}catch{}
+        if(hits>=3&&breakpointId){
+          try{await cdp.send('Debugger.removeBreakpoint',{breakpointId});}catch{}
+          breakpointId=undefined;
+        }
+        try{await cdp.send('Debugger.resume');}catch{}
+      }
+    })();
+  };
+  cdp.on('Debugger.paused',pauseHandler);
+  try{
+    await cdp.send('Debugger.enable');
+    const result=await cdp.send('Debugger.setBreakpointByUrl',{
+      lineNumber:0,columnNumber:hydrationColumn,
+      urlRegex:'/_next/static/chunks/'+hydrationChunk.replace(/\./g,'\\.')+'$',
+    });
+    breakpointId=result.breakpointId;
+    console.log('CI hydration fiber probe armed: '+actor);
+  }catch{
+    // Diagnostic capability is supplemental; pageerror remains fatal.
+    active=false;
+    cdp.off('Debugger.paused',pauseHandler);
+    await cdp.detach().catch(()=>{});
+    console.log('CI hydration fiber probe unavailable: '+actor);
+  }
+  return async()=>{
+    if(!active)return;
+    active=false;
+    await pending;
+    if(breakpointId)await cdp.send('Debugger.removeBreakpoint',{breakpointId}).catch(()=>{});
+    cdp.off('Debugger.paused',pauseHandler);
+    await cdp.detach().catch(()=>{});
+    console.log('CI hydration fiber probe closed: '+actor+' hits='+hits);
+  };
+}
+
 function requireWorker(req){
   assert.equal(req.headers.apikey,workerKey);
   assert.equal(req.headers.authorization,'Bearer '+workerKey);
@@ -72,7 +276,7 @@ function requireService(req){
   assert.equal(req.headers.apikey,service);
   assert.equal(req.headers.authorization,'Bearer '+service);
 }
-function forwardFrontend(req,res){
+async function forwardFrontend(req,res){
   // Fixed private upstream. No proxying to a destination supplied by a client.
   const headers={...req.headers,host:'127.0.0.1:18081',
     'x-forwarded-host':'127.0.0.1:18081','x-forwarded-port':'18081',
@@ -92,8 +296,63 @@ function forwardFrontend(req,res){
   }
   if(confirmationActionId&&req.method==='POST'&&req.url==='/roleplays/'+ownSession&&
       req.headers['next-action']===confirmationActionId)confirmationRequests++;
+  const adminAction=qaReleased>=1&&req.method==='POST'&&
+    [ownSession,lowSession,criticalSession].some(id=>req.url==='/admin/roleplays/'+id)&&typeof req.headers['next-action']==='string';
+  const qaAction=adminAction&&qaActionId!==undefined&&req.headers['next-action']===qaActionId;
+  if(adminAction&&!qaAction){
+    qaAuxiliaryRequests++;
+    console.log('CI administrative QA proxy: auxiliary action excluded');
+  }
+  let ordinal=0;
+  if(qaAction){
+    assert.equal(qaReleased,qaRequests===0?1:qaRequests===1?2:qaRequests<4?3:4);
+    assert.ok(qaRequests===0?qaStage==='submit-incomplete-form':qaRequests===1?
+      qaStage==='submit-faulted-form':qaRequests<4?['submit-concurrent-forms','await-concurrent-replies'].includes(qaStage):
+      qaStage===(qaRequests===4?'submit-low-score':'submit-critical-score'));
+    ordinal=++qaRequests;
+    assert.ok(qaRequests<=6);
+    assert.equal(req.url,'/admin/roleplays/'+(ordinal<=4?ownSession:ordinal===5?lowSession:criticalSession));
+    // The exact action reference is authoritative for correlation. The
+    // native form values and the returned result/SQL state are checked
+    // separately; do not depend on undocumented multipart field prefixes.
+    headers['accept-encoding']='identity';
+    console.log('CI administrative QA proxy: matched compiled form action '+qaRequests);
+  }
+  // For the two valid requests, hold the bounded bodies at the fixture
+  // until both independent browser sessions have submitted. No production
+  // lock, transaction or action behavior is altered.
+  let raceBody;
+  if(qaAction&&ordinal>=3&&ordinal<=4){
+    raceBody=await bodyBytes(req,64*1024);
+    qaRaceRequests.push(ordinal);
+    if(qaRaceRequests.length===2)qaRaceReleased=true;
+    const deadline=Date.now()+10000;
+    while(!qaRaceReleased&&Date.now()<deadline)await delay(20);
+    assert.equal(qaRaceReleased,true,'Both independent QA requests must reach the proxy');
+    delete headers['transfer-encoding'];
+    headers['content-length']=String(raceBody.length);
+  }
   const upstream=httpRequest({hostname:'127.0.0.1',port:3000,path:req.url,method:req.method,headers},
     response=>{
+      if(qaAction){
+        qaStatuses[ordinal-1]=response.statusCode;
+        console.log('CI administrative QA proxy: response headers '+ordinal+' status '+response.statusCode);
+        const chunks=[];
+        let size=0,overflow=false;
+        response.on('data',chunk=>{
+          size+=chunk.length;
+          if(size>2*1024*1024){overflow=true;chunks.length=0;}
+          if(!overflow)chunks.push(chunk);
+        });
+        response.once('end',()=>{
+          const encoding=response.headers['content-encoding'];
+          qaOutcomes[ordinal-1]=overflow?'too-large':
+            encoding&&encoding!=='identity'?'unsupported-encoding':classifyQaReply(Buffer.concat(chunks).toString('utf8'));
+          chunks.length=0;
+          qaReplies++;
+          console.log('CI administrative QA proxy: response complete '+ordinal+' result '+qaOutcomes[ordinal-1]);
+        });
+      }
       if(lose){
         response.once('end',()=>{
           if(response.statusCode!==200||infos!==1||confirmationSigns!==1){
@@ -115,7 +374,8 @@ function forwardFrontend(req,res){
   upstream.setTimeout(20000,()=>upstream.destroy());
   upstream.on('error',()=>{if(!res.headersSent)res.writeHead(502);res.end();});
   req.on('aborted',()=>upstream.destroy());
-  req.pipe(upstream);
+  if(raceBody!==undefined)upstream.end(raceBody);
+  else req.pipe(upstream);
 }
 const fixture=createServer(async(req,res)=>{
   try{
@@ -130,6 +390,19 @@ const fixture=createServer(async(req,res)=>{
         qaReleased=true;res.writeHead(200).end();return;
       }
       throw Error('Unsupported QA control operation');
+      if(req.method==='GET'){
+        if(url.searchParams.get('diagnostics')==='1'){
+          res.writeHead(200,{'content-type':'application/json'}).end(JSON.stringify({stage:qaStage,ready:qaReady,released:qaReleased,requests:qaRequests,replies:qaReplies,statuses:qaStatuses,outcomes:qaOutcomes,auxiliary:qaAuxiliaryRequests,nativeSubmits:qaNativeSubmits,referenceResolved:qaActionId!==undefined}));return;
+        }
+        res.writeHead(qaReady>qaReleased?200:425).end();return;
+      }
+      if(req.method==='POST'){
+        assert.equal(qaReady,qaReleased+1);
+        assert.deepEqual(JSON.parse((await bodyBytes(req,1024)).toString()),{phase:qaReady});
+        qaReleased=qaReady;res.writeHead(200).end();return;
+      }
+      throw Error('Unsupported QA control operation');
+    }
     if(url.pathname==='/__ci_upload_rejection_control'){
       requireWorker(req);
       if(req.method==='GET'){
@@ -171,9 +444,62 @@ const fixture=createServer(async(req,res)=>{
       throw Error('Unsupported control operation');
     }
     if(!url.pathname.startsWith('/auth/v1/')&&!url.pathname.startsWith('/storage/v1/')){
-      forwardFrontend(req,res);return;
+      await forwardFrontend(req,res);return;
     }
     res.setHeader('content-type','application/json');
+    const openingBucket='roleplay-opening-private';
+    if(req.method==='GET'&&url.pathname==='/storage/v1/bucket/'+openingBucket){
+      requireService(req);openingBucketChecks++;
+      res.writeHead(200).end(JSON.stringify({id:openingBucket,name:openingBucket,public:false,
+        file_size_limit:15*1024*1024,allowed_mime_types:['audio/webm','audio/mp4','audio/ogg','audio/mpeg']}));return;
+    }
+    const openingSign='/storage/v1/object/upload/sign/'+openingBucket+'/';
+    const openingPlay='/storage/v1/object/sign/'+openingBucket+'/';
+    const openingUploadToken='ci-synthetic-opening-upload';
+    const openingPlaybackToken='ci-synthetic-opening-read';
+    if(url.pathname.startsWith(openingSign)){
+      const path=url.pathname.slice(openingSign.length);
+      assert.match(path,/^openings\/ci-browser-roleplay-own\/[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}\.webm$/);
+      if(req.method==='POST'){
+        requireService(req);assert.equal(openingPath,undefined);assert.notEqual(req.headers['x-upsert'],'true');
+        await bodyBytes(req,8192);openingPath=path;openingSigns++;
+        res.writeHead(200).end(JSON.stringify({url:'/object/upload/sign/'+openingBucket+'/'+path+'?token='+openingUploadToken}));return;
+      }
+      if(req.method==='PUT'){
+        assert.equal(path,openingPath);assert.equal(url.searchParams.get('token'),openingUploadToken);
+        assert.equal(req.headers.apikey,anon);assert.equal(req.headers['x-upsert'],'false');
+        assert.equal(openingBytes,undefined);
+        const raw=await bodyBytes(req,2*1024*1024);
+        if((req.headers['content-type']??'').startsWith('multipart/form-data;')){
+          const form=await new Request(origin,{method:'POST',headers:{'content-type':req.headers['content-type']},body:raw}).formData();
+          const files=[...form.values()].filter(value=>value instanceof Blob);
+          assert.equal(files.length,1);openingBytes=Buffer.from(await files[0].arrayBuffer());
+        }else{
+          assert.match(req.headers['content-type']??'',/^audio\/webm(?:;.*)?$/);openingBytes=raw;
+        }
+        assert.ok(openingBytes.length>100);assert.equal(openingBytes.subarray(0,4).toString('hex'),'1a45dfa3');
+        openingUploads++;
+        res.writeHead(200).end(JSON.stringify({Key:openingBucket+'/'+path}));return;
+      }
+    }
+    if(url.pathname.startsWith(openingPlay)){
+      const path=url.pathname.slice(openingPlay.length);
+      assert.equal(path,openingPath);assert.ok(openingBytes);
+      if(req.method==='POST'){
+        requireService(req);
+        const data=JSON.parse((await bodyBytes(req,8192)).toString());
+        assert.ok(data.expiresIn===120||(qaReleased>=1&&data.expiresIn===3600));
+        const token=data.expiresIn===120?openingPlaybackToken:'ci-synthetic-qa-opening-read';
+        if(data.expiresIn===120)openingReadSigns++;else qaOpeningSigns++;
+        res.writeHead(200).end(JSON.stringify({signedURL:'/object/sign/'+openingBucket+'/'+path+'?token='+token}));return;
+      }
+      if(req.method==='GET'){
+        const token=url.searchParams.get('token');
+        assert.ok(token===openingPlaybackToken||(qaReleased>=1&&token==='ci-synthetic-qa-opening-read'));
+        if(token===openingPlaybackToken)openingReads++;else qaOpeningReads++;
+        res.writeHead(200,{'content-type':'audio/webm','content-length':String(openingBytes.length),'cache-control':'no-store'}).end(openingBytes);return;
+      }
+    }
     const storage='/storage/v1/object/';
     if(url.pathname.startsWith(storage)){
       const relative=url.pathname.slice(storage.length);
@@ -278,6 +604,8 @@ const fixture=createServer(async(req,res)=>{
           assert.equal(path,processedPath);assert.ok(processedBytes);
           if(data.expiresIn===86400){assert.ok(qaReleased);adminSigns++;}
           else{assert.equal(data.expiresIn,3600);mp3Signs++;}
+          assert.ok(data.expiresIn===3600||(qaReleased>=1&&data.expiresIn===86400));
+          if(data.expiresIn===86400)qaMp3Signs++;else mp3Signs++;
         }
         res.writeHead(200).end(JSON.stringify({signedURL:'/object/sign/roleplay-audio/'+path+'?token='+playbackToken}));return;
       }
@@ -288,6 +616,7 @@ const fixture=createServer(async(req,res)=>{
       for await(const chunk of req){body+=chunk.toString();assert.ok(body.length<8192);}
       const data=JSON.parse(body);
       assert.ok([email,candidateEmail,adminEmail].includes(data.email));
+      assert.ok([email,candidateEmail,qaEmail,qaOtherEmail].includes(data.email));
       assert.ok([password,'incorrect-password'].includes(data.password));
       signIns++;
       res.writeHead(400).end(JSON.stringify({code:'invalid_credentials',msg:'Invalid login credentials'}));return;
@@ -314,7 +643,7 @@ try{
   ]});
   const context=await browser.newContext({viewport:{width:1280,height:800},serviceWorkers:'block'});
   // Defence in depth in addition to network-none. No external browser traffic.
-  await context.route('**/*',route=>{
+  const privateRoute=route=>{
     const target=new URL(route.request().url());
     if(target.href===ownAudio&&route.request().method()==='GET'){
       const range=route.request().headers().range;
@@ -332,11 +661,44 @@ try{
       return route.fulfill({status:200,headers:{...headers,'content-length':String(baseAudio.length)},body:baseAudio});
     }
     return origins.has(target.origin)?route.continue():route.abort();
-  });
+  };
+  await context.route('**/*',privateRoute);
   const page=await context.newPage();
   page.setDefaultTimeout(15000);
   const errors=[];
-  page.on('pageerror',()=>errors.push('PAGE_ERROR'));
+  function observePageErrors(target,actor){
+    let navigation=0,documentRequest,startedAt=0,documentState='none',domReady=false,loaded=false;
+    target.on('request',request=>{
+      if(!request.isNavigationRequest()||request.resourceType()!=='document')return;
+      try{if(request.frame()!==target.mainFrame())return;}catch{return;}
+      navigation++;
+      documentRequest=request;
+      startedAt=Date.now();
+      documentState='requested';
+      domReady=false;loaded=false;
+    });
+    target.on('response',response=>{if(response.request()===documentRequest)documentState='headers';});
+    target.on('requestfinished',request=>{if(request===documentRequest)documentState='complete';});
+    target.on('requestfailed',request=>{if(request===documentRequest)documentState='failed';});
+    target.on('domcontentloaded',()=>{domReady=true;});
+    target.on('load',()=>{loaded=true;});
+    target.on('pageerror',error=>{
+      const category=classifyPageError(error);
+      let path;
+      try{path=new URL(target.url()).pathname;}catch{path='';}
+      const surface=path==='/admin/roleplays/'+ownSession?'qa':
+        path==='/admin/roleplays/'+lowSession?'qa-low':
+        path==='/admin/roleplays/'+criticalSession?'qa-critical':
+        path==='/roleplays/'+ownSession?'roleplay':path==='/candidate'?'candidate':
+        path==='/login'?'login':'other';
+      const entry={actor,surface,stage:qaStage,category,navigation,documentState,domReady,loaded,
+        elapsedMs:startedAt?Math.min(120000,Math.max(0,Date.now()-startedAt)):null,
+        ...(category==='react-418'?hydrationEvidence(error):{})};
+      errors.push(entry);
+      console.error('CI browser exception: '+JSON.stringify(entry));
+    });
+  }
+  observePageErrors(page,'primary');
   await page.goto(origin+'/login?next=%2Flogin%3Fci%3Dauthenticated',{waitUntil:'domcontentloaded'});
   const admin=page.getByRole('button',{name:'Administrador',exact:true});
   const interpreter=page.getByRole('button',{name:'Intérprete',exact:true});
@@ -464,7 +826,7 @@ try{
   await start(foreignToken,403);
   assert.equal((await roleplayCookies()).length,0);
   const started=await start(ownToken,200);
-  assert.deepEqual(started.data,{sessionId:ownSession,baseAudioUrl:ownAudio});
+  assert.deepEqual(started.data,{sessionId:ownSession,baseAudioUrl:null});
   const bound=await roleplayCookies();
   assert.equal(bound.length,1);
   assert.equal(bound[0].value,ownSession);
@@ -478,12 +840,14 @@ try{
   const detail=(await read(ownSession,200)).data;
   assert.equal(detail.id,ownSession);
   assert.equal(detail.status,'STARTED');
-  assert.equal(detail.baseAudioUrl,ownAudio);
+  assert.equal(detail.baseAudioUrl,null);
+  assert.equal(detail.openingPlaybackLocked,true);
   assert.equal(detail.scenarios.length,1);
   const scenario=detail.scenarios[0];
   assert.equal(scenario.id,'ci-browser-scenario-own');
-  assert.equal(scenario.baseAudioUrl,ownAudio);
-  assert.equal(scenario.interpretationDirection,'en-es');
+  assert.equal(scenario.baseAudioUrl,'');
+  assert.equal(scenario.scriptPrompt,null);
+  assert.equal(scenario.interpretationDirection,undefined);
   assert.deepEqual(scenario.responses,[]);
   for(const key of ['expectedKeys','studioTurn','studioSpeaker','studioLanguage','sourceStartSec','sourceEndSec']){
     assert.ok(!Object.hasOwn(scenario,key),'Private evaluator field exposed');
@@ -501,7 +865,29 @@ try{
   assert.ok(csp.split(';').some(d=>d.trim().startsWith("connect-src 'self'")),
     'The compiled connection policy must remain present');
   await context.grantPermissions(['microphone'],{origin:mediaOrigin});
+  await heading('Protocolo de apertura bilingüe');
+  assert.equal(await page.getByRole('heading',{name:'Synthetic scenario',exact:true}).count(),0);
+  assert.equal(baseReads,0);
+  assert.deepEqual((await roleplayRequest('/api/roleplay/session/'+ownSession+'/opening','GET',undefined,200)).data,{state:'pending'});
+  await roleplayRequest('/api/roleplay/session/'+foreignSession+'/opening','GET',undefined,403);
+  // Real opening recorder, upload SDK, private bucket metadata, FFmpeg
+  // verification and reservation/confirmation transaction.
+  await beginRecording();
+  await page.getByText('00:01',{exact:true}).waitFor({state:'visible'});
+  await page.getByRole('button',{name:'Detener Grabación',exact:true}).click();
+  await verifyPreview();
+  await page.getByRole('button',{name:'Guardar y Continuar',exact:true}).click();
   await heading('Synthetic scenario');
+  assert.equal(openingSigns,1);assert.equal(openingUploads,1);
+  assert.equal(openingReadSigns,1);assert.equal(openingReads,1);
+  assert.equal(openingBucketChecks,2);
+  const unlocked=(await read(ownSession,200)).data;
+  assert.equal(unlocked.openingPlaybackLocked,undefined);
+  assert.equal(unlocked.baseAudioUrl,ownAudio);
+  assert.equal(unlocked.scenarios[0].baseAudioUrl,ownAudio);
+  assert.equal(unlocked.scenarios[0].interpretationDirection,'en-es');
+  assert.deepEqual(unlocked.scenarios[0].responses,[]);
+  console.log('CI bilingual opening: clinical audio locked before real recorded opening, unlocked after private upload and server decode.');
   console.log('CI browser media: exercise loaded, microphone permission scoped to actual origin.');
   const gate=page.getByRole('button',{name:'Escucha el audio completo para continuar',exact:true});
   await gate.waitFor({state:'visible'});
@@ -671,7 +1057,8 @@ try{
   await page.getByRole('button',{name:'Recuperar grabación',exact:true}).click();
   await heading('Autoevaluación');
   assert.equal(await page.evaluate(()=>sessionStorage.getItem('roleplay-upload-recovery-v1')),null);
-  console.log('CI browser reload recovery: scoped metadata only, explicit recovery after reload, same object and cleared hint.');
+  assert.equal(openingSigns,1);assert.equal(openingUploads,1);assert.equal(openingReads,1);
+  console.log('CI browser reload recovery: scoped metadata only, explicit recovery after bilingual opening refresh, same object and cleared hint.');
   assert.equal(confirmationRequests,3);
   assert.equal(uploadSigns,1);
   assert.equal(uploads,1);
@@ -836,6 +1223,7 @@ try{
   assert.equal(uploadSigns,1);assert.equal(uploads,1);assert.equal(confirmationSigns,1);
   assert.equal(await protectedStatus(),403);
   assert.equal(adminSigns,0,'Candidate must never obtain an administrative review signature');
+  assert.equal(openingSigns,1);assert.equal(openingUploads,1);assert.equal(openingReadSigns,1);assert.equal(openingReads,1);
   console.log('CI browser submission: five saved criteria, persisted review stage, explicit submission, candidate portal and terminal receipt verified.');
   await page.goto(origin+'/login?ci=media-complete',{waitUntil:'domcontentloaded'});
 
@@ -910,10 +1298,288 @@ try{
   assert.equal(adminReads,3);
   console.log('CI browser QA: separate administrator, actual review audio, weighted preview, real QA submission and terminal read-only view verified.');
   console.log('CI browser roleplay entry: anonymous and foreign ownership denied, actual candidate start/resume, private cookie, redacted session and cookie removal verified.');
+
+  async function qaBarrier(phase){
+    qaReady=phase;
+    const deadline=Date.now()+30000;
+    while(qaReleased!==phase&&Date.now()<deadline)await delay(100);
+    assert.equal(qaReleased,phase,'QA supervisor did not release phase');
+  }
+  markQa('await-admin-provision');
+  await qaBarrier(1); // Supervisor checks SUBMITTED and provisions only the synthetic admin.
+  markQa('admin-login-and-playback');
+  const closePrimaryFiberProbe=await attachHydrationFiberProbe(context,page,'primary');
+  const qaPath='/admin/roleplays/'+ownSession;
+  await page.goto(origin+'/login?next='+encodeURIComponent(qaPath),{waitUntil:'domcontentloaded'});
+  const qaHydrationDeadline=Date.now()+15000;
+  while(Date.now()<qaHydrationDeadline){
+    await admin.click();
+    if(await page.getByRole('heading',{name:'Portal de Administración',exact:true}).isVisible())break;
+    await delay(200);
+  }
+  await heading('Portal de Administración');
+  await login(password,qaEmail);
+  await page.waitForURL(u=>origins.has(u.origin)&&u.pathname===qaPath,{timeout:20000});
+  await heading('Evaluación de roleplay');
+  // Obtain the progressive-enhancement metadata from the real authorized
+  // HTML, not from a client-generated request or a hard-coded action ID.
+  markQa('resolve-compiled-form-action');
+  const qaHtml=await context.request.get(origin+qaPath,{maxRedirects:0,headers:{accept:'text/html'},timeout:15000});
+  assert.equal(qaHtml.status(),200);
+  const rawHtml=await qaHtml.text();
+  assert.ok(rawHtml.length<=4*1024*1024,'Synthetic QA HTML exceeds limit');
+  const actionEntries=await page.evaluate(html=>{
+    const doc=new DOMParser().parseFromString(html,'text/html');
+    const forms=[...doc.querySelectorAll('form')].filter(form=>form.querySelector('input[name="protocolScore"]'));
+    if(forms.length!==1)return [];
+    return [...forms[0].querySelectorAll('input[name],button[name]')]
+      .filter(element=>element.name.startsWith('$ACTION_'))
+      .map(element=>[element.name,element.value]);
+  },rawHtml);
+  qaActionId=resolveQaActionReference(actionEntries)??undefined;
+  assert.ok(qaActionId,'Compiled QA form action reference not available');
+  console.log('CI administrative QA: compiled form action reference resolved');
+  const qaSession=await session();
+  assert.equal(qaSession.user.id,qaId);assert.equal(qaSession.user.role,'ADMIN');
+  await heading('Protocolo de apertura bilingüe');
+  await page.getByText(notes,{exact:true}).waitFor({state:'visible'});
+  const qaOpening=page.getByLabel('Grabación de apertura bilingüe',{exact:true});
+  assert.ok((await qaOpening.getAttribute('src')).includes('roleplay-opening-private/'));
+  await qaOpening.evaluate(a=>a.play());
+  await page.waitForFunction(()=>Array.from(document.querySelectorAll('audio')).some(a=>a.getAttribute('aria-label')==='Grabación de apertura bilingüe'&&a.currentTime>0.1&&a.error===null));
+  await qaOpening.evaluate(a=>a.pause());
+  const mp3=page.locator('audio[src*=".mp3?"]');
+  assert.equal(await mp3.count(),1);
+  await mp3.evaluate(a=>a.play());
+  await page.waitForFunction(()=>Array.from(document.querySelectorAll('audio')).some(a=>a.currentSrc.includes('.mp3?')&&a.currentTime>0.1&&a.error===null));
+  await mp3.evaluate(a=>a.pause());
+  assert.ok(qaOpeningSigns>=1&&qaOpeningReads>=1&&qaMp3Signs>=1);
+  const qaForm=page.locator('form').filter({has:page.locator('input[name="protocolScore"]')});
+  async function fillQaForm(complete,form=qaForm){
+    for(const [field,value] of Object.entries(qaDimensions)){
+      await form.locator('input[name="'+field+'"]').fill(String(value));
+    }
+    await form.getByText('86.50%',{exact:true}).waitFor({state:'visible'});
+    await form.locator('textarea[name="comments"]').fill(expectedQaFields.comments);
+    await form.locator('textarea[name="opening_notes"]').fill(expectedQaFields.opening_notes);
+    for(const field of Object.keys(expectedQaFields).filter(key=>key.startsWith('opening_')&&key!=='opening_notes')){
+      if(!complete&&field==='opening_clarity')continue;
+      await form.locator('input[name="'+field+'"][value="'+expectedQaFields[field]+'"]').check();
+    }
+    const payload=await form.evaluate((form,keys)=>{
+      const data=new FormData(form);
+      return {valid:form.checkValidity(),critical:data.has('criticalError'),
+        fields:Object.fromEntries(keys.map(key=>[key,data.getAll(key)]))};
+    },Object.keys(expectedQaFields));
+    assert.equal(payload.valid,complete);assert.equal(payload.critical,false);
+    const expected=Object.fromEntries(Object.entries(expectedQaFields).map(([key,value])=>
+      [key,!complete&&key==='opening_clarity'?[]:[value]]));
+    // Avoid dumping even fixture form values on an unexpected assertion.
+    assert.ok(JSON.stringify(payload.fields)===JSON.stringify(expected),'QA native form fields differ from expected');
+    // Count native submit events on the exact form. The listener neither
+    // modifies FormData nor interferes with React or the real action.
+    await form.evaluate(form=>{
+      window.__ciQaFormSubmits=0;
+      form.addEventListener('submit',event=>{
+        if(event.target===form&&event.submitter?.type==='submit')window.__ciQaFormSubmits++;
+      },{capture:true,once:true});
+    });
+  }
+  async function awaitQaReply(ordinal,outcome){
+    const deadline=Date.now()+25000;
+    while(qaReplies<ordinal&&Date.now()<deadline)await delay(100);
+    assert.equal(qaRequests,ordinal);assert.equal(qaReplies,ordinal);
+    assert.equal(qaStatuses[ordinal-1],200);assert.equal(qaOutcomes[ordinal-1],outcome);
+  }
+  markQa('fill-incomplete-form');
+  await fillQaForm(false);
+  // Deliberately bypass only native required-field validation, after
+  // independently proving exactly one missing criterion.
+  await qaForm.evaluate(form=>{form.noValidate=true;});
+  markQa('submit-incomplete-form');
+  await qaForm.getByRole('button',{name:'Enviar evaluación',exact:true}).click({timeout:15000});
+  assert.equal(await page.evaluate(()=>window.__ciQaFormSubmits),1,'Missing native negative QA submit event');
+  qaNativeSubmits++;
+  await awaitQaReply(1,'rubric-rejected');
+  markQa('incomplete-rubric-rejected');
+  await qaBarrier(2);
+  // Preserve the visible feedback requirement, but do not let a transient
+  // UI failure prevent the independent SQL and valid-evaluation diagnosis.
+  let negativeFeedbackVisible=false;
+  try{
+    await qaForm.getByText('Completa los cinco criterios de apertura bilingüe.',{exact:true}).waitFor({state:'visible',timeout:5000});
+    negativeFeedbackVisible=true;
+  }catch(error){if(error?.name!=='TimeoutError')throw error;}
+  console.log('CI administrative QA negative feedback visible: '+negativeFeedbackVisible);
+  // Use a fresh authoritative page after the negative action. The form
+  // may have been reset or left in a transition by React.
+  markQa('reload-after-rejection');
+  await page.reload({waitUntil:'domcontentloaded',timeout:15000});
+  await heading('Evaluación de roleplay');
+  await qaForm.getByRole('button',{name:'Enviar evaluación',exact:true}).waitFor({state:'visible'});
+  // Phase 2 installs the fixture-only failing recruitment event trigger.
+  // This is a complete, valid evaluation, not another validation rejection.
+  markQa('fill-faulted-form');
+  await fillQaForm(true);
+  markQa('submit-faulted-form');
+  await qaForm.getByRole('button',{name:'Enviar evaluación',exact:true}).click({timeout:15000});
+  assert.equal(await page.evaluate(()=>window.__ciQaFormSubmits),1);
+  qaNativeSubmits++;
+  await awaitQaReply(2,'evaluation-write-failed');
+  await qaForm.getByText('No fue posible evaluar el roleplay. Inténtalo nuevamente.',{exact:true}).waitFor({state:'visible'});
+  markQa('await-physical-rollback');
+  await qaBarrier(3);
+  // The supervisor verifies complete rollback and drops the trigger before
+  // releasing this barrier. Retry through the actual compiled form.
+  await page.reload({waitUntil:'domcontentloaded',timeout:15000});
+  await heading('Evaluación de roleplay');
+  await qaForm.getByRole('button',{name:'Enviar evaluación',exact:true}).waitFor({state:'visible'});
+  markQa('prepare-independent-admin');
+  const otherContext=await browser.newContext({viewport:{width:1280,height:800},serviceWorkers:'block'});
+  await otherContext.route('**/*',privateRoute);
+  const otherPage=await otherContext.newPage();
+  otherPage.setDefaultTimeout(15000);
+  observePageErrors(otherPage,'secondary');
+  const closeSecondaryFiberProbe=await attachHydrationFiberProbe(otherContext,otherPage,'secondary');
+  await otherPage.goto(origin+'/login?next='+encodeURIComponent(qaPath),{waitUntil:'domcontentloaded'});
+  const otherAdmin=otherPage.getByRole('button',{name:'Administrador',exact:true});
+  const otherDeadline=Date.now()+15000;
+  while(Date.now()<otherDeadline){
+    await otherAdmin.click();
+    if(await otherPage.getByRole('heading',{name:'Portal de Administración',exact:true}).isVisible())break;
+    await delay(200);
+  }
+  await otherPage.getByRole('heading',{name:'Portal de Administración',exact:true}).waitFor({state:'visible'});
+  await otherPage.getByLabel('Correo electrónico',{exact:true}).fill(qaOtherEmail);
+  await otherPage.getByLabel('Contraseña',{exact:true}).fill(password);
+  const otherLogin=otherPage.waitForResponse(r=>r.request().method()==='POST'&&Boolean(r.request().headers()['next-action'])&&new URL(r.url()).pathname==='/login');
+  await otherPage.getByRole('button',{name:'Iniciar sesión',exact:true}).click();
+  assert.equal((await otherLogin).status(),200);
+  await otherPage.waitForURL(u=>origins.has(u.origin)&&u.pathname===qaPath,{timeout:20000});
+  const otherIdentity=await otherContext.request.get(origin+'/api/auth/session',{maxRedirects:0});
+  assert.equal(otherIdentity.status(),200);
+  const otherUser=(await otherIdentity.json()).user;
+  assert.equal(otherUser.id,qaOtherId);assert.equal(otherUser.role,'ADMIN');
+  assert.equal((await session()).user.id,qaId);
+  await otherPage.getByRole('heading',{name:'Evaluación de roleplay',exact:true}).waitFor({state:'visible'});
+  const otherForm=otherPage.locator('form').filter({has:otherPage.locator('input[name="protocolScore"]')});
+  markQa('refill-valid-forms');
+  await Promise.all([fillQaForm(true,qaForm),fillQaForm(true,otherForm)]);
+  markQa('submit-concurrent-forms');
+  await Promise.all([qaForm,otherForm].map(form=>form.getByRole('button',{name:'Enviar evaluación',exact:true}).click({timeout:15000})));
+  assert.equal(await page.evaluate(()=>window.__ciQaFormSubmits),1,'Missing first native valid QA submit');
+  assert.equal(await otherPage.evaluate(()=>window.__ciQaFormSubmits),1,'Missing second native valid QA submit');
+  qaNativeSubmits+=2;
+  markQa('await-concurrent-replies');
+  const raceDeadline=Date.now()+25000;
+  while(qaReplies<4&&Date.now()<raceDeadline)await delay(100);
+  assert.equal(qaRequests,4);assert.equal(qaReplies,4);
+  assert.deepEqual(qaRaceRequests.slice().sort(),[3,4]);
+  assert.equal(qaRaceReleased,true);
+  assert.deepEqual(qaStatuses,[200,200,200,200]);
+  assert.deepEqual(qaOutcomes.slice(2).sort(),['conflict','expected-score']);
+  console.log('CI administrative QA race: two independent valid requests released together; one success and one conflict.');
+  markQa('await-committed-database');
+  await qaBarrier(4);
+  markQa('reload-evaluated-primary');
+  await page.reload({waitUntil:'domcontentloaded'});
+  await heading('Ya evaluado');
+  await page.getByText('86.5%',{exact:true}).waitFor({state:'visible'});
+  await page.getByText('Revisión registrada.',{exact:true}).waitFor({state:'visible'});
+  await page.getByText('CI synthetic QA: independent opening review.',{exact:true}).waitFor({state:'visible'});
+  assert.equal(await page.getByRole('button',{name:'Enviar evaluación',exact:true}).count(),0);
+  markQa('reload-evaluated-secondary');
+  await otherPage.reload({waitUntil:'domcontentloaded'});
+  await otherPage.getByRole('heading',{name:'Ya evaluado',exact:true}).waitFor({state:'visible'});
+  await otherPage.getByText('86.5%',{exact:true}).waitFor({state:'visible'});
+  await otherPage.getByText('Revisión registrada.',{exact:true}).waitFor({state:'visible'});
+  assert.equal(await otherPage.getByRole('button',{name:'Enviar evaluación',exact:true}).count(),0);
+  // Two already-submitted, opening-exempt synthetic cases. The second
+  // admin has one previous race attempt and two remaining quota slots.
+  async function verifyNonpassing({id,critical,total,dimension,ordinal,outcome}){
+    const route='/admin/roleplays/'+id;
+    markQa(critical?'prepare-critical-score':'prepare-low-score');
+    await otherPage.goto(origin+route,{waitUntil:'domcontentloaded'});
+    await otherPage.getByRole('heading',{name:'Evaluación de roleplay',exact:true}).waitFor({state:'visible'});
+    const form=otherPage.locator('form').filter({has:otherPage.locator('input[name="protocolScore"]')});
+    assert.equal(await form.locator('input[name="opening_clarity"]').count(),0);
+    for(const field of Object.keys(qaDimensions))await form.locator('input[name="'+field+'"]').fill(String(dimension));
+    if(critical)await form.locator('input[name="criticalError"]').check();
+    const comment=critical?'CI synthetic QA: critical error.':'CI synthetic QA: below threshold.';
+    await form.locator('textarea[name="comments"]').fill(comment);
+    await form.getByText(total.toFixed(2)+'%',{exact:true}).waitFor({state:'visible'});
+    const payload=await form.evaluate((form,keys)=>{
+      const fd=new FormData(form);
+      return {valid:form.checkValidity(),fields:Object.fromEntries(keys.map(key=>[key,fd.getAll(key)]))};
+    },['sessionId',...Object.keys(qaDimensions),'criticalError','comments']);
+    const expected={sessionId:[id],...Object.fromEntries(Object.keys(qaDimensions).map(key=>[key,[String(dimension)]])),criticalError:critical?['on']:[],comments:[comment]};
+    assert.equal(payload.valid,true);
+    assert.ok(JSON.stringify(payload.fields)===JSON.stringify(expected),'Nonpassing native form mismatch');
+    await form.evaluate(form=>{
+      window.__ciQaFormSubmits=0;
+      form.addEventListener('submit',event=>{
+        if(event.target===form&&event.submitter?.type==='submit')window.__ciQaFormSubmits++;
+      },{capture:true,once:true});
+    });
+    markQa(critical?'submit-critical-score':'submit-low-score');
+    await form.getByRole('button',{name:'Enviar evaluación',exact:true}).click({timeout:15000});
+    assert.equal(await otherPage.evaluate(()=>window.__ciQaFormSubmits),1);
+    qaNativeSubmits++;
+    await awaitQaReply(ordinal,outcome);
+    await otherPage.reload({waitUntil:'domcontentloaded'});
+    await otherPage.getByRole('heading',{name:'Ya evaluado',exact:true}).waitFor({state:'visible'});
+    await otherPage.getByText(total.toFixed(1)+'%',{exact:true}).waitFor({state:'visible'});
+    await otherPage.getByText('Advertencia / Coaching',{exact:true}).waitFor({state:'visible'});
+    assert.equal(await otherPage.getByText('Error crítico detectado',{exact:true}).count(),critical?1:0);
+    assert.equal(await otherPage.getByRole('button',{name:'Enviar evaluación',exact:true}).count(),0);
+  }
+  await verifyNonpassing({id:lowSession,critical:false,total:50,dimension:5,ordinal:5,outcome:'low-score'});
+  await verifyNonpassing({id:criticalSession,critical:true,total:0,dimension:10,ordinal:6,outcome:'critical-score'});
+  console.log('CI administrative QA nonpassing: low score and critical error persisted; both panels evaluated.');
+  // Additional GET navigations retain every earlier error and never retry
+  // an evaluation. Final SQL checks also cover ordinary notification refresh.
+  for(const {id,score,surface} of [
+    {id:ownSession,score:'86.5%',surface:'approved'},
+    {id:lowSession,score:'50.0%',surface:'low'},
+    {id:criticalSession,score:'0.0%',surface:'critical'},
+  ]){
+    markQa('hydration-revisit-'+surface);
+    const navigation=await otherPage.goto(origin+'/admin/roleplays/'+id,{waitUntil:'load',timeout:15000});
+    assert.equal(navigation?.status(),200);
+    await otherPage.getByRole('heading',{name:'Ya evaluado',exact:true}).waitFor({state:'visible'});
+    await otherPage.getByText(score,{exact:true}).waitFor({state:'visible'});
+    assert.equal(await otherPage.getByRole('button',{name:'Enviar evaluación',exact:true}).count(),0);
+    await otherPage.getByRole('button',{name:'Modo oscuro',exact:true}).click();
+    await otherPage.waitForFunction(()=>document.documentElement.dataset.theme==='dark');
+    await otherPage.getByRole('button',{name:'Modo claro',exact:true}).click();
+    await otherPage.waitForFunction(()=>document.documentElement.dataset.theme==='light');
+  }
+  assert.equal(qaRequests,6);
+  assert.equal(qaReplies,6);
+  console.log('CI administrative QA hydration: three evaluated routes revisited, client theme interaction verified, no extra evaluation requests.');
+  markQa('await-nonpassing-database');
+  await qaBarrier(5);
+  markQa('close-secondary-context');
+  await closeSecondaryFiberProbe();
+  await otherContext.close();
+  assert.equal(openingSigns,1);assert.equal(openingUploads,1);assert.equal(openingReadSigns,1);assert.equal(openingReads,1);
+  assert.equal(uploadSigns,1);assert.equal(uploads,1);assert.equal(confirmationSigns,1);
+  assert.equal(signIns,6);
+  console.log('CI administrative QA: real admin login, opening and MP3 playback, incomplete rubric rejected, independent review and weighted result persisted.');
+  assert.equal(qaNativeSubmits,6);
+  assert.equal(negativeFeedbackVisible,true,'The rubric rejection must also be visible to the administrator');
   assert.equal(unexpected,0);
-  assert.equal(errors.length,0);
+  markQa('close-primary-context');
+  await closePrimaryFiberProbe();
   await context.close();
+  // Check after both contexts close, so a late exception cannot escape.
+  assert.equal(errors.length,0,'Uncaught browser exceptions: '+JSON.stringify(errors.slice(0,10)));
   console.log('CI private Chromium: hydration, real Server Actions, wrong credentials, portal denial, Auth.js session, RBAC and cookie removal verified.');
+}catch(error){
+  // Log the stage before browser cleanup, which itself may block. Do not
+  // print raw form contents, provider errors or authentication data.
+  console.error('CI private browser failure: stage='+qaStage+' category='+ (error?.name==='AssertionError'?'AssertionError':error?.name==='TimeoutError'?'TimeoutError':'Error'));
+  throw error;
 }finally{
   if(browser)await browser.close();
   fixture.closeAllConnections();

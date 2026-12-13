@@ -5,6 +5,14 @@
 
 /* Keep the compact dock in the current scroll container, not over a modal or the admin sidebar. */
 .dock {position:sticky;bottom:0;z-index:20;box-shadow:0 -3px 14px rgb(0 0 0 / .08)}
+/* The administrative mobile menu is fixed above the viewport edge.
+   Reserve its 4rem bar plus safe area only when that shell is present.
+   The standalone editor and desktop keep their existing sticky position. */
+@media (max-width:767px){
+  :global(.theme-workspace:has([data-mobile-bottom-nav])) .dock {
+    bottom:calc(4rem + env(safe-area-inset-bottom));
+  }
+}
 @media(max-height:540px){.dock{position:static;box-shadow:none}}
 
 /* Responsive to the editor's available width, not the window/sidebar width. */
@@ -15,3 +23,19 @@
 .statusPane {grid-area:status}
 .editorGrid {grid-template-areas:'active' 'status' 'tools'}
 @container studio-editor (min-width:800px){.editorGrid{grid-template-columns:minmax(0,1fr) minmax(260px, .52fr);grid-template-areas:'active tools' 'status tools';grid-template-rows:auto 1fr}}
+
+
+/* Compact route map responds to the editor's actual available width,
+   including a desktop sidebar or a narrow embedded workspace.
+   Current-stage detail remains visible below the map; secondary details
+   stay in accessible names rather than consuming a second paragraph. */
+.stageMap {container:studio-route / inline-size;min-width:0}
+.stageList {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+.stepButton {min-height:56px}
+@container studio-route (max-width:560px){
+  .stepButton {min-height:44px;position:relative}
+  .stepDetail {position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0}
+}
+@container studio-route (min-width:561px){
+  .stageList {grid-template-columns:repeat(4,minmax(0,1fr))}
+}

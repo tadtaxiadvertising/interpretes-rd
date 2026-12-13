@@ -137,6 +137,9 @@ test.describe('complete isolated editor',()=>{
         await page.evaluate(t=>window.mountEditorAssignment(t),token);
         const recovery=page.getByRole('region',{name:'Recuperación de transferencia de Audio Studio'});
         await expect(recovery).toBeVisible();
+        await expect(page.getByRole('button',{name:'Activar vista guiada de asignación'})).toBeVisible();
+        await expect(page.locator('#roleplay-assignment-recipient')).toBeVisible();
+        await expect(page.locator('#roleplay-assignment-review')).toBeVisible();
         await expect(recovery).toContainText('Transferencia no recuperable en esta pestaña');
         await expect(recovery).toContainText('no sobrevive a una recarga');
         await expect(recovery).toContainText('Consulta las sesiones existentes antes de repetir una asignación');
@@ -195,10 +198,26 @@ test.describe('complete isolated editor',()=>{
       }
       // Mount the real receiving form within the same browser document.
       await page.evaluate(({token,keyed})=>window.mountEditorAssignment(token,keyed),{token,keyed:keyedMode});
+      const initialNavigation=page.getByRole('navigation',{name:'Etapas de asignación'});
+      await expect(initialNavigation.getByText('Transferencia de Audio Studio verificada. Revisa los escenarios antes de crear.')).toBeVisible();
+      await expect(initialNavigation.getByRole('button',{name:/1\. Destinatario/})).toHaveAttribute('aria-current','step');
+      await expect(page.locator('#roleplay-assignment-recipient')).toBeVisible();
+      await expect(page.locator('#roleplay-assignment-package')).toBeHidden();
+      await expect(page.locator('#roleplay-assignment-review')).toBeHidden();
+      await expect(page.getByRole('button',{name:'Crear roleplay',exact:true})).toHaveCount(0);
+      await initialNavigation.getByRole('button',{name:'Vista completa de asignación'}).tap();
       await expect(page.getByText('Paquete de Audio Studio verificado. Selecciona el destinatario y revisa los escenarios antes de crear.')).toBeVisible();
+      await expect(initialNavigation.getByRole('button',{name:'Activar vista guiada de asignación'})).toBeVisible();
       const summary=page.getByRole('region',{name:'Resumen de asignación'});
       await expect(summary).toContainText('Sin seleccionar');
       await expect(summary).toContainText('2 de 2');
+      const assignmentNav=page.getByRole('navigation',{name:'Etapas de asignación'});
+      await expect(assignmentNav.getByRole('button',{name:/1\. Destinatario/})).toContainText('Elegir destinatario');
+      await expect(assignmentNav.getByRole('button',{name:/2\. Paquete y escenarios/})).toContainText('2 de 2');
+      await assignmentNav.getByRole('button',{name:/2\. Paquete y escenarios/}).tap();
+      await expect(page.getByRole('heading',{name:'Paquete y escenarios',exact:true})).toBeFocused();
+      await page.getByRole('button',{name:'Ir a revisión final',exact:true}).tap();
+      await expect(page.getByRole('heading',{name:'Revisión antes de crear',exact:true})).toBeFocused();
       expect(await page.evaluate(t=>window.inspectEditorTransfer(t),token)).toBeNull();
       await expect(page.getByText('Todavía no se ha creado ninguna sesión.',{exact:false})).toBeVisible();
       await page.getByRole('button',{name:'Elegir destinatario',exact:true}).tap();
@@ -208,6 +227,50 @@ test.describe('complete isolated editor',()=>{
       await expect(summary).toContainText('Intérprete de prueba · Intérprete');
       await expect(summary).toContainText('2 de 2');
       await expect(page.getByRole('button',{name:'Revisar destinatario',exact:true})).toBeVisible();
+      await expect(assignmentNav.getByRole('button',{name:/1\. Destinatario/})).toContainText('Selección individual lista');
+      await assignmentNav.getByRole('button',{name:/1\. Destinatario/}).tap();
+      await expect(page.getByRole('heading',{name:'¿A quién se asignará?'})).toBeFocused();
+      await page.getByRole('button',{name:'Ir a paquete y escenarios',exact:true}).tap();
+      await expect(page.getByRole('heading',{name:'Paquete y escenarios',exact:true})).toBeFocused();
+      await assignmentNav.getByRole('button',{name:/3\. Revisión final/}).tap();
+      await expect(page.getByRole('heading',{name:'Revisión antes de crear',exact:true})).toBeFocused();
+      const reviewActions=summary.getByRole('group',{name:'Accesos de revisión de asignación'});
+      await reviewActions.getByRole('button',{name:'Revisar escenarios',exact:true}).tap();
+      await expect(page.getByRole('heading',{name:/^Escenarios \(2\//})).toBeFocused();
+      await reviewActions.getByRole('button',{name:'Revisar selección del destinatario',exact:true}).tap();
+      await expect(page.getByRole('heading',{name:'¿A quién se asignará?'})).toBeFocused();
+      await expect(summary).toContainText('Intérprete de prueba · Intérprete');
+      await expect(summary).toContainText('2 de 2');
+      await assignmentNav.getByRole('button',{name:'Activar vista guiada de asignación'}).tap();
+      const recipientScreen=page.locator('#roleplay-assignment-recipient');
+      const packageScreen=page.locator('#roleplay-assignment-package');
+      const reviewScreen=page.locator('#roleplay-assignment-review');
+      await expect(recipientScreen).toBeVisible();
+      await expect(packageScreen).toBeHidden();
+      await expect(reviewScreen).toBeHidden();
+      await expect(page.getByRole('button',{name:'Crear roleplay',exact:true})).toHaveCount(0);
+      await page.getByRole('button',{name:'Quitar selección'}).tap();
+      await page.getByRole('button',{name:'Ir a paquete y escenarios',exact:true}).tap();
+      await expect(packageScreen).toBeVisible();
+      await expect(recipientScreen).toBeHidden();
+      await page.getByRole('button',{name:'Ir a revisión final',exact:true}).tap();
+      await expect(reviewScreen).toBeVisible();
+      await expect(packageScreen).toBeHidden();
+      await page.getByRole('button',{name:'Crear roleplay',exact:true}).tap();
+      await expect(recipientScreen).toBeVisible();
+      await expect(page.locator('#roleplay-participant-select')).toBeFocused();
+      await page.getByRole('button',{name:'Seleccionar a Intérprete de prueba'}).tap();
+      await page.getByRole('button',{name:'Ir a paquete y escenarios',exact:true}).tap();
+      await page.getByRole('button',{name:'Ir a revisión final',exact:true}).tap();
+      await expect(summary).toContainText('Intérprete de prueba · Intérprete');
+      await expect(summary).toContainText('2 de 2');
+      await page.getByRole('button',{name:'Volver a paquete y escenarios',exact:true}).tap();
+      await expect(packageScreen).toBeVisible();
+      await assignmentNav.getByRole('button',{name:'Vista completa de asignación'}).tap();
+      await expect(recipientScreen).toBeVisible();
+      await expect(packageScreen).toBeVisible();
+      await expect(reviewScreen).toBeVisible();
+      expect(requests).toHaveLength(0);
       if(keyedMode){
         // All publication and receipt requests are intercepted locally above.
         await page.getByRole('button',{name:'Crear roleplay',exact:true}).tap();
@@ -302,7 +365,20 @@ test.describe('guided default editor',()=>{
       const finalNav=page.getByRole('navigation',{name:'Etapas de finalización'});
       await expect(finalNav.getByRole('button',{name:/3. Asignación/})).toBeDisabled();
       await finalNav.getByRole('button',{name:'Siguiente: Preparación'}).click();
-      await page.getByRole('button',{name:'Preparar WAV local para asignación'}).click();
+      const alternatives=page.getByRole('region',{name:'Descarga del plan o paquete',includeHidden:true});
+      const toggle=page.getByRole('button',{name:/^(Mostrar|Ocultar) opciones alternativas de exportación$/});
+      const prepare=page.getByRole('button',{name:'Preparar WAV local para asignación'});
+      await expect(toggle).toHaveAttribute('aria-expanded','false');
+      await expect(alternatives).toBeHidden();
+      await expect(prepare).toBeEnabled();
+      await toggle.click();
+      await expect(toggle).toHaveAttribute('aria-expanded','true');
+      await expect(alternatives).toBeVisible();
+      await expect(alternatives.getByRole('button',{name:'Descargar plan local de cortes (JSON)'})).toBeVisible();
+      await toggle.click();
+      await expect(alternatives).toBeHidden();
+      await expect(prepare).toBeEnabled();
+      await prepare.click();
       await expect(finalNav.getByRole('button',{name:'Siguiente: Asignación'})).toBeEnabled();
       await expect(page.getByRole('link',{name:'Continuar a asignación'})).toHaveCount(0);
       await finalNav.getByRole('button',{name:'Siguiente: Asignación'}).click();
@@ -324,4 +400,437 @@ test.describe('guided default editor',()=>{
     await page.reload();
     await expect(page.getByRole('navigation',{name:'Etapas del flujo guiado'})).toBeVisible();
   });
+});
+
+
+test.describe('guided dock inside mobile administrative scroll viewport',()=>{
+  test.use({hasTouch:true,isMobile:true});
+  for(const width of [320,390]){
+    test('keeps the dock above the fixed mobile menu at '+width+'px',async({page,context})=>{
+      const blocked:string[]=[];
+      await context.route('**/*',route=>{
+        const url=new URL(route.request().url());
+        if(url.origin==='http://127.0.0.1:4178'&&!url.pathname.startsWith('/api/'))return route.continue();
+        blocked.push(url.pathname);return route.abort();
+      });
+      await page.setViewportSize({width,height:844});
+      await page.goto('/editor.html?shell=mobile');
+      const scroll=page.getByTestId('studio-shell-scroll');
+      const menu=page.getByRole('navigation',{name:'Menú móvil sintético'});
+      const dock=page.getByRole('navigation',{name:'Navegación inferior del flujo guiado'});
+      const header=page.getByRole('navigation',{name:'Etapas del flujo guiado'});
+      await page.locator('#studio-audio').setInputFiles({name:'synthetic.wav',mimeType:'audio/wav',buffer:wav()});
+      await expect(dock.getByRole('button',{name:'Siguiente: Transcripción'})).toBeEnabled();
+      // Verify actual hit testing, not just locator visibility. A fixed menu
+      // can cover an otherwise visible/sticky control.
+      const checkDock=async()=>{
+        await expect(dock).toHaveCSS('position','sticky');
+        await expect.poll(async()=>{
+          const [d,m]=await Promise.all([dock.boundingBox(),menu.boundingBox()]);
+          return Boolean(d&&m&&d.y>=64&&d.y+d.height<=m.y+1);
+        }).toBe(true);
+        const controls=dock.getByRole('button');
+        for(const button of await controls.all()){
+          const bounds=await button.boundingBox();
+          expect(bounds).not.toBeNull();
+          expect(bounds!.width).toBeGreaterThanOrEqual(44);
+          expect(bounds!.height).toBeGreaterThanOrEqual(44);
+          expect(bounds!.x).toBeGreaterThanOrEqual(0);
+          expect(bounds!.x+bounds!.width).toBeLessThanOrEqual(width+1);
+          expect(await button.evaluate(element=>{
+            const r=element.getBoundingClientRect();
+            const hit=document.elementFromPoint(r.x+r.width/2,r.y+r.height/2);
+            return hit!==null&&element.contains(hit);
+          })).toBe(true);
+        }
+      };
+      for(const theme of ['light','dark']){
+        await page.evaluate(value=>document.documentElement.dataset.theme=value,theme);
+        await scroll.evaluate(el=>{el.scrollTop=0;});
+        await checkDock();
+        await scroll.evaluate(el=>{el.scrollTop=Math.min(250,el.scrollHeight-el.clientHeight);});
+        await checkDock();
+      }
+      await dock.getByRole('button',{name:'Siguiente: Transcripción'}).tap();
+      await expect(header.getByRole('progressbar')).toHaveAttribute('aria-valuenow','2');
+      await expect(header.getByRole('heading',{name:'2. Transcripción',exact:true})).toBeFocused();
+      await checkDock();
+      await dock.getByRole('button',{name:'Anterior',exact:true}).tap();
+      await expect(header.getByRole('progressbar')).toHaveAttribute('aria-valuenow','1');
+      await expect(page.getByRole('button',{name:'Continuar a transcripción',exact:true})).toBeEnabled();
+      // Very short landscape viewport: sticky falls back to static so it
+      // cannot consume the whole editing area. It remains reachable by scroll.
+      await page.setViewportSize({width,height:500});
+      await expect(dock).toHaveCSS('position','static');
+      await scroll.evaluate(el=>{el.scrollTop=el.scrollHeight;});
+      await expect.poll(async()=>{
+        const [d,m]=await Promise.all([dock.boundingBox(),menu.boundingBox()]);
+        return Boolean(d&&m&&d.y+d.height<=m.y+1);
+      }).toBe(true);
+      expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBeLessThanOrEqual(width+1);
+      expect(blocked).toHaveLength(0);
+    });
+  }
+});
+
+
+test.describe('guided stage map responds to available editor width',()=>{
+  for(const width of [320,390,1280]){
+    test('keeps compact route labels and accessible details at '+width+'px',async({page,context})=>{
+      const blocked:string[]=[];
+      await context.route('**/*',route=>{
+        const url=new URL(route.request().url());
+        if(url.origin==='http://127.0.0.1:4178'&&!url.pathname.startsWith('/api/'))return route.continue();
+        blocked.push(url.pathname);return route.abort();
+      });
+      await page.setViewportSize({width,height:844});
+      await page.emulateMedia({reducedMotion:'reduce'});
+      await page.goto('/editor.html');
+      const nav=page.getByRole('navigation',{name:'Etapas del flujo guiado'});
+      const map=nav.getByRole('list',{name:'Mapa de etapas'});
+      const stages=map.getByRole('button');
+      await expect(stages).toHaveCount(4);
+      await expect(stages.nth(0)).toHaveAccessibleName(/Grabación.*Selecciona audio o video/);
+      await expect(stages.nth(1)).toHaveAccessibleName(/Transcripción.*Importa subtítulos o usa cortes manuales.*Opcional/);
+      const secondary=stages.nth(1).getByText('Importa subtítulos o usa cortes manuales',{exact:true});
+      await expect(secondary).toHaveCSS('position',width<600?'absolute':'static');
+      await expect(nav.getByRole('heading',{name:'1. Grabación',exact:true})).toBeVisible();
+      await expect(nav.getByText('Selecciona audio o video',{exact:true}).last()).toBeVisible();
+      const bounds=await map.boundingBox();
+      expect(bounds).not.toBeNull();
+      if(width<600)expect(bounds!.height).toBeLessThanOrEqual(140);
+      for(const stage of await stages.all()){
+        const box=await stage.boundingBox();
+        expect(box).not.toBeNull();
+        expect(box!.height).toBeGreaterThanOrEqual(44);
+        expect(box!.width).toBeGreaterThanOrEqual(44);
+        expect(box!.x).toBeGreaterThanOrEqual(0);
+        expect(box!.x+box!.width).toBeLessThanOrEqual(width+1);
+      }
+      await page.locator('#studio-audio').setInputFiles({name:'synthetic.wav',mimeType:'audio/wav',buffer:wav()});
+      await expect(stages.nth(1)).toBeEnabled();
+      await stages.nth(1).click();
+      const title=nav.getByRole('heading',{name:'2. Transcripción',exact:true});
+      await expect(title).toBeFocused();
+      await expect(stages.nth(1)).toHaveAttribute('aria-current','step');
+      await expect(nav.getByRole('progressbar')).toHaveAttribute('aria-valuenow','2');
+      await expect(title.locator('..')).toHaveCSS('animation-name','none');
+      // A desktop-width viewport with constrained editor content must
+      // compact too; this exercises container queries, not just media queries.
+      if(width===1280){
+        await page.locator('#root').evaluate(el=>{el.style.maxWidth='500px';});
+        await expect(secondary).toHaveCSS('position','absolute');
+        await page.locator('#root').evaluate(el=>{el.style.maxWidth='';});
+        await expect(secondary).toHaveCSS('position','static');
+      }
+      expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBeLessThanOrEqual(width+1);
+      expect(blocked).toHaveLength(0);
+    });
+  }
+});
+
+
+test.describe('guided contextual review tools',()=>{
+  for(const width of [390,1280]){
+    test('switches review panels without changing the project at '+width+'px',async({page,context})=>{
+      const blocked:string[]=[];
+      await context.route('**/*',route=>{
+        const url=new URL(route.request().url());
+        if(url.origin==='http://127.0.0.1:4178'&&!url.pathname.startsWith('/api/'))return route.continue();
+        blocked.push(url.pathname);return route.abort();
+      });
+      await page.setViewportSize({width,height:844});
+      await page.goto('/editor.html');
+      await page.locator('#studio-audio').setInputFiles({name:'synthetic.wav',mimeType:'audio/wav',buffer:wav()});
+      await page.getByRole('button',{name:'Continuar a transcripción',exact:true}).click();
+      await page.locator('#studio-transcript').setInputFiles({name:'synthetic.srt',mimeType:'application/x-subrip',buffer:srt});
+      const nav=page.getByRole('navigation',{name:'Etapas del flujo guiado'});
+      await expect(nav.getByRole('progressbar')).toHaveAttribute('aria-valuenow','3');
+      const profile=page.getByRole('group',{name:/Perfil de intervención /});
+      await expect(profile).toHaveCount(1);
+      const selector=page.getByRole('combobox',{name:'Ir a intervención'});
+      const selected=await selector.inputValue();
+      const before=await selector.locator('option').allTextContents();
+      const review=page.getByRole('button',{name:/^Centro de revisión \(/});
+      const timeline=page.getByRole('button',{name:/^(Mostrar|Ocultar) línea de tiempo$/});
+      const reviewPanel=page.getByRole('region',{name:'Centro de revisión editorial'});
+      const timelinePanel=page.locator('#studio-focused-timeline');
+      await review.click();
+      await expect(reviewPanel).toBeFocused();
+      await expect(review).toHaveAttribute('aria-expanded','true');
+      await timeline.click();
+      await expect(timelinePanel).toBeFocused();
+      await expect(reviewPanel).toHaveCount(0);
+      await expect(review).toHaveAttribute('aria-expanded','false');
+      await review.click();
+      await expect(reviewPanel).toBeFocused();
+      await expect(timelinePanel).toHaveCount(0);
+      await review.click();
+      await expect(reviewPanel).toHaveCount(0);
+      await expect(selector).toHaveValue(selected);
+      expect(await selector.locator('option').allTextContents()).toEqual(before);
+      await expect(nav.getByRole('progressbar')).toHaveAttribute('aria-valuenow','3');
+      // Preserve the original independent timeline and review toggles in full view.
+      await page.getByRole('button',{name:'Vista completa',exact:true}).click();
+      await review.click();
+      await timeline.click();
+      await expect(reviewPanel).toBeVisible();
+      await expect(timelinePanel).toBeVisible();
+      expect(await selector.locator('option').allTextContents()).toEqual(before);
+      expect(blocked).toHaveLength(0);
+    });
+  }
+});
+
+
+test.describe('guided editorial trash handoff',()=>{
+  for(const width of [390,1280]){
+    test('locates and restores excluded cuts without auto-confirmation at '+width+'px',async({page,context})=>{
+      const blocked:string[]=[];
+      await context.route('**/*',route=>{
+        const url=new URL(route.request().url());
+        if(url.origin==='http://127.0.0.1:4178'&&!url.pathname.startsWith('/api/'))return route.continue();
+        blocked.push(url.pathname);return route.abort();
+      });
+      await page.setViewportSize({width,height:844});
+      await page.emulateMedia({reducedMotion:'reduce'});
+      await page.goto('/editor.html');
+      await page.locator('#studio-audio').setInputFiles({name:'synthetic.wav',mimeType:'audio/wav',buffer:wav()});
+      await page.getByRole('button',{name:'Continuar a transcripción',exact:true}).click();
+      await page.locator('#studio-transcript').setInputFiles({name:'synthetic.srt',mimeType:'application/x-subrip',buffer:srt});
+      const nav=page.getByRole('navigation',{name:'Etapas del flujo guiado'});
+      await expect(nav.getByRole('progressbar')).toHaveAttribute('aria-valuenow','3');
+      const profile=page.getByRole('group',{name:/Perfil de intervención /});
+      const selector=page.getByRole('combobox',{name:'Ir a intervención'});
+      const confirmations=page.getByRole('status',{name:'Confirmaciones editoriales'});
+      await profile.getByRole('button',{name:'Cliente · EN',exact:true}).click();
+      await page.getByRole('button',{name:'Confirmar y avanzar'}).click();
+      await profile.getByRole('button',{name:'Hispanohablante · ES',exact:true}).click();
+      await page.getByRole('button',{name:'Confirmar y avanzar'}).click();
+      await profile.getByRole('button',{name:'Intérprete original — excluir',exact:true}).click();
+      await profile.getByRole('button',{name:'Español',exact:true}).click();
+      const excludedId=await selector.inputValue();
+      const originalOptions=await selector.locator('option').allTextContents();
+      await expect(confirmations).toContainText('2/3');
+      await page.getByRole('button',{name:'Excluir y avanzar'}).click();
+      await expect(confirmations).toContainText('2/2');
+      const trash=page.getByRole('button',{name:'Papelera editorial (1)',exact:true});
+      const timeline=page.getByRole('button',{name:/^(Mostrar|Ocultar) línea de tiempo$/});
+      const review=page.getByRole('button',{name:/^Centro de revisión \(/});
+      const trashPanel=page.getByRole('region',{name:'Intervenciones excluidas'});
+      const reviewPanel=page.getByRole('region',{name:'Centro de revisión editorial'});
+      const timelinePanel=page.locator('#studio-focused-timeline');
+      await review.click();
+      await trash.click();
+      await expect(trashPanel).toBeFocused();
+      await expect(reviewPanel).toHaveCount(0);
+      await timeline.click();
+      await expect(timelinePanel).toBeFocused();
+      await expect(trashPanel).toHaveCount(0);
+      await page.getByRole('combobox',{name:'Localizar corte en línea de tiempo'}).selectOption('x:'+excludedId);
+      await expect(trashPanel).toBeFocused();
+      await expect(timelinePanel).toHaveCount(0);
+      await expect(confirmations).toContainText('2/2');
+      await trashPanel.getByRole('button',{name:/^Recuperar /}).click();
+      await expect(trashPanel).toHaveCount(0);
+      await expect(selector).toHaveValue(excludedId);
+      expect(await selector.locator('option').allTextContents()).toEqual(originalOptions);
+      await expect(confirmations).toContainText('2/3');
+      await expect(page.getByRole('button',{name:'Confirmar y avanzar'})).toBeDisabled();
+      // The restored original interpreter still needs human correction or
+      // exclusion. Automatic review must preserve the other confirmations.
+      await timeline.click();
+      await page.getByRole('button',{name:'Revisar intervenciones del intérprete',exact:true}).click();
+      await expect(reviewPanel).toBeFocused();
+      await expect(timelinePanel).toHaveCount(0);
+      await expect(reviewPanel.getByLabel('Tipo de incidencia')).toHaveValue('interpreter');
+      const bulk=page.getByRole('button',{name:'Excluir 1 intervención del intérprete',exact:true});
+      page.once('dialog',dialog=>dialog.dismiss());
+      await bulk.click();
+      await expect(confirmations).toContainText('2/3');
+      await expect(reviewPanel).toBeVisible();
+      page.once('dialog',dialog=>dialog.accept());
+      await bulk.click();
+      await expect(trashPanel).toBeFocused();
+      await expect(reviewPanel).toHaveCount(0);
+      await expect(confirmations).toContainText('2/2');
+      await expect(trash).toBeVisible();
+      await expect(nav.getByRole('progressbar')).toHaveAttribute('aria-valuenow','3');
+      expect(blocked).toHaveLength(0);
+    });
+  }
+});
+
+
+test.describe('guided final quality return',()=>{
+  for(const width of [390,1280]){
+    test('returns from final quality to the focused review desk at '+width+'px',async({page,context})=>{
+      const blocked:string[]=[];
+      await context.route('**/*',route=>{
+        const url=new URL(route.request().url());
+        if(url.origin==='http://127.0.0.1:4178'&&!url.pathname.startsWith('/api/'))return route.continue();
+        blocked.push(url.pathname);return route.abort();
+      });
+      await page.setViewportSize({width,height:844});
+      await page.emulateMedia({reducedMotion:'reduce'});
+      await page.goto('/editor.html');
+      await page.locator('#studio-audio').setInputFiles({name:'synthetic.wav',mimeType:'audio/wav',buffer:wav()});
+      await page.getByRole('button',{name:'Continuar a transcripción',exact:true}).click();
+      await page.locator('#studio-transcript').setInputFiles({name:'synthetic.srt',mimeType:'application/x-subrip',buffer:srt});
+      const nav=page.getByRole('navigation',{name:'Etapas del flujo guiado'});
+      const stages=nav.getByRole('list',{name:'Mapa de etapas'}).getByRole('button');
+      const profile=page.getByRole('group',{name:/Perfil de intervención /});
+      const selector=page.getByRole('combobox',{name:'Ir a intervención'});
+      const confirmations=page.getByRole('status',{name:'Confirmaciones editoriales'});
+      await profile.getByRole('button',{name:'Cliente · EN',exact:true}).click();
+      await page.getByRole('button',{name:'Confirmar y avanzar'}).click();
+      await expect(confirmations).toContainText('1/3');
+      const options=await selector.locator('option').allTextContents();
+      const timeline=page.getByRole('button',{name:/^(Mostrar|Ocultar) línea de tiempo$/});
+      const timelinePanel=page.locator('#studio-focused-timeline');
+      const reviewPanel=page.getByRole('region',{name:'Centro de revisión editorial'});
+      await timeline.click();
+      await page.getByRole('button',{name:'Volver a lista',exact:true}).click();
+      await stages.nth(3).click();
+      await expect(nav.getByRole('progressbar')).toHaveAttribute('aria-valuenow','4');
+      await page.getByRole('button',{name:'Ver todas las pendientes',exact:true}).click();
+      await expect(nav.getByRole('progressbar')).toHaveAttribute('aria-valuenow','3');
+      await expect(reviewPanel).toBeFocused();
+      await expect(timelinePanel).toHaveCount(0);
+      await expect(profile).toHaveCount(1);
+      await expect(confirmations).toContainText('1/3');
+      expect(await selector.locator('option').allTextContents()).toEqual(options);
+      await timeline.click();
+      await stages.nth(3).click();
+      await page.getByRole('button',{name:'Corregir primera incidencia',exact:true}).click();
+      await expect(nav.getByRole('progressbar')).toHaveAttribute('aria-valuenow','3');
+      await expect(timelinePanel).toHaveCount(0);
+      await expect(reviewPanel).toHaveCount(0);
+      await expect(profile).toHaveCount(1);
+      await expect(confirmations).toContainText('1/3');
+      expect(await selector.locator('option').allTextContents()).toEqual(options);
+      expect(blocked).toHaveLength(0);
+    });
+  }
+});
+
+
+test.describe('guided finalization resume',()=>{
+  for(const width of [390,1280]){
+    test('prioritizes pending quality on reentry and preserves the clean preparation step at '+width+'px',async({page,context})=>{
+      const blocked:string[]=[];
+      await context.route('**/*',route=>{
+        const url=new URL(route.request().url());
+        if(url.origin==='http://127.0.0.1:4178'&&!url.pathname.startsWith('/api/'))return route.continue();
+        blocked.push(url.pathname);return route.abort();
+      });
+      await page.setViewportSize({width,height:844});
+      await page.emulateMedia({reducedMotion:'reduce'});
+      await page.goto('/editor.html');
+      await page.locator('#studio-audio').setInputFiles({name:'synthetic.wav',mimeType:'audio/wav',buffer:wav()});
+      await page.getByRole('button',{name:'Continuar a transcripción',exact:true}).click();
+      await page.locator('#studio-transcript').setInputFiles({name:'synthetic.srt',mimeType:'application/x-subrip',buffer:srt});
+      const nav=page.getByRole('navigation',{name:'Etapas del flujo guiado'});
+      const stages=nav.getByRole('list',{name:'Mapa de etapas'}).getByRole('button');
+      const finalNav=page.getByRole('navigation',{name:'Etapas de finalización'});
+      const profile=page.getByRole('group',{name:/Perfil de intervención /});
+      const confirmations=page.getByRole('status',{name:'Confirmaciones editoriales'});
+      await profile.getByRole('button',{name:'Cliente · EN',exact:true}).click();
+      await page.getByRole('button',{name:'Confirmar y avanzar'}).click();
+      await expect(confirmations).toContainText('1/3');
+      await stages.nth(3).click();
+      await finalNav.getByRole('button',{name:'Siguiente: Preparación'}).click();
+      await expect(finalNav.getByRole('button',{name:/2. Preparación/})).toHaveAttribute('aria-current','step');
+      await stages.nth(2).click();
+      await expect(confirmations).toContainText('1/3');
+      await stages.nth(3).click();
+      await expect(finalNav.getByRole('button',{name:/1. Calidad/})).toHaveAttribute('aria-current','step');
+      await expect(page.getByRole('region',{name:'Calidad antes de publicar'})).toBeVisible();
+      await stages.nth(2).click();
+      await profile.getByRole('button',{name:'Hispanohablante · ES',exact:true}).click();
+      await page.getByRole('button',{name:'Confirmar y avanzar'}).click();
+      await profile.getByRole('button',{name:'Intérprete original — excluir',exact:true}).click();
+      await profile.getByRole('button',{name:'Español',exact:true}).click();
+      await page.getByRole('button',{name:'Excluir y avanzar'}).click();
+      await expect(confirmations).toContainText('2/2');
+      await page.getByRole('button',{name:'Revisión completa · Ir a finalizar'}).click();
+      await finalNav.getByRole('button',{name:'Siguiente: Preparación'}).click();
+      await stages.nth(2).click();
+      await expect(confirmations).toContainText('2/2');
+      await page.getByRole('button',{name:'Revisión completa · Ir a finalizar'}).click();
+      await expect(finalNav.getByRole('button',{name:/2. Preparación/})).toHaveAttribute('aria-current','step');
+      await expect(finalNav.getByRole('button',{name:/3. Asignación/})).toBeDisabled();
+      expect(blocked).toHaveLength(0);
+    });
+  }
+});
+
+
+test.describe('guided prepared package validity feedback',()=>{
+  for(const width of [390,1280]){
+    test('preserves the package across navigation and explains invalidation after editing at '+width+'px',async({page,context})=>{
+      const blocked:string[]=[];
+      await context.route('**/*',route=>{
+        const url=new URL(route.request().url());
+        if(url.origin==='http://127.0.0.1:4178'&&!url.pathname.startsWith('/api/'))return route.continue();
+        blocked.push(url.pathname);return route.abort();
+      });
+      await page.setViewportSize({width,height:844});
+      await page.emulateMedia({reducedMotion:'reduce'});
+      await page.goto('/editor.html');
+      await page.locator('#studio-audio').setInputFiles({name:'synthetic.wav',mimeType:'audio/wav',buffer:wav()});
+      await page.getByRole('button',{name:'Continuar a transcripción',exact:true}).click();
+      await page.locator('#studio-transcript').setInputFiles({name:'synthetic.srt',mimeType:'application/x-subrip',buffer:srt});
+      const nav=page.getByRole('navigation',{name:'Etapas del flujo guiado'});
+      const stages=nav.getByRole('list',{name:'Mapa de etapas'}).getByRole('button');
+      const finalNav=page.getByRole('navigation',{name:'Etapas de finalización'});
+      const profile=page.getByRole('group',{name:/Perfil de intervención /});
+      const selector=page.getByRole('combobox',{name:'Ir a intervención'});
+      const confirmations=page.getByRole('status',{name:'Confirmaciones editoriales'});
+      const validity=page.getByRole('status',{name:'Vigencia del paquete'});
+      await profile.getByRole('button',{name:'Cliente · EN',exact:true}).click();
+      await page.getByRole('button',{name:'Confirmar y avanzar'}).click();
+      await profile.getByRole('button',{name:'Hispanohablante · ES',exact:true}).click();
+      await page.getByRole('button',{name:'Confirmar y avanzar'}).click();
+      await profile.getByRole('button',{name:'Intérprete original — excluir',exact:true}).click();
+      await profile.getByRole('button',{name:'Español',exact:true}).click();
+      await page.getByRole('button',{name:'Excluir y avanzar'}).click();
+      await expect(confirmations).toContainText('2/2');
+      const first=await selector.locator('option').first().getAttribute('value');
+      await page.getByRole('button',{name:'Revisión completa · Ir a finalizar'}).click();
+      await finalNav.getByRole('button',{name:'Siguiente: Preparación'}).click();
+      await page.getByRole('button',{name:'Preparar WAV local para asignación'}).click();
+      await finalNav.getByRole('button',{name:'Siguiente: Asignación'}).click();
+      const link=page.getByRole('link',{name:'Continuar a asignación'});
+      const oldHref=await link.getAttribute('href');
+      expect(oldHref).toContain('studioTransfer=');
+      await stages.nth(2).click();
+      await selector.selectOption(first!);
+      await stages.nth(3).click();
+      await expect(link).toHaveAttribute('href',oldHref!);
+      await expect(validity).toHaveCount(0);
+      await stages.nth(2).click();
+      await profile.getByRole('button',{name:'Hispanohablante · ES',exact:true}).click();
+      await expect(confirmations).toContainText('1/2');
+      await stages.nth(3).click();
+      await expect(validity).toBeVisible();
+      await expect(validity).toContainText('El paquete anterior ya no está disponible.');
+      await expect(finalNav.getByRole('button',{name:/3. Asignación/})).toBeDisabled();
+      await expect(link).toHaveCount(0);
+      await stages.nth(2).click();
+      await selector.selectOption(first!);
+      await profile.getByRole('button',{name:'Cliente · EN',exact:true}).click();
+      await page.getByRole('button',{name:'Confirmar y avanzar'}).click();
+      await expect(confirmations).toContainText('2/2');
+      await page.getByRole('button',{name:'Revisión completa · Ir a finalizar'}).click();
+      await expect(validity).toBeVisible();
+      await finalNav.getByRole('button',{name:/2. Preparación/}).click();
+      await page.getByRole('button',{name:'Preparar WAV local para asignación'}).click();
+      await finalNav.getByRole('button',{name:'Siguiente: Asignación'}).click();
+      await expect(validity).toHaveCount(0);
+      await expect(link).toBeVisible();
+      expect(await link.getAttribute('href')).not.toEqual(oldHref);
+      expect(blocked).toHaveLength(0);
+    });
+  }
 });

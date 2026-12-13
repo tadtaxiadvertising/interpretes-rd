@@ -1,6 +1,8 @@
 'use client';
 
 import React, { useState, useCallback, useEffect, useRef } from 'react';
+import { flushSync } from 'react-dom';
+import guidedStyles from '../studio/studio-guided.module.css';
 import Link from 'next/link';
 import { Mic2, Loader2, User, UserPlus, AlertCircle, Plus } from 'lucide-react';
 import { cn } from '@/lib/utils';
@@ -59,6 +61,7 @@ interface NewRoleplayFormProps {
   creationRecoveryEnabled?: boolean;
   receiptRecoveryEnabled?: boolean;
   studioTransfer?: string;
+  preferGuidedStudioTransfer?: boolean;
   editorialTopicsEnabled?: boolean;
   customGroupPublicationEnabled?: boolean;
   libraryReturnHref?: string;
@@ -107,10 +110,12 @@ async function awaitPublication<T>(operation: Promise<T>, signal?: AbortSignal):
   }
 }
 
-export default function NewRoleplayForm({ interpreters, candidates, initialCandidateId, librarySource, libraryReturnHref = '/admin/roleplays/library', openingAssignmentEnabled = false, directUploadEnabled = false, creationRecoveryEnabled = false, receiptRecoveryEnabled = creationRecoveryEnabled, studioTransfer, editorialTopicsEnabled = false, customGroupPublicationEnabled = false }: NewRoleplayFormProps) {
+export default function NewRoleplayForm({ interpreters, candidates, initialCandidateId, librarySource, libraryReturnHref = '/admin/roleplays/library', openingAssignmentEnabled = false, directUploadEnabled = false, creationRecoveryEnabled = false, receiptRecoveryEnabled = creationRecoveryEnabled, studioTransfer, preferGuidedStudioTransfer = false, editorialTopicsEnabled = false, customGroupPublicationEnabled = false }: NewRoleplayFormProps) {
   const [participantType, setParticipantType] = useState<'interpreter' | 'candidate' | 'all-active-interpreters' | 'all-candidates' | CustomRoleplayRecipientType>(initialCandidateId ? 'candidate' : 'interpreter');
   const [selectedParticipantId, setSelectedParticipantId] = useState<string>(initialCandidateId ? String(initialCandidateId) : '');
   const [participantSearch, setParticipantSearch] = useState('');
+  const [assignmentGuided, setAssignmentGuided] = useState<boolean | null>(null);
+  const [assignmentStage, setAssignmentStage] = useState<'recipient' | 'package' | 'review'>('recipient');
   const [verifiedGroup,setVerifiedGroup]=useState<VerifiedCustomGroup|null>(null);
   const [requiresOpening, setRequiresOpening] = useState(openingAssignmentEnabled && !librarySource);
   const [scenarios, setScenarios] = useState<Scenario[]>([
@@ -155,7 +160,7 @@ export default function NewRoleplayForm({ interpreters, candidates, initialCandi
   const [recoveryInputError, setRecoveryInputError] = useState<string | null>(null);
   const [referenceCopyNotice, setReferenceCopyNotice] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [success, setSuccess] = useState<{ link: string; participantName: string; summary?: string; sessionId?: string; topic?: StudioTopicSelection } | null>(null);
+  const [success, setSuccess] = useState<{ link: string; participantName: string; summary?: string; bulkResult?: { created: number; skipped: number; unavailable: number; scenarios: number }; sessionId?: string; topic?: StudioTopicSelection } | null>(null);
   const hasPendingDirectAttempt = directLocked && !success;
   const studioReturnHref = '/admin/roleplays/studio?return=assignment#studio-source';
   useEffect(() => {
@@ -285,9 +290,28 @@ export default function NewRoleplayForm({ interpreters, candidates, initialCandi
     setSelectedParticipantId(id);
     setError(null);
   };
+  // Recovery and uncertain attempts always retain the full form and its warnings.
+  const verifiedStudioTransfer = Boolean(studioTransfer && importedTransfer === studioTransfer && !librarySource);
+  const defaultGuidedAssignment = preferGuidedStudioTransfer && verifiedStudioTransfer && !priorStudioProduction && !productionBackupWarning;
+  const guidedAssignment = (assignmentGuided ?? defaultGuidedAssignment) && !submissionUncertain && !directLocked && keyedStatus === null;
+  const revealAssignmentStage = (stage: typeof assignmentStage) => {
+    if (guidedAssignment && stage !== assignmentStage) flushSync(() => setAssignmentStage(stage));
+  };
+  const focusReviewSection = (id: 'roleplay-recipient-heading' | 'roleplay-scenarios-heading' | 'roleplay-package-heading' | 'roleplay-review-heading') => {
+    revealAssignmentStage(id === 'roleplay-recipient-heading' ? 'recipient' : id === 'roleplay-review-heading' ? 'review' : 'package');
+    const heading = document.getElementById(id);
+    if (!heading || heading.closest('[hidden], [inert]')) return;
+    heading.focus({ preventScroll: true });
+    heading.scrollIntoView?.({ block: 'start' });
+  };
   const scenarioCount = librarySource?.scenarios.length ?? scenarios.length;
   const readyScenarioCount = librarySource?.scenarios.length ??
     scenarios.filter((scenario) => scenario.title.trim() && scenario.baseAudioFile).length;
+  // These labels describe local input readiness, not publication eligibility.
+  const recipientReviewDetail = isCustomGroup ? (customReady ? 'Grupo verificado' : 'Verificar grupo') : isBulk
+    ? (eligibility && !eligibilityLoading ? `${eligibility.eligibleCount} elegibles en última consulta` : 'Consultar elegibilidad')
+    : selectedParticipant ? 'Selección individual lista' : 'Elegir destinatario';
+  const reviewNavigationBlocked = isCreating || isImporting || directLocked || keyedStatus !== null || submissionUncertain;
   // Preview only; never materialize file bytes and never replace server limits.
   const selectedAudioBytes = librarySource ? 0 :
     scenarios.reduce((bytes, scenario) => bytes + (scenario.baseAudioFile?.size ?? 0), 0);
@@ -564,22 +588,26 @@ export default function NewRoleplayForm({ interpreters, candidates, initialCandi
     if (!isCustomGroup && !isBulk && !selectedParticipantId) {
       pendingFieldValidation.current = null;
       setError('Selecciona el intérprete o candidato que recibirá el roleplay.');
+      revealAssignmentStage('recipient');
       document.getElementById('roleplay-participant-select')?.focus();
       return false;
     }
     if (isCandidateBulk && (eligibilityLoading || !eligibility || eligibility.eligibleCount === 0)) {
       setError('Comprueba que haya candidatos elegibles antes de iniciar la asignación masiva.');
+      if (guidedAssignment) focusReviewSection('roleplay-recipient-heading');
       return false;
     }
     if (librarySource) {
       if (librarySource.scenarios.length === 0) {
         setError('La plantilla no contiene escenarios. Elige otra plantilla antes de asignar.');
+        if (guidedAssignment) focusReviewSection('roleplay-package-heading');
         return false;
       }
       return true;
     }
     if (scenarios.length === 0 || scenarios.length > ROLEPLAY_MAX_SCENARIOS) {
       setError(`Agrega entre 1 y ${ROLEPLAY_MAX_SCENARIOS} escenarios antes de crear el roleplay.`);
+      if (guidedAssignment) focusReviewSection('roleplay-package-heading');
       return false;
     }
     for (const [index, scenario] of scenarios.entries()) {
@@ -587,6 +615,7 @@ export default function NewRoleplayForm({ interpreters, candidates, initialCandi
         const message = `El escenario ${index + 1} necesita un título.`;
         pendingFieldValidation.current = { scenarioId: scenario.id, field: 'title', message };
         setError(message);
+        revealAssignmentStage('package');
         setValidationFocus({
           scenarioId: scenario.id, field: 'title', requestId: ++validationFocusSequence.current,
         });
@@ -596,6 +625,7 @@ export default function NewRoleplayForm({ interpreters, candidates, initialCandi
         const message = `El escenario ${index + 1} necesita un audio válido.`;
         pendingFieldValidation.current = { scenarioId: scenario.id, field: 'audio', message };
         setError(message);
+        revealAssignmentStage('package');
         setValidationFocus({
           scenarioId: scenario.id, field: 'audio', requestId: ++validationFocusSequence.current,
         });
@@ -611,6 +641,7 @@ export default function NewRoleplayForm({ interpreters, candidates, initialCandi
       const scenario = scenarios[index];
       pendingFieldValidation.current = scenario ? { scenarioId: scenario.id, field: 'audio', message } : null;
       setError(message);
+      revealAssignmentStage('package');
       if (scenario) setValidationFocus({
         scenarioId: scenario.id, field: 'audio', requestId: ++validationFocusSequence.current,
       });
@@ -856,6 +887,7 @@ export default function NewRoleplayForm({ interpreters, candidates, initialCandi
         setSuccess({
           link: `${window.location.origin}/admin/roleplays`,
           participantName: isCandidateBulk || participantType === 'selected-candidates' ? `${payload.createdCount} candidato(s)` : `${payload.createdCount} intérprete(s) activo(s)`,
+          bulkResult: { created: payload.createdCount!, skipped: payload.skippedCount!, unavailable: isCustomGroup ? payload.unavailableCount! : 0, scenarios: payload.scenarioCount! },
           summary: `${payload.createdCount} sesiones creadas · ${payload.skippedCount} omitidas${isCustomGroup ? ` · ${payload.unavailableCount} no disponibles de ${payload.requestedCount} seleccionados` : ''}. ${payload.scenarioCount} escenarios ${librarySource ? 'reutilizados desde la biblioteca' : 'subidos una vez y compartidos entre sesiones'}.`,
         });
       } else {
@@ -938,7 +970,7 @@ export default function NewRoleplayForm({ interpreters, candidates, initialCandi
         <p className="text-[var(--text-secondary)] mb-6">
           Creado para <span className="font-bold text-[var(--foreground)]">{success.participantName}</span>
         </p>
-        <p className="text-[var(--text-secondary)] mb-6">{librarySource?.scenarios.length ?? scenarios.length} escenarios configurados</p>
+        <p className="text-[var(--text-secondary)] mb-6">{success.bulkResult?.scenarios ?? librarySource?.scenarios.length ?? scenarios.length} escenarios configurados</p>
         {(participantType === 'candidate' || isCandidateBulk || participantType === 'selected-candidates') && (
           <div className="mb-4 rounded-xl border border-[var(--border)] bg-[var(--theme-surface-muted)] p-4 text-left text-sm">
             <p className="font-semibold text-[var(--foreground)]">Ejercicio preparado; acceso del candidato pendiente de comprobar</p>
@@ -947,6 +979,12 @@ export default function NewRoleplayForm({ interpreters, candidates, initialCandi
           </div>
         )}
         {success.summary && <p className="text-sm text-[var(--text-secondary)] mb-6">{success.summary}</p>}
+        {success.bulkResult && (success.bulkResult.skipped > 0 || success.bulkResult.unavailable > 0) && (
+          <section aria-label="Resultado de asignación con omisiones" className="mb-4 space-y-2 rounded-xl border border-[var(--border)] bg-[var(--theme-surface-muted)] p-4 text-left text-sm">
+            <h3 className="font-semibold text-[var(--theme-warning)]">No todos los destinatarios recibieron una nueva sesión</h3>
+            <p className="text-[var(--text-secondary)]">La creación de las sesiones indicadas está confirmada. Los destinatarios omitidos o no disponibles no deben considerarse nuevas asignaciones. Consulta las sesiones existentes y verifica la elegibilidad antes de repetir el grupo.</p>
+          </section>
+        )}
         {editorialTopicsEnabled && success.sessionId && success.topic && <PublishedRoleplayTopic sessionId={success.sessionId} selection={success.topic}/>}
         {transferredTopic && (!editorialTopicsEnabled || !success.sessionId) && <p className="mb-4 text-sm text-[var(--text-secondary)]">La sesión está creada. La categoría no se guardó automáticamente; puedes clasificarla en la biblioteca cuando esté habilitada la edición temática.</p>}
         {productionBackupWarning && <p role="status" className="mb-4 text-sm text-[var(--theme-warning)]">La creación está confirmada, pero el respaldo local cambió o no se pudo actualizar. Consulta las sesiones existentes antes de repetirla.</p>}
@@ -956,7 +994,8 @@ export default function NewRoleplayForm({ interpreters, candidates, initialCandi
           <p className="text-xs text-[var(--text-secondary)]">La grabación no se conserva al salir del editor. Una creación confirmada no implica que todos los destinatarios hayan recibido el ejercicio. Verifica el resultado antes de repetir una parte.</p>
         </section>}
         <div className="mb-6 p-4 bg-[var(--theme-surface-muted)] rounded-xl">
-          <input 
+          <label htmlFor="roleplay-result-link" className="mb-2 block text-sm font-semibold text-[var(--foreground)]">{success.bulkResult ? 'Enlace al listado administrativo (no es una invitación)' : 'Enlace de invitación del participante'}</label>
+          <input id="roleplay-result-link" 
             type="text" 
             value={success.link} 
             readOnly
@@ -970,6 +1009,7 @@ export default function NewRoleplayForm({ interpreters, candidates, initialCandi
           >
             Copiar enlace
           </button>
+          {success.sessionId && <Link href={'/admin/roleplays/' + encodeURIComponent(success.sessionId)} prefetch={false} className="px-6 py-3 theme-action-secondary rounded-xl font-bold">Consultar sesión creada</Link>}
           {importedTransfer && <Link href={studioReturnHref} prefetch={false} className="px-6 py-3 theme-action-secondary rounded-xl font-bold">Volver a Audio Studio</Link>}
           <Link 
             href="/admin/roleplays"
@@ -1005,6 +1045,32 @@ export default function NewRoleplayForm({ interpreters, candidates, initialCandi
         </details>
       )}
       <fieldset disabled={directLocked || keyedStatus !== null || (isCustomGroup && (isCreating || submissionUncertain))} className="min-w-0 space-y-5">
+      <nav aria-label="Etapas de asignación" className="space-y-2 rounded-xl border border-[var(--border)] bg-[var(--theme-panel)] p-3">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <p className="text-sm font-semibold text-[var(--foreground)]">Flujo de asignación</p>
+          <button type="button" disabled={reviewNavigationBlocked} aria-pressed={guidedAssignment}
+            onClick={()=>{if (guidedAssignment) setAssignmentGuided(false); else {
+              const initial = studioTransfer && importedTransfer !== studioTransfer && manualRecoveryTransfer !== studioTransfer ? 'package' : 'recipient';
+              setAssignmentStage(initial); setAssignmentGuided(true);
+            }}}
+            className="theme-action-secondary min-h-11 rounded-lg px-3 py-2 text-sm font-semibold disabled:opacity-50">{guidedAssignment ? 'Vista completa de asignación' : 'Activar vista guiada de asignación'}</button>
+        </div>
+        {guidedAssignment && verifiedStudioTransfer && <p className="text-xs font-medium text-[var(--theme-success)]">Transferencia de Audio Studio verificada. Revisa los escenarios antes de crear.</p>}
+        <ol className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+          {([
+            {id:'roleplay-recipient-heading',stage:'recipient',title:'1. Destinatario',detail:recipientReviewDetail},
+            {id:'roleplay-package-heading',stage:'package',title:'2. Paquete y escenarios',detail:`${readyScenarioCount} de ${scenarioCount} escenarios con título y audio`},
+            {id:'roleplay-review-heading',stage:'review',title:'3. Revisión final',detail:'Comprobar antes de crear'},
+          ] as const).map(step=><li key={step.id} className="min-w-0">
+            <button type="button" aria-current={guidedAssignment && assignmentStage === step.stage ? 'step' : undefined} disabled={reviewNavigationBlocked} onClick={()=>focusReviewSection(step.id)} className={cn('min-h-11 w-full rounded-lg border border-[var(--theme-control-border)] p-2 text-left text-xs disabled:opacity-50',guidedAssignment && assignmentStage === step.stage && 'ring-1 ring-[var(--theme-link)]')}>
+              <span className="block font-semibold text-[var(--foreground)]">{step.title}</span>
+              <span className="block break-words text-[var(--text-secondary)]">{step.detail}</span>
+            </button>
+          </li>)}
+        </ol>
+        <p className="text-xs text-[var(--text-secondary)]">{guidedAssignment ? 'Cambia de etapa sin perder tus datos. La creación y sus validaciones son independientes.' : 'Estos accesos solo cambian el foco. La creación y sus validaciones son independientes.'}</p>
+      </nav>
+      <div id="roleplay-assignment-recipient" hidden={guidedAssignment && assignmentStage !== 'recipient'} className={cn('space-y-5',guidedAssignment && guidedStyles.enter)}>
       <div>
         <h3 id="roleplay-recipient-heading" tabIndex={-1} className="scroll-mt-6 text-lg font-bold text-[var(--foreground)] mb-2 focus-visible:outline-2 focus-visible:outline-[var(--theme-focus)]">¿A quién se asignará?</h3>
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
@@ -1173,9 +1239,14 @@ export default function NewRoleplayForm({ interpreters, candidates, initialCandi
           {librarySource?.requiresOpening && <p className="text-xs text-[var(--text-secondary)]">Esta plantilla conserva su requisito de apertura.</p>}
         </section>
       )}
+      <button type="button" disabled={reviewNavigationBlocked} onClick={()=>focusReviewSection('roleplay-package-heading')}
+        className="theme-action-secondary min-h-11 rounded-lg px-3 py-2 text-sm font-semibold disabled:opacity-50">Ir a paquete y escenarios</button>
+      </div>
+      <div id="roleplay-assignment-package" hidden={guidedAssignment && assignmentStage !== 'package'} className={cn('space-y-5',guidedAssignment && guidedStyles.enter)}>
+      {guidedAssignment && <button type="button" disabled={reviewNavigationBlocked} onClick={()=>focusReviewSection('roleplay-recipient-heading')} className="theme-action-secondary min-h-11 rounded-lg px-3 py-2 text-sm font-semibold disabled:opacity-50">Volver a destinatario</button>}
       {librarySource ? (
         <section className="space-y-3 rounded-2xl border border-[var(--border)] bg-[var(--theme-panel)] p-4 sm:p-5">
-          <h3 className="text-lg font-semibold text-[var(--foreground)]">Plantilla seleccionada</h3>
+          <h3 id="roleplay-package-heading" tabIndex={-1} className="scroll-mt-6 text-lg font-semibold text-[var(--foreground)] focus-visible:outline-2 focus-visible:outline-[var(--theme-focus)]">Plantilla seleccionada</h3>
           <p className="text-sm text-[var(--text-secondary)]">
             {librarySource.scenarios.length} {librarySource.scenarios.length === 1 ? 'escenario' : 'escenarios'} · Sin nueva carga de audio
           </p>
@@ -1214,6 +1285,7 @@ export default function NewRoleplayForm({ interpreters, candidates, initialCandi
         </section>
       ) : (
       <div>
+        <h3 id="roleplay-package-heading" tabIndex={-1} className="mb-3 scroll-mt-6 text-lg font-semibold text-[var(--foreground)] focus-visible:outline-2 focus-visible:outline-[var(--theme-focus)]">Paquete y escenarios</h3>
         <div className="mb-5 rounded-xl border border-blue-500/20 bg-blue-500/5 p-4">
           {studioTransfer && importedTransfer !== studioTransfer && manualRecoveryTransfer !== studioTransfer && <div className="mb-3 rounded-lg border border-[var(--border)] p-3 text-sm">
             {unavailableTransfer === studioTransfer ? (
@@ -1288,11 +1360,7 @@ export default function NewRoleplayForm({ interpreters, candidates, initialCandi
             <div className="mt-3 flex flex-wrap items-center gap-2 rounded-lg border border-[var(--theme-control-border)] bg-[var(--theme-surface-muted)] p-3">
               <p className="min-w-0 flex-1 text-xs text-[var(--text-secondary)]">{scenarios.length} escenarios verificados. {isBulk || selectedParticipant ? 'Comprueba el destinatario y los escenarios antes de crear.' : 'Elige quién recibirá el roleplay.'} Todavía no se ha creado ninguna sesión.</p>
               <button type="button" disabled={isCreating || directLocked || keyedStatus !== null || submissionUncertain}
-                onClick={() => {
-                  const heading = document.getElementById('roleplay-recipient-heading');
-                  heading?.focus({ preventScroll: true });
-                  heading?.scrollIntoView?.({ block: 'start' });
-                }}
+                onClick={() => focusReviewSection('roleplay-recipient-heading')}
                 className="theme-action-secondary min-h-11 rounded-lg px-3 py-2 text-sm font-semibold disabled:opacity-50">
                 {isBulk || selectedParticipant ? 'Revisar destinatario' : 'Elegir destinatario'}
               </button>
@@ -1300,7 +1368,7 @@ export default function NewRoleplayForm({ interpreters, candidates, initialCandi
           )}
         </div>
         <div className="flex items-center justify-between mb-4">
-          <h3 className="text-lg font-bold text-[var(--foreground)]">Escenarios ({scenarios.length}/{ROLEPLAY_MAX_SCENARIOS})</h3>
+          <h3 id="roleplay-scenarios-heading" tabIndex={-1} className="scroll-mt-6 text-lg font-bold text-[var(--foreground)] focus-visible:outline-2 focus-visible:outline-[var(--theme-focus)]">Escenarios ({scenarios.length}/{ROLEPLAY_MAX_SCENARIOS})</h3>
           <button
             onClick={addScenario}
             disabled={scenarios.length >= ROLEPLAY_MAX_SCENARIOS}
@@ -1383,8 +1451,13 @@ export default function NewRoleplayForm({ interpreters, candidates, initialCandi
         </section>
       )}
 
+      <button type="button" disabled={reviewNavigationBlocked} onClick={()=>focusReviewSection('roleplay-review-heading')}
+        className="theme-action-secondary min-h-11 rounded-lg px-3 py-2 text-sm font-semibold disabled:opacity-50">Ir a revisión final</button>
+      </div>
+      <div id="roleplay-assignment-review" hidden={guidedAssignment && assignmentStage !== 'review'} className={cn('space-y-5',guidedAssignment && guidedStyles.enter)}>
+      {guidedAssignment && <button type="button" disabled={reviewNavigationBlocked} onClick={()=>focusReviewSection('roleplay-package-heading')} className="theme-action-secondary min-h-11 rounded-lg px-3 py-2 text-sm font-semibold disabled:opacity-50">Volver a paquete y escenarios</button>}
       <section aria-label="Resumen de asignación" className="rounded-xl border border-[var(--border)] bg-[var(--theme-surface-muted)] p-3 sm:p-4 space-y-2">
-        <h3 className="text-sm font-semibold text-[var(--foreground)]">Revisión antes de crear</h3>
+        <h3 id="roleplay-review-heading" tabIndex={-1} className="scroll-mt-6 text-sm font-semibold text-[var(--foreground)] focus-visible:outline-2 focus-visible:outline-[var(--theme-focus)]">Revisión antes de crear</h3>
         <p className="text-sm text-[var(--text-secondary)]">
           Destinatario: <span className="font-medium text-[var(--foreground)]">
             {isCustomGroup ? (customGroup ? `Grupo personalizado · ${customGroup.ids.length} seleccionados · ${customGroup.eligibleCount} elegibles en la última consulta` : 'Grupo personalizado · verifica la selección') : isBulk
@@ -1401,6 +1474,24 @@ export default function NewRoleplayForm({ interpreters, candidates, initialCandi
         <p className="text-sm text-[var(--text-secondary)]">
           {librarySource ? 'Escenarios de la plantilla:' : 'Escenarios listos:'} <span className="font-medium text-[var(--foreground)]">{librarySource ? scenarioCount : `${readyScenarioCount} de ${scenarioCount}`}</span>
         </p>
+        <dl aria-label="Requisitos y transferencia" className="grid gap-2 sm:grid-cols-2">
+          <div className="min-w-0 rounded-lg border border-[var(--border)] p-3">
+            <dt className="text-xs text-[var(--text-secondary)]">Apertura bilingüe</dt>
+            <dd className="mt-1 text-sm font-semibold text-[var(--foreground)]">{librarySource?.requiresOpening ? 'Obligatoria por la plantilla' : !openingAssignmentEnabled ? 'Configuración no habilitada' : requiresOpening ? 'Obligatoria para este ejercicio' : 'No requerida en este ejercicio'}</dd>
+          </div>
+          <div className="min-w-0 rounded-lg border border-[var(--border)] p-3">
+            <dt className="text-xs text-[var(--text-secondary)]">Transferencia de audio prevista</dt>
+            <dd className="mt-1 text-sm font-semibold text-[var(--foreground)]">{librarySource ? 'Reutilizar audio de la biblioteca' : useDirectUpload ? 'Subida directa privada' : 'Envío de archivos al servidor'}<span className="mt-1 block text-xs font-normal text-[var(--text-secondary)]">{librarySource ? 'No se requiere una nueva carga.' : useDirectUpload ? 'Los archivos se transfieren individualmente.' : 'La carga se realiza al crear el roleplay.'}</span></dd>
+          </div>
+        </dl>
+        <div role="group" aria-label="Accesos de revisión de asignación" className="flex flex-wrap gap-2">
+          <button type="button" disabled={isCreating || isImporting || directLocked || keyedStatus !== null || submissionUncertain}
+            onClick={() => focusReviewSection('roleplay-recipient-heading')}
+            className="theme-action-secondary min-h-11 rounded-lg px-3 py-2 text-sm font-semibold disabled:opacity-50">Revisar selección del destinatario</button>
+          {!librarySource && <button type="button" disabled={isCreating || isImporting || directLocked || keyedStatus !== null || submissionUncertain}
+            onClick={() => focusReviewSection('roleplay-scenarios-heading')}
+            className="theme-action-secondary min-h-11 rounded-lg px-3 py-2 text-sm font-semibold disabled:opacity-50">Revisar escenarios</button>}
+        </div>
         {!librarySource && selectedAudioBytes > 0 && (
           <p className="text-sm text-[var(--text-secondary)]">
             Audio seleccionado: <span className="font-medium text-[var(--foreground)]">{(selectedAudioBytes / (1024 * 1024)).toFixed(1)} MiB</span>
@@ -1422,6 +1513,8 @@ export default function NewRoleplayForm({ interpreters, candidates, initialCandi
         )}
         {isCustomGroup && !customGroupPublicationEnabled ? <p className="text-xs text-[var(--theme-warning)]">Esta modalidad solo permite comprobar elegibilidad. Para crear una sesión, elige una modalidad de asignación habilitada.</p> : isCustomGroup && !customReady ? <p className="text-xs text-[var(--theme-warning)]">Verifica el grupo y comprueba que haya al menos un destinatario elegible.</p> : (!isCustomGroup && !isBulk && !selectedParticipantId) ? (
           <p className="text-xs text-[var(--theme-warning)]">Elige un destinatario antes de crear. El formulario te llevará al primer dato pendiente.</p>
+        ) : isCandidateBulk && (eligibilityLoading || !eligibility || eligibility.eligibleCount === 0) ? (
+          <p className="text-xs text-[var(--theme-warning)]">Comprueba que haya candidatos elegibles antes de crear. La elegibilidad se volverá a verificar en el servidor.</p>
         ) : readyScenarioCount !== scenarioCount || scenarioCount === 0 ? (
           <p className="text-xs text-[var(--theme-warning)]">Completa el título y audio de cada escenario antes de crear.</p>
         ) : (
@@ -1430,6 +1523,7 @@ export default function NewRoleplayForm({ interpreters, candidates, initialCandi
           </p>
         )}
       </section>
+      </div>
 
       </fieldset>
       {(useDirectUpload || directLocked) && <section aria-label="Progreso de publicación privada" className="space-y-2 rounded-xl border border-[var(--border)] bg-[var(--theme-surface-muted)] p-4">
@@ -1556,6 +1650,7 @@ export default function NewRoleplayForm({ interpreters, candidates, initialCandi
         </p>
       )}
 
+      <div hidden={guidedAssignment && assignmentStage !== 'review'}>
       <button
         onClick={handleCreate}
         disabled={customBlocked || isCreating || isImporting || keyedStatus !== null || directReview !== null || directObservation === 'CHECKING'}
@@ -1568,6 +1663,7 @@ export default function NewRoleplayForm({ interpreters, candidates, initialCandi
       >
         {isCreating ? <><Loader2 className="animate-spin" size={24} /> Creando...</> : <><Mic2 size={24} /> {isCustomGroup ? (customGroupPublicationEnabled ? 'Crear para grupo seleccionado' : 'Publicación personalizada aún no habilitada') : directReview ? 'Reserva pendiente de revisión' : directLocked ? 'Continuar creación' : librarySource ? 'Asignar plantilla' : isCandidateBulk ? 'Crear para todos los candidatos elegibles' : isBulk ? 'Crear para todos los intérpretes activos' : 'Crear roleplay'}</>}
       </button>
+      </div>
     </div>
   );
 }

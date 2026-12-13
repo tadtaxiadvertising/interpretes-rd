@@ -43,6 +43,7 @@ export function NotificationBell({ initialNotifications, initialUnreadCount, can
   const generation = useRef(0);
   const inFlight = useRef<Promise<void> | null>(null);
   const refreshNow = useRef<(() => void) | null>(null);
+  const automaticRefreshReady = useRef(false);
   const requestRefresh = useCallback(() => {
     generation.current += 1;
     setRefreshVersion(version => version + 1);
@@ -75,21 +76,52 @@ export function NotificationBell({ initialNotifications, initialUnreadCount, can
         if (inFlight.current === operation) inFlight.current = null;
       });
     };
-    refreshNow.current = refresh;
+    // The server already supplied the initial feed. Avoid dispatching a
+    // router Server Action from this effect while other streamed boundaries
+    // may still be hydrating. Start background refresh after window load
+    // and a short settling interval; explicit interaction stays immediate.
+    // This is scheduling, not a guarantee that every boundary has hydrated.
+    let startupTimer: number | undefined;
+    const automaticRefresh = () => {
+      if (automaticRefreshReady.current) refresh();
+    };
+    const startAutomaticRefresh = () => {
+      if (!active || automaticRefreshReady.current || startupTimer !== undefined) return;
+      startupTimer = window.setTimeout(() => {
+        startupTimer = undefined;
+        if (!active) return;
+        automaticRefreshReady.current = true;
+        refresh();
+      }, 500);
+    };
+    const manualRefresh = () => {
+      if (!active) return;
+      automaticRefreshReady.current = true;
+      if (startupTimer !== undefined) {
+        window.clearTimeout(startupTimer);
+        startupTimer = undefined;
+      }
+      refresh();
+    };
+    refreshNow.current = manualRefresh;
     // A newer generation may invalidate a running request, but it must wait
     // for that request to settle before starting another one.
     const previous = inFlight.current;
-    if (previous) void previous.then(refresh);
-    else refresh();
-    const timer = window.setInterval(refresh, 60000);
-    const onVisible = () => { if (document.visibilityState === 'visible') refresh(); };
-    window.addEventListener('focus', refresh);
+    if (previous) void previous.then(automaticRefresh);
+    else if (automaticRefreshReady.current) refresh();
+    else if (document.readyState === 'complete') startAutomaticRefresh();
+    else window.addEventListener('load', startAutomaticRefresh, { once: true });
+    const timer = window.setInterval(automaticRefresh, 60000);
+    const onVisible = () => { if (document.visibilityState === 'visible') automaticRefresh(); };
+    window.addEventListener('focus', automaticRefresh);
     document.addEventListener('visibilitychange', onVisible);
     return () => {
       active = false;
-      if (refreshNow.current === refresh) refreshNow.current = null;
+      if (refreshNow.current === manualRefresh) refreshNow.current = null;
+      if (startupTimer !== undefined) window.clearTimeout(startupTimer);
+      window.removeEventListener('load', startAutomaticRefresh);
       window.clearInterval(timer);
-      window.removeEventListener('focus', refresh);
+      window.removeEventListener('focus', automaticRefresh);
       document.removeEventListener('visibilitychange', onVisible);
     };
   }, [initialNotifications, refreshVersion]);
