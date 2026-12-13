@@ -118,6 +118,24 @@ function classifyQaReply(body){
   return outcomes.size===1?[...outcomes][0]:outcomes.size?'ambiguous':'unclassified';
 }
 function markQa(stage){qaStage=stage;console.log('CI administrative QA stage: '+stage);}
+// Browser exceptions remain fatal. Log only stable classifications, not
+// error messages, stacks, URLs, action payloads or account identifiers.
+function classifyPageError(error){
+  const message=typeof error?.message==='string'?error.message.slice(0,8192):'';
+  const react=/Minified React error #([0-9]{1,4})(?:;|\b)/.exec(message);
+  if(react)return 'react-'+react[1];
+  if(/hydration failed|hydration mismatch|hydrated but|server rendered html/i.test(message))return 'hydration';
+  if(/failed to find server action|unrecognizedactionerror|server action.*not found/i.test(message))return 'action-reference';
+  if(/failed to fetch|networkerror|network request failed|load failed/i.test(message))return 'network';
+  if(/play\(\) request was interrupted|media.*aborted|playback.*aborted/i.test(message))return 'media-interrupted';
+  if(/cannot read properties of (?:undefined|null)/i.test(message))return 'null-property';
+  if(/is not a function/i.test(message))return 'not-a-function';
+  if(/is not defined/i.test(message))return 'undefined-reference';
+  if(/maximum update depth exceeded/i.test(message))return 'update-depth';
+  const allowed=['Error','TypeError','ReferenceError','RangeError','SyntaxError','AbortError','NotAllowedError','NotSupportedError','DOMException'];
+  return allowed.includes(error?.name)?error.name:'other';
+}
+
 function requireWorker(req){
   assert.equal(req.headers.apikey,workerKey);
   assert.equal(req.headers.authorization,'Bearer '+workerKey);
@@ -501,7 +519,19 @@ try{
   const page=await context.newPage();
   page.setDefaultTimeout(15000);
   const errors=[];
-  page.on('pageerror',()=>errors.push('PAGE_ERROR'));
+  function observePageErrors(target,actor){
+    target.on('pageerror',error=>{
+      const category=classifyPageError(error);
+      const path=new URL(target.url()).pathname;
+      const surface=path==='/admin/roleplays/'+ownSession?'qa':
+        path==='/roleplays/'+ownSession?'roleplay':path==='/candidate'?'candidate':
+        path==='/login'?'login':'other';
+      const entry={actor,surface,stage:qaStage,category};
+      errors.push(entry);
+      console.error('CI browser exception: '+JSON.stringify(entry));
+    });
+  }
+  observePageErrors(page,'primary');
   await page.goto(origin+'/login?next=%2Flogin%3Fci%3Dauthenticated',{waitUntil:'domcontentloaded'});
   const admin=page.getByRole('button',{name:'Administrador',exact:true});
   const interpreter=page.getByRole('button',{name:'Intérprete',exact:true});
@@ -1160,7 +1190,7 @@ try{
   await otherContext.route('**/*',privateRoute);
   const otherPage=await otherContext.newPage();
   otherPage.setDefaultTimeout(15000);
-  otherPage.on('pageerror',()=>errors.push('PAGE_ERROR'));
+  observePageErrors(otherPage,'secondary');
   await otherPage.goto(origin+'/login?next='+encodeURIComponent(qaPath),{waitUntil:'domcontentloaded'});
   const otherAdmin=otherPage.getByRole('button',{name:'Administrador',exact:true});
   const otherDeadline=Date.now()+15000;
@@ -1201,18 +1231,20 @@ try{
   console.log('CI administrative QA race: two independent valid requests released together; one success and one conflict.');
   markQa('await-committed-database');
   await qaBarrier(3);
-  markQa('reload-evaluated-panel');
+  markQa('reload-evaluated-primary');
   await page.reload({waitUntil:'domcontentloaded'});
   await heading('Ya evaluado');
   await page.getByText('86.5%',{exact:true}).waitFor({state:'visible'});
   await page.getByText('Revisión registrada.',{exact:true}).waitFor({state:'visible'});
   await page.getByText('CI synthetic QA: independent opening review.',{exact:true}).waitFor({state:'visible'});
   assert.equal(await page.getByRole('button',{name:'Enviar evaluación',exact:true}).count(),0);
+  markQa('reload-evaluated-secondary');
   await otherPage.reload({waitUntil:'domcontentloaded'});
   await otherPage.getByRole('heading',{name:'Ya evaluado',exact:true}).waitFor({state:'visible'});
   await otherPage.getByText('86.5%',{exact:true}).waitFor({state:'visible'});
   await otherPage.getByText('Revisión registrada.',{exact:true}).waitFor({state:'visible'});
   assert.equal(await otherPage.getByRole('button',{name:'Enviar evaluación',exact:true}).count(),0);
+  markQa('close-secondary-context');
   await otherContext.close();
   assert.equal(openingSigns,1);assert.equal(openingUploads,1);assert.equal(openingReadSigns,1);assert.equal(openingReads,1);
   assert.equal(uploadSigns,1);assert.equal(uploads,1);assert.equal(confirmationSigns,1);
@@ -1221,8 +1253,10 @@ try{
   assert.equal(qaNativeSubmits,3);
   assert.equal(negativeFeedbackVisible,true,'The rubric rejection must also be visible to the administrator');
   assert.equal(unexpected,0);
-  assert.equal(errors.length,0);
+  markQa('close-primary-context');
   await context.close();
+  // Check after both contexts close, so a late exception cannot escape.
+  assert.equal(errors.length,0,'Uncaught browser exceptions: '+JSON.stringify(errors.slice(0,10)));
   console.log('CI private Chromium: hydration, real Server Actions, wrong credentials, portal denial, Auth.js session, RBAC and cookie removal verified.');
 }catch(error){
   // Log the stage before browser cleanup, which itself may block. Do not

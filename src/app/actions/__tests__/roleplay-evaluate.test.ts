@@ -15,6 +15,10 @@ const m = vi.hoisted(() => ({
   eventCreate: vi.fn(),
   rateLimit: vi.fn(),
   notifyRoleplayEvaluation: vi.fn(),
+  notifyRecruitmentAdmins: vi.fn(),
+  notifyCandidateMilestone: vi.fn(),
+  transactionCommit: vi.fn(),
+  transactionRollback: vi.fn(),
 }));
 
 vi.mock('next/cache', () => ({ revalidatePath: () => {} }));
@@ -35,8 +39,9 @@ vi.mock('@/lib/prisma', () => ({
     recruitmentEvent: { create: m.eventCreate },
     interpreter: { findUnique: async () => null },
     userProfile: { findUnique: async () => null },
-    $transaction: async (cb: any) =>
-      cb({
+    $transaction: async (cb: any) => {
+      try {
+        const result = await cb({
         $queryRaw: m.openingQuery,
         $executeRaw: m.openingWrite,
         roleplaySession: {
@@ -51,7 +56,14 @@ vi.mock('@/lib/prisma', () => ({
           updateMany: m.appUpdateMany,
         },
         recruitmentEvent: { create: m.eventCreate },
-      }),
+        });
+        m.transactionCommit();
+        return result;
+      } catch (error) {
+        m.transactionRollback();
+        throw error;
+      }
+    },
   },
 }));
 
@@ -64,6 +76,8 @@ vi.mock('@/lib/roleplay', () => ({
 }));
 
 vi.mock('@/lib/notifications/notify-roleplay', () => ({ notifyRoleplayEvaluation: m.notifyRoleplayEvaluation }));
+vi.mock('@/lib/notifications/notify-recruitment', () => ({ notifyRecruitmentAdmins: m.notifyRecruitmentAdmins }));
+vi.mock('@/lib/notifications/notify-candidate', () => ({ notifyCandidateMilestone: m.notifyCandidateMilestone }));
 
 import { evaluateRoleplay } from '@/app/actions/roleplay';
 
@@ -94,6 +108,8 @@ describe('evaluateRoleplay (claim, scoring, application pipeline advancement)', 
     m.rateLimit.mockReturnValue({ success: true, remaining: 2, resetAt: Date.now() + 60_000 });
     m.actor = ADMIN;
     m.notifyRoleplayEvaluation.mockResolvedValue(undefined);
+    m.notifyRecruitmentAdmins.mockResolvedValue(undefined);
+    m.notifyCandidateMilestone.mockResolvedValue(undefined);
     m.session = {
       id: 'sess-1',
       qaScoreId: null,
@@ -348,14 +364,62 @@ describe('evaluateRoleplay (claim, scoring, application pipeline advancement)', 
     expect(m.appUpdateMany).not.toHaveBeenCalled();
   });
 
-  it('skips the event when a concurrent transition already advanced the row (version guard)', async () => {
+  it('aborts the entire QA transaction on an optimistic recruitment conflict', async () => {
     m.appUpdateMany.mockResolvedValue({ count: 0 });
 
     const res = await evaluateRoleplay(null, makeForm());
 
-    expect(res.success).toBe(true);
+    expect(res).toMatchObject({ success: false, code: 'CONFLICT' });
     expect(m.appUpdateMany).toHaveBeenCalledTimes(1);
     expect(m.eventCreate).not.toHaveBeenCalled();
+    expect(m.transactionCommit).not.toHaveBeenCalled();
+    expect(m.transactionRollback).toHaveBeenCalledTimes(1);
+    expect(m.notifyRecruitmentAdmins).not.toHaveBeenCalled();
+    expect(m.notifyCandidateMilestone).not.toHaveBeenCalled();
+    expect(m.notifyRoleplayEvaluation).not.toHaveBeenCalled();
+  });
+
+  it('commits QA and the interview event once, then notifies using the committed version', async () => {
+    const res = await evaluateRoleplay(null, makeForm());
+    expect(res).toMatchObject({ success: true, data: { qaScoreId: 'qa-1', totalScore: 83.75 } });
+    expect(m.transactionCommit).toHaveBeenCalledTimes(1);
+    expect(m.eventCreate.mock.invocationCallOrder[0]).toBeLessThan(m.transactionCommit.mock.invocationCallOrder[0]);
+    expect(m.transactionCommit.mock.invocationCallOrder[0]).toBeLessThan(m.notifyRecruitmentAdmins.mock.invocationCallOrder[0]);
+    expect(m.transactionCommit.mock.invocationCallOrder[0]).toBeLessThan(m.notifyCandidateMilestone.mock.invocationCallOrder[0]);
+    expect(m.notifyRecruitmentAdmins).toHaveBeenCalledExactlyOnceWith({ kind: 'interview-pending', applicationId: 'app-5', version: 7 });
+    expect(m.notifyCandidateMilestone).toHaveBeenCalledExactlyOnceWith({ applicationId: 'app-5', status: 'INTERVIEW_PENDING', version: 7 });
+  });
+
+  it('aborts QA when inserting the recruitment event fails, without notifications', async () => {
+    m.eventCreate.mockRejectedValueOnce(new Error('Synthetic event failure'));
+    const res = await evaluateRoleplay(null, makeForm());
+    expect(res).toMatchObject({ success: false, code: 'INTERNAL_ERROR' });
+    expect(m.transactionCommit).not.toHaveBeenCalled();
+    expect(m.transactionRollback).toHaveBeenCalledTimes(1);
+    expect(m.notifyRecruitmentAdmins).not.toHaveBeenCalled();
+    expect(m.notifyCandidateMilestone).not.toHaveBeenCalled();
+    expect(m.notifyRoleplayEvaluation).not.toHaveBeenCalled();
+  });
+
+  it.each([null, { id: 'app-5', status: 'REJECTED', version: 6 },
+    { id: 'app-5', status: 'ROLEPLAY_PENDING', version: 6 },
+    { id: 'app-5', status: 'INTERVIEW_PENDING', version: 7 }])(
+    'preserves QA without changing an absent, ineligible or already advanced application (%j)', async (application) => {
+      m.appFindUnique.mockResolvedValueOnce(application);
+      expect(await evaluateRoleplay(null, makeForm())).toMatchObject({ success: true });
+      expect(m.transactionCommit).toHaveBeenCalledTimes(1);
+      expect(m.appUpdateMany).not.toHaveBeenCalled();
+      expect(m.eventCreate).not.toHaveBeenCalled();
+      expect(m.notifyRecruitmentAdmins).not.toHaveBeenCalled();
+      expect(m.notifyCandidateMilestone).not.toHaveBeenCalled();
+    },
+  );
+
+  it('keeps a committed QA result successful even if post-commit notification fails', async () => {
+    m.notifyRecruitmentAdmins.mockRejectedValueOnce(new Error('Synthetic notification failure'));
+    expect(await evaluateRoleplay(null, makeForm())).toMatchObject({ success: true });
+    expect(m.transactionCommit).toHaveBeenCalledTimes(1);
+    expect(m.transactionRollback).not.toHaveBeenCalled();
   });
 
   it('rejects out-of-range dimension scores', async () => {
