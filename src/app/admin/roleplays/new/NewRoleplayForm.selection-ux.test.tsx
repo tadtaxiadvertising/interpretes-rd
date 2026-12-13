@@ -67,6 +67,45 @@ describe('Crear roleplay: selección y resumen simplificados', () => {
     expect(review.getByText('Envío de archivos al servidor')).toBeTruthy();
   });
 
+  it.each([0, 1])('informa las omisiones confirmadas (%i) sin ofrecer el listado como invitación', async (skipped) => {
+    const fetchSpy = vi.fn().mockImplementation(async (_url: string, init?: RequestInit) => ({
+      ok: true, status: 200,
+      json: async () => init?.method === 'POST'
+        ? { success: true, data: { bulk: true, createdCount: 2 - skipped, skippedCount: skipped, scenarioCount: 1 } }
+        : { success: true, data: { activeCount: 2, eligibleCount: 2, skippedCount: 0 } },
+    }));
+    vi.stubGlobal('fetch', fetchSpy);
+    render(<NewRoleplayForm interpreters={interpreters} candidates={candidates}
+      librarySource={{id:'fixture-template',fingerprint:'a'.repeat(64),audioKind:'legacy',
+        scenarios:[{title:'Consulta médica',durationLimitSec:120,scriptPrompt:null}]}} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Todos los intérpretes activos' }));
+    await screen.findByText(/Vista previa \(solo lectura\): 2 elegibles/);
+    fireEvent.click(screen.getByRole('button', { name: 'Asignar plantilla', exact: true }));
+    await screen.findByText('Roleplays creados correctamente');
+    expect(screen.getByText(new RegExp((2 - skipped) + ' sesiones creadas · ' + skipped + ' omitidas'))).toBeTruthy();
+    const notice = screen.queryByRole('region', { name: 'Resultado de asignación con omisiones' });
+    expect(Boolean(notice)).toBe(skipped > 0);
+    expect(screen.getByLabelText('Enlace al listado administrativo (no es una invitación)')).toBeTruthy();
+    expect(screen.queryByRole('link', { name: 'Consultar sesión creada' })).toBeNull();
+    expect(fetchSpy.mock.calls.filter(call => call[1]?.method === 'POST')).toHaveLength(1);
+  });
+
+  it('permite consultar una sesión individual confirmada sin repetir la creación', async () => {
+    const fetchSpy = vi.fn().mockResolvedValue({ok:true,status:200,
+      json:async()=>({success:true,data:{sessionId:'synthetic-session-101',inviteLink:'/roleplays/synthetic-session-101'}})});
+    vi.stubGlobal('fetch', fetchSpy);
+    render(<NewRoleplayForm interpreters={interpreters} candidates={candidates}
+      librarySource={{id:'fixture-template',fingerprint:'a'.repeat(64),audioKind:'legacy',
+        scenarios:[{title:'Consulta médica',durationLimitSec:120,scriptPrompt:null}]}} />);
+    fireEvent.change(screen.getByLabelText(/Destinatario ·/), { target: { value: '1' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Asignar plantilla', exact: true }));
+    await screen.findByText('¡Roleplay creado correctamente!');
+    expect(screen.getByRole('link', { name: 'Consultar sesión creada' }).getAttribute('href')).toBe('/admin/roleplays/synthetic-session-101');
+    expect(screen.getByLabelText('Enlace de invitación del participante')).toBeTruthy();
+    expect(screen.queryByRole('region', { name: 'Resultado de asignación con omisiones' })).toBeNull();
+    expect(fetchSpy).toHaveBeenCalledOnce();
+  });
+
   it('busca por identificador, conserva el destinatario al filtrar y no cambia una selección implícitamente', () => {
     render(<NewRoleplayForm interpreters={interpreters} candidates={candidates} />);
     const search = screen.getByRole('searchbox', { name: 'Buscar intérprete' });

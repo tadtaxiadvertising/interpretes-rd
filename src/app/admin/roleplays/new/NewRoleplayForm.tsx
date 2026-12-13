@@ -160,7 +160,7 @@ export default function NewRoleplayForm({ interpreters, candidates, initialCandi
   const [recoveryInputError, setRecoveryInputError] = useState<string | null>(null);
   const [referenceCopyNotice, setReferenceCopyNotice] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [success, setSuccess] = useState<{ link: string; participantName: string; summary?: string; sessionId?: string; topic?: StudioTopicSelection } | null>(null);
+  const [success, setSuccess] = useState<{ link: string; participantName: string; summary?: string; bulkResult?: { created: number; skipped: number; unavailable: number; scenarios: number }; sessionId?: string; topic?: StudioTopicSelection } | null>(null);
   const hasPendingDirectAttempt = directLocked && !success;
   const studioReturnHref = '/admin/roleplays/studio?return=assignment#studio-source';
   useEffect(() => {
@@ -887,6 +887,7 @@ export default function NewRoleplayForm({ interpreters, candidates, initialCandi
         setSuccess({
           link: `${window.location.origin}/admin/roleplays`,
           participantName: isCandidateBulk || participantType === 'selected-candidates' ? `${payload.createdCount} candidato(s)` : `${payload.createdCount} intérprete(s) activo(s)`,
+          bulkResult: { created: payload.createdCount!, skipped: payload.skippedCount!, unavailable: isCustomGroup ? payload.unavailableCount! : 0, scenarios: payload.scenarioCount! },
           summary: `${payload.createdCount} sesiones creadas · ${payload.skippedCount} omitidas${isCustomGroup ? ` · ${payload.unavailableCount} no disponibles de ${payload.requestedCount} seleccionados` : ''}. ${payload.scenarioCount} escenarios ${librarySource ? 'reutilizados desde la biblioteca' : 'subidos una vez y compartidos entre sesiones'}.`,
         });
       } else {
@@ -969,7 +970,7 @@ export default function NewRoleplayForm({ interpreters, candidates, initialCandi
         <p className="text-[var(--text-secondary)] mb-6">
           Creado para <span className="font-bold text-[var(--foreground)]">{success.participantName}</span>
         </p>
-        <p className="text-[var(--text-secondary)] mb-6">{librarySource?.scenarios.length ?? scenarios.length} escenarios configurados</p>
+        <p className="text-[var(--text-secondary)] mb-6">{success.bulkResult?.scenarios ?? librarySource?.scenarios.length ?? scenarios.length} escenarios configurados</p>
         {(participantType === 'candidate' || isCandidateBulk || participantType === 'selected-candidates') && (
           <div className="mb-4 rounded-xl border border-[var(--border)] bg-[var(--theme-surface-muted)] p-4 text-left text-sm">
             <p className="font-semibold text-[var(--foreground)]">Ejercicio preparado; acceso del candidato pendiente de comprobar</p>
@@ -978,6 +979,12 @@ export default function NewRoleplayForm({ interpreters, candidates, initialCandi
           </div>
         )}
         {success.summary && <p className="text-sm text-[var(--text-secondary)] mb-6">{success.summary}</p>}
+        {success.bulkResult && (success.bulkResult.skipped > 0 || success.bulkResult.unavailable > 0) && (
+          <section aria-label="Resultado de asignación con omisiones" className="mb-4 space-y-2 rounded-xl border border-[var(--border)] bg-[var(--theme-surface-muted)] p-4 text-left text-sm">
+            <h3 className="font-semibold text-[var(--theme-warning)]">No todos los destinatarios recibieron una nueva sesión</h3>
+            <p className="text-[var(--text-secondary)]">La creación de las sesiones indicadas está confirmada. Los destinatarios omitidos o no disponibles no deben considerarse nuevas asignaciones. Consulta las sesiones existentes y verifica la elegibilidad antes de repetir el grupo.</p>
+          </section>
+        )}
         {editorialTopicsEnabled && success.sessionId && success.topic && <PublishedRoleplayTopic sessionId={success.sessionId} selection={success.topic}/>}
         {transferredTopic && (!editorialTopicsEnabled || !success.sessionId) && <p className="mb-4 text-sm text-[var(--text-secondary)]">La sesión está creada. La categoría no se guardó automáticamente; puedes clasificarla en la biblioteca cuando esté habilitada la edición temática.</p>}
         {productionBackupWarning && <p role="status" className="mb-4 text-sm text-[var(--theme-warning)]">La creación está confirmada, pero el respaldo local cambió o no se pudo actualizar. Consulta las sesiones existentes antes de repetirla.</p>}
@@ -987,7 +994,8 @@ export default function NewRoleplayForm({ interpreters, candidates, initialCandi
           <p className="text-xs text-[var(--text-secondary)]">La grabación no se conserva al salir del editor. Una creación confirmada no implica que todos los destinatarios hayan recibido el ejercicio. Verifica el resultado antes de repetir una parte.</p>
         </section>}
         <div className="mb-6 p-4 bg-[var(--theme-surface-muted)] rounded-xl">
-          <input 
+          <label htmlFor="roleplay-result-link" className="mb-2 block text-sm font-semibold text-[var(--foreground)]">{success.bulkResult ? 'Enlace al listado administrativo (no es una invitación)' : 'Enlace de invitación del participante'}</label>
+          <input id="roleplay-result-link" 
             type="text" 
             value={success.link} 
             readOnly
@@ -1001,6 +1009,7 @@ export default function NewRoleplayForm({ interpreters, candidates, initialCandi
           >
             Copiar enlace
           </button>
+          {success.sessionId && <Link href={'/admin/roleplays/' + encodeURIComponent(success.sessionId)} prefetch={false} className="px-6 py-3 theme-action-secondary rounded-xl font-bold">Consultar sesión creada</Link>}
           {importedTransfer && <Link href={studioReturnHref} prefetch={false} className="px-6 py-3 theme-action-secondary rounded-xl font-bold">Volver a Audio Studio</Link>}
           <Link 
             href="/admin/roleplays"
