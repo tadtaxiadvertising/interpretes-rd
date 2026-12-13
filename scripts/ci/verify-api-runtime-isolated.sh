@@ -210,7 +210,7 @@ browser_version="$(node -p "require('./package-lock.json').packages['node_module
 browser_image="$(docker_local image inspect --format '{{.Id}}' "mcr.microsoft.com/playwright:v$browser_version-noble")"
 [[ "$browser_image" =~ ^sha256:[a-f0-9]{64}$ ]]
 [[ "$(docker_local image inspect --format '{{len .Config.Volumes}}' "$browser_image")" == 0 ]]
-timeout --kill-after=5s 600s docker --host unix:///var/run/docker.sock run --rm --pull=never \
+timeout --kill-after=5s 660s docker --host unix:///var/run/docker.sock run --rm --pull=never \
  --name "$browser_name" --network "container:$pg_name" --read-only --no-healthcheck \
  --user pwuser --workdir /fixture --shm-size=256m \
  --tmpfs /tmp:rw,nosuid,nodev,size=256m,mode=1777 \
@@ -402,8 +402,58 @@ wait_qa_phase 2
 [[ "$(query "SELECT count(*) FROM public.recruitment_events WHERE application_id='ci-browser-application-own'")" == 1 ]]
 [[ "$(query "SELECT count(*) FROM public.recruitment_candidates WHERE id=910001 AND result_roleplay IS NULL")" == 1 ]]
 echo 'CI administrative QA rejection: incomplete opening rubric left session, scores and recruitment unchanged.'
+# Inject a real SQL failure after the action has attempted the complete QA
+# writes and the application UPDATE. This exists ONLY in the disposable
+# network-none CI database. The trigger validates the in-transaction state,
+# then increments a nontransactional sequence as proof the fault was reached.
+docker_local exec -i "$pg_name" psql -X -q -v ON_ERROR_STOP=1 --single-transaction -f - -U postgres -d interpreters_e2e <<'SQL'
+CREATE SEQUENCE public.ci_qa_rollback_fault_reached START WITH 1;
+CREATE FUNCTION public.ci_qa_rollback_fault() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+  IF NEW.application_id = 'ci-browser-application-own' AND NEW.event_type::text = 'ROLEPLAY_PASSED' THEN
+    IF NOT EXISTS (
+      SELECT 1 FROM public.roleplay_sessions s
+      JOIN public.qa_scores q ON q.id=s.qa_score_id
+      JOIN public.roleplay_bilingual_opening_reviews r ON r.session_id=s.id
+      JOIN public.recruitment_candidates c ON c.id=s.recruitment_candidate_id
+      JOIN public.recruitment_applications a ON a.candidate_id=c.id
+      WHERE s.id='ci-browser-roleplay-own' AND s.status='EVALUATED'
+        AND s.evaluator_id='ci-browser-qa-user' AND r.reviewer_id=s.evaluator_id
+        AND q.total_score=86.5 AND c.result_roleplay=87
+        AND a.id=NEW.application_id AND a.status='INTERVIEW_PENDING' AND a.version=2
+    ) THEN
+      RAISE EXCEPTION 'CI rollback precondition not reached';
+    END IF;
+    PERFORM nextval('public.ci_qa_rollback_fault_reached');
+    RAISE EXCEPTION 'CI synthetic recruitment event failure';
+  END IF;
+  RETURN NEW;
+END;
+$$;
+CREATE TRIGGER ci_qa_rollback_fault BEFORE INSERT ON public.recruitment_events
+FOR EACH ROW EXECUTE FUNCTION public.ci_qa_rollback_fault();
+SQL
+[[ "$(query "SELECT is_called FROM public.ci_qa_rollback_fault_reached")" == f ]]
 qa_control POST 2
 wait_qa_phase 3
+[[ "$(query "SELECT last_value::text || ':' || is_called::text FROM public.ci_qa_rollback_fault_reached")" == 1:true ]]
+[[ "$(query "SELECT count(*) FROM public.roleplay_sessions WHERE id='ci-browser-roleplay-own' AND status='SUBMITTED' AND evaluator_id IS NULL AND qa_score_id IS NULL AND review_started_at IS NULL AND evaluated_at IS NULL AND submitted_at IS NOT NULL AND current_scenario_index=1")" == 1 ]]
+[[ "$(query "SELECT count(*) FROM public.qa_scores")" == 0 ]]
+[[ "$(query "SELECT count(*) FROM public.roleplay_bilingual_opening_reviews")" == 0 ]]
+[[ "$(query "SELECT count(*) FROM public.recruitment_candidates WHERE id=910001 AND result_roleplay IS NULL")" == 1 ]]
+[[ "$(query "SELECT count(*) FROM public.recruitment_applications WHERE id='ci-browser-application-own' AND status='ROLEPLAY_REVIEW' AND \"currentStep\"='ROLEPLAY_REVIEW' AND version=1 AND last_actor_id='910001'")" == 1 ]]
+[[ "$(query "SELECT count(*) FROM public.recruitment_events WHERE application_id IN ('ci-browser-application-own','ci-browser-application-other')")" == 1 ]]
+[[ "$(query "SELECT count(*) FROM public.recruitment_events WHERE application_id='ci-browser-application-own' AND event_type='ROLEPLAY_SUBMITTED'")" == 1 ]]
+[[ "$(query "SELECT count(*) FROM public.recruitment_applications WHERE id='ci-browser-application-other' AND status='ROLEPLAY_PENDING' AND version=0")" == 1 ]]
+[[ "$(query "SELECT count(*) FROM public.notifications WHERE title='Entrevista pendiente'")" == 0 ]]
+[[ "$(query "SELECT count(*) FROM public.roleplay_responses WHERE scenario_id='ci-browser-scenario-own' AND audio_status='READY' AND processed_audio_path='$processed_path' AND self_notes='CI synthetic assessment: review complete.'")" == 1 ]]
+[[ "$(query "SELECT count(*) FROM public.roleplay_bilingual_openings WHERE session_id='ci-browser-roleplay-own'")" == 1 ]]
+[[ "$(query "SELECT count(*) FROM public.roleplay_access WHERE session_id='ci-browser-roleplay-own' AND used_at IS NOT NULL")" == 1 ]]
+query "BEGIN; DROP TRIGGER ci_qa_rollback_fault ON public.recruitment_events; DROP FUNCTION public.ci_qa_rollback_fault(); DROP SEQUENCE public.ci_qa_rollback_fault_reached; COMMIT;"
+[[ "$(query "SELECT to_regclass('public.ci_qa_rollback_fault_reached') IS NULL")" == t ]]
+echo 'CI administrative QA rollback: fault reached after all tentative writes; no partial QA, interview event or notice; submitted audio preserved; trigger removed.'
+qa_control POST 3
+wait_qa_phase 4
 # Record only bounded synthetic counts/status, not form values or raw errors.
 echo "CI administrative QA committed state: evaluated=$(query "SELECT count(*) FROM public.roleplay_sessions WHERE id='ci-browser-roleplay-own' AND status='EVALUATED'") scores=$(query "SELECT count(*) FROM public.qa_scores") rubrics=$(query "SELECT count(*) FROM public.roleplay_bilingual_opening_reviews") interview=$(query "SELECT count(*) FROM public.recruitment_applications WHERE id='ci-browser-application-own' AND status='INTERVIEW_PENDING'")"
 qa_winner="$(query "SELECT evaluator_id FROM public.roleplay_sessions WHERE id='ci-browser-roleplay-own' AND status='EVALUATED' AND evaluated_at IS NOT NULL AND review_started_at IS NOT NULL")"
@@ -429,7 +479,7 @@ qa_id="$(query "SELECT qa_score_id FROM public.roleplay_sessions WHERE id='ci-br
 [[ "$(query "SELECT count(DISTINCT user_id) FROM public.notifications WHERE title='Entrevista pendiente' AND category='recruitment' AND link='/recruitment' AND user_id IN ('11111111-1111-4111-8111-111111111111','22222222-2222-4222-8222-222222222222')")" == 2 ]]
 echo 'CI administrative QA notifications: exactly one interview notice for each synthetic admin.'
 echo 'CI administrative QA race: one winning evaluator consistent across session, score, rubric and interview transition.'
-qa_control POST 3
+qa_control POST 4
 wait "$browser_pid"
 browser_pid=""
 query "BEGIN; DELETE FROM public.roleplay_sessions WHERE id IN ('ci-browser-roleplay-own','ci-browser-roleplay-foreign'); DELETE FROM public.qa_scores WHERE id=$qa_id; DELETE FROM public.recruitment_candidates WHERE id IN (910001,910002); DELETE FROM public.notifications WHERE user_id IN ('11111111-1111-4111-8111-111111111111','22222222-2222-4222-8222-222222222222'); DELETE FROM public.user_profiles WHERE id IN ('11111111-1111-4111-8111-111111111111','22222222-2222-4222-8222-222222222222'); DELETE FROM public.rbac_users WHERE id IN ('ci-browser-user','ci-browser-candidate-user','ci-browser-qa-user','ci-browser-qa-other-user'); COMMIT;"
