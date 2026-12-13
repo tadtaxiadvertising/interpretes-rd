@@ -637,3 +637,54 @@ test.describe('guided final quality return',()=>{
     });
   }
 });
+
+
+test.describe('guided finalization resume',()=>{
+  for(const width of [390,1280]){
+    test('prioritizes pending quality on reentry and preserves the clean preparation step at '+width+'px',async({page,context})=>{
+      const blocked:string[]=[];
+      await context.route('**/*',route=>{
+        const url=new URL(route.request().url());
+        if(url.origin==='http://127.0.0.1:4178'&&!url.pathname.startsWith('/api/'))return route.continue();
+        blocked.push(url.pathname);return route.abort();
+      });
+      await page.setViewportSize({width,height:844});
+      await page.emulateMedia({reducedMotion:'reduce'});
+      await page.goto('/editor.html');
+      await page.locator('#studio-audio').setInputFiles({name:'synthetic.wav',mimeType:'audio/wav',buffer:wav()});
+      await page.getByRole('button',{name:'Continuar a transcripción',exact:true}).click();
+      await page.locator('#studio-transcript').setInputFiles({name:'synthetic.srt',mimeType:'application/x-subrip',buffer:srt});
+      const nav=page.getByRole('navigation',{name:'Etapas del flujo guiado'});
+      const stages=nav.getByRole('list',{name:'Mapa de etapas'}).getByRole('button');
+      const finalNav=page.getByRole('navigation',{name:'Etapas de finalización'});
+      const profile=page.getByRole('group',{name:/Perfil de intervención /});
+      const confirmations=page.getByRole('status',{name:'Confirmaciones editoriales'});
+      await profile.getByRole('button',{name:'Cliente · EN',exact:true}).click();
+      await page.getByRole('button',{name:'Confirmar y avanzar'}).click();
+      await expect(confirmations).toContainText('1/3');
+      await stages.nth(3).click();
+      await finalNav.getByRole('button',{name:'Siguiente: Preparación'}).click();
+      await expect(finalNav.getByRole('button',{name:/2. Preparación/})).toHaveAttribute('aria-current','step');
+      await stages.nth(2).click();
+      await expect(confirmations).toContainText('1/3');
+      await stages.nth(3).click();
+      await expect(finalNav.getByRole('button',{name:/1. Calidad/})).toHaveAttribute('aria-current','step');
+      await expect(page.getByRole('region',{name:'Calidad antes de publicar'})).toBeVisible();
+      await stages.nth(2).click();
+      await profile.getByRole('button',{name:'Hispanohablante · ES',exact:true}).click();
+      await page.getByRole('button',{name:'Confirmar y avanzar'}).click();
+      await profile.getByRole('button',{name:'Intérprete original — excluir',exact:true}).click();
+      await profile.getByRole('button',{name:'Español',exact:true}).click();
+      await page.getByRole('button',{name:'Excluir y avanzar'}).click();
+      await expect(confirmations).toContainText('2/2');
+      await page.getByRole('button',{name:'Revisión completa · Ir a finalizar'}).click();
+      await finalNav.getByRole('button',{name:'Siguiente: Preparación'}).click();
+      await stages.nth(2).click();
+      await expect(confirmations).toContainText('2/2');
+      await page.getByRole('button',{name:'Revisión completa · Ir a finalizar'}).click();
+      await expect(finalNav.getByRole('button',{name:/2. Preparación/})).toHaveAttribute('aria-current','step');
+      await expect(finalNav.getByRole('button',{name:/3. Asignación/})).toBeDisabled();
+      expect(blocked).toHaveLength(0);
+    });
+  }
+});
