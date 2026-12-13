@@ -137,6 +137,9 @@ test.describe('complete isolated editor',()=>{
         await page.evaluate(t=>window.mountEditorAssignment(t),token);
         const recovery=page.getByRole('region',{name:'Recuperación de transferencia de Audio Studio'});
         await expect(recovery).toBeVisible();
+        await expect(page.getByRole('button',{name:'Activar vista guiada de asignación'})).toBeVisible();
+        await expect(page.locator('#roleplay-assignment-recipient')).toBeVisible();
+        await expect(page.locator('#roleplay-assignment-review')).toBeVisible();
         await expect(recovery).toContainText('Transferencia no recuperable en esta pestaña');
         await expect(recovery).toContainText('no sobrevive a una recarga');
         await expect(recovery).toContainText('Consulta las sesiones existentes antes de repetir una asignación');
@@ -195,7 +198,16 @@ test.describe('complete isolated editor',()=>{
       }
       // Mount the real receiving form within the same browser document.
       await page.evaluate(({token,keyed})=>window.mountEditorAssignment(token,keyed),{token,keyed:keyedMode});
+      const initialNavigation=page.getByRole('navigation',{name:'Etapas de asignación'});
+      await expect(initialNavigation.getByText('Transferencia de Audio Studio verificada. Revisa los escenarios antes de crear.')).toBeVisible();
+      await expect(initialNavigation.getByRole('button',{name:/1\. Destinatario/})).toHaveAttribute('aria-current','step');
+      await expect(page.locator('#roleplay-assignment-recipient')).toBeVisible();
+      await expect(page.locator('#roleplay-assignment-package')).toBeHidden();
+      await expect(page.locator('#roleplay-assignment-review')).toBeHidden();
+      await expect(page.getByRole('button',{name:'Crear roleplay',exact:true})).toHaveCount(0);
+      await initialNavigation.getByRole('button',{name:'Vista completa de asignación'}).tap();
       await expect(page.getByText('Paquete de Audio Studio verificado. Selecciona el destinatario y revisa los escenarios antes de crear.')).toBeVisible();
+      await expect(initialNavigation.getByRole('button',{name:'Activar vista guiada de asignación'})).toBeVisible();
       const summary=page.getByRole('region',{name:'Resumen de asignación'});
       await expect(summary).toContainText('Sin seleccionar');
       await expect(summary).toContainText('2 de 2');
