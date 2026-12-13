@@ -393,8 +393,9 @@ wait_qa_phase 2
 [[ "$(query "SELECT count(*) FROM public.recruitment_candidates WHERE id=910001 AND result_roleplay IS NULL")" == 1 ]]
 echo 'CI administrative QA rejection: incomplete opening rubric left session, scores and recruitment unchanged.'
 qa_control POST 2
-wait "$browser_pid"
-browser_pid=""
+wait_qa_phase 3
+# Record only bounded synthetic counts/status, not form values or raw errors.
+echo "CI administrative QA committed state: evaluated=$(query "SELECT count(*) FROM public.roleplay_sessions WHERE id='ci-browser-roleplay-own' AND status='EVALUATED'") scores=$(query "SELECT count(*) FROM public.qa_scores") rubrics=$(query "SELECT count(*) FROM public.roleplay_bilingual_opening_reviews") interview=$(query "SELECT count(*) FROM public.recruitment_applications WHERE id='ci-browser-application-own' AND status='INTERVIEW_PENDING'")"
 qa_id="$(query "SELECT qa_score_id FROM public.roleplay_sessions WHERE id='ci-browser-roleplay-own' AND status='EVALUATED' AND evaluator_id='ci-browser-qa-user' AND evaluated_at IS NOT NULL AND review_started_at IS NOT NULL")"
 [[ "$qa_id" =~ ^[0-9]+$ ]]
 [[ "$(query "SELECT count(*) FROM public.qa_scores WHERE id=$qa_id AND auditor='ci-browser-qa@example.test' AND interpreter_id IS NULL AND protocol_score=8 AND interpretation_score=9 AND language_score=9 AND service_score=10 AND technical_score=8 AND total_score=86.5 AND critical_error=false AND comentarios='CI synthetic QA: independent clinical review.' AND accion_requerida='Ninguna'")" == 1 ]]
@@ -407,6 +408,9 @@ qa_id="$(query "SELECT qa_score_id FROM public.roleplay_sessions WHERE id='ci-br
 [[ "$(query "SELECT count(*) FROM public.recruitment_events WHERE application_id IN ('ci-browser-application-own','ci-browser-application-other')")" == 2 ]]
 [[ "$(query "SELECT count(*) FROM public.recruitment_applications WHERE id='ci-browser-application-other' AND status='ROLEPLAY_PENDING' AND version=0")" == 1 ]]
 echo 'CI administrative QA: one score, one independent opening rubric, candidate result and one interview transition verified.'
+qa_control POST 3
+wait "$browser_pid"
+browser_pid=""
 query "BEGIN; DELETE FROM public.roleplay_sessions WHERE id IN ('ci-browser-roleplay-own','ci-browser-roleplay-foreign'); DELETE FROM public.qa_scores WHERE id=$qa_id; DELETE FROM public.recruitment_candidates WHERE id IN (910001,910002); DELETE FROM public.notifications WHERE user_id='11111111-1111-4111-8111-111111111111'; DELETE FROM public.user_profiles WHERE id='11111111-1111-4111-8111-111111111111'; DELETE FROM public.rbac_users WHERE id IN ('ci-browser-user','ci-browser-candidate-user','ci-browser-qa-user'); COMMIT;"
 [[ "$(query "SELECT count(*) FROM public.qa_scores")" == 0 ]]
 [[ "$(query "SELECT count(*) FROM public.roleplay_bilingual_opening_reviews")" == 0 ]]
