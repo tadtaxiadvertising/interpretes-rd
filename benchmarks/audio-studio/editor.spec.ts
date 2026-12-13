@@ -215,7 +215,7 @@ test.describe('complete isolated editor',()=>{
       await expect(summary).toContainText('Intérprete de prueba · Intérprete');
       await expect(summary).toContainText('2 de 2');
       await expect(page.getByRole('button',{name:'Revisar destinatario',exact:true})).toBeVisible();
-      await expect(assignmentNav.getByRole('button',{name:/1\. Destinatario/})).toContainText('Destinatario seleccionado');
+      await expect(assignmentNav.getByRole('button',{name:/1\. Destinatario/})).toContainText('Selección individual lista');
       await assignmentNav.getByRole('button',{name:/1\. Destinatario/}).tap();
       await expect(page.getByRole('heading',{name:'¿A quién se asignará?'})).toBeFocused();
       await page.getByRole('button',{name:'Ir a paquete y escenarios',exact:true}).tap();
