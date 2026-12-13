@@ -47,6 +47,7 @@ const uploadToken='ci-synthetic-one-object-upload';
 const playbackToken='ci-synthetic-one-object-playback';
 let authorizedPath,storedBytes,uploadSigns=0,uploads=0,infos=0,confirmationSigns=0,readSigns=0;
 let lostUploadReplies=0;
+let openingPath, openingBytes, openingSigns=0, openingUploads=0, openingReadSigns=0, openingReads=0, openingBucketChecks=0;
 let infoMode='absent', rejectedInfos=0, rejectionReady=0, rejectionReleased=0;
 const workerKey='ci-synthetic-browser-worker-key';
 let conversionReady=false,committed=false,processedPath,processedBytes,workerReads=0,workerWrites=0,mp3Signs=0,mp3Reads=0;
@@ -163,6 +164,55 @@ const fixture=createServer(async(req,res)=>{
       forwardFrontend(req,res);return;
     }
     res.setHeader('content-type','application/json');
+    const openingBucket='roleplay-opening-private';
+    if(req.method==='GET'&&url.pathname==='/storage/v1/bucket/'+openingBucket){
+      requireService(req);openingBucketChecks++;
+      res.writeHead(200).end(JSON.stringify({id:openingBucket,name:openingBucket,public:false,
+        file_size_limit:15*1024*1024,allowed_mime_types:['audio/webm','audio/mp4','audio/ogg','audio/mpeg']}));return;
+    }
+    const openingSign='/storage/v1/object/upload/sign/'+openingBucket+'/';
+    const openingPlay='/storage/v1/object/sign/'+openingBucket+'/';
+    const openingUploadToken='ci-synthetic-opening-upload';
+    const openingPlaybackToken='ci-synthetic-opening-read';
+    if(url.pathname.startsWith(openingSign)){
+      const path=url.pathname.slice(openingSign.length);
+      assert.match(path,/^openings\/ci-browser-roleplay-own\/[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}\.webm$/);
+      if(req.method==='POST'){
+        requireService(req);assert.equal(openingPath,undefined);assert.notEqual(req.headers['x-upsert'],'true');
+        await bodyBytes(req,8192);openingPath=path;openingSigns++;
+        res.writeHead(200).end(JSON.stringify({url:'/object/upload/sign/'+openingBucket+'/'+path+'?token='+openingUploadToken}));return;
+      }
+      if(req.method==='PUT'){
+        assert.equal(path,openingPath);assert.equal(url.searchParams.get('token'),openingUploadToken);
+        assert.equal(req.headers.apikey,anon);assert.equal(req.headers['x-upsert'],'false');
+        assert.equal(openingBytes,undefined);
+        const raw=await bodyBytes(req,2*1024*1024);
+        if((req.headers['content-type']??'').startsWith('multipart/form-data;')){
+          const form=await new Request(origin,{method:'POST',headers:{'content-type':req.headers['content-type']},body:raw}).formData();
+          const files=[...form.values()].filter(value=>value instanceof Blob);
+          assert.equal(files.length,1);openingBytes=Buffer.from(await files[0].arrayBuffer());
+        }else{
+          assert.match(req.headers['content-type']??'',/^audio\/webm(?:;.*)?$/);openingBytes=raw;
+        }
+        assert.ok(openingBytes.length>100);assert.equal(openingBytes.subarray(0,4).toString('hex'),'1a45dfa3');
+        openingUploads++;
+        res.writeHead(200).end(JSON.stringify({Key:openingBucket+'/'+path}));return;
+      }
+    }
+    if(url.pathname.startsWith(openingPlay)){
+      const path=url.pathname.slice(openingPlay.length);
+      assert.equal(path,openingPath);assert.ok(openingBytes);
+      if(req.method==='POST'){
+        requireService(req);
+        assert.deepEqual(JSON.parse((await bodyBytes(req,8192)).toString()),{expiresIn:120});
+        openingReadSigns++;
+        res.writeHead(200).end(JSON.stringify({signedURL:'/object/sign/'+openingBucket+'/'+path+'?token='+openingPlaybackToken}));return;
+      }
+      if(req.method==='GET'){
+        assert.equal(url.searchParams.get('token'),openingPlaybackToken);openingReads++;
+        res.writeHead(200,{'content-type':'audio/webm','content-length':String(openingBytes.length),'cache-control':'no-store'}).end(openingBytes);return;
+      }
+    }
     const storage='/storage/v1/object/';
     if(url.pathname.startsWith(storage)){
       const relative=url.pathname.slice(storage.length);
@@ -440,7 +490,7 @@ try{
   await start(foreignToken,403);
   assert.equal((await roleplayCookies()).length,0);
   const started=await start(ownToken,200);
-  assert.deepEqual(started.data,{sessionId:ownSession,baseAudioUrl:ownAudio});
+  assert.deepEqual(started.data,{sessionId:ownSession,baseAudioUrl:null});
   const bound=await roleplayCookies();
   assert.equal(bound.length,1);
   assert.equal(bound[0].value,ownSession);
@@ -454,12 +504,14 @@ try{
   const detail=(await read(ownSession,200)).data;
   assert.equal(detail.id,ownSession);
   assert.equal(detail.status,'STARTED');
-  assert.equal(detail.baseAudioUrl,ownAudio);
+  assert.equal(detail.baseAudioUrl,null);
+  assert.equal(detail.openingPlaybackLocked,true);
   assert.equal(detail.scenarios.length,1);
   const scenario=detail.scenarios[0];
   assert.equal(scenario.id,'ci-browser-scenario-own');
-  assert.equal(scenario.baseAudioUrl,ownAudio);
-  assert.equal(scenario.interpretationDirection,'en-es');
+  assert.equal(scenario.baseAudioUrl,'');
+  assert.equal(scenario.scriptPrompt,null);
+  assert.equal(scenario.interpretationDirection,undefined);
   assert.deepEqual(scenario.responses,[]);
   for(const key of ['expectedKeys','studioTurn','studioSpeaker','studioLanguage','sourceStartSec','sourceEndSec']){
     assert.ok(!Object.hasOwn(scenario,key),'Private evaluator field exposed');
@@ -477,7 +529,29 @@ try{
   assert.ok(csp.split(';').some(d=>d.trim().startsWith("connect-src 'self'")),
     'The compiled connection policy must remain present');
   await context.grantPermissions(['microphone'],{origin:mediaOrigin});
+  await heading('Protocolo de apertura bilingüe');
+  assert.equal(await page.getByRole('heading',{name:'Synthetic scenario',exact:true}).count(),0);
+  assert.equal(baseReads,0);
+  assert.deepEqual((await roleplayRequest('/api/roleplay/session/'+ownSession+'/opening','GET',undefined,200)).data,{state:'pending'});
+  await roleplayRequest('/api/roleplay/session/'+foreignSession+'/opening','GET',undefined,403);
+  // Real opening recorder, upload SDK, private bucket metadata, FFmpeg
+  // verification and reservation/confirmation transaction.
+  await beginRecording();
+  await page.getByText('00:01',{exact:true}).waitFor({state:'visible'});
+  await page.getByRole('button',{name:'Detener Grabación',exact:true}).click();
+  await verifyPreview();
+  await page.getByRole('button',{name:'Guardar y Continuar',exact:true}).click();
   await heading('Synthetic scenario');
+  assert.equal(openingSigns,1);assert.equal(openingUploads,1);
+  assert.equal(openingReadSigns,1);assert.equal(openingReads,1);
+  assert.equal(openingBucketChecks,2);
+  const unlocked=(await read(ownSession,200)).data;
+  assert.equal(unlocked.openingPlaybackLocked,undefined);
+  assert.equal(unlocked.baseAudioUrl,ownAudio);
+  assert.equal(unlocked.scenarios[0].baseAudioUrl,ownAudio);
+  assert.equal(unlocked.scenarios[0].interpretationDirection,'en-es');
+  assert.deepEqual(unlocked.scenarios[0].responses,[]);
+  console.log('CI bilingual opening: clinical audio locked before real recorded opening, unlocked after private upload and server decode.');
   console.log('CI browser media: exercise loaded, microphone permission scoped to actual origin.');
   const gate=page.getByRole('button',{name:'Escucha el audio completo para continuar',exact:true});
   await gate.waitFor({state:'visible'});
@@ -647,7 +721,8 @@ try{
   await page.getByRole('button',{name:'Recuperar grabación',exact:true}).click();
   await heading('Autoevaluación');
   assert.equal(await page.evaluate(()=>sessionStorage.getItem('roleplay-upload-recovery-v1')),null);
-  console.log('CI browser reload recovery: scoped metadata only, explicit recovery after reload, same object and cleared hint.');
+  assert.equal(openingSigns,1);assert.equal(openingUploads,1);assert.equal(openingReads,1);
+  console.log('CI browser reload recovery: scoped metadata only, explicit recovery after bilingual opening refresh, same object and cleared hint.');
   assert.equal(confirmationRequests,3);
   assert.equal(uploadSigns,1);
   assert.equal(uploads,1);
@@ -810,6 +885,7 @@ try{
   assert.equal(await page.getByRole('button',{name:'Enviar para Evaluación QA',exact:true}).count(),0);
   assert.equal(await page.getByRole('button',{name:'Comenzar Grabación',exact:true}).count(),0);
   assert.equal(uploadSigns,1);assert.equal(uploads,1);assert.equal(confirmationSigns,1);
+  assert.equal(openingSigns,1);assert.equal(openingUploads,1);assert.equal(openingReadSigns,1);assert.equal(openingReads,1);
   console.log('CI browser submission: five saved criteria, persisted review stage, explicit submission, candidate portal and terminal receipt verified.');
   await page.goto(origin+'/login?ci=media-complete',{waitUntil:'domcontentloaded'});
 

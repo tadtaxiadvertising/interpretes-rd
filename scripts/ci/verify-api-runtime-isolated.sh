@@ -105,8 +105,9 @@ SQL
 # Run the actual Next standalone entrypoint in the same private namespace.
 # Readiness probes execute inside this container, never on the host network.
 start_frontend() {
- local auth_origin="$1"
+ local auth_origin="$1" opening=false
  [[ "$auth_origin" == http://127.0.0.1:3000 || "$auth_origin" == http://127.0.0.1:18081 ]] || return 78
+ if [[ "$auth_origin" == http://127.0.0.1:18081 ]]; then opening=true; fi
 docker_local run --detach --pull=never --name "$frontend_name" \
  --network "container:$pg_name" --read-only --no-healthcheck \
  --tmpfs /tmp:rw,nosuid,nodev,size=32m,mode=1777 \
@@ -119,6 +120,7 @@ docker_local run --detach --pull=never --name "$frontend_name" \
  -e AUTH_SECRET=synthetic-next-auth-ci-only-not-production-2026 \
  -e ENCRYPTION_KEY=0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef \
  -e AUTH_URL="$auth_origin" -e NEXTAUTH_URL="$auth_origin" \
+ -e ROLEPLAY_BILINGUAL_OPENING_API_ENABLED="$opening" -e ROLEPLAY_BILINGUAL_OPENING_UI_ENABLED="$opening" \
  -e NEXT_TELEMETRY_DISABLED=1 "$frontend_image" >/dev/null
 frontend_created=true
 [[ "$(docker_local inspect --format '{{.Image}}' "$frontend_name")" == "$frontend_image" ]]
@@ -168,6 +170,10 @@ echo 'CI joint frontend, API and worker: shared loopback and final audio state v
 # modifying the compiled policy or using an external origin.
 docker_local rm -f -v "$frontend_name" >/dev/null
 frontend_created=false
+# Apply reviewed staged SQL only to the disposable network-none clone.
+[[ "$(query "SELECT to_regclass('public.roleplay_bilingual_openings') IS NULL")" == t ]]
+docker_local exec -i "$pg_name" psql -X -q -v ON_ERROR_STOP=1 -U postgres -d interpreters_e2e < docs/operations/staged-sql/roleplay-bilingual-openings.sql
+[[ "$(query "SELECT count(*) FROM public.roleplay_bilingual_openings")" == 0 ]]
 start_frontend http://127.0.0.1:18081
 
 [[ "$(query "SELECT count(*) FROM public.rbac_users")" == 0 ]]
@@ -186,9 +192,9 @@ UPDATE public.recruitment_applications SET status='ROLEPLAY_IN_PROGRESS',"curren
  WHERE id='ci-browser-application-own';
 UPDATE public.recruitment_applications SET status='ROLEPLAY_PENDING',"currentStep"='ROLEPLAY'
  WHERE id='ci-browser-application-other';
-INSERT INTO public.roleplay_sessions(id,recruitment_candidate_id,base_audio_url,status,updated_at) VALUES
- ('ci-browser-roleplay-own',910001,'https://kzbkygppplknynrwmtmf.supabase.co/__ci_synthetic__/base.wav','INVITED',now()),
- ('ci-browser-roleplay-foreign',910002,'https://audio.example.test/ci-foreign.webm','INVITED',now());
+INSERT INTO public.roleplay_sessions(id,recruitment_candidate_id,base_audio_url,status,updated_at,requires_bilingual_opening) VALUES
+ ('ci-browser-roleplay-own',910001,'https://kzbkygppplknynrwmtmf.supabase.co/__ci_synthetic__/base.wav','INVITED',now(),true),
+ ('ci-browser-roleplay-foreign',910002,'https://audio.example.test/ci-foreign.webm','INVITED',now(),true);
 INSERT INTO public.roleplay_scenarios(id,session_id,"order",title,base_audio_url,expected_keys,studio_language,studio_turn,studio_speaker,source_start_sec,source_end_sec) VALUES
  ('ci-browser-scenario-own','ci-browser-roleplay-own',1,'Synthetic scenario','https://kzbkygppplknynrwmtmf.supabase.co/__ci_synthetic__/base.wav',ARRAY['ci-private-evaluator-key'],'en',1,'Synthetic speaker',0,1),
  ('ci-browser-scenario-foreign','ci-browser-roleplay-foreign',1,'Other synthetic scenario','https://audio.example.test/ci-foreign.webm',ARRAY['ci-foreign-evaluator-key'],'en',1,'Synthetic speaker',0,1);
@@ -258,6 +264,10 @@ for _ in $(seq 1 150); do
  sleep 1
 done
 [[ "$conversion_ready" == true ]]
+[[ "$(query "SELECT count(*) FROM public.roleplay_bilingual_openings o JOIN public.roleplay_bilingual_opening_reservations r ON r.session_id=o.session_id AND r.source_audio_path=o.source_audio_path JOIN public.roleplay_sessions s ON s.id=o.session_id WHERE o.session_id='ci-browser-roleplay-own' AND s.requires_bilingual_opening AND o.duration_sec BETWEEN 1 AND 10 AND o.confirmed_at IS NOT NULL AND r.verification_id IS NOT NULL")" == 1 ]]
+[[ "$(query "SELECT count(*) FROM public.roleplay_bilingual_openings")" == 1 ]]
+[[ "$(query "SELECT count(*) FROM public.roleplay_bilingual_opening_reservations")" == 1 ]]
+echo 'CI bilingual opening: one decoded opening, matching reservation and no foreign opening.'
 [[ "$(query "SELECT count(*) FROM public.roleplay_responses r JOIN public.roleplay_audio_jobs j ON j.scenario_id=r.scenario_id AND j.source_audio_path=r.source_audio_path WHERE r.scenario_id='ci-browser-scenario-own' AND r.audio_status='UPLOADED' AND r.duration_sec=3 AND r.processed_audio_path IS NULL AND j.status='PENDING' AND j.attempts=0 AND j.locked_by IS NULL")" == 1 ]]
 [[ "$(query "SELECT count(*) FROM public.roleplay_audio_jobs WHERE status <> 'COMPLETED'")" == 1 ]]
 docker_local run --detach --pull=never --name "$worker_name" \
@@ -351,6 +361,8 @@ query "BEGIN; DELETE FROM public.roleplay_sessions WHERE id IN ('ci-browser-role
 [[ "$(query "SELECT count(*) FROM public.recruitment_applications WHERE id IN ('ci-browser-application-own','ci-browser-application-other')")" == 0 ]]
 [[ "$(query "SELECT count(*) FROM public.recruitment_events WHERE application_id IN ('ci-browser-application-own','ci-browser-application-other')")" == 0 ]]
 [[ "$(query "SELECT count(*) FROM public.roleplay_access WHERE id IN ('ci-browser-access-own','ci-browser-access-foreign')")" == 0 ]]
+[[ "$(query "SELECT count(*) FROM public.roleplay_bilingual_openings")" == 0 ]]
+[[ "$(query "SELECT count(*) FROM public.roleplay_bilingual_opening_reservations")" == 0 ]]
 echo 'CI roleplay entry: own audio READY, assessment persisted, invitation consumed at submission, one review event; foreign invitation unchanged; fixtures removed.'
 [[ "$(query "SELECT count(*) FROM public.rbac_users")" == 0 ]]
 [[ "$(query "SELECT count(*) FROM public.roleplay_audio_jobs")" == 1 ]]
