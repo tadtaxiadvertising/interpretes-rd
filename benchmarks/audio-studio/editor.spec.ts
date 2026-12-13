@@ -396,3 +396,59 @@ test.describe('guided dock inside mobile administrative scroll viewport',()=>{
     });
   }
 });
+
+
+test.describe('guided stage map responds to available editor width',()=>{
+  for(const width of [320,390,1280]){
+    test('keeps compact route labels and accessible details at '+width+'px',async({page,context})=>{
+      const blocked:string[]=[];
+      await context.route('**/*',route=>{
+        const url=new URL(route.request().url());
+        if(url.origin==='http://127.0.0.1:4178'&&!url.pathname.startsWith('/api/'))return route.continue();
+        blocked.push(url.pathname);return route.abort();
+      });
+      await page.setViewportSize({width,height:844});
+      await page.emulateMedia({reducedMotion:'reduce'});
+      await page.goto('/editor.html');
+      const nav=page.getByRole('navigation',{name:'Etapas del flujo guiado'});
+      const map=nav.getByRole('list',{name:'Mapa de etapas'});
+      const stages=map.getByRole('button');
+      await expect(stages).toHaveCount(4);
+      await expect(stages.nth(0)).toHaveAccessibleName(/Grabación.*Selecciona audio o video/);
+      await expect(stages.nth(1)).toHaveAccessibleName(/Transcripción.*Importa subtítulos o usa cortes manuales.*Opcional/);
+      const secondary=stages.nth(1).getByText('Importa subtítulos o usa cortes manuales',{exact:true});
+      await expect(secondary).toHaveCSS('position',width<600?'absolute':'static');
+      await expect(nav.getByRole('heading',{name:'1. Grabación',exact:true})).toBeVisible();
+      await expect(nav.getByText('Selecciona audio o video',{exact:true}).last()).toBeVisible();
+      const bounds=await map.boundingBox();
+      expect(bounds).not.toBeNull();
+      if(width<600)expect(bounds!.height).toBeLessThanOrEqual(140);
+      for(const stage of await stages.all()){
+        const box=await stage.boundingBox();
+        expect(box).not.toBeNull();
+        expect(box!.height).toBeGreaterThanOrEqual(44);
+        expect(box!.width).toBeGreaterThanOrEqual(44);
+        expect(box!.x).toBeGreaterThanOrEqual(0);
+        expect(box!.x+box!.width).toBeLessThanOrEqual(width+1);
+      }
+      await page.locator('#studio-audio').setInputFiles({name:'synthetic.wav',mimeType:'audio/wav',buffer:wav()});
+      await expect(stages.nth(1)).toBeEnabled();
+      await stages.nth(1).click();
+      const title=nav.getByRole('heading',{name:'2. Transcripción',exact:true});
+      await expect(title).toBeFocused();
+      await expect(stages.nth(1)).toHaveAttribute('aria-current','step');
+      await expect(nav.getByRole('progressbar')).toHaveAttribute('aria-valuenow','2');
+      await expect(title.locator('..')).toHaveCSS('animation-name','none');
+      // A desktop-width viewport with constrained editor content must
+      // compact too; this exercises container queries, not just media queries.
+      if(width===1280){
+        await page.locator('#root').evaluate(el=>{el.style.maxWidth='500px';});
+        await expect(secondary).toHaveCSS('position','absolute');
+        await page.locator('#root').evaluate(el=>{el.style.maxWidth='';});
+        await expect(secondary).toHaveCSS('position','static');
+      }
+      expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBeLessThanOrEqual(width+1);
+      expect(blocked).toHaveLength(0);
+    });
+  }
+});
