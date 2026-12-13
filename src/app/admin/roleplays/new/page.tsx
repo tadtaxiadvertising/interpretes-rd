@@ -165,6 +165,7 @@ export default async function NewRoleplayPage({
           <NewRoleplayForm interpreters={interpreters} candidates={candidates}
             initialCandidateId={initialCandidateId} librarySource={librarySource} libraryReturnHref={libraryReturnHref}
             studioTransfer={!sourceSessionId && typeof studioTransfer === 'string' && /^[a-zA-Z0-9-]{1,80}$/.test(studioTransfer) ? studioTransfer : undefined}
+            preferGuidedStudioTransfer
             editorialTopicsEnabled={process.env.ROLEPLAY_LIBRARY_EDITORIAL_TOPICS_ENABLED === 'true'}
             customGroupPublicationEnabled={process.env.ROLEPLAY_CUSTOM_GROUP_PUBLICATION_ENABLED === 'true'}
             openingAssignmentEnabled={openingAssignmentEnabled()}
