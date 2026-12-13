@@ -77,7 +77,7 @@ describe('Interpreter directory themes', () => {
     });
   });
 
-  it.each(['2025-13', 'bad', '9999-01', ['2025-12', '2025-11']])('falls back to the current Dominican month for invalid input %j', async month => {
+  it.each([{ month: '2025-13' }, { month: 'bad' }, { month: '9999-01' }, { month: ['2025-12', '2025-11'] }])('falls back to the current Dominican month for invalid input %j', async ({ month }) => {
     m.listInterpreters.mockResolvedValue(directoryFixture);
     const { getMonthBounds } = await import('@/lib/interpreter-metrics');
     const { startOfMonth, endOfMonth } = getMonthBounds();
