@@ -2954,7 +2954,13 @@ export default function RoleplayStudioPage() {
     if (!workspaceActive && wasWorkspaceActive.current) workspaceEnter.current?.focus({ preventScroll: true });
     wasWorkspaceActive.current = workspaceActive;
   }, [workspaceActive]);
+  // Re-enter quality when the project still needs editorial attention.
+  // This is navigation only; explicit preparation and package validity are unchanged.
+  const resumeFinalization = () => {
+    if (issueTurns.length || readyUnconfirmedCount || reviewCues.length) setGuidedFinalStep('quality');
+  };
   const openFinalization = () => {
+    if (activeGuideStage !== null && !guidedFinalizing) resumeFinalization();
     revealGuidedStage('finish');
     stopPreview();
     stopPairPreview();
@@ -3030,6 +3036,7 @@ export default function RoleplayStudioPage() {
     stopPairPreview();
     pauseEditorialAudio();
     setWorkspaceTab(stage === 'finish' ? 'finish' : 'edit');
+    if (stage === 'finish') resumeFinalization();
     if (stage === 'edit') setFocusMode(true);
     requestGuideFocus.current = true;
     setGuidedStage(stage);
