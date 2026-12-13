@@ -297,7 +297,7 @@ export default function NewRoleplayForm({ interpreters, candidates, initialCandi
   // These labels describe local input readiness, not publication eligibility.
   const recipientReviewDetail = isCustomGroup ? (customReady ? 'Grupo verificado' : 'Verificar grupo') : isBulk
     ? (eligibility && !eligibilityLoading ? `${eligibility.eligibleCount} elegibles en última consulta` : 'Consultar elegibilidad')
-    : selectedParticipant ? 'Destinatario seleccionado' : 'Elegir destinatario';
+    : selectedParticipant ? 'Selección individual lista' : 'Elegir destinatario';
   const reviewNavigationBlocked = isCreating || isImporting || directLocked || keyedStatus !== null || submissionUncertain;
   // Preview only; never materialize file bytes and never replace server limits.
   const selectedAudioBytes = librarySource ? 0 :
