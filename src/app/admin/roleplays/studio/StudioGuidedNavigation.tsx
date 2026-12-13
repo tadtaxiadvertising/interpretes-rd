@@ -22,7 +22,7 @@ export function StudioGuidedNavigation({steps,active,recommended,disabled,blocke
   const previous=steps[index-1],next=steps[index+1];
   const required=steps.filter(step=>!step.optional);
   const completed=required.filter(step=>step.done).length;
-  return <nav aria-label={compact?'Navegación inferior del flujo guiado':'Etapas del flujo guiado'} className={(compact?styles.dock+" space-y-1.5 p-2":"space-y-3 p-3 sm:p-4")+" rounded-xl border border-[var(--border)] bg-[var(--theme-panel)]"}>
+  return <nav aria-label={compact?'Navegación inferior del flujo guiado':'Etapas del flujo guiado'} className={(compact?styles.dock+" space-y-1.5 p-2":styles.stageMap+" space-y-2 p-3 sm:space-y-3 sm:p-4")+" rounded-xl border border-[var(--border)] bg-[var(--theme-panel)]"}>
     {!compact&&<>
       <div className="flex items-center justify-between gap-2">
         <p className="text-xs font-semibold text-[var(--theme-link)]">PASO {index+1} DE {steps.length}</p>
@@ -31,13 +31,15 @@ export function StudioGuidedNavigation({steps,active,recommended,disabled,blocke
       <div role="progressbar" aria-label="Etapa actual" aria-valuemin={1} aria-valuemax={steps.length} aria-valuenow={index+1} className="h-1.5 overflow-hidden rounded-full bg-[var(--theme-surface-muted)]">
         <div className={styles.progress+' h-full rounded-full bg-[var(--theme-link)]'} style={{width:((index+1)/steps.length*100)+'%'}}/>
       </div>
-      <ol className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+      <ol aria-label="Mapa de etapas" className={styles.stageList}>
         {steps.map(step=><li key={step.stage} className="min-w-0">
-          <button type="button" aria-current={active===step.stage?'step':undefined} disabled={disabled||!step.available} onClick={()=>onChange(step.stage)} className={'min-h-14 w-full rounded-lg border p-2 text-left text-xs disabled:opacity-50 '+(active===step.stage?'border-[var(--theme-link)] ring-1 ring-[var(--theme-link)]':'border-[var(--border)]')}>
+          <button type="button" aria-current={active===step.stage?'step':undefined} disabled={disabled||!step.available} onClick={()=>onChange(step.stage)} className={styles.stepButton+' w-full rounded-lg border p-2 text-left text-xs disabled:opacity-50 '+(active===step.stage?'border-[var(--theme-link)] ring-1 ring-[var(--theme-link)]':'border-[var(--border)]')}>
             <span className="flex items-center gap-1 font-semibold text-[var(--foreground)]">{step.done&&<Check size={14} aria-hidden="true"/>}{step.title}</span>
-            <span className="mt-1 block text-[var(--text-secondary)]">{step.detail}</span>
-            {step.optional&&<span className="mt-1 block text-[var(--text-secondary)]">Opcional</span>}
-            {recommended===step.stage&&active!==step.stage&&<span className="mt-1 block font-semibold text-[var(--theme-link)]">Recomendado</span>}
+            <span className={styles.stepDetail+" mt-1 block text-[var(--text-secondary)]"}>{step.detail}</span>
+            {(step.optional||recommended===step.stage&&active!==step.stage)&&<span className="mt-1 flex flex-wrap gap-x-2">
+              {step.optional&&<span className="text-[var(--text-secondary)]">Opcional</span>}
+              {recommended===step.stage&&active!==step.stage&&<span className="font-semibold text-[var(--theme-link)]">Recomendado</span>}
+            </span>}
           </button>
         </li>)}
       </ol>

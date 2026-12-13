@@ -23,3 +23,19 @@
 .statusPane {grid-area:status}
 .editorGrid {grid-template-areas:'active' 'status' 'tools'}
 @container studio-editor (min-width:800px){.editorGrid{grid-template-columns:minmax(0,1fr) minmax(260px, .52fr);grid-template-areas:'active tools' 'status tools';grid-template-rows:auto 1fr}}
+
+
+/* Compact route map responds to the editor's actual available width,
+   including a desktop sidebar or a narrow embedded workspace.
+   Current-stage detail remains visible below the map; secondary details
+   stay in accessible names rather than consuming a second paragraph. */
+.stageMap {container:studio-route / inline-size;min-width:0}
+.stageList {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+.stepButton {min-height:56px}
+@container studio-route (max-width:560px){
+  .stepButton {min-height:44px;position:relative}
+  .stepDetail {position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0}
+}
+@container studio-route (min-width:561px){
+  .stageList {grid-template-columns:repeat(4,minmax(0,1fr))}
+}
