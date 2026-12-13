@@ -58,6 +58,7 @@ let loseConfirmationResponse=false, lostConfirmationResponses=0;
 let confirmationActionId, confirmationRequests=0;
 let qaReady=0,qaReleased=0,qaOpeningSigns=0,qaOpeningReads=0,qaMp3Signs=0;
 let qaStage='not-started', qaActionId, qaRequests=0, qaReplies=0;
+let qaNativeSubmits=0;
 const qaStatuses=[],qaOutcomes=[];
 let qaAuxiliaryRequests=0;
 const qaDimensions={protocolScore:8,interpretationScore:9,languageScore:9,serviceScore:10,technicalScore:8};
@@ -67,29 +68,30 @@ const expectedQaFields={sessionId:ownSession,
   opening_notes:'CI synthetic QA: independent opening review.',
   opening_englishIntro:'yes',opening_spanishIntro:'no',opening_professionalRole:'yes',
   opening_consecutiveGuidance:'yes',opening_clarity:'yes'};
-// The admin layout also invokes Server Actions. Match the actual QA
-// FormData, not merely the page URL or the first Next-Action header.
-function classifyQaRequest(form,expected){
-  const keys=[...new Set(form.keys())];
-  const sessionKeys=keys.filter(key=>/^(?:[0-9]+_)?sessionId$/.test(key));
-  const candidates=sessionKeys.filter(key=>{
-    const prefix=key.slice(0,-'sessionId'.length);
-    return Object.keys(expected).some(field=>field.endsWith('Score')&&form.has(prefix+field));
-  });
-  if(!candidates.length)return 'auxiliary';
-  if(candidates.length!==1)return 'invalid-qa-payload';
-  const prefix=candidates[0].slice(0,-'sessionId'.length);
-  const clarity=form.getAll(prefix+'opening_clarity');
-  const complete=clarity.length!==0;
-  if(form.has(prefix+'criticalError'))return 'invalid-qa-payload';
-  for(const [field,value] of Object.entries(expected)){
-    const values=form.getAll(prefix+field);
-    if(field==='opening_clarity'&&!complete)continue;
-    if(values.length!==1||values[0]!==value)return 'invalid-qa-payload';
+// Resolve the actual action emitted by the compiled, server-rendered form.
+// React can emit a direct reference or a bound reference for useActionState.
+// Never infer the action identity from unrelated POST requests on the page.
+function resolveQaActionReference(entries){
+  if(!Array.isArray(entries)||entries.length>64)return null;
+  const markers=entries.filter(([name])=>name.startsWith('$ACTION_ID_')||name.startsWith('$ACTION_REF_'));
+  if(markers.length!==1)return null;
+  const marker=markers[0][0];
+  let id;
+  if(marker.startsWith('$ACTION_ID_')){
+    id=marker.slice('$ACTION_ID_'.length);
+  }else{
+    const prefix=marker.slice('$ACTION_REF_'.length);
+    if(!/^[A-Za-z0-9_-]{1,64}$/.test(prefix))return null;
+    const roots=entries.filter(([name])=>name==='$ACTION_'+prefix+':0');
+    if(roots.length!==1||typeof roots[0][1]!=='string'||roots[0][1].length>8192)return null;
+    try{
+      const root=JSON.parse(roots[0][1]);
+      if(!root||typeof root!=='object'||Array.isArray(root))return null;
+      id=root.id;
+    }catch{return null;}
   }
-  return complete?'complete-qa':'incomplete-qa';
+  return typeof id==='string'&&/^[a-f0-9]{40,64}$/i.test(id)?id:null;
 }
-
 function classifyQaReply(body){
   // Flight action results are JSON records. Do not classify arbitrary page
   // text as an action result or expose raw RSC payloads in CI logs.
@@ -151,40 +153,22 @@ async function forwardFrontend(req,res){
       req.headers['next-action']===confirmationActionId)confirmationRequests++;
   const adminAction=qaReleased>=1&&req.method==='POST'&&
     req.url==='/admin/roleplays/'+ownSession&&typeof req.headers['next-action']==='string';
-  let qaAction=false, bufferedBody;
-  if(adminAction){
-    // Buffer only this synthetic route's bounded action requests. Forward
-    // exactly the same bytes, whether the request is QA or auxiliary.
-    bufferedBody=await bodyBytes(req,64*1024);
-    const contentType=req.headers['content-type']??'';
-    let kind='auxiliary';
-    if(contentType.startsWith('multipart/form-data;')){
-      const form=await new Request(origin,{method:'POST',headers:{'content-type':contentType},body:bufferedBody}).formData();
-      kind=classifyQaRequest(form,expectedQaFields);
-    }
-    assert.notEqual(kind,'invalid-qa-payload','Unexpected QA form payload');
-    qaAction=kind==='incomplete-qa'||kind==='complete-qa';
-    if(qaAction){
-      assert.equal(kind,qaRequests===0?'incomplete-qa':'complete-qa');
-      assert.equal(qaReleased,qaRequests===0?1:2);
-      assert.equal(qaStage,qaRequests===0?'submit-incomplete-form':qaStage==='await-proxy-response'?'await-proxy-response':'submit-valid-form');
-      console.log('CI administrative QA matched form: '+kind);
-    }else{
-      qaAuxiliaryRequests++;
-      console.log('CI administrative QA proxy: auxiliary action excluded');
-    }
-    delete headers['transfer-encoding'];
-    headers['content-length']=String(bufferedBody.length);
+  const qaAction=adminAction&&qaActionId!==undefined&&req.headers['next-action']===qaActionId;
+  if(adminAction&&!qaAction){
+    qaAuxiliaryRequests++;
+    console.log('CI administrative QA proxy: auxiliary action excluded');
   }
   if(qaAction){
-    if(qaActionId===undefined)qaActionId=req.headers['next-action'];
-    assert.equal(req.headers['next-action'],qaActionId);
+    assert.equal(qaReleased,qaRequests===0?1:2);
+    assert.ok(qaRequests===0?qaStage==='submit-incomplete-form':
+      ['submit-valid-form','await-proxy-response'].includes(qaStage));
     qaRequests++;
     assert.ok(qaRequests<=2);
-    // Only synthetic administrative action replies are inspected. Request
-    // identity encoding so the bounded classifier sees the actual records.
+    // The exact action reference is authoritative for correlation. The
+    // native form values and the returned result/SQL state are checked
+    // separately; do not depend on undocumented multipart field prefixes.
     headers['accept-encoding']='identity';
-    console.log('CI administrative QA proxy: request '+qaRequests);
+    console.log('CI administrative QA proxy: matched compiled form action '+qaRequests);
   }
   const upstream=httpRequest({hostname:'127.0.0.1',port:3000,path:req.url,method:req.method,headers},
     response=>{
@@ -229,8 +213,7 @@ async function forwardFrontend(req,res){
   upstream.setTimeout(20000,()=>upstream.destroy());
   upstream.on('error',()=>{if(!res.headersSent)res.writeHead(502);res.end();});
   req.on('aborted',()=>upstream.destroy());
-  if(bufferedBody!==undefined)upstream.end(bufferedBody);
-  else req.pipe(upstream);
+  req.pipe(upstream);
 }
 const fixture=createServer(async(req,res)=>{
   try{
@@ -240,7 +223,7 @@ const fixture=createServer(async(req,res)=>{
       requireWorker(req);
       if(req.method==='GET'){
         if(url.searchParams.get('diagnostics')==='1'){
-          res.writeHead(200,{'content-type':'application/json'}).end(JSON.stringify({stage:qaStage,ready:qaReady,released:qaReleased,requests:qaRequests,replies:qaReplies,statuses:qaStatuses,outcomes:qaOutcomes,auxiliary:qaAuxiliaryRequests}));return;
+          res.writeHead(200,{'content-type':'application/json'}).end(JSON.stringify({stage:qaStage,ready:qaReady,released:qaReleased,requests:qaRequests,replies:qaReplies,statuses:qaStatuses,outcomes:qaOutcomes,auxiliary:qaAuxiliaryRequests,nativeSubmits:qaNativeSubmits,referenceResolved:qaActionId!==undefined}));return;
         }
         res.writeHead(qaReady>qaReleased?200:425).end();return;
       }
@@ -1056,6 +1039,24 @@ try{
   await login(password,qaEmail);
   await page.waitForURL(u=>origins.has(u.origin)&&u.pathname===qaPath,{timeout:20000});
   await heading('Evaluación de roleplay');
+  // Obtain the progressive-enhancement metadata from the real authorized
+  // HTML, not from a client-generated request or a hard-coded action ID.
+  markQa('resolve-compiled-form-action');
+  const qaHtml=await context.request.get(origin+qaPath,{maxRedirects:0,headers:{accept:'text/html'},timeout:15000});
+  assert.equal(qaHtml.status(),200);
+  const rawHtml=await qaHtml.text();
+  assert.ok(rawHtml.length<=4*1024*1024,'Synthetic QA HTML exceeds limit');
+  const actionEntries=await page.evaluate(html=>{
+    const doc=new DOMParser().parseFromString(html,'text/html');
+    const forms=[...doc.querySelectorAll('form')].filter(form=>form.querySelector('input[name="protocolScore"]'));
+    if(forms.length!==1)return [];
+    return [...forms[0].querySelectorAll('input[name],button[name]')]
+      .filter(element=>element.name.startsWith('$ACTION_'))
+      .map(element=>[element.name,element.value]);
+  },rawHtml);
+  qaActionId=resolveQaActionReference(actionEntries)??undefined;
+  assert.ok(qaActionId,'Compiled QA form action reference not available');
+  console.log('CI administrative QA: compiled form action reference resolved');
   const qaSession=await session();
   assert.equal(qaSession.user.id,qaId);assert.equal(qaSession.user.role,'ADMIN');
   await heading('Protocolo de apertura bilingüe');
@@ -1092,7 +1093,15 @@ try{
     const expected=Object.fromEntries(Object.entries(expectedQaFields).map(([key,value])=>
       [key,!complete&&key==='opening_clarity'?[]:[value]]));
     // Avoid dumping even fixture form values on an unexpected assertion.
-    assert.equal(JSON.stringify(payload.fields),JSON.stringify(expected),'QA native form fields differ from expected');
+    assert.ok(JSON.stringify(payload.fields)===JSON.stringify(expected),'QA native form fields differ from expected');
+    // Count native submit events on the exact form. The listener neither
+    // modifies FormData nor interferes with React or the real action.
+    await qaForm.evaluate(form=>{
+      window.__ciQaFormSubmits=0;
+      form.addEventListener('submit',event=>{
+        if(event.target===form&&event.submitter?.type==='submit')window.__ciQaFormSubmits++;
+      },{capture:true,once:true});
+    });
   }
   async function awaitQaReply(ordinal,outcome){
     const deadline=Date.now()+25000;
@@ -1107,6 +1116,8 @@ try{
   await qaForm.evaluate(form=>{form.noValidate=true;});
   markQa('submit-incomplete-form');
   await qaForm.getByRole('button',{name:'Enviar evaluación',exact:true}).click({timeout:15000});
+  assert.equal(await page.evaluate(()=>window.__ciQaFormSubmits),1,'Missing native negative QA submit event');
+  qaNativeSubmits++;
   await awaitQaReply(1,'rubric-rejected');
   markQa('incomplete-rubric-rejected');
   await qaBarrier(2);
@@ -1128,6 +1139,8 @@ try{
   await fillQaForm(true);
   markQa('submit-valid-form');
   await qaForm.getByRole('button',{name:'Enviar evaluación',exact:true}).click({timeout:15000});
+  assert.equal(await page.evaluate(()=>window.__ciQaFormSubmits),1,'Missing native valid QA submit event');
+  qaNativeSubmits++;
   markQa('await-proxy-response');
   await awaitQaReply(2,'expected-score');
   markQa('await-committed-database');
@@ -1143,6 +1156,7 @@ try{
   assert.equal(uploadSigns,1);assert.equal(uploads,1);assert.equal(confirmationSigns,1);
   assert.equal(signIns,5);
   console.log('CI administrative QA: real admin login, opening and MP3 playback, incomplete rubric rejected, independent review and weighted result persisted.');
+  assert.equal(qaNativeSubmits,2);
   assert.equal(negativeFeedbackVisible,true,'The rubric rejection must also be visible to the administrator');
   assert.equal(unexpected,0);
   assert.equal(errors.length,0);
