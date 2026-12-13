@@ -2235,6 +2235,17 @@ export default function RoleplayStudioPage() {
   useEffect(() => {
     if (assignmentPackage && !readyAssignment) setAssignmentPackage(null);
   }, [assignmentPackage, readyAssignment]);
+  // Keep the explanation separate from transient editor notices. A lost
+  // package never becomes reusable, even if the original cuts are restored.
+  const previousReadyPackageSource = useRef<File | null>(null);
+  const [invalidatedPackageSource, setInvalidatedPackageSource] = useState<File | null>(null);
+  useEffect(() => {
+    const previous = previousReadyPackageSource.current;
+    previousReadyPackageSource.current = readyAssignment?.source ?? null;
+    if (readyAssignment) setInvalidatedPackageSource(null);
+    else if (previous && previous === audio) setInvalidatedPackageSource(audio);
+    else setInvalidatedPackageSource(current => current === audio ? current : null);
+  }, [audio, readyAssignment]);
   const videoSource = audio !== null && mediaKind(audio) === 'video';
   // Identify source conflicts even when the proposed selection avoids them.
   const overlappingSourceCues = useMemo(
@@ -4405,6 +4416,12 @@ export default function RoleplayStudioPage() {
           {guidedFinalizing && <h3 key={finalStep} ref={finalStepHeading} tabIndex={-1} className={guidedStyles.enter+' text-lg font-semibold text-[var(--foreground)]'}>{finalStep==='quality'?'Revisar calidad del proyecto':finalStep==='prepare'?'Preparar los cortes del roleplay':'Paquete listo para asignar'}</h3>}
           {!workspaceActive && error && <p role="alert" className="rounded-lg border border-red-500/30 bg-red-500/10 p-3 text-sm text-[var(--theme-danger)]">{error}</p>}
           {!workspaceActive && notice && <p role="status" className="rounded-lg border border-emerald-500/30 bg-emerald-500/10 p-3 text-sm text-[var(--theme-success)]">{notice}</p>}
+          {audio && invalidatedPackageSource === audio && !readyAssignment && !busy && (
+            <div role="status" aria-label="Vigencia del paquete" className="rounded-lg border border-[var(--theme-control-border)] bg-[var(--theme-surface-muted)] p-3 text-sm text-[var(--theme-warning)]">
+              <p className="font-semibold">El paquete anterior ya no está disponible.</p>
+              <p className="mt-1 text-xs text-[var(--text-secondary)]">La grabación y las intervenciones se conservan. Revisa los cambios y prepara un paquete nuevo antes de continuar a asignación.</p>
+            </div>
+          )}
           <div hidden={guidedFinalizing && finalStep!=='quality'} className={`space-y-3 ${guidedFinalizing?guidedStyles.enter:''}`}>
           {segments.length > 0 && (
             <section aria-label="Calidad antes de publicar" className="space-y-3 rounded-xl border border-[var(--theme-control-border)] bg-[var(--theme-panel)] p-3">
