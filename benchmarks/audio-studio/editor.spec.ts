@@ -452,3 +452,56 @@ test.describe('guided stage map responds to available editor width',()=>{
     });
   }
 });
+
+
+test.describe('guided contextual review tools',()=>{
+  for(const width of [390,1280]){
+    test('switches review panels without changing the project at '+width+'px',async({page,context})=>{
+      const blocked:string[]=[];
+      await context.route('**/*',route=>{
+        const url=new URL(route.request().url());
+        if(url.origin==='http://127.0.0.1:4178'&&!url.pathname.startsWith('/api/'))return route.continue();
+        blocked.push(url.pathname);return route.abort();
+      });
+      await page.setViewportSize({width,height:844});
+      await page.goto('/editor.html');
+      await page.locator('#studio-audio').setInputFiles({name:'synthetic.wav',mimeType:'audio/wav',buffer:wav()});
+      await page.getByRole('button',{name:'Continuar a transcripción',exact:true}).click();
+      await page.locator('#studio-transcript').setInputFiles({name:'synthetic.srt',mimeType:'application/x-subrip',buffer:srt});
+      const nav=page.getByRole('navigation',{name:'Etapas del flujo guiado'});
+      await expect(nav.getByRole('progressbar')).toHaveAttribute('aria-valuenow','3');
+      const profile=page.getByRole('group',{name:/Perfil de intervención /});
+      await expect(profile).toHaveCount(1);
+      const selector=page.getByRole('combobox',{name:'Ir a intervención'});
+      const selected=await selector.inputValue();
+      const before=await selector.locator('option').allTextContents();
+      const review=page.getByRole('button',{name:/^Centro de revisión \(/});
+      const timeline=page.getByRole('button',{name:/^(Mostrar|Ocultar) línea de tiempo$/});
+      const reviewPanel=page.getByRole('region',{name:'Centro de revisión editorial'});
+      const timelinePanel=page.locator('#studio-focused-timeline');
+      await review.click();
+      await expect(reviewPanel).toBeFocused();
+      await expect(review).toHaveAttribute('aria-expanded','true');
+      await timeline.click();
+      await expect(timelinePanel).toBeFocused();
+      await expect(reviewPanel).toHaveCount(0);
+      await expect(review).toHaveAttribute('aria-expanded','false');
+      await review.click();
+      await expect(reviewPanel).toBeFocused();
+      await expect(timelinePanel).toHaveCount(0);
+      await review.click();
+      await expect(reviewPanel).toHaveCount(0);
+      await expect(selector).toHaveValue(selected);
+      expect(await selector.locator('option').allTextContents()).toEqual(before);
+      await expect(nav.getByRole('progressbar')).toHaveAttribute('aria-valuenow','3');
+      // Preserve the original independent timeline and review toggles in full view.
+      await page.getByRole('button',{name:'Vista completa',exact:true}).click();
+      await review.click();
+      await timeline.click();
+      await expect(reviewPanel).toBeVisible();
+      await expect(timelinePanel).toBeVisible();
+      expect(await selector.locator('option').allTextContents()).toEqual(before);
+      expect(blocked).toHaveLength(0);
+    });
+  }
+});
