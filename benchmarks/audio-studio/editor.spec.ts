@@ -584,3 +584,56 @@ test.describe('guided editorial trash handoff',()=>{
     });
   }
 });
+
+
+test.describe('guided final quality return',()=>{
+  for(const width of [390,1280]){
+    test('returns from final quality to the focused review desk at '+width+'px',async({page,context})=>{
+      const blocked:string[]=[];
+      await context.route('**/*',route=>{
+        const url=new URL(route.request().url());
+        if(url.origin==='http://127.0.0.1:4178'&&!url.pathname.startsWith('/api/'))return route.continue();
+        blocked.push(url.pathname);return route.abort();
+      });
+      await page.setViewportSize({width,height:844});
+      await page.emulateMedia({reducedMotion:'reduce'});
+      await page.goto('/editor.html');
+      await page.locator('#studio-audio').setInputFiles({name:'synthetic.wav',mimeType:'audio/wav',buffer:wav()});
+      await page.getByRole('button',{name:'Continuar a transcripción',exact:true}).click();
+      await page.locator('#studio-transcript').setInputFiles({name:'synthetic.srt',mimeType:'application/x-subrip',buffer:srt});
+      const nav=page.getByRole('navigation',{name:'Etapas del flujo guiado'});
+      const stages=nav.getByRole('list',{name:'Mapa de etapas'}).getByRole('button');
+      const profile=page.getByRole('group',{name:/Perfil de intervención /});
+      const selector=page.getByRole('combobox',{name:'Ir a intervención'});
+      const confirmations=page.getByRole('status',{name:'Confirmaciones editoriales'});
+      await profile.getByRole('button',{name:'Cliente · EN',exact:true}).click();
+      await page.getByRole('button',{name:'Confirmar y avanzar'}).click();
+      await expect(confirmations).toContainText('1/3');
+      const options=await selector.locator('option').allTextContents();
+      const timeline=page.getByRole('button',{name:/^(Mostrar|Ocultar) línea de tiempo$/});
+      const timelinePanel=page.locator('#studio-focused-timeline');
+      const reviewPanel=page.getByRole('region',{name:'Centro de revisión editorial'});
+      await timeline.click();
+      await page.getByRole('button',{name:'Volver a lista',exact:true}).click();
+      await stages.nth(3).click();
+      await expect(nav.getByRole('progressbar')).toHaveAttribute('aria-valuenow','4');
+      await page.getByRole('button',{name:'Ver todas las pendientes',exact:true}).click();
+      await expect(nav.getByRole('progressbar')).toHaveAttribute('aria-valuenow','3');
+      await expect(reviewPanel).toBeFocused();
+      await expect(timelinePanel).toHaveCount(0);
+      await expect(profile).toHaveCount(1);
+      await expect(confirmations).toContainText('1/3');
+      expect(await selector.locator('option').allTextContents()).toEqual(options);
+      await timeline.click();
+      await stages.nth(3).click();
+      await page.getByRole('button',{name:'Corregir primera incidencia',exact:true}).click();
+      await expect(nav.getByRole('progressbar')).toHaveAttribute('aria-valuenow','3');
+      await expect(timelinePanel).toHaveCount(0);
+      await expect(reviewPanel).toHaveCount(0);
+      await expect(profile).toHaveCount(1);
+      await expect(confirmations).toContainText('1/3');
+      expect(await selector.locator('option').allTextContents()).toEqual(options);
+      expect(blocked).toHaveLength(0);
+    });
+  }
+});
