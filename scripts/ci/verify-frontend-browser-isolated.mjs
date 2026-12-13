@@ -19,6 +19,8 @@ const email='ci-browser@example.test';
 const candidateEmail='ci-browser-candidate@example.test';
 const qaEmail='ci-browser-qa@example.test';
 const qaId='ci-browser-qa-user';
+const qaOtherEmail='ci-browser-qa-other@example.test';
+const qaOtherId='ci-browser-qa-other-user';
 const ownToken='ci-browser-own-roleplay-token';
 const foreignToken='ci-browser-foreign-roleplay-token';
 const ownSession='ci-browser-roleplay-own';
@@ -59,6 +61,8 @@ let confirmationActionId, confirmationRequests=0;
 let qaReady=0,qaReleased=0,qaOpeningSigns=0,qaOpeningReads=0,qaMp3Signs=0;
 let qaStage='not-started', qaActionId, qaRequests=0, qaReplies=0;
 let qaNativeSubmits=0;
+const qaRaceRequests=[];
+let qaRaceReleased=false;
 const qaStatuses=[],qaOutcomes=[];
 let qaAuxiliaryRequests=0;
 const qaDimensions={protocolScore:8,interpretationScore:9,languageScore:9,serviceScore:10,technicalScore:8};
@@ -158,22 +162,36 @@ async function forwardFrontend(req,res){
     qaAuxiliaryRequests++;
     console.log('CI administrative QA proxy: auxiliary action excluded');
   }
+  let ordinal=0;
   if(qaAction){
     assert.equal(qaReleased,qaRequests===0?1:2);
     assert.ok(qaRequests===0?qaStage==='submit-incomplete-form':
-      ['submit-valid-form','await-proxy-response'].includes(qaStage));
-    qaRequests++;
-    assert.ok(qaRequests<=2);
+      ['submit-concurrent-forms','await-concurrent-replies'].includes(qaStage));
+    ordinal=++qaRequests;
+    assert.ok(qaRequests<=3);
     // The exact action reference is authoritative for correlation. The
     // native form values and the returned result/SQL state are checked
     // separately; do not depend on undocumented multipart field prefixes.
     headers['accept-encoding']='identity';
     console.log('CI administrative QA proxy: matched compiled form action '+qaRequests);
   }
+  // For the two valid requests, hold the bounded bodies at the fixture
+  // until both independent browser sessions have submitted. No production
+  // lock, transaction or action behavior is altered.
+  let raceBody;
+  if(qaAction&&ordinal>=2){
+    raceBody=await bodyBytes(req,64*1024);
+    qaRaceRequests.push(ordinal);
+    if(qaRaceRequests.length===2)qaRaceReleased=true;
+    const deadline=Date.now()+10000;
+    while(!qaRaceReleased&&Date.now()<deadline)await delay(20);
+    assert.equal(qaRaceReleased,true,'Both independent QA requests must reach the proxy');
+    delete headers['transfer-encoding'];
+    headers['content-length']=String(raceBody.length);
+  }
   const upstream=httpRequest({hostname:'127.0.0.1',port:3000,path:req.url,method:req.method,headers},
     response=>{
       if(qaAction){
-        const ordinal=qaRequests;
         qaStatuses[ordinal-1]=response.statusCode;
         console.log('CI administrative QA proxy: response headers '+ordinal+' status '+response.statusCode);
         const chunks=[];
@@ -213,7 +231,8 @@ async function forwardFrontend(req,res){
   upstream.setTimeout(20000,()=>upstream.destroy());
   upstream.on('error',()=>{if(!res.headersSent)res.writeHead(502);res.end();});
   req.on('aborted',()=>upstream.destroy());
-  req.pipe(upstream);
+  if(raceBody!==undefined)upstream.end(raceBody);
+  else req.pipe(upstream);
 }
 const fixture=createServer(async(req,res)=>{
   try{
@@ -432,7 +451,7 @@ const fixture=createServer(async(req,res)=>{
       let body='';
       for await(const chunk of req){body+=chunk.toString();assert.ok(body.length<8192);}
       const data=JSON.parse(body);
-      assert.ok([email,candidateEmail,qaEmail].includes(data.email));
+      assert.ok([email,candidateEmail,qaEmail,qaOtherEmail].includes(data.email));
       assert.ok([password,'incorrect-password'].includes(data.password));
       signIns++;
       res.writeHead(400).end(JSON.stringify({code:'invalid_credentials',msg:'Invalid login credentials'}));return;
@@ -459,7 +478,7 @@ try{
   ]});
   const context=await browser.newContext({viewport:{width:1280,height:800},serviceWorkers:'block'});
   // Defence in depth in addition to network-none. No external browser traffic.
-  await context.route('**/*',route=>{
+  const privateRoute=route=>{
     const target=new URL(route.request().url());
     if(target.href===ownAudio&&route.request().method()==='GET'){
       const range=route.request().headers().range;
@@ -477,7 +496,8 @@ try{
       return route.fulfill({status:200,headers:{...headers,'content-length':String(baseAudio.length)},body:baseAudio});
     }
     return origins.has(target.origin)?route.continue():route.abort();
-  });
+  };
+  await context.route('**/*',privateRoute);
   const page=await context.newPage();
   page.setDefaultTimeout(15000);
   const errors=[];
@@ -1073,18 +1093,18 @@ try{
   await mp3.evaluate(a=>a.pause());
   assert.ok(qaOpeningSigns>=1&&qaOpeningReads>=1&&qaMp3Signs>=1);
   const qaForm=page.locator('form').filter({has:page.locator('input[name="protocolScore"]')});
-  async function fillQaForm(complete){
+  async function fillQaForm(complete,form=qaForm){
     for(const [field,value] of Object.entries(qaDimensions)){
-      await qaForm.locator('input[name="'+field+'"]').fill(String(value));
+      await form.locator('input[name="'+field+'"]').fill(String(value));
     }
-    await qaForm.getByText('86.50%',{exact:true}).waitFor({state:'visible'});
-    await qaForm.locator('textarea[name="comments"]').fill(expectedQaFields.comments);
-    await qaForm.locator('textarea[name="opening_notes"]').fill(expectedQaFields.opening_notes);
+    await form.getByText('86.50%',{exact:true}).waitFor({state:'visible'});
+    await form.locator('textarea[name="comments"]').fill(expectedQaFields.comments);
+    await form.locator('textarea[name="opening_notes"]').fill(expectedQaFields.opening_notes);
     for(const field of Object.keys(expectedQaFields).filter(key=>key.startsWith('opening_')&&key!=='opening_notes')){
       if(!complete&&field==='opening_clarity')continue;
-      await qaForm.locator('input[name="'+field+'"][value="'+expectedQaFields[field]+'"]').check();
+      await form.locator('input[name="'+field+'"][value="'+expectedQaFields[field]+'"]').check();
     }
-    const payload=await qaForm.evaluate((form,keys)=>{
+    const payload=await form.evaluate((form,keys)=>{
       const data=new FormData(form);
       return {valid:form.checkValidity(),critical:data.has('criticalError'),
         fields:Object.fromEntries(keys.map(key=>[key,data.getAll(key)]))};
@@ -1096,7 +1116,7 @@ try{
     assert.ok(JSON.stringify(payload.fields)===JSON.stringify(expected),'QA native form fields differ from expected');
     // Count native submit events on the exact form. The listener neither
     // modifies FormData nor interferes with React or the real action.
-    await qaForm.evaluate(form=>{
+    await form.evaluate(form=>{
       window.__ciQaFormSubmits=0;
       form.addEventListener('submit',event=>{
         if(event.target===form&&event.submitter?.type==='submit')window.__ciQaFormSubmits++;
@@ -1135,14 +1155,50 @@ try{
   await page.reload({waitUntil:'domcontentloaded',timeout:15000});
   await heading('Evaluación de roleplay');
   await qaForm.getByRole('button',{name:'Enviar evaluación',exact:true}).waitFor({state:'visible'});
-  markQa('refill-valid-form');
-  await fillQaForm(true);
-  markQa('submit-valid-form');
-  await qaForm.getByRole('button',{name:'Enviar evaluación',exact:true}).click({timeout:15000});
-  assert.equal(await page.evaluate(()=>window.__ciQaFormSubmits),1,'Missing native valid QA submit event');
-  qaNativeSubmits++;
-  markQa('await-proxy-response');
-  await awaitQaReply(2,'expected-score');
+  markQa('prepare-independent-admin');
+  const otherContext=await browser.newContext({viewport:{width:1280,height:800},serviceWorkers:'block'});
+  await otherContext.route('**/*',privateRoute);
+  const otherPage=await otherContext.newPage();
+  otherPage.setDefaultTimeout(15000);
+  otherPage.on('pageerror',()=>errors.push('PAGE_ERROR'));
+  await otherPage.goto(origin+'/login?next='+encodeURIComponent(qaPath),{waitUntil:'domcontentloaded'});
+  const otherAdmin=otherPage.getByRole('button',{name:'Administrador',exact:true});
+  const otherDeadline=Date.now()+15000;
+  while(Date.now()<otherDeadline){
+    await otherAdmin.click();
+    if(await otherPage.getByRole('heading',{name:'Portal de Administración',exact:true}).isVisible())break;
+    await delay(200);
+  }
+  await otherPage.getByRole('heading',{name:'Portal de Administración',exact:true}).waitFor({state:'visible'});
+  await otherPage.getByLabel('Correo electrónico',{exact:true}).fill(qaOtherEmail);
+  await otherPage.getByLabel('Contraseña',{exact:true}).fill(password);
+  const otherLogin=otherPage.waitForResponse(r=>r.request().method()==='POST'&&Boolean(r.request().headers()['next-action'])&&new URL(r.url()).pathname==='/login');
+  await otherPage.getByRole('button',{name:'Iniciar sesión',exact:true}).click();
+  assert.equal((await otherLogin).status(),200);
+  await otherPage.waitForURL(u=>origins.has(u.origin)&&u.pathname===qaPath,{timeout:20000});
+  const otherIdentity=await otherContext.request.get(origin+'/api/auth/session',{maxRedirects:0});
+  assert.equal(otherIdentity.status(),200);
+  const otherUser=(await otherIdentity.json()).user;
+  assert.equal(otherUser.id,qaOtherId);assert.equal(otherUser.role,'ADMIN');
+  assert.equal((await session()).user.id,qaId);
+  await otherPage.getByRole('heading',{name:'Evaluación de roleplay',exact:true}).waitFor({state:'visible'});
+  const otherForm=otherPage.locator('form').filter({has:otherPage.locator('input[name="protocolScore"]')});
+  markQa('refill-valid-forms');
+  await Promise.all([fillQaForm(true,qaForm),fillQaForm(true,otherForm)]);
+  markQa('submit-concurrent-forms');
+  await Promise.all([qaForm,otherForm].map(form=>form.getByRole('button',{name:'Enviar evaluación',exact:true}).click({timeout:15000})));
+  assert.equal(await page.evaluate(()=>window.__ciQaFormSubmits),1,'Missing first native valid QA submit');
+  assert.equal(await otherPage.evaluate(()=>window.__ciQaFormSubmits),1,'Missing second native valid QA submit');
+  qaNativeSubmits+=2;
+  markQa('await-concurrent-replies');
+  const raceDeadline=Date.now()+25000;
+  while(qaReplies<3&&Date.now()<raceDeadline)await delay(100);
+  assert.equal(qaRequests,3);assert.equal(qaReplies,3);
+  assert.deepEqual(qaRaceRequests.slice().sort(),[2,3]);
+  assert.equal(qaRaceReleased,true);
+  assert.deepEqual(qaStatuses,[200,200,200]);
+  assert.deepEqual(qaOutcomes.slice(1).sort(),['conflict','expected-score']);
+  console.log('CI administrative QA race: two independent valid requests released together; one success and one conflict.');
   markQa('await-committed-database');
   await qaBarrier(3);
   markQa('reload-evaluated-panel');
@@ -1152,11 +1208,17 @@ try{
   await page.getByText('Revisión registrada.',{exact:true}).waitFor({state:'visible'});
   await page.getByText('CI synthetic QA: independent opening review.',{exact:true}).waitFor({state:'visible'});
   assert.equal(await page.getByRole('button',{name:'Enviar evaluación',exact:true}).count(),0);
+  await otherPage.reload({waitUntil:'domcontentloaded'});
+  await otherPage.getByRole('heading',{name:'Ya evaluado',exact:true}).waitFor({state:'visible'});
+  await otherPage.getByText('86.5%',{exact:true}).waitFor({state:'visible'});
+  await otherPage.getByText('Revisión registrada.',{exact:true}).waitFor({state:'visible'});
+  assert.equal(await otherPage.getByRole('button',{name:'Enviar evaluación',exact:true}).count(),0);
+  await otherContext.close();
   assert.equal(openingSigns,1);assert.equal(openingUploads,1);assert.equal(openingReadSigns,1);assert.equal(openingReads,1);
   assert.equal(uploadSigns,1);assert.equal(uploads,1);assert.equal(confirmationSigns,1);
-  assert.equal(signIns,5);
+  assert.equal(signIns,6);
   console.log('CI administrative QA: real admin login, opening and MP3 playback, incomplete rubric rejected, independent review and weighted result persisted.');
-  assert.equal(qaNativeSubmits,2);
+  assert.equal(qaNativeSubmits,3);
   assert.equal(negativeFeedbackVisible,true,'The rubric rejection must also be visible to the administrator');
   assert.equal(unexpected,0);
   assert.equal(errors.length,0);
