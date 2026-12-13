@@ -325,3 +325,74 @@ test.describe('guided default editor',()=>{
     await expect(page.getByRole('navigation',{name:'Etapas del flujo guiado'})).toBeVisible();
   });
 });
+
+
+test.describe('guided dock inside mobile administrative scroll viewport',()=>{
+  test.use({hasTouch:true,isMobile:true});
+  for(const width of [320,390]){
+    test('keeps the dock above the fixed mobile menu at '+width+'px',async({page,context})=>{
+      const blocked:string[]=[];
+      await context.route('**/*',route=>{
+        const url=new URL(route.request().url());
+        if(url.origin==='http://127.0.0.1:4178'&&!url.pathname.startsWith('/api/'))return route.continue();
+        blocked.push(url.pathname);return route.abort();
+      });
+      await page.setViewportSize({width,height:844});
+      await page.goto('/editor.html?shell=mobile');
+      const scroll=page.getByTestId('studio-shell-scroll');
+      const menu=page.getByRole('navigation',{name:'Menú móvil sintético'});
+      const dock=page.getByRole('navigation',{name:'Navegación inferior del flujo guiado'});
+      const header=page.getByRole('navigation',{name:'Etapas del flujo guiado'});
+      await page.locator('#studio-audio').setInputFiles({name:'synthetic.wav',mimeType:'audio/wav',buffer:wav()});
+      await expect(dock.getByRole('button',{name:'Siguiente: Transcripción'})).toBeEnabled();
+      // Verify actual hit testing, not just locator visibility. A fixed menu
+      // can cover an otherwise visible/sticky control.
+      const checkDock=async()=>{
+        await expect(dock).toHaveCSS('position','sticky');
+        await expect.poll(async()=>{
+          const [d,m]=await Promise.all([dock.boundingBox(),menu.boundingBox()]);
+          return Boolean(d&&m&&d.y>=64&&d.y+d.height<=m.y+1);
+        }).toBe(true);
+        const controls=dock.getByRole('button');
+        for(const button of await controls.all()){
+          const bounds=await button.boundingBox();
+          expect(bounds).not.toBeNull();
+          expect(bounds!.width).toBeGreaterThanOrEqual(44);
+          expect(bounds!.height).toBeGreaterThanOrEqual(44);
+          expect(bounds!.x).toBeGreaterThanOrEqual(0);
+          expect(bounds!.x+bounds!.width).toBeLessThanOrEqual(width+1);
+          expect(await button.evaluate(element=>{
+            const r=element.getBoundingClientRect();
+            const hit=document.elementFromPoint(r.x+r.width/2,r.y+r.height/2);
+            return hit!==null&&element.contains(hit);
+          })).toBe(true);
+        }
+      };
+      for(const theme of ['light','dark']){
+        await page.evaluate(value=>document.documentElement.dataset.theme=value,theme);
+        await scroll.evaluate(el=>{el.scrollTop=0;});
+        await checkDock();
+        await scroll.evaluate(el=>{el.scrollTop=Math.min(250,el.scrollHeight-el.clientHeight);});
+        await checkDock();
+      }
+      await dock.getByRole('button',{name:'Siguiente: Transcripción'}).tap();
+      await expect(header.getByRole('progressbar')).toHaveAttribute('aria-valuenow','2');
+      await expect(header.getByRole('heading',{name:'2. Transcripción',exact:true})).toBeFocused();
+      await checkDock();
+      await dock.getByRole('button',{name:'Anterior',exact:true}).tap();
+      await expect(header.getByRole('progressbar')).toHaveAttribute('aria-valuenow','1');
+      await expect(page.getByRole('button',{name:'Continuar a transcripción',exact:true})).toBeEnabled();
+      // Very short landscape viewport: sticky falls back to static so it
+      // cannot consume the whole editing area. It remains reachable by scroll.
+      await page.setViewportSize({width,height:500});
+      await expect(dock).toHaveCSS('position','static');
+      await scroll.evaluate(el=>{el.scrollTop=el.scrollHeight;});
+      await expect.poll(async()=>{
+        const [d,m]=await Promise.all([dock.boundingBox(),menu.boundingBox()]);
+        return Boolean(d&&m&&d.y+d.height<=m.y+1);
+      }).toBe(true);
+      expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBeLessThanOrEqual(width+1);
+      expect(blocked).toHaveLength(0);
+    });
+  }
+});

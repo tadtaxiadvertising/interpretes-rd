@@ -22,7 +22,16 @@ window.inspectEditorTransfer=async token=>{
     privateTextInManifest:(await files[0].text()).includes('PRIVATE_FIXTURE')};
 };
 const root=createRoot(document.getElementById('root')!);
-root.render(<RoleplayStudioPage/>);
+// Optional geometry fixture reproduces the scroll viewport and fixed mobile
+// menu of DashboardShell without importing its auth/presence actions.
+const mobileShell=new URLSearchParams(window.location.search).get('shell')==='mobile';
+root.render(mobileShell ? <div style={{height:'100dvh',display:'flex',flexDirection:'column',overflow:'hidden'}}>
+  <header style={{height:64,flexShrink:0}} aria-label="Cabecera sintética"/>
+  <main data-testid="studio-shell-scroll" style={{flex:'1 1 0%',minHeight:0,overflowY:'auto',padding:16}}>
+    <div style={{paddingBottom:'calc(6rem + env(safe-area-inset-bottom))'}}><RoleplayStudioPage/></div>
+  </main>
+  <nav data-mobile-bottom-nav aria-label="Menú móvil sintético" style={{position:'fixed',bottom:0,left:0,right:0,height:'calc(4rem + env(safe-area-inset-bottom))',zIndex:50,background:'var(--theme-nav)'}}/>
+</div> : <RoleplayStudioPage/>);
 // Substitute only the Next.js navigation/server-provided props. Keep the
 // in-memory handoff and the actual assignment form import logic intact.
 window.mountEditorAssignment=(token,keyed=false,receipt=keyed)=>{

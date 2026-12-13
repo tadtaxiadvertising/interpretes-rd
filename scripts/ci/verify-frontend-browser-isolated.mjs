@@ -155,6 +155,108 @@ function hydrationEvidence(error){
   return {mismatch,frames};
 }
 
+// Build-local diagnostic only. These positions were identical in the
+// failing CI runs 49066065530, 49071499669 and 49072697586. Never infer
+// hydration success from a breakpoint that is absent or not reached.
+const hydrationChunk='4bd1b696-100b9d70ed4e49c1.js';
+const hydrationColumn=35061; // CDP is zero-based; stack column is 35062.
+function describeHydrationFiber(){
+  const own=(value,key)=>{
+    if(value===null||typeof value!=='object')return undefined;
+    const descriptor=Object.getOwnPropertyDescriptor(value,key);
+    return descriptor&&Object.prototype.hasOwnProperty.call(descriptor,'value')?descriptor.value:undefined;
+  };
+  const hostTags=new Set(['html','head','body','main','aside','nav','header','footer','section','article','div','span','p','a','button','input','form','fieldset','legend','label','textarea','ol','ul','li','h1','h2','h3','h4','audio','video','svg','path','img','script','link','meta','style','table','tbody','tr','td','th']);
+  const markers=new Set(['mobile-more-panel','user-account-menu','opening-review-heading','criticalError','studio-source','studio-export']);
+  const roles=new Set(['alert','status','region','group','progressbar','dialog','navigation']);
+  const knownComponents=new Set(['DashboardShell','Sidebar','Navbar','MobileBottomNav','NotificationBell','ThemeSwitcher','RoleplayEvaluationClient','RoleplayOpeningReview','PlatformToaster','VersionGuard']);
+  const seen=new Set(),chain=[];
+  const visit=(fiber,depth)=>{
+    if(depth>=14)return;
+    const tag=own(fiber,'tag'),parent=own(fiber,'return');
+    if(!Number.isInteger(tag)||tag<0||tag>31||parent===undefined||seen.has(fiber))return;
+    seen.add(fiber);
+    const type=own(fiber,'type'),props=own(fiber,'pendingProps');
+    const component=typeof type==='function'?Object.getOwnPropertyDescriptor(type,'name')?.value:undefined;
+    const id=own(props,'id'),role=own(props,'role');
+    chain.push({tag,host:typeof type==='string'&&hostTags.has(type)?type:null,
+      component:knownComponents.has(component)?component:null,
+      marker:markers.has(id)?id:null,role:roles.has(role)?role:null});
+    if(parent!==null)visit(parent,depth+1);
+  };
+  visit(this,0);
+  return chain.length>=2?chain:null;
+}
+async function attachHydrationFiberProbe(context,page,actor){
+  // The protocol breakpoint is observational and only used in this
+  // isolated synthetic browser. It is not a production dependency.
+  const cdp=await context.newCDPSession(page);
+  let breakpointId, hits=0, active=true, pending=Promise.resolve();
+  const pauseHandler=event=>{
+    // Do not stop other debugger pauses or collect arbitrary execution data.
+    if(!breakpointId||!event.hitBreakpoints?.includes(breakpointId))return;
+    pending=(async()=>{
+      try{
+        hits++;
+        if(hits<=3){
+          const frame=event.callFrames?.[0];
+          const local=frame?.scopeChain?.find(scope=>scope.type==='local');
+          const chains=[];
+          if(local?.object?.objectId){
+            const properties=await cdp.send('Runtime.getProperties',{objectId:local.object.objectId,ownProperties:true});
+            for(const prop of properties.result.filter(p=>p.value?.type==='object'&&p.value.objectId).slice(0,12)){
+              const value=await cdp.send('Runtime.callFunctionOn',{
+                objectId:prop.value.objectId,functionDeclaration:describeHydrationFiber.toString(),
+                returnByValue:true,silent:true,objectGroup:'ci-hydration-fiber',
+              });
+              const chain=value.result?.value;
+              if(Array.isArray(chain)&&chain.length>=2&&chain.length<=14&&
+                  !chains.some(previous=>JSON.stringify(previous)===JSON.stringify(chain)))chains.push(chain);
+              if(chains.length===3)break;
+            }
+          }
+          console.log('CI hydration fiber evidence: '+JSON.stringify({actor,stage:qaStage,hit:hits,chains}));
+        }
+      }catch{
+        console.log('CI hydration fiber evidence unavailable: '+actor);
+      }finally{
+        // The underlying React throw must continue; never swallow it.
+        try{await cdp.send('Runtime.releaseObjectGroup',{objectGroup:'ci-hydration-fiber'});}catch{}
+        if(hits>=3&&breakpointId){
+          try{await cdp.send('Debugger.removeBreakpoint',{breakpointId});}catch{}
+          breakpointId=undefined;
+        }
+        try{await cdp.send('Debugger.resume');}catch{}
+      }
+    })();
+  };
+  cdp.on('Debugger.paused',pauseHandler);
+  try{
+    await cdp.send('Debugger.enable');
+    const result=await cdp.send('Debugger.setBreakpointByUrl',{
+      lineNumber:0,columnNumber:hydrationColumn,
+      urlRegex:'/_next/static/chunks/'+hydrationChunk.replace(/\./g,'\\.')+'$',
+    });
+    breakpointId=result.breakpointId;
+    console.log('CI hydration fiber probe armed: '+actor);
+  }catch{
+    // Diagnostic capability is supplemental; pageerror remains fatal.
+    active=false;
+    cdp.off('Debugger.paused',pauseHandler);
+    await cdp.detach().catch(()=>{});
+    console.log('CI hydration fiber probe unavailable: '+actor);
+  }
+  return async()=>{
+    if(!active)return;
+    active=false;
+    await pending;
+    if(breakpointId)await cdp.send('Debugger.removeBreakpoint',{breakpointId}).catch(()=>{});
+    cdp.off('Debugger.paused',pauseHandler);
+    await cdp.detach().catch(()=>{});
+    console.log('CI hydration fiber probe closed: '+actor+' hits='+hits);
+  };
+}
+
 function requireWorker(req){
   assert.equal(req.headers.apikey,workerKey);
   assert.equal(req.headers.authorization,'Bearer '+workerKey);
@@ -1118,6 +1220,7 @@ try{
   markQa('await-admin-provision');
   await qaBarrier(1); // Supervisor checks SUBMITTED and provisions only the synthetic admin.
   markQa('admin-login-and-playback');
+  const closePrimaryFiberProbe=await attachHydrationFiberProbe(context,page,'primary');
   const qaPath='/admin/roleplays/'+ownSession;
   await page.goto(origin+'/login?next='+encodeURIComponent(qaPath),{waitUntil:'domcontentloaded'});
   const qaHydrationDeadline=Date.now()+15000;
@@ -1249,6 +1352,7 @@ try{
   const otherPage=await otherContext.newPage();
   otherPage.setDefaultTimeout(15000);
   observePageErrors(otherPage,'secondary');
+  const closeSecondaryFiberProbe=await attachHydrationFiberProbe(otherContext,otherPage,'secondary');
   await otherPage.goto(origin+'/login?next='+encodeURIComponent(qaPath),{waitUntil:'domcontentloaded'});
   const otherAdmin=otherPage.getByRole('button',{name:'Administrador',exact:true});
   const otherDeadline=Date.now()+15000;
@@ -1368,6 +1472,7 @@ try{
   markQa('await-nonpassing-database');
   await qaBarrier(5);
   markQa('close-secondary-context');
+  await closeSecondaryFiberProbe();
   await otherContext.close();
   assert.equal(openingSigns,1);assert.equal(openingUploads,1);assert.equal(openingReadSigns,1);assert.equal(openingReads,1);
   assert.equal(uploadSigns,1);assert.equal(uploads,1);assert.equal(confirmationSigns,1);
@@ -1377,6 +1482,7 @@ try{
   assert.equal(negativeFeedbackVisible,true,'The rubric rejection must also be visible to the administrator');
   assert.equal(unexpected,0);
   markQa('close-primary-context');
+  await closePrimaryFiberProbe();
   await context.close();
   // Check after both contexts close, so a late exception cannot escape.
   assert.equal(errors.length,0,'Uncaught browser exceptions: '+JSON.stringify(errors.slice(0,10)));
