@@ -58,7 +58,28 @@ let loseConfirmationResponse=false, lostConfirmationResponses=0;
 let confirmationActionId, confirmationRequests=0;
 let qaReady=0,qaReleased=0,qaOpeningSigns=0,qaOpeningReads=0,qaMp3Signs=0;
 let qaStage='not-started', qaActionId, qaRequests=0, qaReplies=0;
-const qaStatuses=[];
+const qaStatuses=[],qaOutcomes=[];
+function classifyQaReply(body){
+  // Flight action results are JSON records. Do not classify arbitrary page
+  // text as an action result or expose raw RSC payloads in CI logs.
+  const outcomes=new Set();
+  for(const line of body.split('\n')){
+    const match=/^[a-f0-9]+:(\{.*\})$/i.exec(line.trim());
+    if(!match)continue;
+    let value;
+    try{value=JSON.parse(match[1]);}catch{continue;}
+    if(value.success===false&&typeof value.error==='string'){
+      if(value.code==='INVALID_STATE'&&value.error==='Completa los cinco criterios de apertura bilingüe.')outcomes.add('rubric-rejected');
+      else if(value.code==='VALIDATION_ERROR')outcomes.add('validation-error');
+      else if(value.code==='UNAUTHORIZED'||value.code==='FORBIDDEN')outcomes.add('authorization-error');
+      else if(value.code==='CONFLICT')outcomes.add('conflict');
+      else outcomes.add('other-rejection');
+    }else if(value.success===true&&value.data&&Number.isInteger(value.data.qaScoreId)&&typeof value.data.totalScore==='number'){
+      outcomes.add(value.data.totalScore===86.5?'expected-score':'other-score');
+    }
+  }
+  return outcomes.size===1?[...outcomes][0]:outcomes.size?'ambiguous':'unclassified';
+}
 function markQa(stage){qaStage=stage;console.log('CI administrative QA stage: '+stage);}
 function requireWorker(req){
   assert.equal(req.headers.apikey,workerKey);
@@ -104,6 +125,9 @@ function forwardFrontend(req,res){
     assert.equal(req.headers['next-action'],qaActionId);
     qaRequests++;
     assert.ok(qaRequests<=2);
+    // Only synthetic administrative action replies are inspected. Request
+    // identity encoding so the bounded classifier sees the actual records.
+    headers['accept-encoding']='identity';
     console.log('CI administrative QA proxy: request '+qaRequests);
   }
   const upstream=httpRequest({hostname:'127.0.0.1',port:3000,path:req.url,method:req.method,headers},
@@ -112,9 +136,20 @@ function forwardFrontend(req,res){
         const ordinal=qaRequests;
         qaStatuses[ordinal-1]=response.statusCode;
         console.log('CI administrative QA proxy: response headers '+ordinal+' status '+response.statusCode);
+        const chunks=[];
+        let size=0,overflow=false;
+        response.on('data',chunk=>{
+          size+=chunk.length;
+          if(size>2*1024*1024){overflow=true;chunks.length=0;}
+          if(!overflow)chunks.push(chunk);
+        });
         response.once('end',()=>{
+          const encoding=response.headers['content-encoding'];
+          qaOutcomes[ordinal-1]=overflow?'too-large':
+            encoding&&encoding!=='identity'?'unsupported-encoding':classifyQaReply(Buffer.concat(chunks).toString('utf8'));
+          chunks.length=0;
           qaReplies++;
-          console.log('CI administrative QA proxy: response complete '+ordinal);
+          console.log('CI administrative QA proxy: response complete '+ordinal+' result '+qaOutcomes[ordinal-1]);
         });
       }
       if(lose){
@@ -148,7 +183,7 @@ const fixture=createServer(async(req,res)=>{
       requireWorker(req);
       if(req.method==='GET'){
         if(url.searchParams.get('diagnostics')==='1'){
-          res.writeHead(200,{'content-type':'application/json'}).end(JSON.stringify({stage:qaStage,ready:qaReady,released:qaReleased,requests:qaRequests,replies:qaReplies,statuses:qaStatuses}));return;
+          res.writeHead(200,{'content-type':'application/json'}).end(JSON.stringify({stage:qaStage,ready:qaReady,released:qaReleased,requests:qaRequests,replies:qaReplies,statuses:qaStatuses,outcomes:qaOutcomes}));return;
         }
         res.writeHead(qaReady>qaReleased?200:425).end();return;
       }
@@ -949,7 +984,9 @@ try{
     while(qaReleased!==phase&&Date.now()<deadline)await delay(100);
     assert.equal(qaReleased,phase,'QA supervisor did not release phase');
   }
+  markQa('await-admin-provision');
   await qaBarrier(1); // Supervisor checks SUBMITTED and provisions only the synthetic admin.
+  markQa('admin-login-and-playback');
   const qaPath='/admin/roleplays/'+ownSession;
   await page.goto(origin+'/login?next='+encodeURIComponent(qaPath),{waitUntil:'domcontentloaded'});
   const qaHydrationDeadline=Date.now()+15000;
@@ -978,23 +1015,59 @@ try{
   await mp3.evaluate(a=>a.pause());
   assert.ok(qaOpeningSigns>=1&&qaOpeningReads>=1&&qaMp3Signs>=1);
   const qaForm=page.locator('form').filter({has:page.locator('input[name="protocolScore"]')});
-  for(const [field,value] of Object.entries({protocolScore:8,interpretationScore:9,languageScore:9,serviceScore:10,technicalScore:8})){
-    await qaForm.locator('input[name="'+field+'"]').fill(String(value));
+  const qaDimensions={protocolScore:8,interpretationScore:9,languageScore:9,serviceScore:10,technicalScore:8};
+  const expectedQaFields={sessionId:ownSession,
+    ...Object.fromEntries(Object.entries(qaDimensions).map(([key,value])=>[key,String(value)])),
+    comments:'CI synthetic QA: independent clinical review.',
+    opening_notes:'CI synthetic QA: independent opening review.',
+    opening_englishIntro:'yes',opening_spanishIntro:'no',opening_professionalRole:'yes',
+    opening_consecutiveGuidance:'yes',opening_clarity:'yes'};
+  async function fillQaForm(complete){
+    for(const [field,value] of Object.entries(qaDimensions)){
+      await qaForm.locator('input[name="'+field+'"]').fill(String(value));
+    }
+    await qaForm.getByText('86.50%',{exact:true}).waitFor({state:'visible'});
+    await qaForm.locator('textarea[name="comments"]').fill(expectedQaFields.comments);
+    await qaForm.locator('textarea[name="opening_notes"]').fill(expectedQaFields.opening_notes);
+    for(const field of Object.keys(expectedQaFields).filter(key=>key.startsWith('opening_')&&key!=='opening_notes')){
+      if(!complete&&field==='opening_clarity')continue;
+      await qaForm.locator('input[name="'+field+'"][value="'+expectedQaFields[field]+'"]').check();
+    }
+    const payload=await qaForm.evaluate((form,keys)=>{
+      const data=new FormData(form);
+      return {valid:form.checkValidity(),critical:data.has('criticalError'),
+        fields:Object.fromEntries(keys.map(key=>[key,data.getAll(key)]))};
+    },Object.keys(expectedQaFields));
+    assert.equal(payload.valid,complete);assert.equal(payload.critical,false);
+    const expected=Object.fromEntries(Object.entries(expectedQaFields).map(([key,value])=>
+      [key,!complete&&key==='opening_clarity'?[]:[value]]));
+    // Avoid dumping even fixture form values on an unexpected assertion.
+    assert.equal(JSON.stringify(payload.fields),JSON.stringify(expected),'QA native form fields differ from expected');
   }
-  await qaForm.getByText('86.50%',{exact:true}).waitFor({state:'visible'});
-  await qaForm.locator('textarea[name="comments"]').fill('CI synthetic QA: independent clinical review.');
-  await qaForm.locator('textarea[name="opening_notes"]').fill('CI synthetic QA: independent opening review.');
-  for(const [field,value] of Object.entries({englishIntro:'yes',spanishIntro:'no',professionalRole:'yes',consecutiveGuidance:'yes'})){
-    await qaForm.locator('input[name="opening_'+field+'"][value="'+value+'"]').check();
+  async function awaitQaReply(ordinal,outcome){
+    const deadline=Date.now()+25000;
+    while(qaReplies<ordinal&&Date.now()<deadline)await delay(100);
+    assert.equal(qaRequests,ordinal);assert.equal(qaReplies,ordinal);
+    assert.equal(qaStatuses[ordinal-1],200);assert.equal(qaOutcomes[ordinal-1],outcome);
   }
-  // Deliberately bypass ONLY native required-field validation in this
-  // negative test. The actual server action must reject the missing criterion.
+  markQa('fill-incomplete-form');
+  await fillQaForm(false);
+  // Deliberately bypass only native required-field validation, after
+  // independently proving exactly one missing criterion.
   await qaForm.evaluate(form=>{form.noValidate=true;});
-  await qaForm.getByRole('button',{name:'Enviar evaluación',exact:true}).click();
-  await qaForm.getByText('Completa los cinco criterios de apertura bilingüe.',{exact:true}).waitFor({state:'visible'});
+  markQa('submit-incomplete-form');
+  await qaForm.getByRole('button',{name:'Enviar evaluación',exact:true}).click({timeout:15000});
+  await awaitQaReply(1,'rubric-rejected');
   markQa('incomplete-rubric-rejected');
-  assert.equal(qaRequests,1);assert.equal(qaStatuses[0],200);
   await qaBarrier(2);
+  // Preserve the visible feedback requirement, but do not let a transient
+  // UI failure prevent the independent SQL and valid-evaluation diagnosis.
+  let negativeFeedbackVisible=false;
+  try{
+    await qaForm.getByText('Completa los cinco criterios de apertura bilingüe.',{exact:true}).waitFor({state:'visible',timeout:5000});
+    negativeFeedbackVisible=true;
+  }catch(error){if(error?.name!=='TimeoutError')throw error;}
+  console.log('CI administrative QA negative feedback visible: '+negativeFeedbackVisible);
   // Use a fresh authoritative page after the negative action. The form
   // may have been reset or left in a transition by React.
   markQa('reload-after-rejection');
@@ -1002,43 +1075,11 @@ try{
   await heading('Evaluación de roleplay');
   await qaForm.getByRole('button',{name:'Enviar evaluación',exact:true}).waitFor({state:'visible'});
   markQa('refill-valid-form');
-  for(const [field,value] of Object.entries({englishIntro:'yes',spanishIntro:'no',professionalRole:'yes',consecutiveGuidance:'yes',clarity:'yes'})){
-    await qaForm.locator('input[name="opening_'+field+'"][value="'+value+'"]').check();
-  }
-  // Refill controlled fields too, and prove the complete native form
-  // before the valid submission. Never rely on React reset semantics.
-  const qaDimensions={protocolScore:8,interpretationScore:9,languageScore:9,serviceScore:10,technicalScore:8};
-  for(const [field,value] of Object.entries(qaDimensions)){
-    await qaForm.locator('input[name="'+field+'"]').fill(String(value));
-  }
-  await qaForm.locator('textarea[name="comments"]').fill('CI synthetic QA: independent clinical review.');
-  await qaForm.locator('textarea[name="opening_notes"]').fill('CI synthetic QA: independent opening review.');
-  await qaForm.evaluate(form=>{form.noValidate=false;});
-  await qaForm.getByText('86.50%',{exact:true}).waitFor({state:'visible'});
-  const expectedQaFields={sessionId:ownSession,
-    ...Object.fromEntries(Object.entries(qaDimensions).map(([key,value])=>[key,String(value)])),
-    comments:'CI synthetic QA: independent clinical review.',
-    opening_notes:'CI synthetic QA: independent opening review.',
-    opening_englishIntro:'yes',opening_spanishIntro:'no',opening_professionalRole:'yes',
-    opening_consecutiveGuidance:'yes',opening_clarity:'yes'};
-  markQa('validate-native-form');
-  const payload=await qaForm.evaluate((form,keys)=>{
-    const data=new FormData(form);
-    return {valid:form.checkValidity(),critical:data.has('criticalError'),
-      fields:Object.fromEntries(keys.map(key=>[key,data.getAll(key)]))};
-  },Object.keys(expectedQaFields));
-  assert.equal(payload.valid,true);assert.equal(payload.critical,false);
-  assert.deepEqual(payload.fields,Object.fromEntries(Object.entries(expectedQaFields).map(([key,value])=>[key,[value]])));
-  // Observe the real upstream request independently of Chromium's response
-  // stream lifetime. SQL remains the only authority for successful writes.
+  await fillQaForm(true);
   markQa('submit-valid-form');
   await qaForm.getByRole('button',{name:'Enviar evaluación',exact:true}).click({timeout:15000});
   markQa('await-proxy-response');
-  const responseDeadline=Date.now()+25000;
-  while(qaReplies<2&&Date.now()<responseDeadline)await delay(100);
-  assert.equal(qaRequests,2,'Expected exactly two QA action requests');
-  assert.equal(qaReplies,2,'Expected both upstream QA replies to complete');
-  assert.deepEqual(qaStatuses,[200,200]);
+  await awaitQaReply(2,'expected-score');
   markQa('await-committed-database');
   await qaBarrier(3);
   markQa('reload-evaluated-panel');
@@ -1052,6 +1093,7 @@ try{
   assert.equal(uploadSigns,1);assert.equal(uploads,1);assert.equal(confirmationSigns,1);
   assert.equal(signIns,5);
   console.log('CI administrative QA: real admin login, opening and MP3 playback, incomplete rubric rejected, independent review and weighted result persisted.');
+  assert.equal(negativeFeedbackVisible,true,'The rubric rejection must also be visible to the administrator');
   assert.equal(unexpected,0);
   assert.equal(errors.length,0);
   await context.close();
