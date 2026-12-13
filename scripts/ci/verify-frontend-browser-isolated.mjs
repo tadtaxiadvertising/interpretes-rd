@@ -59,6 +59,37 @@ let confirmationActionId, confirmationRequests=0;
 let qaReady=0,qaReleased=0,qaOpeningSigns=0,qaOpeningReads=0,qaMp3Signs=0;
 let qaStage='not-started', qaActionId, qaRequests=0, qaReplies=0;
 const qaStatuses=[],qaOutcomes=[];
+let qaAuxiliaryRequests=0;
+const qaDimensions={protocolScore:8,interpretationScore:9,languageScore:9,serviceScore:10,technicalScore:8};
+const expectedQaFields={sessionId:ownSession,
+  ...Object.fromEntries(Object.entries(qaDimensions).map(([key,value])=>[key,String(value)])),
+  comments:'CI synthetic QA: independent clinical review.',
+  opening_notes:'CI synthetic QA: independent opening review.',
+  opening_englishIntro:'yes',opening_spanishIntro:'no',opening_professionalRole:'yes',
+  opening_consecutiveGuidance:'yes',opening_clarity:'yes'};
+// The admin layout also invokes Server Actions. Match the actual QA
+// FormData, not merely the page URL or the first Next-Action header.
+function classifyQaRequest(form,expected){
+  const keys=[...new Set(form.keys())];
+  const sessionKeys=keys.filter(key=>/^(?:[0-9]+_)?sessionId$/.test(key));
+  const candidates=sessionKeys.filter(key=>{
+    const prefix=key.slice(0,-'sessionId'.length);
+    return Object.keys(expected).some(field=>field.endsWith('Score')&&form.has(prefix+field));
+  });
+  if(!candidates.length)return 'auxiliary';
+  if(candidates.length!==1)return 'invalid-qa-payload';
+  const prefix=candidates[0].slice(0,-'sessionId'.length);
+  const clarity=form.getAll(prefix+'opening_clarity');
+  const complete=clarity.length!==0;
+  if(form.has(prefix+'criticalError'))return 'invalid-qa-payload';
+  for(const [field,value] of Object.entries(expected)){
+    const values=form.getAll(prefix+field);
+    if(field==='opening_clarity'&&!complete)continue;
+    if(values.length!==1||values[0]!==value)return 'invalid-qa-payload';
+  }
+  return complete?'complete-qa':'incomplete-qa';
+}
+
 function classifyQaReply(body){
   // Flight action results are JSON records. Do not classify arbitrary page
   // text as an action result or expose raw RSC payloads in CI logs.
@@ -98,7 +129,7 @@ function requireService(req){
   assert.equal(req.headers.apikey,service);
   assert.equal(req.headers.authorization,'Bearer '+service);
 }
-function forwardFrontend(req,res){
+async function forwardFrontend(req,res){
   // Fixed private upstream. No proxying to a destination supplied by a client.
   const headers={...req.headers,host:'127.0.0.1:18081',
     'x-forwarded-host':'127.0.0.1:18081','x-forwarded-port':'18081',
@@ -118,8 +149,33 @@ function forwardFrontend(req,res){
   }
   if(confirmationActionId&&req.method==='POST'&&req.url==='/roleplays/'+ownSession&&
       req.headers['next-action']===confirmationActionId)confirmationRequests++;
-  const qaAction=qaReleased>=1&&req.method==='POST'&&
+  const adminAction=qaReleased>=1&&req.method==='POST'&&
     req.url==='/admin/roleplays/'+ownSession&&typeof req.headers['next-action']==='string';
+  let qaAction=false, bufferedBody;
+  if(adminAction){
+    // Buffer only this synthetic route's bounded action requests. Forward
+    // exactly the same bytes, whether the request is QA or auxiliary.
+    bufferedBody=await bodyBytes(req,64*1024);
+    const contentType=req.headers['content-type']??'';
+    let kind='auxiliary';
+    if(contentType.startsWith('multipart/form-data;')){
+      const form=await new Request(origin,{method:'POST',headers:{'content-type':contentType},body:bufferedBody}).formData();
+      kind=classifyQaRequest(form,expectedQaFields);
+    }
+    assert.notEqual(kind,'invalid-qa-payload','Unexpected QA form payload');
+    qaAction=kind==='incomplete-qa'||kind==='complete-qa';
+    if(qaAction){
+      assert.equal(kind,qaRequests===0?'incomplete-qa':'complete-qa');
+      assert.equal(qaReleased,qaRequests===0?1:2);
+      assert.equal(qaStage,qaRequests===0?'submit-incomplete-form':qaStage==='await-proxy-response'?'await-proxy-response':'submit-valid-form');
+      console.log('CI administrative QA matched form: '+kind);
+    }else{
+      qaAuxiliaryRequests++;
+      console.log('CI administrative QA proxy: auxiliary action excluded');
+    }
+    delete headers['transfer-encoding'];
+    headers['content-length']=String(bufferedBody.length);
+  }
   if(qaAction){
     if(qaActionId===undefined)qaActionId=req.headers['next-action'];
     assert.equal(req.headers['next-action'],qaActionId);
@@ -173,7 +229,8 @@ function forwardFrontend(req,res){
   upstream.setTimeout(20000,()=>upstream.destroy());
   upstream.on('error',()=>{if(!res.headersSent)res.writeHead(502);res.end();});
   req.on('aborted',()=>upstream.destroy());
-  req.pipe(upstream);
+  if(bufferedBody!==undefined)upstream.end(bufferedBody);
+  else req.pipe(upstream);
 }
 const fixture=createServer(async(req,res)=>{
   try{
@@ -183,7 +240,7 @@ const fixture=createServer(async(req,res)=>{
       requireWorker(req);
       if(req.method==='GET'){
         if(url.searchParams.get('diagnostics')==='1'){
-          res.writeHead(200,{'content-type':'application/json'}).end(JSON.stringify({stage:qaStage,ready:qaReady,released:qaReleased,requests:qaRequests,replies:qaReplies,statuses:qaStatuses,outcomes:qaOutcomes}));return;
+          res.writeHead(200,{'content-type':'application/json'}).end(JSON.stringify({stage:qaStage,ready:qaReady,released:qaReleased,requests:qaRequests,replies:qaReplies,statuses:qaStatuses,outcomes:qaOutcomes,auxiliary:qaAuxiliaryRequests}));return;
         }
         res.writeHead(qaReady>qaReleased?200:425).end();return;
       }
@@ -235,7 +292,7 @@ const fixture=createServer(async(req,res)=>{
       throw Error('Unsupported control operation');
     }
     if(!url.pathname.startsWith('/auth/v1/')&&!url.pathname.startsWith('/storage/v1/')){
-      forwardFrontend(req,res);return;
+      await forwardFrontend(req,res);return;
     }
     res.setHeader('content-type','application/json');
     const openingBucket='roleplay-opening-private';
@@ -1015,13 +1072,6 @@ try{
   await mp3.evaluate(a=>a.pause());
   assert.ok(qaOpeningSigns>=1&&qaOpeningReads>=1&&qaMp3Signs>=1);
   const qaForm=page.locator('form').filter({has:page.locator('input[name="protocolScore"]')});
-  const qaDimensions={protocolScore:8,interpretationScore:9,languageScore:9,serviceScore:10,technicalScore:8};
-  const expectedQaFields={sessionId:ownSession,
-    ...Object.fromEntries(Object.entries(qaDimensions).map(([key,value])=>[key,String(value)])),
-    comments:'CI synthetic QA: independent clinical review.',
-    opening_notes:'CI synthetic QA: independent opening review.',
-    opening_englishIntro:'yes',opening_spanishIntro:'no',opening_professionalRole:'yes',
-    opening_consecutiveGuidance:'yes',opening_clarity:'yes'};
   async function fillQaForm(complete){
     for(const [field,value] of Object.entries(qaDimensions)){
       await qaForm.locator('input[name="'+field+'"]').fill(String(value));
