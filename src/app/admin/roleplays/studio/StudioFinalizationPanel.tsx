@@ -1,6 +1,6 @@
 'use client';
 
-import type { MouseEvent } from 'react';
+import { useState, type MouseEvent } from 'react';
 import Link from 'next/link';
 import { Download } from 'lucide-react';
 import { ROLEPLAY_MAX_SCENARIOS } from '@/lib/roleplay-limits';
@@ -71,6 +71,7 @@ export default function StudioFinalizationPanel({
   onSelectPart, onSaveDraft, onDownloadPart, onChangeMode, onReleaseMp3, onEnableMp3, onPrepareReviewedMp3,
   onPrepareLocal, onPrepareServer, onDownload, onConfirmNavigation, onContinue,
 }: Props) {
+  const [alternativeOptionsOpen, setAlternativeOptionsOpen] = useState(false);
   const sourceReady = hasAudio && duration > 0;
   // Assignment is a presentation state only, and requires a live package.
   const assignmentOnly = guidedStep === 'assign' && Boolean(readyAssignment);
@@ -95,6 +96,10 @@ export default function StudioFinalizationPanel({
     localPlanRecommended;
   const downloadRecommended = !readyAssignment && localPlanRecommended && segmentCount > 0 &&
     !needsParts;
+  // Keep the fallback visible when direct preparation is unavailable or
+  // the project needs special handling. Only the ordinary guided path folds it.
+  const foldAlternativeOptions = guidedStep === 'prepare' && sourceReady && segmentCount > 0 &&
+    directPreparationAvailable && !localPlanRecommended && !needsParts && !hasCompound && !publicationPlan.issue;
   const nextStep = !hasAudio || duration <= 0
     ? 'Selecciona una grabación válida para empezar.'
     : busy ? 'Hay una preparación en curso. Espera a que termine antes de continuar.'
@@ -245,6 +250,12 @@ export default function StudioFinalizationPanel({
       </div>
     )}
     <div hidden={assignmentOnly} className="space-y-3">
+    {foldAlternativeOptions && <button type="button" aria-expanded={alternativeOptionsOpen}
+      aria-controls="studio-alternative-export-options" onClick={() => setAlternativeOptionsOpen(previous => !previous)}
+      className="theme-action-secondary min-h-11 rounded-lg px-3 py-2 text-sm font-semibold">
+      {alternativeOptionsOpen ? 'Ocultar opciones alternativas de exportación' : 'Mostrar opciones alternativas de exportación'}
+    </button>}
+    <div id="studio-alternative-export-options" hidden={foldAlternativeOptions && !alternativeOptionsOpen} className="space-y-3">
     <section aria-label="Descarga del plan o paquete" className="space-y-2 rounded-lg border border-[var(--border)] p-2.5">
       <h3 className="text-sm font-semibold text-[var(--foreground)]">{downloadRecommended ? 'Preparar con el exportador de escritorio' : 'Alternativa: descargar plan o paquete'}</h3>
       <p className="text-xs text-[var(--text-secondary)]">{localOnly ? 'El plan JSON no contiene la grabación. Conserva ambos archivos para preparar los cortes en tu equipo.' : 'El ZIP incluye los cortes y el manifiesto. La exportación envía la grabación original al servidor.'}</p>
@@ -294,6 +305,7 @@ export default function StudioFinalizationPanel({
           </details>
         </div>
       )}
+    </div>
     </div>
     </>
   );
