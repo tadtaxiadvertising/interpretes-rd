@@ -2468,6 +2468,10 @@ export default function RoleplayStudioPage() {
     setWorkspaceTab('edit');
     setTrashOpen(false);
     setReviewCenterOpen(false);
+    if (activeGuideStage !== null && !workspaceActive) {
+      setTimelineOpen(false);
+      setFocusBatchToolsOpen(false);
+    }
     selectFocusedTurn(id, issue);
     if (entry.findings.some(finding => (!issue || finding.code === issue) && ['range', 'overlap', 'title', 'instructions', 'response'].includes(finding.code))) {
       setAdvancedTurnId(id);
@@ -4432,8 +4436,10 @@ export default function RoleplayStudioPage() {
                     revealGuidedStage('edit');
                     setWorkspaceTab('edit');
                     setReviewCategory(issueTurns.length > 0 ? 'all' : 'unconfirmed');
-                    if (activeGuideStage !== null && focusMode && !workspaceActive) showGuidedReviewTool('review');
-                    else {
+                    if (activeGuideStage !== null && !workspaceActive) {
+                      setFocusMode(true);
+                      showGuidedReviewTool('review');
+                    } else {
                       setTrashOpen(false);
                       setReviewCenterOpen(true);
                       setReviewCenterRequested(true);
