@@ -30,7 +30,7 @@ describe('Interpreter directory themes', () => {
 
   it('retains visible semantic surfaces and search labels when empty', async () => {
     m.listInterpreters.mockResolvedValue([]);
-    const markup = renderToStaticMarkup(await InterpretersPage());
+    const markup = renderToStaticMarkup(await InterpretersPage({}));
     expect(markup).toContain('Directorio de intérpretes');
     expect(markup).toContain('aria-label="Buscar por nombre, ID o campaña"');
     expect(markup).toContain('bg-[var(--theme-panel)]');
@@ -43,7 +43,7 @@ describe('Interpreter directory themes', () => {
       status: 'Activo', campaign: 'Medical', tariffPerMinute: 0.2,
       monthlyGoal: 1800, userProfile: null,
     }]);
-    const markup = renderToStaticMarkup(await InterpretersPage());
+    const markup = renderToStaticMarkup(await InterpretersPage({}));
     expect(markup).toContain('María Pérez');
     expect(markup).toContain('sm:group-focus-within:opacity-100');
     expect(markup).toContain('opacity-100');
@@ -88,7 +88,7 @@ describe('Interpreter directory themes', () => {
   it('keeps the directory usable and does not present zero on production read failure', async () => {
     m.listInterpreters.mockResolvedValue(directoryFixture);
     m.listProduction.mockRejectedValue(new Error('synthetic failure'));
-    const markup = renderToStaticMarkup(await InterpretersPage());
+    const markup = renderToStaticMarkup(await InterpretersPage({}));
     expect(markup).toContain('Intérprete A');
     expect(markup).toContain('No disponible');
     expect(markup).toContain('El directorio sigue disponible');
@@ -97,7 +97,7 @@ describe('Interpreter directory themes', () => {
 
   it.each([null, { role: 'interpreter', profileId: 'profile-1' }, { role: 'candidate', profileId: 'profile-1' }, { role: 'admin', profileId: null }])('denies direct directory reads for invalid actor %j', async actor => {
     m.actor.mockResolvedValueOnce(actor);
-    await expect(InterpretersPage()).rejects.toThrow(actor && actor.role !== 'admin' ? 'REDIRECT:/dashboard' : 'REDIRECT:/login');
+    await expect(InterpretersPage({})).rejects.toThrow(actor && actor.role !== 'admin' ? 'REDIRECT:/dashboard' : 'REDIRECT:/login');
     expect(m.listInterpreters).not.toHaveBeenCalled();
     expect(m.listProduction).not.toHaveBeenCalled();
   });

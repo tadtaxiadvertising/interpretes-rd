@@ -95,7 +95,7 @@ async function getMonthlyProduction(interpreterIds: number[], period: string) {
 
 export default async function InterpretersPage({ searchParams }: {
   searchParams?: Promise<{ month?: string | string[] }>;
-} = {}) {
+}) {
   // Layouts and pages may render in parallel; authorize before querying sensitive directory fields.
   const actor = await getCurrentActor();
   if (!actor) redirect('/login');
