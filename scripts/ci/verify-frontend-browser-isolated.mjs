@@ -110,6 +110,7 @@ function classifyQaReply(body){
       else if(value.code==='VALIDATION_ERROR')outcomes.add('validation-error');
       else if(value.code==='UNAUTHORIZED'||value.code==='FORBIDDEN')outcomes.add('authorization-error');
       else if(value.code==='CONFLICT')outcomes.add('conflict');
+      else if(value.code==='INTERNAL_ERROR'&&value.error==='No fue posible evaluar el roleplay. Inténtalo nuevamente.')outcomes.add('evaluation-write-failed');
       else outcomes.add('other-rejection');
     }else if(value.success===true&&value.data&&Number.isInteger(value.data.qaScoreId)&&typeof value.data.totalScore==='number'){
       outcomes.add(value.data.totalScore===86.5?'expected-score':'other-score');
@@ -182,11 +183,11 @@ async function forwardFrontend(req,res){
   }
   let ordinal=0;
   if(qaAction){
-    assert.equal(qaReleased,qaRequests===0?1:2);
-    assert.ok(qaRequests===0?qaStage==='submit-incomplete-form':
-      ['submit-concurrent-forms','await-concurrent-replies'].includes(qaStage));
+    assert.equal(qaReleased,qaRequests===0?1:qaRequests===1?2:3);
+    assert.ok(qaRequests===0?qaStage==='submit-incomplete-form':qaRequests===1?
+      qaStage==='submit-faulted-form':['submit-concurrent-forms','await-concurrent-replies'].includes(qaStage));
     ordinal=++qaRequests;
-    assert.ok(qaRequests<=3);
+    assert.ok(qaRequests<=4);
     // The exact action reference is authoritative for correlation. The
     // native form values and the returned result/SQL state are checked
     // separately; do not depend on undocumented multipart field prefixes.
@@ -197,7 +198,7 @@ async function forwardFrontend(req,res){
   // until both independent browser sessions have submitted. No production
   // lock, transaction or action behavior is altered.
   let raceBody;
-  if(qaAction&&ordinal>=2){
+  if(qaAction&&ordinal>=3){
     raceBody=await bodyBytes(req,64*1024);
     qaRaceRequests.push(ordinal);
     if(qaRaceRequests.length===2)qaRaceReleased=true;
@@ -1185,6 +1186,23 @@ try{
   await page.reload({waitUntil:'domcontentloaded',timeout:15000});
   await heading('Evaluación de roleplay');
   await qaForm.getByRole('button',{name:'Enviar evaluación',exact:true}).waitFor({state:'visible'});
+  // Phase 2 installs the fixture-only failing recruitment event trigger.
+  // This is a complete, valid evaluation, not another validation rejection.
+  markQa('fill-faulted-form');
+  await fillQaForm(true);
+  markQa('submit-faulted-form');
+  await qaForm.getByRole('button',{name:'Enviar evaluación',exact:true}).click({timeout:15000});
+  assert.equal(await page.evaluate(()=>window.__ciQaFormSubmits),1);
+  qaNativeSubmits++;
+  await awaitQaReply(2,'evaluation-write-failed');
+  await qaForm.getByText('No fue posible evaluar el roleplay. Inténtalo nuevamente.',{exact:true}).waitFor({state:'visible'});
+  markQa('await-physical-rollback');
+  await qaBarrier(3);
+  // The supervisor verifies complete rollback and drops the trigger before
+  // releasing this barrier. Retry through the actual compiled form.
+  await page.reload({waitUntil:'domcontentloaded',timeout:15000});
+  await heading('Evaluación de roleplay');
+  await qaForm.getByRole('button',{name:'Enviar evaluación',exact:true}).waitFor({state:'visible'});
   markQa('prepare-independent-admin');
   const otherContext=await browser.newContext({viewport:{width:1280,height:800},serviceWorkers:'block'});
   await otherContext.route('**/*',privateRoute);
@@ -1222,15 +1240,15 @@ try{
   qaNativeSubmits+=2;
   markQa('await-concurrent-replies');
   const raceDeadline=Date.now()+25000;
-  while(qaReplies<3&&Date.now()<raceDeadline)await delay(100);
-  assert.equal(qaRequests,3);assert.equal(qaReplies,3);
-  assert.deepEqual(qaRaceRequests.slice().sort(),[2,3]);
+  while(qaReplies<4&&Date.now()<raceDeadline)await delay(100);
+  assert.equal(qaRequests,4);assert.equal(qaReplies,4);
+  assert.deepEqual(qaRaceRequests.slice().sort(),[3,4]);
   assert.equal(qaRaceReleased,true);
-  assert.deepEqual(qaStatuses,[200,200,200]);
-  assert.deepEqual(qaOutcomes.slice(1).sort(),['conflict','expected-score']);
+  assert.deepEqual(qaStatuses,[200,200,200,200]);
+  assert.deepEqual(qaOutcomes.slice(2).sort(),['conflict','expected-score']);
   console.log('CI administrative QA race: two independent valid requests released together; one success and one conflict.');
   markQa('await-committed-database');
-  await qaBarrier(3);
+  await qaBarrier(4);
   markQa('reload-evaluated-primary');
   await page.reload({waitUntil:'domcontentloaded'});
   await heading('Ya evaluado');
@@ -1250,7 +1268,7 @@ try{
   assert.equal(uploadSigns,1);assert.equal(uploads,1);assert.equal(confirmationSigns,1);
   assert.equal(signIns,6);
   console.log('CI administrative QA: real admin login, opening and MP3 playback, incomplete rubric rejected, independent review and weighted result persisted.');
-  assert.equal(qaNativeSubmits,3);
+  assert.equal(qaNativeSubmits,4);
   assert.equal(negativeFeedbackVisible,true,'The rubric rejection must also be visible to the administrator');
   assert.equal(unexpected,0);
   markQa('close-primary-context');
