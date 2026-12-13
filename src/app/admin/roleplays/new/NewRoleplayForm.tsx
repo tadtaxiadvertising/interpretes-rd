@@ -61,6 +61,7 @@ interface NewRoleplayFormProps {
   creationRecoveryEnabled?: boolean;
   receiptRecoveryEnabled?: boolean;
   studioTransfer?: string;
+  preferGuidedStudioTransfer?: boolean;
   editorialTopicsEnabled?: boolean;
   customGroupPublicationEnabled?: boolean;
   libraryReturnHref?: string;
@@ -109,11 +110,11 @@ async function awaitPublication<T>(operation: Promise<T>, signal?: AbortSignal):
   }
 }
 
-export default function NewRoleplayForm({ interpreters, candidates, initialCandidateId, librarySource, libraryReturnHref = '/admin/roleplays/library', openingAssignmentEnabled = false, directUploadEnabled = false, creationRecoveryEnabled = false, receiptRecoveryEnabled = creationRecoveryEnabled, studioTransfer, editorialTopicsEnabled = false, customGroupPublicationEnabled = false }: NewRoleplayFormProps) {
+export default function NewRoleplayForm({ interpreters, candidates, initialCandidateId, librarySource, libraryReturnHref = '/admin/roleplays/library', openingAssignmentEnabled = false, directUploadEnabled = false, creationRecoveryEnabled = false, receiptRecoveryEnabled = creationRecoveryEnabled, studioTransfer, preferGuidedStudioTransfer = false, editorialTopicsEnabled = false, customGroupPublicationEnabled = false }: NewRoleplayFormProps) {
   const [participantType, setParticipantType] = useState<'interpreter' | 'candidate' | 'all-active-interpreters' | 'all-candidates' | CustomRoleplayRecipientType>(initialCandidateId ? 'candidate' : 'interpreter');
   const [selectedParticipantId, setSelectedParticipantId] = useState<string>(initialCandidateId ? String(initialCandidateId) : '');
   const [participantSearch, setParticipantSearch] = useState('');
-  const [assignmentGuided, setAssignmentGuided] = useState(false);
+  const [assignmentGuided, setAssignmentGuided] = useState<boolean | null>(null);
   const [assignmentStage, setAssignmentStage] = useState<'recipient' | 'package' | 'review'>('recipient');
   const [verifiedGroup,setVerifiedGroup]=useState<VerifiedCustomGroup|null>(null);
   const [requiresOpening, setRequiresOpening] = useState(openingAssignmentEnabled && !librarySource);
@@ -290,7 +291,9 @@ export default function NewRoleplayForm({ interpreters, candidates, initialCandi
     setError(null);
   };
   // Recovery and uncertain attempts always retain the full form and its warnings.
-  const guidedAssignment = assignmentGuided && !submissionUncertain && !directLocked && keyedStatus === null;
+  const verifiedStudioTransfer = Boolean(studioTransfer && importedTransfer === studioTransfer && !librarySource);
+  const defaultGuidedAssignment = preferGuidedStudioTransfer && verifiedStudioTransfer && !priorStudioProduction && !productionBackupWarning;
+  const guidedAssignment = (assignmentGuided ?? defaultGuidedAssignment) && !submissionUncertain && !directLocked && keyedStatus === null;
   const revealAssignmentStage = (stage: typeof assignmentStage) => {
     if (guidedAssignment && stage !== assignmentStage) flushSync(() => setAssignmentStage(stage));
   };
@@ -1043,6 +1046,7 @@ export default function NewRoleplayForm({ interpreters, candidates, initialCandi
             }}}
             className="theme-action-secondary min-h-11 rounded-lg px-3 py-2 text-sm font-semibold disabled:opacity-50">{guidedAssignment ? 'Vista completa de asignación' : 'Activar vista guiada de asignación'}</button>
         </div>
+        {guidedAssignment && verifiedStudioTransfer && <p className="text-xs font-medium text-[var(--theme-success)]">Transferencia de Audio Studio verificada. Revisa los escenarios antes de crear.</p>}
         <ol className="grid grid-cols-1 gap-2 sm:grid-cols-3">
           {([
             {id:'roleplay-recipient-heading',stage:'recipient',title:'1. Destinatario',detail:recipientReviewDetail},
