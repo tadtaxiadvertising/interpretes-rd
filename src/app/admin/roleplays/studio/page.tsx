@@ -1284,8 +1284,8 @@ export default function RoleplayStudioPage() {
     setExpandedSegmentId(previous => previous && excludedIds.has(previous) ? null : previous);
     setTurnActionFeedback(null);
     setError('');
-    setTrashOpen(true);
-    setReviewCenterOpen(false);
+    if (guidedDesk) showGuidedReviewTool('trash');
+    else { setTrashOpen(true); setReviewCenterOpen(false); }
     setNotice(`${candidates.length} intervenciones del intérprete original excluidas. Puedes recuperarlas desde la papelera editorial.`);
   };
 
@@ -2586,6 +2586,9 @@ export default function RoleplayStudioPage() {
     setShowPendingReview(false);
     setFocusMode(true);
     setWorkspaceTab('edit');
+    // Restoration returns the guided administrator to the actual cut, not
+    // an empty trash panel. The existing review-focus effect selects it.
+    if (guidedDesk) setTrashOpen(false);
     selectFocusedTurn(id);
     setError('');
     setNotice('Intervención recuperada. Revisa el corte antes de confirmar.');
@@ -2704,7 +2707,14 @@ export default function RoleplayStudioPage() {
     target.focus({preventScroll:true});
     target.scrollIntoView?.({block:'nearest'});
   }, [guidedDesk, guidedToolFocus]);
-  // In the guided desk, an explicit tool selection opens just that panel.
+  const showGuidedReviewTool = (tool: 'review' | 'timeline' | 'trash') => {
+    setReviewCenterOpen(tool === 'review');
+    setTimelineOpen(tool === 'timeline');
+    setTrashOpen(tool === 'trash');
+    setFocusBatchToolsOpen(false);
+    setGuidedToolFocus(tool === 'review' ? 'studio-review-center' : tool === 'timeline' ? 'studio-focused-timeline' : 'studio-editorial-trash');
+  };
+  // Explicit and contextual openings share the same exclusive guided panel.
   // Full view and immersive workspace retain their existing independent toggles.
   const toggleReviewTool = (tool: 'review' | 'timeline' | 'trash') => {
     if (busy || draftBusy || analyzingSilences) return;
@@ -2715,11 +2725,13 @@ export default function RoleplayStudioPage() {
       return;
     }
     const opening = !(tool === 'review' ? reviewCenterOpen : tool === 'timeline' ? timelineOpen : trashOpen);
-    setReviewCenterOpen(opening && tool === 'review');
-    setTimelineOpen(opening && tool === 'timeline');
-    setTrashOpen(opening && tool === 'trash');
-    setFocusBatchToolsOpen(false);
-    if (opening) setGuidedToolFocus(tool === 'review' ? 'studio-review-center' : tool === 'timeline' ? 'studio-focused-timeline' : 'studio-editorial-trash');
+    if (opening) showGuidedReviewTool(tool);
+    else {
+      setReviewCenterOpen(false);
+      setTimelineOpen(false);
+      setTrashOpen(false);
+      setFocusBatchToolsOpen(false);
+    }
   };
   const guidedCueReview = activeGuideStage === 'transcript' && !guidedCueList;
   const focusedCue = visibleCues.find(entry => entry.index === guidedCueIndex) ??
@@ -4117,8 +4129,8 @@ export default function RoleplayStudioPage() {
                 onSeek={seconds => { stopPreview(); stopPairPreview(); seekAudio(seconds); }}
                 onSelect={(id, excluded) => {
                   if (excluded) {
-                    setTrashOpen(true);
-                    setReviewCenterOpen(false);
+                    if (guidedDesk) showGuidedReviewTool('trash');
+                    else { setTrashOpen(true); setReviewCenterOpen(false); }
                     setNotice('Corte excluido localizado. Continúa en la papelera para recuperarlo si lo necesitas.');
                   } else {
                     setTrashOpen(false);
@@ -4325,7 +4337,11 @@ export default function RoleplayStudioPage() {
               </p>
               <div className="flex flex-wrap gap-2">
                 <button type="button" disabled={busy || draftBusy || analyzingSilences}
-                  onClick={() => { setReviewCategory('interpreter'); setReviewCenterOpen(true); setTrashOpen(false); }}
+                  onClick={() => {
+                    setReviewCategory('interpreter');
+                    if (guidedDesk) showGuidedReviewTool('review');
+                    else { setReviewCenterOpen(true); setTrashOpen(false); }
+                  }}
                   className="theme-action-secondary min-h-11 rounded-lg px-3 py-2 font-semibold disabled:opacity-50">
                   Revisar intervenciones del intérprete
                 </button>
@@ -4416,9 +4432,12 @@ export default function RoleplayStudioPage() {
                     revealGuidedStage('edit');
                     setWorkspaceTab('edit');
                     setReviewCategory(issueTurns.length > 0 ? 'all' : 'unconfirmed');
-                    setTrashOpen(false);
-                    setReviewCenterOpen(true);
-                    setReviewCenterRequested(true);
+                    if (activeGuideStage !== null && focusMode && !workspaceActive) showGuidedReviewTool('review');
+                    else {
+                      setTrashOpen(false);
+                      setReviewCenterOpen(true);
+                      setReviewCenterRequested(true);
+                    }
                   }}
                   className="theme-action-secondary min-h-11 rounded-lg px-3 py-2 text-sm font-semibold">Ver todas las pendientes</button>}
               </div>
