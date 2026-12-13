@@ -339,12 +339,13 @@ echo 'CI browser recovery: replaced private frontend; pending assessment and inv
 assessment_control POST
 qa_control() {
  docker_local exec "$frontend_name" node -e '
- const method=process.argv[1],phase=Number(process.argv[2]);
+ const command=process.argv[1],phase=Number(process.argv[2]),diagnostics=command==="DIAG";
+ const method=diagnostics?"GET":command;
  const headers={apikey:"ci-synthetic-browser-worker-key",authorization:"Bearer ci-synthetic-browser-worker-key"};
  if(method==="POST")headers["content-type"]="application/json";
- fetch("http://127.0.0.1:18081/__ci_qa_control",{method,headers,
+ fetch("http://127.0.0.1:18081/__ci_qa_control"+(diagnostics?"?diagnostics=1":""),{method,headers,
    ...(method==="POST"?{body:JSON.stringify({phase})}:{}),signal:AbortSignal.timeout(2000)})
-   .then(r=>{if(r.status!==200)process.exitCode=1}).catch(()=>{process.exitCode=1});
+   .then(async r=>{if(r.status!==200){process.exitCode=1;return;}if(diagnostics)console.log(await r.text());}).catch(()=>{process.exitCode=1});
  ' "$@"
 }
 wait_qa_phase() {
@@ -354,7 +355,12 @@ wait_qa_phase() {
   if qa_control GET "$phase" >/dev/null 2>&1; then ready=true; break; fi
   sleep 1
  done
- [[ "$ready" == true ]]
+ if [[ "$ready" != true ]]; then
+  echo "CI administrative QA: phase $phase not reached; collecting bounded synthetic diagnostics."
+  qa_control DIAG "$phase" || true
+  echo "CI administrative QA timeout state: evaluated=$(query "SELECT count(*) FROM public.roleplay_sessions WHERE id='ci-browser-roleplay-own' AND status='EVALUATED'") scores=$(query "SELECT count(*) FROM public.qa_scores") rubrics=$(query "SELECT count(*) FROM public.roleplay_bilingual_opening_reviews") interview=$(query "SELECT count(*) FROM public.recruitment_applications WHERE id='ci-browser-application-own' AND status='INTERVIEW_PENDING'")"
+  return 1
+ fi
 }
 wait_qa_phase 1
 echo 'CI browser conversion: committed READY/COMPLETED with one attempt and graceful worker exit.'
