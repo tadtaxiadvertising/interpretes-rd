@@ -351,7 +351,9 @@ qa_control() {
 wait_qa_phase() {
  local phase="$1" ready=false
  for _ in $(seq 1 90); do
-  kill -0 "$browser_pid" 2>/dev/null || { wait "$browser_pid"; exit 1; }
+  # A browser failure is also a diagnostic event. Do not exit before
+  # collecting the isolated DB counts, even if the fixture already closed.
+  if ! kill -0 "$browser_pid" 2>/dev/null; then break; fi
   if qa_control GET "$phase" >/dev/null 2>&1; then ready=true; break; fi
   sleep 1
  done
