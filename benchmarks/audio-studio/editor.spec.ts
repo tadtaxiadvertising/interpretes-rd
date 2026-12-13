@@ -688,3 +688,73 @@ test.describe('guided finalization resume',()=>{
     });
   }
 });
+
+
+test.describe('guided prepared package validity feedback',()=>{
+  for(const width of [390,1280]){
+    test('preserves the package across navigation and explains invalidation after editing at '+width+'px',async({page,context})=>{
+      const blocked:string[]=[];
+      await context.route('**/*',route=>{
+        const url=new URL(route.request().url());
+        if(url.origin==='http://127.0.0.1:4178'&&!url.pathname.startsWith('/api/'))return route.continue();
+        blocked.push(url.pathname);return route.abort();
+      });
+      await page.setViewportSize({width,height:844});
+      await page.emulateMedia({reducedMotion:'reduce'});
+      await page.goto('/editor.html');
+      await page.locator('#studio-audio').setInputFiles({name:'synthetic.wav',mimeType:'audio/wav',buffer:wav()});
+      await page.getByRole('button',{name:'Continuar a transcripción',exact:true}).click();
+      await page.locator('#studio-transcript').setInputFiles({name:'synthetic.srt',mimeType:'application/x-subrip',buffer:srt});
+      const nav=page.getByRole('navigation',{name:'Etapas del flujo guiado'});
+      const stages=nav.getByRole('list',{name:'Mapa de etapas'}).getByRole('button');
+      const finalNav=page.getByRole('navigation',{name:'Etapas de finalización'});
+      const profile=page.getByRole('group',{name:/Perfil de intervención /});
+      const selector=page.getByRole('combobox',{name:'Ir a intervención'});
+      const confirmations=page.getByRole('status',{name:'Confirmaciones editoriales'});
+      const validity=page.getByRole('status',{name:'Vigencia del paquete'});
+      await profile.getByRole('button',{name:'Cliente · EN',exact:true}).click();
+      await page.getByRole('button',{name:'Confirmar y avanzar'}).click();
+      await profile.getByRole('button',{name:'Hispanohablante · ES',exact:true}).click();
+      await page.getByRole('button',{name:'Confirmar y avanzar'}).click();
+      await profile.getByRole('button',{name:'Intérprete original — excluir',exact:true}).click();
+      await profile.getByRole('button',{name:'Español',exact:true}).click();
+      await page.getByRole('button',{name:'Excluir y avanzar'}).click();
+      await expect(confirmations).toContainText('2/2');
+      const first=await selector.locator('option').first().getAttribute('value');
+      await page.getByRole('button',{name:'Revisión completa · Ir a finalizar'}).click();
+      await finalNav.getByRole('button',{name:'Siguiente: Preparación'}).click();
+      await page.getByRole('button',{name:'Preparar WAV local para asignación'}).click();
+      await finalNav.getByRole('button',{name:'Siguiente: Asignación'}).click();
+      const link=page.getByRole('link',{name:'Continuar a asignación'});
+      const oldHref=await link.getAttribute('href');
+      expect(oldHref).toContain('studioTransfer=');
+      await stages.nth(2).click();
+      await selector.selectOption(first!);
+      await stages.nth(3).click();
+      await expect(link).toHaveAttribute('href',oldHref!);
+      await expect(validity).toHaveCount(0);
+      await stages.nth(2).click();
+      await profile.getByRole('button',{name:'Hispanohablante · ES',exact:true}).click();
+      await expect(confirmations).toContainText('1/2');
+      await stages.nth(3).click();
+      await expect(validity).toBeVisible();
+      await expect(validity).toContainText('El paquete anterior ya no está disponible.');
+      await expect(finalNav.getByRole('button',{name:/3. Asignación/})).toBeDisabled();
+      await expect(link).toHaveCount(0);
+      await stages.nth(2).click();
+      await selector.selectOption(first!);
+      await profile.getByRole('button',{name:'Cliente · EN',exact:true}).click();
+      await page.getByRole('button',{name:'Confirmar y avanzar'}).click();
+      await expect(confirmations).toContainText('2/2');
+      await page.getByRole('button',{name:'Revisión completa · Ir a finalizar'}).click();
+      await expect(validity).toBeVisible();
+      await finalNav.getByRole('button',{name:/2. Preparación/}).click();
+      await page.getByRole('button',{name:'Preparar WAV local para asignación'}).click();
+      await finalNav.getByRole('button',{name:'Siguiente: Asignación'}).click();
+      await expect(validity).toHaveCount(0);
+      await expect(link).toBeVisible();
+      expect(await link.getAttribute('href')).not.toEqual(oldHref);
+      expect(blocked).toHaveLength(0);
+    });
+  }
+});
