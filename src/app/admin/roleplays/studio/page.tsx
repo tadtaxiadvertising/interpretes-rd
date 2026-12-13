@@ -2814,7 +2814,7 @@ export default function RoleplayStudioPage() {
     if (!requestGuideFocus.current || !activeGuideStage || workspaceActive) return;
     requestGuideFocus.current = false;
     guidedHeading.current?.focus({ preventScroll: true });
-    guidedHeading.current?.scrollIntoView?.({block:'nearest'});
+    guidedHeading.current?.scrollIntoView?.({block:'start'});
   }, [activeGuideStage, workspaceActive]);
   const workspaceTurnId = focusedTurn?.segment.id;
   const applyRecoveredProject = (saved: RestoredStudioRecovery) => {
@@ -2951,9 +2951,15 @@ export default function RoleplayStudioPage() {
     />;
   });
 
+  // One visible lock for all guided navigation entry points. The existing
+  // recovery guard also covers provider imports and waiting media metadata.
+  const guidedNavigationBlocked = recoveryBlocked || recoveryVerifying;
+  const guidedBlockedReason = recoveryVerifying ? 'Verificando el respaldo local. Espera a que termine para cambiar de etapa.' :
+    waitingCombinedMetadata || happyScribeImporting || happyScribeMediaImporting ? 'Importación en curso. Espera a que termine para cambiar de etapa.' :
+    busy || draftBusy || analyzingSilences ? 'Operación en curso. Espera a que termine para cambiar de etapa.' : undefined;
   const studioSteps = [
     { id: 'studio-source', title: '1. Grabación', detail: sourceReady ? 'Grabación lista' : 'Selecciona audio o video', available: true, done: sourceReady },
-    { id: reviewCues.length ? 'studio-transcript-review' : 'studio-subtitles', title: '2. Transcripción', detail: reviewCues.length ? 'Turnos para seleccionar' : segments.length ? 'Opcional · continúa con los cortes existentes' : 'Importa subtítulos o usa cortes manuales', available: sourceReady, done: false },
+    { id: reviewCues.length ? 'studio-transcript-review' : 'studio-subtitles', title: '2. Transcripción', detail: reviewCues.length ? 'Turnos para seleccionar' : segments.length ? 'Opcional · continúa con los cortes existentes' : 'Importa subtítulos o usa cortes manuales', available: sourceReady, done: false, optional: true },
     { id: 'studio-turns', title: '3. Intervenciones', detail: segments.length ? `${issueTurns.length} con incidencias · ${readyUnconfirmedCount} por confirmar` : 'Revisa voces, idiomas y cortes', available: sourceReady, done: segments.length > 0 && confirmedIds.size === segments.length },
     { id: 'studio-export', title: '4. Exportación', detail: readyAssignment ? 'Paquete preparado para asignar' : 'Prepara el paquete para asignar', available: sourceReady && segments.length > 0, done: Boolean(readyAssignment) },
   ];
@@ -2974,9 +2980,8 @@ export default function RoleplayStudioPage() {
   const recommendedStepId = workflowRecommendation.entry ? 'studio-turns' : workflowRecommendation.href?.slice(1);
   const guidedSteps = studioSteps.map(step => ({ ...step, stage: stageForStudioAnchor(step.id)! }));
   const goGuidedStage = (stage: StudioGuidedStage) => {
-    if (!guidedSteps.some(step => step.stage === stage && step.available) || busy || draftBusy || analyzingSilences) return;
+    if (guidedNavigationBlocked || !guidedSteps.some(step => step.stage === stage && step.available)) return;
     if (activeGuideStage === stage) { guidedHeading.current?.focus({preventScroll:true}); return; }
-    if (recoveryVerifying || waitingCombinedMetadata || happyScribeImporting || happyScribeMediaImporting) return;
     if (stage === 'transcript') setShowGuidedImportTools(false);
     stopPreview();
     stopPairPreview();
@@ -3074,12 +3079,12 @@ export default function RoleplayStudioPage() {
       </header>
       <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[var(--border)] bg-[var(--theme-panel)] p-3">
         <div className="min-w-0 flex-1"><p className="text-sm font-semibold text-[var(--foreground)]">Flujo guiado de Audio Studio</p><p className="text-xs text-[var(--text-secondary)]">Una etapa a la vez, sin perder tu edición ni recorrer toda la página.</p></div>
-        {activeGuideStage === null ? <button type="button" disabled={busy || draftBusy || analyzingSilences} onClick={()=>goGuidedStage(stageForStudioAnchor(recommendedStepId ?? '') ?? 'source')} className="theme-action-primary min-h-11 rounded-lg px-4 py-2 text-sm font-semibold">Iniciar flujo guiado</button> : <button type="button" onClick={()=>{stopPreview();stopPairPreview();setGuidedStage(null);setWorkspaceTab('edit');try{sessionStorage.setItem('studio-guided-view','full');}catch{/* Optional preference. */}}} className="theme-action-secondary min-h-11 rounded-lg px-4 py-2 text-sm font-semibold">Vista completa</button>}
+        {activeGuideStage === null ? <button type="button" disabled={guidedNavigationBlocked} onClick={()=>goGuidedStage(stageForStudioAnchor(recommendedStepId ?? '') ?? 'source')} className="theme-action-primary min-h-11 rounded-lg px-4 py-2 text-sm font-semibold">Iniciar flujo guiado</button> : <button type="button" disabled={guidedNavigationBlocked} onClick={()=>{if(guidedNavigationBlocked)return;stopPreview();stopPairPreview();pauseEditorialAudio();setGuidedStage(null);setWorkspaceTab('edit');try{sessionStorage.setItem('studio-guided-view','full');}catch{/* Optional preference. */}}} className="theme-action-secondary min-h-11 rounded-lg px-4 py-2 text-sm font-semibold">Vista completa</button>}
       </div>
-      {activeGuideStage !== null && <StudioGuidedNavigation steps={guidedSteps} active={activeGuideStage} recommended={stageForStudioAnchor(recommendedStepId ?? '')} headingRef={guidedHeading} disabled={busy || draftBusy || analyzingSilences} onChange={goGuidedStage}/>}
+      {activeGuideStage !== null && <StudioGuidedNavigation steps={guidedSteps} active={activeGuideStage} recommended={stageForStudioAnchor(recommendedStepId ?? '')} headingRef={guidedHeading} disabled={guidedNavigationBlocked} blockedReason={guidedBlockedReason} onChange={goGuidedStage}/>}
       {activeGuideStage !== null && <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[var(--theme-control-border)] bg-[var(--theme-surface-muted)] p-2" aria-label="Recomendación del flujo guiado" role="region">
         <p className="min-w-0 flex-1 text-xs text-[var(--text-secondary)]">{workflowRecommendation.detail}</p>
-        {workflowRecommendation.entry ? <button type="button" disabled={busy || draftBusy || analyzingSilences} onClick={()=>{const entry=workflowRecommendation.entry;if(entry)openReviewEntry(entry.turn.id,entry.findings[0]?.code);}} className="theme-action-primary min-h-11 rounded-lg px-3 py-2 text-xs font-semibold">{workflowRecommendation.label}</button> : stageForStudioAnchor(recommendedStepId ?? '') !== activeGuideStage && <button type="button" disabled={busy || draftBusy || analyzingSilences} onClick={()=>{const stage=stageForStudioAnchor(recommendedStepId??'');if(stage)goGuidedStage(stage);}} className="theme-action-primary min-h-11 rounded-lg px-3 py-2 text-xs font-semibold">{workflowRecommendation.label}</button>}
+        {workflowRecommendation.entry ? <button type="button" disabled={guidedNavigationBlocked} onClick={()=>{if(guidedNavigationBlocked)return;const entry=workflowRecommendation.entry;if(entry)openReviewEntry(entry.turn.id,entry.findings[0]?.code);}} className="theme-action-primary min-h-11 rounded-lg px-3 py-2 text-xs font-semibold">{workflowRecommendation.label}</button> : stageForStudioAnchor(recommendedStepId ?? '') !== activeGuideStage && <button type="button" disabled={guidedNavigationBlocked} onClick={()=>{const stage=stageForStudioAnchor(recommendedStepId??'');if(stage)goGuidedStage(stage);}} className="theme-action-primary min-h-11 rounded-lg px-3 py-2 text-xs font-semibold">{workflowRecommendation.label}</button>}
       </div>}
       <nav hidden={activeGuideStage !== null} aria-label="Ruta de creación del roleplay" className="rounded-xl border border-[var(--border)] bg-[var(--theme-panel)] p-3">
         <p className="mb-2 text-sm font-semibold text-[var(--foreground)]">Crea tu roleplay en cuatro pasos</p>
@@ -4410,7 +4415,7 @@ export default function RoleplayStudioPage() {
               Utiliza «Escuchar unido» para revisar cada unión física antes de generar el ZIP local.
             </p>
           )}
-          {guidedFinalizing && reviewCues.length>0 && <button type="button" disabled={busy || draftBusy || analyzingSilences} onClick={()=>{if(workspaceActive)setImmersiveMode(false);goGuidedStage('transcript');}} className="theme-action-secondary min-h-11 rounded-lg px-3 py-2 text-sm font-semibold">Revisar selección de transcripción pendiente</button>}
+          {guidedFinalizing && reviewCues.length>0 && <button type="button" disabled={guidedNavigationBlocked} onClick={()=>{if(guidedNavigationBlocked)return;if(workspaceActive)setImmersiveMode(false);goGuidedStage('transcript');}} className="theme-action-secondary min-h-11 rounded-lg px-3 py-2 text-sm font-semibold">Revisar selección de transcripción pendiente</button>}
           </div>
           <div hidden={guidedFinalizing && finalStep!=='prepare'} className={`space-y-3 ${guidedFinalizing?guidedStyles.enter:''}`}>
           {segments.length > 0 && <section aria-label="Conservar proyecto antes de asignar" className="space-y-2 rounded-xl border border-[var(--theme-control-border)] bg-[var(--theme-panel)] p-3">
@@ -4516,7 +4521,7 @@ export default function RoleplayStudioPage() {
         Solo administración · Los archivos originales locales no se guardan en la biblioteca.
         Verifica consentimiento y ausencia de datos médicos identificables antes de publicar.
       </p>
-      {activeGuideStage && !workspaceActive && <StudioGuidedNavigation steps={guidedSteps} active={activeGuideStage} recommended={stageForStudioAnchor(recommendedStepId ?? '')} disabled={busy || draftBusy || analyzingSilences} onChange={goGuidedStage} compact
+      {activeGuideStage && !workspaceActive && <StudioGuidedNavigation steps={guidedSteps} active={activeGuideStage} recommended={stageForStudioAnchor(recommendedStepId ?? '')} disabled={guidedNavigationBlocked} blockedReason={guidedBlockedReason} onChange={goGuidedStage} compact
         transport={sourceReady ? <StudioGuidedTransport duration={duration} playhead={playhead} disabled={busy || draftBusy || analyzingSilences}
           onPlay={()=>{playOriginal();if(activeGuideStage==='transcript')focusCueShortcutSurface();}}
           onPause={()=>{stopPreview();stopPairPreview();if(activeGuideStage==='transcript')focusCueShortcutSurface();}}
