@@ -505,3 +505,82 @@ test.describe('guided contextual review tools',()=>{
     });
   }
 });
+
+
+test.describe('guided editorial trash handoff',()=>{
+  for(const width of [390,1280]){
+    test('locates and restores excluded cuts without auto-confirmation at '+width+'px',async({page,context})=>{
+      const blocked:string[]=[];
+      await context.route('**/*',route=>{
+        const url=new URL(route.request().url());
+        if(url.origin==='http://127.0.0.1:4178'&&!url.pathname.startsWith('/api/'))return route.continue();
+        blocked.push(url.pathname);return route.abort();
+      });
+      await page.setViewportSize({width,height:844});
+      await page.emulateMedia({reducedMotion:'reduce'});
+      await page.goto('/editor.html');
+      await page.locator('#studio-audio').setInputFiles({name:'synthetic.wav',mimeType:'audio/wav',buffer:wav()});
+      await page.getByRole('button',{name:'Continuar a transcripción',exact:true}).click();
+      await page.locator('#studio-transcript').setInputFiles({name:'synthetic.srt',mimeType:'application/x-subrip',buffer:srt});
+      const nav=page.getByRole('navigation',{name:'Etapas del flujo guiado'});
+      await expect(nav.getByRole('progressbar')).toHaveAttribute('aria-valuenow','3');
+      const profile=page.getByRole('group',{name:/Perfil de intervención /});
+      const selector=page.getByRole('combobox',{name:'Ir a intervención'});
+      const confirmations=page.getByRole('status',{name:'Confirmaciones editoriales'});
+      await profile.getByRole('button',{name:'Cliente · EN',exact:true}).click();
+      await page.getByRole('button',{name:'Confirmar y avanzar'}).click();
+      await profile.getByRole('button',{name:'Hispanohablante · ES',exact:true}).click();
+      await page.getByRole('button',{name:'Confirmar y avanzar'}).click();
+      await profile.getByRole('button',{name:'Intérprete original — excluir',exact:true}).click();
+      await profile.getByRole('button',{name:'Español',exact:true}).click();
+      const excludedId=await selector.inputValue();
+      const originalOptions=await selector.locator('option').allTextContents();
+      await expect(confirmations).toContainText('2/3');
+      await page.getByRole('button',{name:'Excluir y avanzar'}).click();
+      await expect(confirmations).toContainText('2/2');
+      const trash=page.getByRole('button',{name:'Papelera editorial (1)',exact:true});
+      const timeline=page.getByRole('button',{name:/^(Mostrar|Ocultar) línea de tiempo$/});
+      const review=page.getByRole('button',{name:/^Centro de revisión \(/});
+      const trashPanel=page.getByRole('region',{name:'Intervenciones excluidas'});
+      const reviewPanel=page.getByRole('region',{name:'Centro de revisión editorial'});
+      const timelinePanel=page.locator('#studio-focused-timeline');
+      await review.click();
+      await trash.click();
+      await expect(trashPanel).toBeFocused();
+      await expect(reviewPanel).toHaveCount(0);
+      await timeline.click();
+      await expect(timelinePanel).toBeFocused();
+      await expect(trashPanel).toHaveCount(0);
+      await page.getByRole('combobox',{name:'Localizar corte en línea de tiempo'}).selectOption('x:'+excludedId);
+      await expect(trashPanel).toBeFocused();
+      await expect(timelinePanel).toHaveCount(0);
+      await expect(confirmations).toContainText('2/2');
+      await trashPanel.getByRole('button',{name:/^Recuperar /}).click();
+      await expect(trashPanel).toHaveCount(0);
+      await expect(selector).toHaveValue(excludedId);
+      expect(await selector.locator('option').allTextContents()).toEqual(originalOptions);
+      await expect(confirmations).toContainText('2/3');
+      await expect(page.getByRole('button',{name:'Confirmar y avanzar'})).toBeDisabled();
+      // The restored original interpreter still needs human correction or
+      // exclusion. Automatic review must preserve the other confirmations.
+      await timeline.click();
+      await page.getByRole('button',{name:'Revisar intervenciones del intérprete',exact:true}).click();
+      await expect(reviewPanel).toBeFocused();
+      await expect(timelinePanel).toHaveCount(0);
+      await expect(reviewPanel.getByLabel('Tipo de incidencia')).toHaveValue('interpreter');
+      const bulk=page.getByRole('button',{name:'Excluir 1 intervención del intérprete',exact:true});
+      page.once('dialog',dialog=>dialog.dismiss());
+      await bulk.click();
+      await expect(confirmations).toContainText('2/3');
+      await expect(reviewPanel).toBeVisible();
+      page.once('dialog',dialog=>dialog.accept());
+      await bulk.click();
+      await expect(trashPanel).toBeFocused();
+      await expect(reviewPanel).toHaveCount(0);
+      await expect(confirmations).toContainText('2/2');
+      await expect(trash).toBeVisible();
+      await expect(nav.getByRole('progressbar')).toHaveAttribute('aria-valuenow','3');
+      expect(blocked).toHaveLength(0);
+    });
+  }
+});
