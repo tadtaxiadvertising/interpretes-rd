@@ -57,6 +57,9 @@ let assessmentReady=false,assessmentReleased=false;
 let loseConfirmationResponse=false, lostConfirmationResponses=0;
 let confirmationActionId, confirmationRequests=0;
 let qaReady=0,qaReleased=0,qaOpeningSigns=0,qaOpeningReads=0,qaMp3Signs=0;
+let qaStage='not-started', qaActionId, qaRequests=0, qaReplies=0;
+const qaStatuses=[];
+function markQa(stage){qaStage=stage;console.log('CI administrative QA stage: '+stage);}
 function requireWorker(req){
   assert.equal(req.headers.apikey,workerKey);
   assert.equal(req.headers.authorization,'Bearer '+workerKey);
@@ -94,8 +97,26 @@ function forwardFrontend(req,res){
   }
   if(confirmationActionId&&req.method==='POST'&&req.url==='/roleplays/'+ownSession&&
       req.headers['next-action']===confirmationActionId)confirmationRequests++;
+  const qaAction=qaReleased>=1&&req.method==='POST'&&
+    req.url==='/admin/roleplays/'+ownSession&&typeof req.headers['next-action']==='string';
+  if(qaAction){
+    if(qaActionId===undefined)qaActionId=req.headers['next-action'];
+    assert.equal(req.headers['next-action'],qaActionId);
+    qaRequests++;
+    assert.ok(qaRequests<=2);
+    console.log('CI administrative QA proxy: request '+qaRequests);
+  }
   const upstream=httpRequest({hostname:'127.0.0.1',port:3000,path:req.url,method:req.method,headers},
     response=>{
+      if(qaAction){
+        const ordinal=qaRequests;
+        qaStatuses[ordinal-1]=response.statusCode;
+        console.log('CI administrative QA proxy: response headers '+ordinal+' status '+response.statusCode);
+        response.once('end',()=>{
+          qaReplies++;
+          console.log('CI administrative QA proxy: response complete '+ordinal);
+        });
+      }
       if(lose){
         response.once('end',()=>{
           if(response.statusCode!==200||infos!==1||confirmationSigns!==1){
@@ -125,7 +146,12 @@ const fixture=createServer(async(req,res)=>{
     assert.ok(req.url.startsWith('/')&&!req.url.startsWith('//'));
     if(url.pathname==='/__ci_qa_control'){
       requireWorker(req);
-      if(req.method==='GET'){res.writeHead(qaReady>qaReleased?200:425).end();return;}
+      if(req.method==='GET'){
+        if(url.searchParams.get('diagnostics')==='1'){
+          res.writeHead(200,{'content-type':'application/json'}).end(JSON.stringify({stage:qaStage,ready:qaReady,released:qaReleased,requests:qaRequests,replies:qaReplies,statuses:qaStatuses}));return;
+        }
+        res.writeHead(qaReady>qaReleased?200:425).end();return;
+      }
       if(req.method==='POST'){
         assert.equal(qaReady,qaReleased+1);
         assert.deepEqual(JSON.parse((await bodyBytes(req,1024)).toString()),{phase:qaReady});
@@ -966,9 +992,16 @@ try{
   await qaForm.evaluate(form=>{form.noValidate=true;});
   await qaForm.getByRole('button',{name:'Enviar evaluación',exact:true}).click();
   await qaForm.getByText('Completa los cinco criterios de apertura bilingüe.',{exact:true}).waitFor({state:'visible'});
+  markQa('incomplete-rubric-rejected');
+  assert.equal(qaRequests,1);assert.equal(qaStatuses[0],200);
   await qaBarrier(2);
-  // React form actions may reset uncontrolled fields after a returned
-  // validation error. Refill every rubric value explicitly.
+  // Use a fresh authoritative page after the negative action. The form
+  // may have been reset or left in a transition by React.
+  markQa('reload-after-rejection');
+  await page.reload({waitUntil:'domcontentloaded',timeout:15000});
+  await heading('Evaluación de roleplay');
+  await qaForm.getByRole('button',{name:'Enviar evaluación',exact:true}).waitFor({state:'visible'});
+  markQa('refill-valid-form');
   for(const [field,value] of Object.entries({englishIntro:'yes',spanishIntro:'no',professionalRole:'yes',consecutiveGuidance:'yes',clarity:'yes'})){
     await qaForm.locator('input[name="opening_'+field+'"][value="'+value+'"]').check();
   }
@@ -988,6 +1021,7 @@ try{
     opening_notes:'CI synthetic QA: independent opening review.',
     opening_englishIntro:'yes',opening_spanishIntro:'no',opening_professionalRole:'yes',
     opening_consecutiveGuidance:'yes',opening_clarity:'yes'};
+  markQa('validate-native-form');
   const payload=await qaForm.evaluate((form,keys)=>{
     const data=new FormData(form);
     return {valid:form.checkValidity(),critical:data.has('criticalError'),
@@ -995,17 +1029,19 @@ try{
   },Object.keys(expectedQaFields));
   assert.equal(payload.valid,true);assert.equal(payload.critical,false);
   assert.deepEqual(payload.fields,Object.fromEntries(Object.entries(expectedQaFields).map(([key,value])=>[key,[value]])));
-  // Cache revalidation may replace the form with the evaluated panel before
-  // its transient success message appears. Wait for the actual action reply,
-  // then require the supervisor to independently verify all committed rows.
-  const qaReplyPromise=page.waitForResponse(response=>response.request().method()==='POST'&&
-    Boolean(response.request().headers()['next-action'])&&new URL(response.url()).pathname===qaPath);
-  await qaForm.getByRole('button',{name:'Enviar evaluación',exact:true}).click();
-  const qaReply=await qaReplyPromise;
-  assert.equal(qaReply.status(),200);
-  assert.equal(await qaReply.finished(),null);
-  console.log('CI administrative QA: valid action response completed; awaiting authoritative database checks.');
+  // Observe the real upstream request independently of Chromium's response
+  // stream lifetime. SQL remains the only authority for successful writes.
+  markQa('submit-valid-form');
+  await qaForm.getByRole('button',{name:'Enviar evaluación',exact:true}).click({timeout:15000});
+  markQa('await-proxy-response');
+  const responseDeadline=Date.now()+25000;
+  while(qaReplies<2&&Date.now()<responseDeadline)await delay(100);
+  assert.equal(qaRequests,2,'Expected exactly two QA action requests');
+  assert.equal(qaReplies,2,'Expected both upstream QA replies to complete');
+  assert.deepEqual(qaStatuses,[200,200]);
+  markQa('await-committed-database');
   await qaBarrier(3);
+  markQa('reload-evaluated-panel');
   await page.reload({waitUntil:'domcontentloaded'});
   await heading('Ya evaluado');
   await page.getByText('86.5%',{exact:true}).waitFor({state:'visible'});
@@ -1020,6 +1056,11 @@ try{
   assert.equal(errors.length,0);
   await context.close();
   console.log('CI private Chromium: hydration, real Server Actions, wrong credentials, portal denial, Auth.js session, RBAC and cookie removal verified.');
+}catch(error){
+  // Log the stage before browser cleanup, which itself may block. Do not
+  // print raw form contents, provider errors or authentication data.
+  console.error('CI private browser failure: stage='+qaStage+' category='+ (error?.name==='AssertionError'?'AssertionError':error?.name==='TimeoutError'?'TimeoutError':'Error'));
+  throw error;
 }finally{
   if(browser)await browser.close();
   fixture.closeAllConnections();
