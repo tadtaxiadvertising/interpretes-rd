@@ -17,6 +17,8 @@ const origin='http://127.0.0.1:18081';
 const origins=new Set([origin,'http://localhost:18081']);
 const email='ci-browser@example.test';
 const candidateEmail='ci-browser-candidate@example.test';
+const qaEmail='ci-browser-qa@example.test';
+const qaId='ci-browser-qa-user';
 const ownToken='ci-browser-own-roleplay-token';
 const foreignToken='ci-browser-foreign-roleplay-token';
 const ownSession='ci-browser-roleplay-own';
@@ -54,6 +56,64 @@ let conversionReady=false,committed=false,processedPath,processedBytes,workerRea
 let assessmentReady=false,assessmentReleased=false;
 let loseConfirmationResponse=false, lostConfirmationResponses=0;
 let confirmationActionId, confirmationRequests=0;
+let qaReady=0,qaReleased=0,qaOpeningSigns=0,qaOpeningReads=0,qaMp3Signs=0;
+let qaStage='not-started', qaActionId, qaRequests=0, qaReplies=0;
+let qaNativeSubmits=0;
+const qaStatuses=[],qaOutcomes=[];
+let qaAuxiliaryRequests=0;
+const qaDimensions={protocolScore:8,interpretationScore:9,languageScore:9,serviceScore:10,technicalScore:8};
+const expectedQaFields={sessionId:ownSession,
+  ...Object.fromEntries(Object.entries(qaDimensions).map(([key,value])=>[key,String(value)])),
+  comments:'CI synthetic QA: independent clinical review.',
+  opening_notes:'CI synthetic QA: independent opening review.',
+  opening_englishIntro:'yes',opening_spanishIntro:'no',opening_professionalRole:'yes',
+  opening_consecutiveGuidance:'yes',opening_clarity:'yes'};
+// Resolve the actual action emitted by the compiled, server-rendered form.
+// React can emit a direct reference or a bound reference for useActionState.
+// Never infer the action identity from unrelated POST requests on the page.
+function resolveQaActionReference(entries){
+  if(!Array.isArray(entries)||entries.length>64)return null;
+  const markers=entries.filter(([name])=>name.startsWith('$ACTION_ID_')||name.startsWith('$ACTION_REF_'));
+  if(markers.length!==1)return null;
+  const marker=markers[0][0];
+  let id;
+  if(marker.startsWith('$ACTION_ID_')){
+    id=marker.slice('$ACTION_ID_'.length);
+  }else{
+    const prefix=marker.slice('$ACTION_REF_'.length);
+    if(!/^[A-Za-z0-9_-]{1,64}$/.test(prefix))return null;
+    const roots=entries.filter(([name])=>name==='$ACTION_'+prefix+':0');
+    if(roots.length!==1||typeof roots[0][1]!=='string'||roots[0][1].length>8192)return null;
+    try{
+      const root=JSON.parse(roots[0][1]);
+      if(!root||typeof root!=='object'||Array.isArray(root))return null;
+      id=root.id;
+    }catch{return null;}
+  }
+  return typeof id==='string'&&/^[a-f0-9]{40,64}$/i.test(id)?id:null;
+}
+function classifyQaReply(body){
+  // Flight action results are JSON records. Do not classify arbitrary page
+  // text as an action result or expose raw RSC payloads in CI logs.
+  const outcomes=new Set();
+  for(const line of body.split('\n')){
+    const match=/^[a-f0-9]+:(\{.*\})$/i.exec(line.trim());
+    if(!match)continue;
+    let value;
+    try{value=JSON.parse(match[1]);}catch{continue;}
+    if(value.success===false&&typeof value.error==='string'){
+      if(value.code==='INVALID_STATE'&&value.error==='Completa los cinco criterios de apertura bilingüe.')outcomes.add('rubric-rejected');
+      else if(value.code==='VALIDATION_ERROR')outcomes.add('validation-error');
+      else if(value.code==='UNAUTHORIZED'||value.code==='FORBIDDEN')outcomes.add('authorization-error');
+      else if(value.code==='CONFLICT')outcomes.add('conflict');
+      else outcomes.add('other-rejection');
+    }else if(value.success===true&&value.data&&Number.isInteger(value.data.qaScoreId)&&typeof value.data.totalScore==='number'){
+      outcomes.add(value.data.totalScore===86.5?'expected-score':'other-score');
+    }
+  }
+  return outcomes.size===1?[...outcomes][0]:outcomes.size?'ambiguous':'unclassified';
+}
+function markQa(stage){qaStage=stage;console.log('CI administrative QA stage: '+stage);}
 function requireWorker(req){
   assert.equal(req.headers.apikey,workerKey);
   assert.equal(req.headers.authorization,'Bearer '+workerKey);
@@ -71,7 +131,7 @@ function requireService(req){
   assert.equal(req.headers.apikey,service);
   assert.equal(req.headers.authorization,'Bearer '+service);
 }
-function forwardFrontend(req,res){
+async function forwardFrontend(req,res){
   // Fixed private upstream. No proxying to a destination supplied by a client.
   const headers={...req.headers,host:'127.0.0.1:18081',
     'x-forwarded-host':'127.0.0.1:18081','x-forwarded-port':'18081',
@@ -91,8 +151,47 @@ function forwardFrontend(req,res){
   }
   if(confirmationActionId&&req.method==='POST'&&req.url==='/roleplays/'+ownSession&&
       req.headers['next-action']===confirmationActionId)confirmationRequests++;
+  const adminAction=qaReleased>=1&&req.method==='POST'&&
+    req.url==='/admin/roleplays/'+ownSession&&typeof req.headers['next-action']==='string';
+  const qaAction=adminAction&&qaActionId!==undefined&&req.headers['next-action']===qaActionId;
+  if(adminAction&&!qaAction){
+    qaAuxiliaryRequests++;
+    console.log('CI administrative QA proxy: auxiliary action excluded');
+  }
+  if(qaAction){
+    assert.equal(qaReleased,qaRequests===0?1:2);
+    assert.ok(qaRequests===0?qaStage==='submit-incomplete-form':
+      ['submit-valid-form','await-proxy-response'].includes(qaStage));
+    qaRequests++;
+    assert.ok(qaRequests<=2);
+    // The exact action reference is authoritative for correlation. The
+    // native form values and the returned result/SQL state are checked
+    // separately; do not depend on undocumented multipart field prefixes.
+    headers['accept-encoding']='identity';
+    console.log('CI administrative QA proxy: matched compiled form action '+qaRequests);
+  }
   const upstream=httpRequest({hostname:'127.0.0.1',port:3000,path:req.url,method:req.method,headers},
     response=>{
+      if(qaAction){
+        const ordinal=qaRequests;
+        qaStatuses[ordinal-1]=response.statusCode;
+        console.log('CI administrative QA proxy: response headers '+ordinal+' status '+response.statusCode);
+        const chunks=[];
+        let size=0,overflow=false;
+        response.on('data',chunk=>{
+          size+=chunk.length;
+          if(size>2*1024*1024){overflow=true;chunks.length=0;}
+          if(!overflow)chunks.push(chunk);
+        });
+        response.once('end',()=>{
+          const encoding=response.headers['content-encoding'];
+          qaOutcomes[ordinal-1]=overflow?'too-large':
+            encoding&&encoding!=='identity'?'unsupported-encoding':classifyQaReply(Buffer.concat(chunks).toString('utf8'));
+          chunks.length=0;
+          qaReplies++;
+          console.log('CI administrative QA proxy: response complete '+ordinal+' result '+qaOutcomes[ordinal-1]);
+        });
+      }
       if(lose){
         response.once('end',()=>{
           if(response.statusCode!==200||infos!==1||confirmationSigns!==1){
@@ -120,6 +219,21 @@ const fixture=createServer(async(req,res)=>{
   try{
     const url=new URL(req.url,'http://127.0.0.1:18081');
     assert.ok(req.url.startsWith('/')&&!req.url.startsWith('//'));
+    if(url.pathname==='/__ci_qa_control'){
+      requireWorker(req);
+      if(req.method==='GET'){
+        if(url.searchParams.get('diagnostics')==='1'){
+          res.writeHead(200,{'content-type':'application/json'}).end(JSON.stringify({stage:qaStage,ready:qaReady,released:qaReleased,requests:qaRequests,replies:qaReplies,statuses:qaStatuses,outcomes:qaOutcomes,auxiliary:qaAuxiliaryRequests,nativeSubmits:qaNativeSubmits,referenceResolved:qaActionId!==undefined}));return;
+        }
+        res.writeHead(qaReady>qaReleased?200:425).end();return;
+      }
+      if(req.method==='POST'){
+        assert.equal(qaReady,qaReleased+1);
+        assert.deepEqual(JSON.parse((await bodyBytes(req,1024)).toString()),{phase:qaReady});
+        qaReleased=qaReady;res.writeHead(200).end();return;
+      }
+      throw Error('Unsupported QA control operation');
+    }
     if(url.pathname==='/__ci_upload_rejection_control'){
       requireWorker(req);
       if(req.method==='GET'){
@@ -161,7 +275,7 @@ const fixture=createServer(async(req,res)=>{
       throw Error('Unsupported control operation');
     }
     if(!url.pathname.startsWith('/auth/v1/')&&!url.pathname.startsWith('/storage/v1/')){
-      forwardFrontend(req,res);return;
+      await forwardFrontend(req,res);return;
     }
     res.setHeader('content-type','application/json');
     const openingBucket='roleplay-opening-private';
@@ -204,12 +318,16 @@ const fixture=createServer(async(req,res)=>{
       assert.equal(path,openingPath);assert.ok(openingBytes);
       if(req.method==='POST'){
         requireService(req);
-        assert.deepEqual(JSON.parse((await bodyBytes(req,8192)).toString()),{expiresIn:120});
-        openingReadSigns++;
-        res.writeHead(200).end(JSON.stringify({signedURL:'/object/sign/'+openingBucket+'/'+path+'?token='+openingPlaybackToken}));return;
+        const data=JSON.parse((await bodyBytes(req,8192)).toString());
+        assert.ok(data.expiresIn===120||(qaReleased>=1&&data.expiresIn===3600));
+        const token=data.expiresIn===120?openingPlaybackToken:'ci-synthetic-qa-opening-read';
+        if(data.expiresIn===120)openingReadSigns++;else qaOpeningSigns++;
+        res.writeHead(200).end(JSON.stringify({signedURL:'/object/sign/'+openingBucket+'/'+path+'?token='+token}));return;
       }
       if(req.method==='GET'){
-        assert.equal(url.searchParams.get('token'),openingPlaybackToken);openingReads++;
+        const token=url.searchParams.get('token');
+        assert.ok(token===openingPlaybackToken||(qaReleased>=1&&token==='ci-synthetic-qa-opening-read'));
+        if(token===openingPlaybackToken)openingReads++;else qaOpeningReads++;
         res.writeHead(200,{'content-type':'audio/webm','content-length':String(openingBytes.length),'cache-control':'no-store'}).end(openingBytes);return;
       }
     }
@@ -303,7 +421,8 @@ const fixture=createServer(async(req,res)=>{
           if(data.expiresIn===604800)confirmationSigns++;else readSigns++;
         }else{
           assert.equal(path,processedPath);assert.ok(processedBytes);
-          assert.equal(data.expiresIn,3600);mp3Signs++;
+          assert.ok(data.expiresIn===3600||(qaReleased>=1&&data.expiresIn===86400));
+          if(data.expiresIn===86400)qaMp3Signs++;else mp3Signs++;
         }
         res.writeHead(200).end(JSON.stringify({signedURL:'/object/sign/roleplay-audio/'+path+'?token='+playbackToken}));return;
       }
@@ -313,7 +432,7 @@ const fixture=createServer(async(req,res)=>{
       let body='';
       for await(const chunk of req){body+=chunk.toString();assert.ok(body.length<8192);}
       const data=JSON.parse(body);
-      assert.ok([email,candidateEmail].includes(data.email));
+      assert.ok([email,candidateEmail,qaEmail].includes(data.email));
       assert.ok([password,'incorrect-password'].includes(data.password));
       signIns++;
       res.writeHead(400).end(JSON.stringify({code:'invalid_credentials',msg:'Invalid login credentials'}));return;
@@ -898,10 +1017,156 @@ try{
   assert.equal(signIns,4);
   assert.equal(adminReads,2);
   console.log('CI browser roleplay entry: anonymous and foreign ownership denied, actual candidate start/resume, private cookie, redacted session and cookie removal verified.');
+
+  async function qaBarrier(phase){
+    qaReady=phase;
+    const deadline=Date.now()+30000;
+    while(qaReleased!==phase&&Date.now()<deadline)await delay(100);
+    assert.equal(qaReleased,phase,'QA supervisor did not release phase');
+  }
+  markQa('await-admin-provision');
+  await qaBarrier(1); // Supervisor checks SUBMITTED and provisions only the synthetic admin.
+  markQa('admin-login-and-playback');
+  const qaPath='/admin/roleplays/'+ownSession;
+  await page.goto(origin+'/login?next='+encodeURIComponent(qaPath),{waitUntil:'domcontentloaded'});
+  const qaHydrationDeadline=Date.now()+15000;
+  while(Date.now()<qaHydrationDeadline){
+    await admin.click();
+    if(await page.getByRole('heading',{name:'Portal de Administración',exact:true}).isVisible())break;
+    await delay(200);
+  }
+  await heading('Portal de Administración');
+  await login(password,qaEmail);
+  await page.waitForURL(u=>origins.has(u.origin)&&u.pathname===qaPath,{timeout:20000});
+  await heading('Evaluación de roleplay');
+  // Obtain the progressive-enhancement metadata from the real authorized
+  // HTML, not from a client-generated request or a hard-coded action ID.
+  markQa('resolve-compiled-form-action');
+  const qaHtml=await context.request.get(origin+qaPath,{maxRedirects:0,headers:{accept:'text/html'},timeout:15000});
+  assert.equal(qaHtml.status(),200);
+  const rawHtml=await qaHtml.text();
+  assert.ok(rawHtml.length<=4*1024*1024,'Synthetic QA HTML exceeds limit');
+  const actionEntries=await page.evaluate(html=>{
+    const doc=new DOMParser().parseFromString(html,'text/html');
+    const forms=[...doc.querySelectorAll('form')].filter(form=>form.querySelector('input[name="protocolScore"]'));
+    if(forms.length!==1)return [];
+    return [...forms[0].querySelectorAll('input[name],button[name]')]
+      .filter(element=>element.name.startsWith('$ACTION_'))
+      .map(element=>[element.name,element.value]);
+  },rawHtml);
+  qaActionId=resolveQaActionReference(actionEntries)??undefined;
+  assert.ok(qaActionId,'Compiled QA form action reference not available');
+  console.log('CI administrative QA: compiled form action reference resolved');
+  const qaSession=await session();
+  assert.equal(qaSession.user.id,qaId);assert.equal(qaSession.user.role,'ADMIN');
+  await heading('Protocolo de apertura bilingüe');
+  await page.getByText(notes,{exact:true}).waitFor({state:'visible'});
+  const qaOpening=page.getByLabel('Grabación de apertura bilingüe',{exact:true});
+  assert.ok((await qaOpening.getAttribute('src')).includes('roleplay-opening-private/'));
+  await qaOpening.evaluate(a=>a.play());
+  await page.waitForFunction(()=>Array.from(document.querySelectorAll('audio')).some(a=>a.getAttribute('aria-label')==='Grabación de apertura bilingüe'&&a.currentTime>0.1&&a.error===null));
+  await qaOpening.evaluate(a=>a.pause());
+  const mp3=page.locator('audio[src*=".mp3?"]');
+  assert.equal(await mp3.count(),1);
+  await mp3.evaluate(a=>a.play());
+  await page.waitForFunction(()=>Array.from(document.querySelectorAll('audio')).some(a=>a.currentSrc.includes('.mp3?')&&a.currentTime>0.1&&a.error===null));
+  await mp3.evaluate(a=>a.pause());
+  assert.ok(qaOpeningSigns>=1&&qaOpeningReads>=1&&qaMp3Signs>=1);
+  const qaForm=page.locator('form').filter({has:page.locator('input[name="protocolScore"]')});
+  async function fillQaForm(complete){
+    for(const [field,value] of Object.entries(qaDimensions)){
+      await qaForm.locator('input[name="'+field+'"]').fill(String(value));
+    }
+    await qaForm.getByText('86.50%',{exact:true}).waitFor({state:'visible'});
+    await qaForm.locator('textarea[name="comments"]').fill(expectedQaFields.comments);
+    await qaForm.locator('textarea[name="opening_notes"]').fill(expectedQaFields.opening_notes);
+    for(const field of Object.keys(expectedQaFields).filter(key=>key.startsWith('opening_')&&key!=='opening_notes')){
+      if(!complete&&field==='opening_clarity')continue;
+      await qaForm.locator('input[name="'+field+'"][value="'+expectedQaFields[field]+'"]').check();
+    }
+    const payload=await qaForm.evaluate((form,keys)=>{
+      const data=new FormData(form);
+      return {valid:form.checkValidity(),critical:data.has('criticalError'),
+        fields:Object.fromEntries(keys.map(key=>[key,data.getAll(key)]))};
+    },Object.keys(expectedQaFields));
+    assert.equal(payload.valid,complete);assert.equal(payload.critical,false);
+    const expected=Object.fromEntries(Object.entries(expectedQaFields).map(([key,value])=>
+      [key,!complete&&key==='opening_clarity'?[]:[value]]));
+    // Avoid dumping even fixture form values on an unexpected assertion.
+    assert.ok(JSON.stringify(payload.fields)===JSON.stringify(expected),'QA native form fields differ from expected');
+    // Count native submit events on the exact form. The listener neither
+    // modifies FormData nor interferes with React or the real action.
+    await qaForm.evaluate(form=>{
+      window.__ciQaFormSubmits=0;
+      form.addEventListener('submit',event=>{
+        if(event.target===form&&event.submitter?.type==='submit')window.__ciQaFormSubmits++;
+      },{capture:true,once:true});
+    });
+  }
+  async function awaitQaReply(ordinal,outcome){
+    const deadline=Date.now()+25000;
+    while(qaReplies<ordinal&&Date.now()<deadline)await delay(100);
+    assert.equal(qaRequests,ordinal);assert.equal(qaReplies,ordinal);
+    assert.equal(qaStatuses[ordinal-1],200);assert.equal(qaOutcomes[ordinal-1],outcome);
+  }
+  markQa('fill-incomplete-form');
+  await fillQaForm(false);
+  // Deliberately bypass only native required-field validation, after
+  // independently proving exactly one missing criterion.
+  await qaForm.evaluate(form=>{form.noValidate=true;});
+  markQa('submit-incomplete-form');
+  await qaForm.getByRole('button',{name:'Enviar evaluación',exact:true}).click({timeout:15000});
+  assert.equal(await page.evaluate(()=>window.__ciQaFormSubmits),1,'Missing native negative QA submit event');
+  qaNativeSubmits++;
+  await awaitQaReply(1,'rubric-rejected');
+  markQa('incomplete-rubric-rejected');
+  await qaBarrier(2);
+  // Preserve the visible feedback requirement, but do not let a transient
+  // UI failure prevent the independent SQL and valid-evaluation diagnosis.
+  let negativeFeedbackVisible=false;
+  try{
+    await qaForm.getByText('Completa los cinco criterios de apertura bilingüe.',{exact:true}).waitFor({state:'visible',timeout:5000});
+    negativeFeedbackVisible=true;
+  }catch(error){if(error?.name!=='TimeoutError')throw error;}
+  console.log('CI administrative QA negative feedback visible: '+negativeFeedbackVisible);
+  // Use a fresh authoritative page after the negative action. The form
+  // may have been reset or left in a transition by React.
+  markQa('reload-after-rejection');
+  await page.reload({waitUntil:'domcontentloaded',timeout:15000});
+  await heading('Evaluación de roleplay');
+  await qaForm.getByRole('button',{name:'Enviar evaluación',exact:true}).waitFor({state:'visible'});
+  markQa('refill-valid-form');
+  await fillQaForm(true);
+  markQa('submit-valid-form');
+  await qaForm.getByRole('button',{name:'Enviar evaluación',exact:true}).click({timeout:15000});
+  assert.equal(await page.evaluate(()=>window.__ciQaFormSubmits),1,'Missing native valid QA submit event');
+  qaNativeSubmits++;
+  markQa('await-proxy-response');
+  await awaitQaReply(2,'expected-score');
+  markQa('await-committed-database');
+  await qaBarrier(3);
+  markQa('reload-evaluated-panel');
+  await page.reload({waitUntil:'domcontentloaded'});
+  await heading('Ya evaluado');
+  await page.getByText('86.5%',{exact:true}).waitFor({state:'visible'});
+  await page.getByText('Revisión registrada.',{exact:true}).waitFor({state:'visible'});
+  await page.getByText('CI synthetic QA: independent opening review.',{exact:true}).waitFor({state:'visible'});
+  assert.equal(await page.getByRole('button',{name:'Enviar evaluación',exact:true}).count(),0);
+  assert.equal(openingSigns,1);assert.equal(openingUploads,1);assert.equal(openingReadSigns,1);assert.equal(openingReads,1);
+  assert.equal(uploadSigns,1);assert.equal(uploads,1);assert.equal(confirmationSigns,1);
+  assert.equal(signIns,5);
+  console.log('CI administrative QA: real admin login, opening and MP3 playback, incomplete rubric rejected, independent review and weighted result persisted.');
+  assert.equal(qaNativeSubmits,2);
+  assert.equal(negativeFeedbackVisible,true,'The rubric rejection must also be visible to the administrator');
   assert.equal(unexpected,0);
   assert.equal(errors.length,0);
   await context.close();
   console.log('CI private Chromium: hydration, real Server Actions, wrong credentials, portal denial, Auth.js session, RBAC and cookie removal verified.');
+}catch(error){
+  // Log the stage before browser cleanup, which itself may block. Do not
+  // print raw form contents, provider errors or authentication data.
+  console.error('CI private browser failure: stage='+qaStage+' category='+ (error?.name==='AssertionError'?'AssertionError':error?.name==='TimeoutError'?'TimeoutError':'Error'));
+  throw error;
 }finally{
   if(browser)await browser.close();
   fixture.closeAllConnections();
