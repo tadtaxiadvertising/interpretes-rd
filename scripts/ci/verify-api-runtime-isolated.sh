@@ -210,7 +210,7 @@ browser_version="$(node -p "require('./package-lock.json').packages['node_module
 browser_image="$(docker_local image inspect --format '{{.Id}}' "mcr.microsoft.com/playwright:v$browser_version-noble")"
 [[ "$browser_image" =~ ^sha256:[a-f0-9]{64}$ ]]
 [[ "$(docker_local image inspect --format '{{len .Config.Volumes}}' "$browser_image")" == 0 ]]
-timeout --kill-after=5s 660s docker --host unix:///var/run/docker.sock run --rm --pull=never \
+timeout --kill-after=5s 720s docker --host unix:///var/run/docker.sock run --rm --pull=never \
  --name "$browser_name" --network "container:$pg_name" --read-only --no-healthcheck \
  --user pwuser --workdir /fixture --shm-size=256m \
  --tmpfs /tmp:rw,nosuid,nodev,size=256m,mode=1777 \
@@ -479,17 +479,54 @@ qa_id="$(query "SELECT qa_score_id FROM public.roleplay_sessions WHERE id='ci-br
 [[ "$(query "SELECT count(DISTINCT user_id) FROM public.notifications WHERE title='Entrevista pendiente' AND category='recruitment' AND link='/recruitment' AND user_id IN ('11111111-1111-4111-8111-111111111111','22222222-2222-4222-8222-222222222222')")" == 2 ]]
 echo 'CI administrative QA notifications: exactly one interview notice for each synthetic admin.'
 echo 'CI administrative QA race: one winning evaluator consistent across session, score, rubric and interview transition.'
+# Separate already-submitted legacy/exempt candidates. No reuse or reset
+# of the evaluated required-opening session or the untouched foreign invite.
+docker_local exec -i "$pg_name" psql -X -q -v ON_ERROR_STOP=1 --single-transaction -f - -U postgres -d interpreters_e2e <<'SQL'
+INSERT INTO public.recruitment_candidates(id,name,email) VALUES
+ (910003,'Synthetic Low Score','ci-browser-low@example.test'),
+ (910004,'Synthetic Critical Error','ci-browser-critical@example.test');
+INSERT INTO public.recruitment_applications(id,candidate_id,status,"currentStep",version,last_actor_id,last_activity_at,updated_at) VALUES
+ ('ci-browser-application-low',910003,'ROLEPLAY_REVIEW','ROLEPLAY_REVIEW',1,'910003',now(),now()),
+ ('ci-browser-application-critical',910004,'ROLEPLAY_REVIEW','ROLEPLAY_REVIEW',1,'910004',now(),now());
+INSERT INTO public.recruitment_events(id,application_id,event_type,from_status,to_status,actor_type,actor_id) VALUES
+ ('ci-browser-event-low','ci-browser-application-low','ROLEPLAY_SUBMITTED','ROLEPLAY_IN_PROGRESS','ROLEPLAY_REVIEW','candidate','910003'),
+ ('ci-browser-event-critical','ci-browser-application-critical','ROLEPLAY_SUBMITTED','ROLEPLAY_IN_PROGRESS','ROLEPLAY_REVIEW','candidate','910004');
+INSERT INTO public.roleplay_sessions(id,recruitment_candidate_id,base_audio_url,status,updated_at,requires_bilingual_opening,current_scenario_index,submitted_at) VALUES
+ ('ci-browser-roleplay-low-score',910003,'https://kzbkygppplknynrwmtmf.supabase.co/__ci_synthetic__/base.wav','SUBMITTED',now(),false,1,now()),
+ ('ci-browser-roleplay-critical',910004,'https://kzbkygppplknynrwmtmf.supabase.co/__ci_synthetic__/base.wav','SUBMITTED',now(),false,1,now());
+INSERT INTO public.roleplay_scenarios(id,session_id,"order",title,base_audio_url,expected_keys) VALUES
+ ('ci-browser-scenario-low','ci-browser-roleplay-low-score',0,'Synthetic low score','https://kzbkygppplknynrwmtmf.supabase.co/__ci_synthetic__/base.wav',ARRAY['ci-low']),
+ ('ci-browser-scenario-critical','ci-browser-roleplay-critical',0,'Synthetic critical error','https://kzbkygppplknynrwmtmf.supabase.co/__ci_synthetic__/base.wav',ARRAY['ci-critical']);
+INSERT INTO public.roleplay_responses(id,scenario_id,source_audio_url,audio_status,duration_sec,"selfScore",self_notes,submitted_at) VALUES
+ ('ci-browser-response-low','ci-browser-scenario-low','https://kzbkygppplknynrwmtmf.supabase.co/__ci_synthetic__/base.wav','READY',2,'{"protocol":8,"interpretation":8,"language":8,"service":8,"technical":8,"criticalError":false}','CI synthetic legacy assessment',now()),
+ ('ci-browser-response-critical','ci-browser-scenario-critical','https://kzbkygppplknynrwmtmf.supabase.co/__ci_synthetic__/base.wav','READY',2,'{"protocol":8,"interpretation":8,"language":8,"service":8,"technical":8,"criticalError":false}','CI synthetic legacy assessment',now());
+SQL
 qa_control POST 4
+wait_qa_phase 5
+[[ "$(query "SELECT count(*) FROM public.roleplay_sessions s JOIN public.qa_scores q ON q.id=s.qa_score_id JOIN public.recruitment_candidates c ON c.id=s.recruitment_candidate_id WHERE s.id='ci-browser-roleplay-low-score' AND s.status='EVALUATED' AND s.evaluator_id='ci-browser-qa-other-user' AND s.evaluated_at IS NOT NULL AND q.auditor='ci-browser-qa-other@example.test' AND q.protocol_score=5 AND q.interpretation_score=5 AND q.language_score=5 AND q.service_score=5 AND q.technical_score=5 AND q.total_score=50 AND q.critical_error=false AND q.accion_requerida='Advertencia / Coaching' AND q.comentarios='CI synthetic QA: below threshold.' AND c.result_roleplay=50")" == 1 ]]
+[[ "$(query "SELECT count(*) FROM public.roleplay_sessions s JOIN public.qa_scores q ON q.id=s.qa_score_id JOIN public.recruitment_candidates c ON c.id=s.recruitment_candidate_id WHERE s.id='ci-browser-roleplay-critical' AND s.status='EVALUATED' AND s.evaluator_id='ci-browser-qa-other-user' AND s.evaluated_at IS NOT NULL AND q.auditor='ci-browser-qa-other@example.test' AND q.protocol_score=10 AND q.interpretation_score=10 AND q.language_score=10 AND q.service_score=10 AND q.technical_score=10 AND q.total_score=0 AND q.critical_error=true AND q.accion_requerida='Advertencia / Coaching' AND q.comentarios='CI synthetic QA: critical error.' AND c.result_roleplay=0")" == 1 ]]
+[[ "$(query "SELECT count(*) FROM public.recruitment_applications WHERE (id='ci-browser-application-low' AND last_actor_id='910003' OR id='ci-browser-application-critical' AND last_actor_id='910004') AND status='ROLEPLAY_REVIEW' AND \"currentStep\"='ROLEPLAY_REVIEW' AND version=1 AND rejection_reason IS NULL")" == 2 ]]
+[[ "$(query "SELECT count(*) FROM public.recruitment_events WHERE application_id IN ('ci-browser-application-low','ci-browser-application-critical')")" == 2 ]]
+[[ "$(query "SELECT count(*) FROM public.recruitment_events WHERE application_id IN ('ci-browser-application-low','ci-browser-application-critical') AND event_type='ROLEPLAY_SUBMITTED'")" == 2 ]]
+[[ "$(query "SELECT count(*) FROM public.qa_scores")" == 3 ]]
+[[ "$(query "SELECT count(*) FROM public.roleplay_bilingual_opening_reviews")" == 1 ]]
+[[ "$(query "SELECT count(*) FROM public.notifications WHERE title='Entrevista pendiente'")" == 2 ]]
+[[ "$(query "SELECT count(*) FROM public.recruitment_applications WHERE id='ci-browser-application-own' AND status='INTERVIEW_PENDING' AND version=2")" == 1 ]]
+[[ "$(query "SELECT count(*) FROM public.recruitment_applications WHERE id='ci-browser-application-other' AND status='ROLEPLAY_PENDING' AND version=0")" == 1 ]]
+echo 'CI administrative QA nonpassing: scores 50 and 0, critical flag preserved, both applications unchanged in review, no new interview notices or events.'
+qa_control POST 5
 wait "$browser_pid"
 browser_pid=""
-query "BEGIN; DELETE FROM public.roleplay_sessions WHERE id IN ('ci-browser-roleplay-own','ci-browser-roleplay-foreign'); DELETE FROM public.qa_scores WHERE id=$qa_id; DELETE FROM public.recruitment_candidates WHERE id IN (910001,910002); DELETE FROM public.notifications WHERE user_id IN ('11111111-1111-4111-8111-111111111111','22222222-2222-4222-8222-222222222222'); DELETE FROM public.user_profiles WHERE id IN ('11111111-1111-4111-8111-111111111111','22222222-2222-4222-8222-222222222222'); DELETE FROM public.rbac_users WHERE id IN ('ci-browser-user','ci-browser-candidate-user','ci-browser-qa-user','ci-browser-qa-other-user'); COMMIT;"
+nonpassing_qa_ids="$(query "SELECT string_agg(qa_score_id::text,',' ORDER BY qa_score_id) FROM public.roleplay_sessions WHERE id IN ('ci-browser-roleplay-low-score','ci-browser-roleplay-critical')")"
+[[ "$nonpassing_qa_ids" =~ ^[0-9]+,[0-9]+$ ]]
+query "BEGIN; DELETE FROM public.roleplay_sessions WHERE id IN ('ci-browser-roleplay-own','ci-browser-roleplay-foreign','ci-browser-roleplay-low-score','ci-browser-roleplay-critical'); DELETE FROM public.qa_scores WHERE id IN ($qa_id,$nonpassing_qa_ids); DELETE FROM public.recruitment_candidates WHERE id IN (910001,910002,910003,910004); DELETE FROM public.notifications WHERE user_id IN ('11111111-1111-4111-8111-111111111111','22222222-2222-4222-8222-222222222222'); DELETE FROM public.user_profiles WHERE id IN ('11111111-1111-4111-8111-111111111111','22222222-2222-4222-8222-222222222222'); DELETE FROM public.rbac_users WHERE id IN ('ci-browser-user','ci-browser-candidate-user','ci-browser-qa-user','ci-browser-qa-other-user'); COMMIT;"
 [[ "$(query "SELECT count(*) FROM public.qa_scores")" == 0 ]]
 [[ "$(query "SELECT count(*) FROM public.roleplay_bilingual_opening_reviews")" == 0 ]]
 [[ "$(query "SELECT count(*) FROM public.user_profiles")" == 0 ]]
 [[ "$(query "SELECT count(*) FROM public.notifications")" == 0 ]]
-[[ "$(query "SELECT count(*) FROM public.recruitment_candidates WHERE id IN (910001,910002)")" == 0 ]]
-[[ "$(query "SELECT count(*) FROM public.recruitment_applications WHERE id IN ('ci-browser-application-own','ci-browser-application-other')")" == 0 ]]
-[[ "$(query "SELECT count(*) FROM public.recruitment_events WHERE application_id IN ('ci-browser-application-own','ci-browser-application-other')")" == 0 ]]
+[[ "$(query "SELECT count(*) FROM public.recruitment_candidates WHERE id IN (910001,910002,910003,910004)")" == 0 ]]
+[[ "$(query "SELECT count(*) FROM public.recruitment_applications WHERE id IN ('ci-browser-application-own','ci-browser-application-other','ci-browser-application-low','ci-browser-application-critical')")" == 0 ]]
+[[ "$(query "SELECT count(*) FROM public.recruitment_events WHERE application_id IN ('ci-browser-application-own','ci-browser-application-other','ci-browser-application-low','ci-browser-application-critical')")" == 0 ]]
 [[ "$(query "SELECT count(*) FROM public.roleplay_access WHERE id IN ('ci-browser-access-own','ci-browser-access-foreign')")" == 0 ]]
 [[ "$(query "SELECT count(*) FROM public.roleplay_bilingual_openings")" == 0 ]]
 [[ "$(query "SELECT count(*) FROM public.roleplay_bilingual_opening_reservations")" == 0 ]]

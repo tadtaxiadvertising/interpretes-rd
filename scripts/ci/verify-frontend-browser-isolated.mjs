@@ -25,6 +25,8 @@ const ownToken='ci-browser-own-roleplay-token';
 const foreignToken='ci-browser-foreign-roleplay-token';
 const ownSession='ci-browser-roleplay-own';
 const foreignSession='ci-browser-roleplay-foreign';
+const lowSession='ci-browser-roleplay-low-score';
+const criticalSession='ci-browser-roleplay-critical';
 // A fictitious non-Storage path at the exact HTTPS origin allowed by
 // the compiled media-src policy. Chromium fulfils it entirely in-process.
 // Never forward this request or any other request to that origin.
@@ -113,7 +115,7 @@ function classifyQaReply(body){
       else if(value.code==='INTERNAL_ERROR'&&value.error==='No fue posible evaluar el roleplay. Inténtalo nuevamente.')outcomes.add('evaluation-write-failed');
       else outcomes.add('other-rejection');
     }else if(value.success===true&&value.data&&Number.isInteger(value.data.qaScoreId)&&typeof value.data.totalScore==='number'){
-      outcomes.add(value.data.totalScore===86.5?'expected-score':'other-score');
+      outcomes.add(value.data.totalScore===86.5?'expected-score':value.data.totalScore===50?'low-score':value.data.totalScore===0?'critical-score':'other-score');
     }
   }
   return outcomes.size===1?[...outcomes][0]:outcomes.size?'ambiguous':'unclassified';
@@ -135,6 +137,22 @@ function classifyPageError(error){
   if(/maximum update depth exceeded/i.test(message))return 'update-depth';
   const allowed=['Error','TypeError','ReferenceError','RangeError','SyntaxError','AbortError','NotAllowedError','NotSupportedError','DOMException'];
   return allowed.includes(error?.name)?error.name:'other';
+}
+
+// Extract only the known React mismatch kind and bounded build-local
+// chunk positions. Never log raw messages, stacks, URLs or decoded diffs.
+function hydrationEvidence(error){
+  const message=typeof error?.message==='string'?error.message.slice(0,8192):'';
+  const match=/https:\/\/react\.dev\/errors\/418\?(?:[^\s&]*&)*?args(?:\[\]|%5[Bb]%5[Dd])=(HTML|text)(?=&|\s|$)/.exec(message);
+  const mismatch=match?match[1].toLowerCase():'unknown';
+  const stack=typeof error?.stack==='string'?error.stack.slice(0,16384):'';
+  const frames=[];
+  for(const frame of stack.matchAll(/\/_next\/static\/chunks\/([A-Za-z0-9_.-]{1,128}\.js):([0-9]{1,8}):([0-9]{1,8})\b/g)){
+    const location={chunk:frame[1],line:Number(frame[2]),column:Number(frame[3])};
+    if(!frames.some(previous=>JSON.stringify(previous)===JSON.stringify(location)))frames.push(location);
+    if(frames.length===3)break;
+  }
+  return {mismatch,frames};
 }
 
 function requireWorker(req){
@@ -175,7 +193,7 @@ async function forwardFrontend(req,res){
   if(confirmationActionId&&req.method==='POST'&&req.url==='/roleplays/'+ownSession&&
       req.headers['next-action']===confirmationActionId)confirmationRequests++;
   const adminAction=qaReleased>=1&&req.method==='POST'&&
-    req.url==='/admin/roleplays/'+ownSession&&typeof req.headers['next-action']==='string';
+    [ownSession,lowSession,criticalSession].some(id=>req.url==='/admin/roleplays/'+id)&&typeof req.headers['next-action']==='string';
   const qaAction=adminAction&&qaActionId!==undefined&&req.headers['next-action']===qaActionId;
   if(adminAction&&!qaAction){
     qaAuxiliaryRequests++;
@@ -183,11 +201,13 @@ async function forwardFrontend(req,res){
   }
   let ordinal=0;
   if(qaAction){
-    assert.equal(qaReleased,qaRequests===0?1:qaRequests===1?2:3);
+    assert.equal(qaReleased,qaRequests===0?1:qaRequests===1?2:qaRequests<4?3:4);
     assert.ok(qaRequests===0?qaStage==='submit-incomplete-form':qaRequests===1?
-      qaStage==='submit-faulted-form':['submit-concurrent-forms','await-concurrent-replies'].includes(qaStage));
+      qaStage==='submit-faulted-form':qaRequests<4?['submit-concurrent-forms','await-concurrent-replies'].includes(qaStage):
+      qaStage===(qaRequests===4?'submit-low-score':'submit-critical-score'));
     ordinal=++qaRequests;
-    assert.ok(qaRequests<=4);
+    assert.ok(qaRequests<=6);
+    assert.equal(req.url,'/admin/roleplays/'+(ordinal<=4?ownSession:ordinal===5?lowSession:criticalSession));
     // The exact action reference is authoritative for correlation. The
     // native form values and the returned result/SQL state are checked
     // separately; do not depend on undocumented multipart field prefixes.
@@ -198,7 +218,7 @@ async function forwardFrontend(req,res){
   // until both independent browser sessions have submitted. No production
   // lock, transaction or action behavior is altered.
   let raceBody;
-  if(qaAction&&ordinal>=3){
+  if(qaAction&&ordinal>=3&&ordinal<=4){
     raceBody=await bodyBytes(req,64*1024);
     qaRaceRequests.push(ordinal);
     if(qaRaceRequests.length===2)qaRaceReleased=true;
@@ -521,13 +541,33 @@ try{
   page.setDefaultTimeout(15000);
   const errors=[];
   function observePageErrors(target,actor){
+    let navigation=0,documentRequest,startedAt=0,documentState='none',domReady=false,loaded=false;
+    target.on('request',request=>{
+      if(!request.isNavigationRequest()||request.resourceType()!=='document')return;
+      try{if(request.frame()!==target.mainFrame())return;}catch{return;}
+      navigation++;
+      documentRequest=request;
+      startedAt=Date.now();
+      documentState='requested';
+      domReady=false;loaded=false;
+    });
+    target.on('response',response=>{if(response.request()===documentRequest)documentState='headers';});
+    target.on('requestfinished',request=>{if(request===documentRequest)documentState='complete';});
+    target.on('requestfailed',request=>{if(request===documentRequest)documentState='failed';});
+    target.on('domcontentloaded',()=>{domReady=true;});
+    target.on('load',()=>{loaded=true;});
     target.on('pageerror',error=>{
       const category=classifyPageError(error);
-      const path=new URL(target.url()).pathname;
+      let path;
+      try{path=new URL(target.url()).pathname;}catch{path='';}
       const surface=path==='/admin/roleplays/'+ownSession?'qa':
+        path==='/admin/roleplays/'+lowSession?'qa-low':
+        path==='/admin/roleplays/'+criticalSession?'qa-critical':
         path==='/roleplays/'+ownSession?'roleplay':path==='/candidate'?'candidate':
         path==='/login'?'login':'other';
-      const entry={actor,surface,stage:qaStage,category};
+      const entry={actor,surface,stage:qaStage,category,navigation,documentState,domReady,loaded,
+        elapsedMs:startedAt?Math.min(120000,Math.max(0,Date.now()-startedAt)):null,
+        ...(category==='react-418'?hydrationEvidence(error):{})};
       errors.push(entry);
       console.error('CI browser exception: '+JSON.stringify(entry));
     });
@@ -1262,13 +1302,78 @@ try{
   await otherPage.getByText('86.5%',{exact:true}).waitFor({state:'visible'});
   await otherPage.getByText('Revisión registrada.',{exact:true}).waitFor({state:'visible'});
   assert.equal(await otherPage.getByRole('button',{name:'Enviar evaluación',exact:true}).count(),0);
+  // Two already-submitted, opening-exempt synthetic cases. The second
+  // admin has one previous race attempt and two remaining quota slots.
+  async function verifyNonpassing({id,critical,total,dimension,ordinal,outcome}){
+    const route='/admin/roleplays/'+id;
+    markQa(critical?'prepare-critical-score':'prepare-low-score');
+    await otherPage.goto(origin+route,{waitUntil:'domcontentloaded'});
+    await otherPage.getByRole('heading',{name:'Evaluación de roleplay',exact:true}).waitFor({state:'visible'});
+    const form=otherPage.locator('form').filter({has:otherPage.locator('input[name="protocolScore"]')});
+    assert.equal(await form.locator('input[name="opening_clarity"]').count(),0);
+    for(const field of Object.keys(qaDimensions))await form.locator('input[name="'+field+'"]').fill(String(dimension));
+    if(critical)await form.locator('input[name="criticalError"]').check();
+    const comment=critical?'CI synthetic QA: critical error.':'CI synthetic QA: below threshold.';
+    await form.locator('textarea[name="comments"]').fill(comment);
+    await form.getByText(total.toFixed(2)+'%',{exact:true}).waitFor({state:'visible'});
+    const payload=await form.evaluate((form,keys)=>{
+      const fd=new FormData(form);
+      return {valid:form.checkValidity(),fields:Object.fromEntries(keys.map(key=>[key,fd.getAll(key)]))};
+    },['sessionId',...Object.keys(qaDimensions),'criticalError','comments']);
+    const expected={sessionId:[id],...Object.fromEntries(Object.keys(qaDimensions).map(key=>[key,[String(dimension)]])),criticalError:critical?['on']:[],comments:[comment]};
+    assert.equal(payload.valid,true);
+    assert.ok(JSON.stringify(payload.fields)===JSON.stringify(expected),'Nonpassing native form mismatch');
+    await form.evaluate(form=>{
+      window.__ciQaFormSubmits=0;
+      form.addEventListener('submit',event=>{
+        if(event.target===form&&event.submitter?.type==='submit')window.__ciQaFormSubmits++;
+      },{capture:true,once:true});
+    });
+    markQa(critical?'submit-critical-score':'submit-low-score');
+    await form.getByRole('button',{name:'Enviar evaluación',exact:true}).click({timeout:15000});
+    assert.equal(await otherPage.evaluate(()=>window.__ciQaFormSubmits),1);
+    qaNativeSubmits++;
+    await awaitQaReply(ordinal,outcome);
+    await otherPage.reload({waitUntil:'domcontentloaded'});
+    await otherPage.getByRole('heading',{name:'Ya evaluado',exact:true}).waitFor({state:'visible'});
+    await otherPage.getByText(total.toFixed(1)+'%',{exact:true}).waitFor({state:'visible'});
+    await otherPage.getByText('Advertencia / Coaching',{exact:true}).waitFor({state:'visible'});
+    assert.equal(await otherPage.getByText('Error crítico detectado',{exact:true}).count(),critical?1:0);
+    assert.equal(await otherPage.getByRole('button',{name:'Enviar evaluación',exact:true}).count(),0);
+  }
+  await verifyNonpassing({id:lowSession,critical:false,total:50,dimension:5,ordinal:5,outcome:'low-score'});
+  await verifyNonpassing({id:criticalSession,critical:true,total:0,dimension:10,ordinal:6,outcome:'critical-score'});
+  console.log('CI administrative QA nonpassing: low score and critical error persisted; both panels evaluated.');
+  // Additional GET navigations retain every earlier error and never retry
+  // an evaluation. Final SQL checks also cover ordinary notification refresh.
+  for(const {id,score,surface} of [
+    {id:ownSession,score:'86.5%',surface:'approved'},
+    {id:lowSession,score:'50.0%',surface:'low'},
+    {id:criticalSession,score:'0.0%',surface:'critical'},
+  ]){
+    markQa('hydration-revisit-'+surface);
+    const navigation=await otherPage.goto(origin+'/admin/roleplays/'+id,{waitUntil:'load',timeout:15000});
+    assert.equal(navigation?.status(),200);
+    await otherPage.getByRole('heading',{name:'Ya evaluado',exact:true}).waitFor({state:'visible'});
+    await otherPage.getByText(score,{exact:true}).waitFor({state:'visible'});
+    assert.equal(await otherPage.getByRole('button',{name:'Enviar evaluación',exact:true}).count(),0);
+    await otherPage.getByRole('button',{name:'Modo oscuro',exact:true}).click();
+    await otherPage.waitForFunction(()=>document.documentElement.dataset.theme==='dark');
+    await otherPage.getByRole('button',{name:'Modo claro',exact:true}).click();
+    await otherPage.waitForFunction(()=>document.documentElement.dataset.theme==='light');
+  }
+  assert.equal(qaRequests,6);
+  assert.equal(qaReplies,6);
+  console.log('CI administrative QA hydration: three evaluated routes revisited, client theme interaction verified, no extra evaluation requests.');
+  markQa('await-nonpassing-database');
+  await qaBarrier(5);
   markQa('close-secondary-context');
   await otherContext.close();
   assert.equal(openingSigns,1);assert.equal(openingUploads,1);assert.equal(openingReadSigns,1);assert.equal(openingReads,1);
   assert.equal(uploadSigns,1);assert.equal(uploads,1);assert.equal(confirmationSigns,1);
   assert.equal(signIns,6);
   console.log('CI administrative QA: real admin login, opening and MP3 playback, incomplete rubric rejected, independent review and weighted result persisted.');
-  assert.equal(qaNativeSubmits,4);
+  assert.equal(qaNativeSubmits,6);
   assert.equal(negativeFeedbackVisible,true,'The rubric rejection must also be visible to the administrator');
   assert.equal(unexpected,0);
   markQa('close-primary-context');
