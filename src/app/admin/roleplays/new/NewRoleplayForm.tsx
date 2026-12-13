@@ -285,7 +285,7 @@ export default function NewRoleplayForm({ interpreters, candidates, initialCandi
     setSelectedParticipantId(id);
     setError(null);
   };
-  const focusReviewSection = (id: 'roleplay-recipient-heading' | 'roleplay-scenarios-heading') => {
+  const focusReviewSection = (id: 'roleplay-recipient-heading' | 'roleplay-scenarios-heading' | 'roleplay-package-heading' | 'roleplay-review-heading') => {
     const heading = document.getElementById(id);
     if (!heading || heading.closest('[hidden], [inert]')) return;
     heading.focus({ preventScroll: true });
@@ -294,6 +294,11 @@ export default function NewRoleplayForm({ interpreters, candidates, initialCandi
   const scenarioCount = librarySource?.scenarios.length ?? scenarios.length;
   const readyScenarioCount = librarySource?.scenarios.length ??
     scenarios.filter((scenario) => scenario.title.trim() && scenario.baseAudioFile).length;
+  // These labels describe local input readiness, not publication eligibility.
+  const recipientReviewDetail = isCustomGroup ? (customReady ? 'Grupo verificado' : 'Verificar grupo') : isBulk
+    ? (eligibility && !eligibilityLoading ? `${eligibility.eligibleCount} elegibles en última consulta` : 'Consultar elegibilidad')
+    : selectedParticipant ? 'Selección individual lista' : 'Elegir destinatario';
+  const reviewNavigationBlocked = isCreating || isImporting || directLocked || keyedStatus !== null || submissionUncertain;
   // Preview only; never materialize file bytes and never replace server limits.
   const selectedAudioBytes = librarySource ? 0 :
     scenarios.reduce((bytes, scenario) => bytes + (scenario.baseAudioFile?.size ?? 0), 0);
@@ -1011,6 +1016,22 @@ export default function NewRoleplayForm({ interpreters, candidates, initialCandi
         </details>
       )}
       <fieldset disabled={directLocked || keyedStatus !== null || (isCustomGroup && (isCreating || submissionUncertain))} className="min-w-0 space-y-5">
+      <nav aria-label="Etapas de asignación" className="space-y-2 rounded-xl border border-[var(--border)] bg-[var(--theme-panel)] p-3">
+        <p className="text-sm font-semibold text-[var(--foreground)]">Flujo de asignación</p>
+        <ol className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+          {([
+            {id:'roleplay-recipient-heading',title:'1. Destinatario',detail:recipientReviewDetail},
+            {id:'roleplay-package-heading',title:'2. Paquete y escenarios',detail:`${readyScenarioCount} de ${scenarioCount} escenarios con título y audio`},
+            {id:'roleplay-review-heading',title:'3. Revisión final',detail:'Comprobar antes de crear'},
+          ] as const).map(step=><li key={step.id} className="min-w-0">
+            <button type="button" disabled={reviewNavigationBlocked} onClick={()=>focusReviewSection(step.id)} className="min-h-11 w-full rounded-lg border border-[var(--theme-control-border)] p-2 text-left text-xs disabled:opacity-50">
+              <span className="block font-semibold text-[var(--foreground)]">{step.title}</span>
+              <span className="block break-words text-[var(--text-secondary)]">{step.detail}</span>
+            </button>
+          </li>)}
+        </ol>
+        <p className="text-xs text-[var(--text-secondary)]">Estos accesos solo cambian el foco. La creación y sus validaciones son independientes.</p>
+      </nav>
       <div>
         <h3 id="roleplay-recipient-heading" tabIndex={-1} className="scroll-mt-6 text-lg font-bold text-[var(--foreground)] mb-2 focus-visible:outline-2 focus-visible:outline-[var(--theme-focus)]">¿A quién se asignará?</h3>
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
@@ -1179,9 +1200,11 @@ export default function NewRoleplayForm({ interpreters, candidates, initialCandi
           {librarySource?.requiresOpening && <p className="text-xs text-[var(--text-secondary)]">Esta plantilla conserva su requisito de apertura.</p>}
         </section>
       )}
+      <button type="button" disabled={reviewNavigationBlocked} onClick={()=>focusReviewSection('roleplay-package-heading')}
+        className="theme-action-secondary min-h-11 rounded-lg px-3 py-2 text-sm font-semibold disabled:opacity-50">Ir a paquete y escenarios</button>
       {librarySource ? (
         <section className="space-y-3 rounded-2xl border border-[var(--border)] bg-[var(--theme-panel)] p-4 sm:p-5">
-          <h3 className="text-lg font-semibold text-[var(--foreground)]">Plantilla seleccionada</h3>
+          <h3 id="roleplay-package-heading" tabIndex={-1} className="scroll-mt-6 text-lg font-semibold text-[var(--foreground)] focus-visible:outline-2 focus-visible:outline-[var(--theme-focus)]">Plantilla seleccionada</h3>
           <p className="text-sm text-[var(--text-secondary)]">
             {librarySource.scenarios.length} {librarySource.scenarios.length === 1 ? 'escenario' : 'escenarios'} · Sin nueva carga de audio
           </p>
@@ -1220,6 +1243,7 @@ export default function NewRoleplayForm({ interpreters, candidates, initialCandi
         </section>
       ) : (
       <div>
+        <h3 id="roleplay-package-heading" tabIndex={-1} className="mb-3 scroll-mt-6 text-lg font-semibold text-[var(--foreground)] focus-visible:outline-2 focus-visible:outline-[var(--theme-focus)]">Paquete y escenarios</h3>
         <div className="mb-5 rounded-xl border border-blue-500/20 bg-blue-500/5 p-4">
           {studioTransfer && importedTransfer !== studioTransfer && manualRecoveryTransfer !== studioTransfer && <div className="mb-3 rounded-lg border border-[var(--border)] p-3 text-sm">
             {unavailableTransfer === studioTransfer ? (
@@ -1385,8 +1409,10 @@ export default function NewRoleplayForm({ interpreters, candidates, initialCandi
         </section>
       )}
 
+      <button type="button" disabled={reviewNavigationBlocked} onClick={()=>focusReviewSection('roleplay-review-heading')}
+        className="theme-action-secondary min-h-11 rounded-lg px-3 py-2 text-sm font-semibold disabled:opacity-50">Ir a revisión final</button>
       <section aria-label="Resumen de asignación" className="rounded-xl border border-[var(--border)] bg-[var(--theme-surface-muted)] p-3 sm:p-4 space-y-2">
-        <h3 className="text-sm font-semibold text-[var(--foreground)]">Revisión antes de crear</h3>
+        <h3 id="roleplay-review-heading" tabIndex={-1} className="scroll-mt-6 text-sm font-semibold text-[var(--foreground)] focus-visible:outline-2 focus-visible:outline-[var(--theme-focus)]">Revisión antes de crear</h3>
         <p className="text-sm text-[var(--text-secondary)]">
           Destinatario: <span className="font-medium text-[var(--foreground)]">
             {isCustomGroup ? (customGroup ? `Grupo personalizado · ${customGroup.ids.length} seleccionados · ${customGroup.eligibleCount} elegibles en la última consulta` : 'Grupo personalizado · verifica la selección') : isBulk
