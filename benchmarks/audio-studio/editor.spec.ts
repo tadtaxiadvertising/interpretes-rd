@@ -199,6 +199,13 @@ test.describe('complete isolated editor',()=>{
       const summary=page.getByRole('region',{name:'Resumen de asignación'});
       await expect(summary).toContainText('Sin seleccionar');
       await expect(summary).toContainText('2 de 2');
+      const assignmentNav=page.getByRole('navigation',{name:'Etapas de asignación'});
+      await expect(assignmentNav.getByRole('button',{name:/1\. Destinatario/})).toContainText('Elegir destinatario');
+      await expect(assignmentNav.getByRole('button',{name:/2\. Paquete y escenarios/})).toContainText('2 de 2');
+      await assignmentNav.getByRole('button',{name:/2\. Paquete y escenarios/}).tap();
+      await expect(page.getByRole('heading',{name:'Paquete y escenarios',exact:true})).toBeFocused();
+      await page.getByRole('button',{name:'Ir a revisión final',exact:true}).tap();
+      await expect(page.getByRole('heading',{name:'Revisión antes de crear',exact:true})).toBeFocused();
       expect(await page.evaluate(t=>window.inspectEditorTransfer(t),token)).toBeNull();
       await expect(page.getByText('Todavía no se ha creado ninguna sesión.',{exact:false})).toBeVisible();
       await page.getByRole('button',{name:'Elegir destinatario',exact:true}).tap();
@@ -208,6 +215,13 @@ test.describe('complete isolated editor',()=>{
       await expect(summary).toContainText('Intérprete de prueba · Intérprete');
       await expect(summary).toContainText('2 de 2');
       await expect(page.getByRole('button',{name:'Revisar destinatario',exact:true})).toBeVisible();
+      await expect(assignmentNav.getByRole('button',{name:/1\. Destinatario/})).toContainText('Destinatario seleccionado');
+      await assignmentNav.getByRole('button',{name:/1\. Destinatario/}).tap();
+      await expect(page.getByRole('heading',{name:'¿A quién se asignará?'})).toBeFocused();
+      await page.getByRole('button',{name:'Ir a paquete y escenarios',exact:true}).tap();
+      await expect(page.getByRole('heading',{name:'Paquete y escenarios',exact:true})).toBeFocused();
+      await assignmentNav.getByRole('button',{name:/3\. Revisión final/})).tap();
+      await expect(page.getByRole('heading',{name:'Revisión antes de crear',exact:true})).toBeFocused();
       const reviewActions=summary.getByRole('group',{name:'Accesos de revisión de asignación'});
       await reviewActions.getByRole('button',{name:'Revisar escenarios',exact:true}).tap();
       await expect(page.getByRole('heading',{name:/^Escenarios \(2\//})).toBeFocused();
