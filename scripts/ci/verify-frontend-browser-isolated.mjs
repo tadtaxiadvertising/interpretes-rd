@@ -171,10 +171,10 @@ function describeHydrationFiber(){
   const roles=new Set(['alert','status','region','group','progressbar','dialog','navigation']);
   const knownComponents=new Set(['DashboardShell','Sidebar','Navbar','MobileBottomNav','NotificationBell','ThemeSwitcher','RoleplayEvaluationClient','RoleplayOpeningReview','PlatformToaster','VersionGuard']);
   const seen=new Set(),chain=[];
-  let fiber=this;
-  for(let depth=0;depth<14;depth++){
+  const visit=(fiber,depth)=>{
+    if(depth>=14)return;
     const tag=own(fiber,'tag'),parent=own(fiber,'return');
-    if(!Number.isInteger(tag)||tag<0||tag>31||parent===undefined||seen.has(fiber))break;
+    if(!Number.isInteger(tag)||tag<0||tag>31||parent===undefined||seen.has(fiber))return;
     seen.add(fiber);
     const type=own(fiber,'type'),props=own(fiber,'pendingProps');
     const component=typeof type==='function'?Object.getOwnPropertyDescriptor(type,'name')?.value:undefined;
@@ -182,9 +182,9 @@ function describeHydrationFiber(){
     chain.push({tag,host:typeof type==='string'&&hostTags.has(type)?type:null,
       component:knownComponents.has(component)?component:null,
       marker:markers.has(id)?id:null,role:roles.has(role)?role:null});
-    if(parent===null)break;
-    fiber=parent;
-  }
+    if(parent!==null)visit(parent,depth+1);
+  };
+  visit(this,0);
   return chain.length>=2?chain:null;
 }
 async function attachHydrationFiberProbe(context,page,actor){
