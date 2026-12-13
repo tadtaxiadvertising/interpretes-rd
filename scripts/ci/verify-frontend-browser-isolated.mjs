@@ -17,6 +17,8 @@ const origin='http://127.0.0.1:18081';
 const origins=new Set([origin,'http://localhost:18081']);
 const email='ci-browser@example.test';
 const candidateEmail='ci-browser-candidate@example.test';
+const qaEmail='ci-browser-qa@example.test';
+const qaId='ci-browser-qa-user';
 const ownToken='ci-browser-own-roleplay-token';
 const foreignToken='ci-browser-foreign-roleplay-token';
 const ownSession='ci-browser-roleplay-own';
@@ -54,6 +56,7 @@ let conversionReady=false,committed=false,processedPath,processedBytes,workerRea
 let assessmentReady=false,assessmentReleased=false;
 let loseConfirmationResponse=false, lostConfirmationResponses=0;
 let confirmationActionId, confirmationRequests=0;
+let qaReady=0,qaReleased=0,qaOpeningSigns=0,qaOpeningReads=0,qaMp3Signs=0;
 function requireWorker(req){
   assert.equal(req.headers.apikey,workerKey);
   assert.equal(req.headers.authorization,'Bearer '+workerKey);
@@ -120,6 +123,16 @@ const fixture=createServer(async(req,res)=>{
   try{
     const url=new URL(req.url,'http://127.0.0.1:18081');
     assert.ok(req.url.startsWith('/')&&!req.url.startsWith('//'));
+    if(url.pathname==='/__ci_qa_control'){
+      requireWorker(req);
+      if(req.method==='GET'){res.writeHead(qaReady>qaReleased?200:425).end();return;}
+      if(req.method==='POST'){
+        assert.equal(qaReady,qaReleased+1);
+        assert.deepEqual(JSON.parse((await bodyBytes(req,1024)).toString()),{phase:qaReady});
+        qaReleased=qaReady;res.writeHead(200).end();return;
+      }
+      throw Error('Unsupported QA control operation');
+    }
     if(url.pathname==='/__ci_upload_rejection_control'){
       requireWorker(req);
       if(req.method==='GET'){
@@ -204,12 +217,16 @@ const fixture=createServer(async(req,res)=>{
       assert.equal(path,openingPath);assert.ok(openingBytes);
       if(req.method==='POST'){
         requireService(req);
-        assert.deepEqual(JSON.parse((await bodyBytes(req,8192)).toString()),{expiresIn:120});
-        openingReadSigns++;
-        res.writeHead(200).end(JSON.stringify({signedURL:'/object/sign/'+openingBucket+'/'+path+'?token='+openingPlaybackToken}));return;
+        const data=JSON.parse((await bodyBytes(req,8192)).toString());
+        assert.ok(data.expiresIn===120||(qaReleased>=1&&data.expiresIn===3600));
+        const token=data.expiresIn===120?openingPlaybackToken:'ci-synthetic-qa-opening-read';
+        if(data.expiresIn===120)openingReadSigns++;else qaOpeningSigns++;
+        res.writeHead(200).end(JSON.stringify({signedURL:'/object/sign/'+openingBucket+'/'+path+'?token='+token}));return;
       }
       if(req.method==='GET'){
-        assert.equal(url.searchParams.get('token'),openingPlaybackToken);openingReads++;
+        const token=url.searchParams.get('token');
+        assert.ok(token===openingPlaybackToken||(qaReleased>=1&&token==='ci-synthetic-qa-opening-read'));
+        if(token===openingPlaybackToken)openingReads++;else qaOpeningReads++;
         res.writeHead(200,{'content-type':'audio/webm','content-length':String(openingBytes.length),'cache-control':'no-store'}).end(openingBytes);return;
       }
     }
@@ -303,7 +320,8 @@ const fixture=createServer(async(req,res)=>{
           if(data.expiresIn===604800)confirmationSigns++;else readSigns++;
         }else{
           assert.equal(path,processedPath);assert.ok(processedBytes);
-          assert.equal(data.expiresIn,3600);mp3Signs++;
+          assert.ok(data.expiresIn===3600||(qaReleased>=1&&data.expiresIn===86400));
+          if(data.expiresIn===86400)qaMp3Signs++;else mp3Signs++;
         }
         res.writeHead(200).end(JSON.stringify({signedURL:'/object/sign/roleplay-audio/'+path+'?token='+playbackToken}));return;
       }
@@ -313,7 +331,7 @@ const fixture=createServer(async(req,res)=>{
       let body='';
       for await(const chunk of req){body+=chunk.toString();assert.ok(body.length<8192);}
       const data=JSON.parse(body);
-      assert.ok([email,candidateEmail].includes(data.email));
+      assert.ok([email,candidateEmail,qaEmail].includes(data.email));
       assert.ok([password,'incorrect-password'].includes(data.password));
       signIns++;
       res.writeHead(400).end(JSON.stringify({code:'invalid_credentials',msg:'Invalid login credentials'}));return;
@@ -898,6 +916,76 @@ try{
   assert.equal(signIns,4);
   assert.equal(adminReads,2);
   console.log('CI browser roleplay entry: anonymous and foreign ownership denied, actual candidate start/resume, private cookie, redacted session and cookie removal verified.');
+
+  async function qaBarrier(phase){
+    qaReady=phase;
+    const deadline=Date.now()+30000;
+    while(qaReleased!==phase&&Date.now()<deadline)await delay(100);
+    assert.equal(qaReleased,phase,'QA supervisor did not release phase');
+  }
+  await qaBarrier(1); // Supervisor checks SUBMITTED and provisions only the synthetic admin.
+  const qaPath='/admin/roleplays/'+ownSession;
+  await page.goto(origin+'/login?next='+encodeURIComponent(qaPath),{waitUntil:'domcontentloaded'});
+  const qaHydrationDeadline=Date.now()+15000;
+  while(Date.now()<qaHydrationDeadline){
+    await admin.click();
+    if(await page.getByRole('heading',{name:'Portal de Administración',exact:true}).isVisible())break;
+    await delay(200);
+  }
+  await heading('Portal de Administración');
+  await login(password,qaEmail);
+  await page.waitForURL(u=>origins.has(u.origin)&&u.pathname===qaPath,{timeout:20000});
+  await heading('Evaluación de roleplay');
+  const qaSession=await session();
+  assert.equal(qaSession.user.id,qaId);assert.equal(qaSession.user.role,'ADMIN');
+  await heading('Protocolo de apertura bilingüe');
+  await page.getByText(notes,{exact:true}).waitFor({state:'visible'});
+  const qaOpening=page.getByLabel('Grabación de apertura bilingüe',{exact:true});
+  assert.ok((await qaOpening.getAttribute('src')).includes('roleplay-opening-private/'));
+  await qaOpening.evaluate(a=>a.play());
+  await page.waitForFunction(()=>Array.from(document.querySelectorAll('audio')).some(a=>a.getAttribute('aria-label')==='Grabación de apertura bilingüe'&&a.currentTime>0.1&&a.error===null));
+  await qaOpening.evaluate(a=>a.pause());
+  const mp3=page.locator('audio[src*=".mp3?"]');
+  assert.equal(await mp3.count(),1);
+  await mp3.evaluate(a=>a.play());
+  await page.waitForFunction(()=>Array.from(document.querySelectorAll('audio')).some(a=>a.currentSrc.includes('.mp3?')&&a.currentTime>0.1&&a.error===null));
+  await mp3.evaluate(a=>a.pause());
+  assert.ok(qaOpeningSigns>=1&&qaOpeningReads>=1&&qaMp3Signs>=1);
+  const qaForm=page.locator('form').filter({has:page.locator('input[name="protocolScore"]')});
+  for(const [field,value] of Object.entries({protocolScore:8,interpretationScore:9,languageScore:9,serviceScore:10,technicalScore:8})){
+    await qaForm.locator('input[name="'+field+'"]').fill(String(value));
+  }
+  await qaForm.getByText('86.50%',{exact:true}).waitFor({state:'visible'});
+  await qaForm.locator('textarea[name="comments"]').fill('CI synthetic QA: independent clinical review.');
+  await qaForm.locator('textarea[name="opening_notes"]').fill('CI synthetic QA: independent opening review.');
+  for(const [field,value] of Object.entries({englishIntro:'yes',spanishIntro:'no',professionalRole:'yes',consecutiveGuidance:'yes'})){
+    await qaForm.locator('input[name="opening_'+field+'"][value="'+value+'"]').check();
+  }
+  // Deliberately bypass ONLY native required-field validation in this
+  // negative test. The actual server action must reject the missing criterion.
+  await qaForm.evaluate(form=>{form.noValidate=true;});
+  await qaForm.getByRole('button',{name:'Enviar evaluación',exact:true}).click();
+  await qaForm.getByText('Completa los cinco criterios de apertura bilingüe.',{exact:true}).waitFor({state:'visible'});
+  await qaBarrier(2);
+  // React form actions may reset uncontrolled fields after a returned
+  // validation error. Refill every rubric value explicitly.
+  for(const [field,value] of Object.entries({englishIntro:'yes',spanishIntro:'no',professionalRole:'yes',consecutiveGuidance:'yes',clarity:'yes'})){
+    await qaForm.locator('input[name="opening_'+field+'"][value="'+value+'"]').check();
+  }
+  await qaForm.locator('textarea[name="opening_notes"]').fill('CI synthetic QA: independent opening review.');
+  await qaForm.evaluate(form=>{form.noValidate=false;});
+  await qaForm.getByRole('button',{name:'Enviar evaluación',exact:true}).click();
+  await qaForm.getByText('¡La evaluación se envió correctamente!',{exact:true}).waitFor({state:'visible'});
+  await page.reload({waitUntil:'domcontentloaded'});
+  await heading('Ya evaluado');
+  await page.getByText('86.5%',{exact:true}).waitFor({state:'visible'});
+  await page.getByText('Revisión registrada.',{exact:true}).waitFor({state:'visible'});
+  await page.getByText('CI synthetic QA: independent opening review.',{exact:true}).waitFor({state:'visible'});
+  assert.equal(await page.getByRole('button',{name:'Enviar evaluación',exact:true}).count(),0);
+  assert.equal(openingSigns,1);assert.equal(openingUploads,1);assert.equal(openingReadSigns,1);assert.equal(openingReads,1);
+  assert.equal(uploadSigns,1);assert.equal(uploads,1);assert.equal(confirmationSigns,1);
+  assert.equal(signIns,5);
+  console.log('CI administrative QA: real admin login, opening and MP3 playback, incomplete rubric rejected, independent review and weighted result persisted.');
   assert.equal(unexpected,0);
   assert.equal(errors.length,0);
   await context.close();
