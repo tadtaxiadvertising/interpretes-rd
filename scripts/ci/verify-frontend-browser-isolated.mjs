@@ -972,10 +972,40 @@ try{
   for(const [field,value] of Object.entries({englishIntro:'yes',spanishIntro:'no',professionalRole:'yes',consecutiveGuidance:'yes',clarity:'yes'})){
     await qaForm.locator('input[name="opening_'+field+'"][value="'+value+'"]').check();
   }
+  // Refill controlled fields too, and prove the complete native form
+  // before the valid submission. Never rely on React reset semantics.
+  const qaDimensions={protocolScore:8,interpretationScore:9,languageScore:9,serviceScore:10,technicalScore:8};
+  for(const [field,value] of Object.entries(qaDimensions)){
+    await qaForm.locator('input[name="'+field+'"]').fill(String(value));
+  }
+  await qaForm.locator('textarea[name="comments"]').fill('CI synthetic QA: independent clinical review.');
   await qaForm.locator('textarea[name="opening_notes"]').fill('CI synthetic QA: independent opening review.');
   await qaForm.evaluate(form=>{form.noValidate=false;});
+  await qaForm.getByText('86.50%',{exact:true}).waitFor({state:'visible'});
+  const expectedQaFields={sessionId:ownSession,
+    ...Object.fromEntries(Object.entries(qaDimensions).map(([key,value])=>[key,String(value)])),
+    comments:'CI synthetic QA: independent clinical review.',
+    opening_notes:'CI synthetic QA: independent opening review.',
+    opening_englishIntro:'yes',opening_spanishIntro:'no',opening_professionalRole:'yes',
+    opening_consecutiveGuidance:'yes',opening_clarity:'yes'};
+  const payload=await qaForm.evaluate((form,keys)=>{
+    const data=new FormData(form);
+    return {valid:form.checkValidity(),critical:data.has('criticalError'),
+      fields:Object.fromEntries(keys.map(key=>[key,data.getAll(key)]))};
+  },Object.keys(expectedQaFields));
+  assert.equal(payload.valid,true);assert.equal(payload.critical,false);
+  assert.deepEqual(payload.fields,Object.fromEntries(Object.entries(expectedQaFields).map(([key,value])=>[key,[value]])));
+  // Cache revalidation may replace the form with the evaluated panel before
+  // its transient success message appears. Wait for the actual action reply,
+  // then require the supervisor to independently verify all committed rows.
+  const qaReplyPromise=page.waitForResponse(response=>response.request().method()==='POST'&&
+    Boolean(response.request().headers()['next-action'])&&new URL(response.url()).pathname===qaPath);
   await qaForm.getByRole('button',{name:'Enviar evaluación',exact:true}).click();
-  await qaForm.getByText('¡La evaluación se envió correctamente!',{exact:true}).waitFor({state:'visible'});
+  const qaReply=await qaReplyPromise;
+  assert.equal(qaReply.status(),200);
+  assert.equal(await qaReply.finished(),null);
+  console.log('CI administrative QA: valid action response completed; awaiting authoritative database checks.');
+  await qaBarrier(3);
   await page.reload({waitUntil:'domcontentloaded'});
   await heading('Ya evaluado');
   await page.getByText('86.5%',{exact:true}).waitFor({state:'visible'});
