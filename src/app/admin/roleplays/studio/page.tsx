@@ -2951,11 +2951,22 @@ export default function RoleplayStudioPage() {
     wasWorkspaceActive.current = workspaceActive;
   }, [workspaceActive]);
   const openFinalization = () => {
+    if (guidedNavigationBlocked) return;
     revealGuidedStage('finish');
     stopPreview();
     stopPairPreview();
+    pauseEditorialAudio();
     setWorkspaceTab('finish');
     setFinalizationFocusRequested(true);
+  };
+  const changeWorkspaceStage = (stage: 'edit' | 'finish') => {
+    if (guidedNavigationBlocked || stage === workspaceTab) return;
+    if (stage === 'finish') { openFinalization(); return; }
+    stopPreview();
+    stopPairPreview();
+    pauseEditorialAudio();
+    revealGuidedStage('edit');
+    setWorkspaceTab('edit');
   };
   useEffect(() => {
     if (!finalizationFocusRequested) return;
@@ -3899,11 +3910,8 @@ export default function RoleplayStudioPage() {
       {audio && duration > 0 && (
         <section id="studio-turns" tabIndex={-1} hidden={!workspaceActive && !guidedEditing && !guidedFinishing} className={`min-w-0 scroll-mt-6 rounded-2xl border border-[var(--border)] bg-[var(--theme-panel)] p-3 sm:p-4 ${workspaceActive ? 'space-y-2 lg:flex lg:h-[calc(100dvh-9rem)] lg:min-h-0 lg:flex-col lg:overflow-y-auto' : 'space-y-3'}`}>
           {workspaceActive && (
-            <StudioWorkspaceHeader stage={workspaceTab} onStageChange={stage => {
-              if (stage === 'finish') openFinalization();
-              else setWorkspaceTab('edit');
-            }}
-              onExit={() => setImmersiveMode(false)} exitRef={workspaceExit}/>
+            <StudioWorkspaceHeader stage={workspaceTab} disabled={guidedNavigationBlocked} onStageChange={changeWorkspaceStage}
+              onExit={() => { if (!guidedNavigationBlocked) setImmersiveMode(false); }} exitRef={workspaceExit}/>
           )}
           {!workspaceActive && activeGuideStage === null && (
             <nav aria-label="Accesos rápidos del editor" className="flex flex-wrap gap-2">
@@ -3950,8 +3958,10 @@ export default function RoleplayStudioPage() {
                 {focusMode ? 'Volver a lista' : 'Modo enfoque'}
               </button>
               {!workspaceActive && (
-                <button ref={workspaceEnter} type="button" onClick={() => {
+                <button ref={workspaceEnter} type="button" disabled={guidedNavigationBlocked} onClick={() => {
+                  if (guidedNavigationBlocked) return;
                   if (focusedTurn) setExpandedSegmentId(focusedTurn.segment.id);
+                  revealGuidedStage('edit');
                   setFocusMode(true);
                   setWorkspaceTab('edit');
                   setImmersiveMode(true);
@@ -4085,7 +4095,7 @@ export default function RoleplayStudioPage() {
           )}
           {focusMode && (workspaceActive ? workspaceTab === 'edit' : guidedEditing) && segments.length > 0 &&
             !issueTurns.length && !readyUnconfirmedCount && !reviewCues.length && (
-            <button type="button" disabled={busy || draftBusy || analyzingSilences} onClick={openFinalization}
+            <button type="button" disabled={guidedNavigationBlocked} onClick={openFinalization}
               className="theme-action-primary min-h-11 shrink-0 self-start rounded-lg px-4 py-2 text-sm font-semibold disabled:opacity-50">
               Revisión completa · Ir a finalizar
             </button>
