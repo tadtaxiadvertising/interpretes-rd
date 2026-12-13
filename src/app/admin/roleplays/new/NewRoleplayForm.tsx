@@ -285,6 +285,12 @@ export default function NewRoleplayForm({ interpreters, candidates, initialCandi
     setSelectedParticipantId(id);
     setError(null);
   };
+  const focusReviewSection = (id: 'roleplay-recipient-heading' | 'roleplay-scenarios-heading') => {
+    const heading = document.getElementById(id);
+    if (!heading || heading.closest('[hidden], [inert]')) return;
+    heading.focus({ preventScroll: true });
+    heading.scrollIntoView?.({ block: 'start' });
+  };
   const scenarioCount = librarySource?.scenarios.length ?? scenarios.length;
   const readyScenarioCount = librarySource?.scenarios.length ??
     scenarios.filter((scenario) => scenario.title.trim() && scenario.baseAudioFile).length;
@@ -1288,11 +1294,7 @@ export default function NewRoleplayForm({ interpreters, candidates, initialCandi
             <div className="mt-3 flex flex-wrap items-center gap-2 rounded-lg border border-[var(--theme-control-border)] bg-[var(--theme-surface-muted)] p-3">
               <p className="min-w-0 flex-1 text-xs text-[var(--text-secondary)]">{scenarios.length} escenarios verificados. {isBulk || selectedParticipant ? 'Comprueba el destinatario y los escenarios antes de crear.' : 'Elige quién recibirá el roleplay.'} Todavía no se ha creado ninguna sesión.</p>
               <button type="button" disabled={isCreating || directLocked || keyedStatus !== null || submissionUncertain}
-                onClick={() => {
-                  const heading = document.getElementById('roleplay-recipient-heading');
-                  heading?.focus({ preventScroll: true });
-                  heading?.scrollIntoView?.({ block: 'start' });
-                }}
+                onClick={() => focusReviewSection('roleplay-recipient-heading')}
                 className="theme-action-secondary min-h-11 rounded-lg px-3 py-2 text-sm font-semibold disabled:opacity-50">
                 {isBulk || selectedParticipant ? 'Revisar destinatario' : 'Elegir destinatario'}
               </button>
@@ -1300,7 +1302,7 @@ export default function NewRoleplayForm({ interpreters, candidates, initialCandi
           )}
         </div>
         <div className="flex items-center justify-between mb-4">
-          <h3 className="text-lg font-bold text-[var(--foreground)]">Escenarios ({scenarios.length}/{ROLEPLAY_MAX_SCENARIOS})</h3>
+          <h3 id="roleplay-scenarios-heading" tabIndex={-1} className="scroll-mt-6 text-lg font-bold text-[var(--foreground)] focus-visible:outline-2 focus-visible:outline-[var(--theme-focus)]">Escenarios ({scenarios.length}/{ROLEPLAY_MAX_SCENARIOS})</h3>
           <button
             onClick={addScenario}
             disabled={scenarios.length >= ROLEPLAY_MAX_SCENARIOS}
@@ -1401,6 +1403,14 @@ export default function NewRoleplayForm({ interpreters, candidates, initialCandi
         <p className="text-sm text-[var(--text-secondary)]">
           {librarySource ? 'Escenarios de la plantilla:' : 'Escenarios listos:'} <span className="font-medium text-[var(--foreground)]">{librarySource ? scenarioCount : `${readyScenarioCount} de ${scenarioCount}`}</span>
         </p>
+        <div role="group" aria-label="Accesos de revisión de asignación" className="flex flex-wrap gap-2">
+          <button type="button" disabled={isCreating || isImporting || directLocked || keyedStatus !== null || submissionUncertain}
+            onClick={() => focusReviewSection('roleplay-recipient-heading')}
+            className="theme-action-secondary min-h-11 rounded-lg px-3 py-2 text-sm font-semibold disabled:opacity-50">Revisar selección del destinatario</button>
+          {!librarySource && <button type="button" disabled={isCreating || isImporting || directLocked || keyedStatus !== null || submissionUncertain}
+            onClick={() => focusReviewSection('roleplay-scenarios-heading')}
+            className="theme-action-secondary min-h-11 rounded-lg px-3 py-2 text-sm font-semibold disabled:opacity-50">Revisar escenarios</button>}
+        </div>
         {!librarySource && selectedAudioBytes > 0 && (
           <p className="text-sm text-[var(--text-secondary)]">
             Audio seleccionado: <span className="font-medium text-[var(--foreground)]">{(selectedAudioBytes / (1024 * 1024)).toFixed(1)} MiB</span>
