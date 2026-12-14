@@ -1,4 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto';
+import type { Prisma } from '@prisma/client';
 import type { CurrentActor } from '@/lib/auth/current-actor';
 import prisma from '@/lib/prisma';
 import { createAbortableAdminStorage, supabaseAdmin } from '@/lib/supabase/admin';
@@ -134,12 +135,32 @@ export async function findOwnedApplicationId(
   return null;
 }
 
-export async function hasApprovedIdentityDocument(applicationId: string): Promise<boolean> {
-  const document = await prisma.recruitmentDocument.findFirst({
-    where: { applicationId, type: 'IDENTITY', status: 'APPROVED' },
+/** Require the latest identity to be approved and unambiguous. Never fall
+ * back to an older approval, including when the newest upload was rejected.
+ * A tie in creation time or another active identity requires manual review.
+ */
+export async function currentApprovedIdentityId(
+  applicationId: string,
+  db: Pick<Prisma.TransactionClient, 'recruitmentDocument'> = prisma,
+): Promise<string | null> {
+  const latest = await db.recruitmentDocument.findFirst({
+    where: { applicationId, type: 'IDENTITY' },
+    orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+    select: { id: true, status: true, createdAt: true },
+  });
+  if (!latest || latest.status !== 'APPROVED') return null;
+  const conflict = await db.recruitmentDocument.findFirst({
+    where: {
+      applicationId, type: 'IDENTITY', id: { not: latest.id },
+      OR: [{ status: { not: 'REJECTED' } }, { createdAt: { gte: latest.createdAt } }],
+    },
     select: { id: true },
   });
-  return !!document;
+  return conflict ? null : latest.id;
+}
+
+export async function hasApprovedIdentityDocument(applicationId: string): Promise<boolean> {
+  return (await currentApprovedIdentityId(applicationId)) !== null;
 }
 
 /** Fail closed if the bucket is absent, public, or its privacy cannot be verified.
