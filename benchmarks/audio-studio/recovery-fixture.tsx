@@ -7,18 +7,29 @@ import { planLocalWavParts, prepareLocalWavAssignment } from '@/lib/roleplay-stu
 import { stageLocalWavHandoff, peekLocalWavHandoff, clearStudioHandoff } from '@/lib/roleplay-studio/assignment-handoff';
 import { prepareRoleplayManifestImport } from '@/lib/roleplay-manifest-import';
 import { STUDIO_RECOVERY_KEY } from '@/lib/roleplay-studio/recovery';
-import { commitRecoverySnapshotExclusive, STUDIO_RECOVERY_LOCK } from '@/lib/roleplay-studio/recovery-storage-exclusive';
+import { acquireRecoveryLease, commitRecoverySnapshotExclusive, STUDIO_RECOVERY_LOCK, type RecoveryLease } from '@/lib/roleplay-studio/recovery-storage-exclusive';
 
 declare global {
   interface Window {
     commitExclusiveRecovery: typeof commitRecoverySnapshotExclusive;
     recoveryLockName: string;
+    beginRecoveryLease: (unsupported?: boolean) => Promise<'acquired' | 'busy' | 'unsupported'>;
+    commitLeasedRecovery: RecoveryLease['commit'];
+    releaseRecoveryLease: RecoveryLease['release'];
   }
 }
 // Isolated browser experiment only; the actual editor still uses its
 // synchronous writer. The tests must not enable that writer concurrently.
 window.commitExclusiveRecovery = commitRecoverySnapshotExclusive;
 window.recoveryLockName = STUDIO_RECOVERY_LOCK;
+let lease: RecoveryLease | undefined;
+window.beginRecoveryLease = async (unsupported = false) => {
+  const result = await acquireRecoveryLease(unsupported ? null : undefined);
+  if (result.status === 'acquired') lease = result.lease;
+  return result.status;
+};
+window.commitLeasedRecovery = (expected, replacement) => lease?.commit(expected, replacement) ?? { status: 'released' };
+window.releaseRecoveryLease = async () => { await lease?.release(); };
 
 
 // Deterministic mono PCM16, 8 kHz, 10 seconds. No uploaded or real speech.
