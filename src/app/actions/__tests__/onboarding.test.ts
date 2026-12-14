@@ -1,4 +1,5 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { createHash } from 'node:crypto';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { acceptTerms, saveBankingDetails, completeOnboarding, getOnboardingStatus } from '../onboarding';
 
 vi.mock('next/headers', () => ({
@@ -20,6 +21,7 @@ vi.mock('@/lib/prisma', () => ({
     legalAgreementAcceptance: { findFirst: vi.fn(), create: vi.fn() },
     recruitmentApplication: { findUnique: vi.fn(), findFirst: vi.fn() },
     recruitmentDocument: { findFirst: vi.fn() },
+    recruitmentEvent: { findMany: vi.fn() },
     $transaction: vi.fn((cb) => cb({
       userProfile: { update: vi.fn(), findUnique: vi.fn() },
       interpreter: { update: vi.fn(), findUnique: vi.fn() },
@@ -33,6 +35,12 @@ vi.mock('@/lib/cache/revalidate-interpreter', () => ({
   revalidateInterpreterProfileRecords: vi.fn(),
 }));
 
+vi.mock('@/lib/recruitment/documents', async (importOriginal) => ({
+  ...await importOriginal<typeof import('@/lib/recruitment/documents')>(),
+  readVerifiedDocumentBytes: vi.fn(),
+}));
+
+import { readVerifiedDocumentBytes } from '@/lib/recruitment/documents';
 import { validateAction } from '@/lib/auth/actions';
 import prisma from '@/lib/prisma';
 import { revalidateInterpreterProfileRecords } from '@/lib/cache/revalidate-interpreter';
@@ -40,6 +48,9 @@ import { revalidateInterpreterProfileRecords } from '@/lib/cache/revalidate-inte
 describe('Onboarding Actions', () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    vi.stubEnv('RECRUITMENT_DOCUMENT_SCAN_MODE', 'disabled');
+    vi.mocked(readVerifiedDocumentBytes).mockReset();
+    vi.mocked(prisma.recruitmentEvent.findMany).mockResolvedValue([]);
     (prisma.legalAgreementVersion.findFirst as any).mockResolvedValue({
       id: 'agreement-1', version: '2026-10-01', content: 'abc',
       contentHash: 'ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad',
@@ -51,6 +62,8 @@ describe('Onboarding Actions', () => {
     (prisma.recruitmentApplication.findFirst as any).mockResolvedValue({ id: 'app-1' });
     (prisma.recruitmentDocument.findFirst as any).mockResolvedValue(null);
   });
+
+  afterEach(() => vi.unstubAllEnvs());
 
   const mockAuthUser = {
     userId: 'user-123',
@@ -263,6 +276,86 @@ describe('Onboarding Actions', () => {
       expect(revalidateInterpreterProfileRecords).not.toHaveBeenCalled();
     });
 
+    const binding = {
+      id: 'document-1', type: 'IDENTITY', status: 'APPROVED',
+      createdAt: new Date('2026-01-01T00:00:02Z'),
+      storagePath: 'app-1/identity/fixture.pdf', size: 4, mimeType: 'application/pdf',
+    };
+    const content = new Uint8Array([1, 2, 3, 4]);
+    const digest = createHash('sha256').update(content).digest('hex');
+    function scanEvent(hash = digest) {
+      return {
+        actorType: 'candidate', fromStatus: 'APPLIED', toStatus: 'APPLIED',
+        createdAt: new Date('2026-01-01T00:00:02Z'),
+        metadata: { documentId: binding.id, documentType: binding.type, scanEvidence: {
+          version: 1, verdict: 'clean', engine: 'clamd', sha256: hash,
+          objectKeySha256: createHash('sha256').update(binding.storagePath, 'utf8').digest('hex'),
+          checkedAt: '2026-01-01T00:00:01.000Z', size: binding.size, mimeType: binding.mimeType,
+        } },
+      };
+    }
+    function prepareRequired(provider: 'supabase' | 'authjs' = 'supabase') {
+      vi.stubEnv('RECRUITMENT_DOCUMENT_SCAN_MODE', 'required');
+      (validateAction as any).mockResolvedValue({ ...mockAuthResult, user: { ...mockAuthUser, provider } });
+      (prisma.userProfile.findUnique as any).mockResolvedValue({
+        onboardingComplete: false, bankName: 'Banco Popular', bankAccount: '1234567890',
+        bankAccountType: 'Ahorro', bankCedula: '001-1234567-8',
+      });
+      (prisma.interpreter.findUnique as any).mockResolvedValue({
+        documentosCompleto: false, banco: 'Banco Popular', cuentaPago: '1234567890',
+        tipoCuenta: 'Ahorro', cedulaRnc: '001-1234567-8',
+      });
+      (prisma.recruitmentDocument.findFirst as any).mockResolvedValueOnce(binding).mockResolvedValueOnce(null).mockResolvedValueOnce(binding);
+      (prisma.recruitmentEvent.findMany as any).mockResolvedValue([scanEvent()]);
+      vi.mocked(readVerifiedDocumentBytes).mockResolvedValue(content.buffer);
+    }
+
+    it.each(['missing', 'ambiguous', 'altered', 'invalid-mode'])('does not activate when required identity security is %s', async scenario => {
+      prepareRequired();
+      if (scenario === 'missing') (prisma.recruitmentEvent.findMany as any).mockResolvedValue([]);
+      if (scenario === 'ambiguous') (prisma.recruitmentEvent.findMany as any).mockResolvedValue([scanEvent(), scanEvent()]);
+      if (scenario === 'altered') vi.mocked(readVerifiedDocumentBytes).mockResolvedValue(null);
+      if (scenario === 'invalid-mode') {
+        vi.stubEnv('RECRUITMENT_DOCUMENT_SCAN_MODE', 'typo');
+        // The invalid-mode guard returns before reading the exact binding.
+        (prisma.recruitmentDocument.findFirst as any).mockReset().mockResolvedValueOnce(binding).mockResolvedValueOnce(null);
+      }
+      expect(await completeOnboarding()).toMatchObject({ success: false });
+      expect(prisma.$transaction).not.toHaveBeenCalled();
+      expect(revalidateInterpreterProfileRecords).not.toHaveBeenCalled();
+      if (scenario !== 'altered') expect(readVerifiedDocumentBytes).not.toHaveBeenCalled();
+    });
+
+    it.each(['supabase', 'authjs'] as const)('verifies bytes before transaction and activates with unchanged evidence for %s', async provider => {
+      prepareRequired(provider);
+      const profileUpdate = vi.fn().mockResolvedValue({ interpreterId: 42 });
+      const interpreterUpdate = vi.fn().mockResolvedValue({ id: 42 });
+      const txFind = vi.fn().mockResolvedValueOnce(binding).mockResolvedValueOnce(null).mockResolvedValueOnce(binding);
+      const txEvents = vi.fn().mockResolvedValue([scanEvent()]);
+      (prisma.$transaction as any).mockImplementationOnce(async (cb: any) => {
+        expect(readVerifiedDocumentBytes).toHaveBeenCalledExactlyOnceWith(binding.storagePath, binding.size, digest);
+        return cb({ recruitmentDocument: { findFirst: txFind }, recruitmentEvent: { findMany: txEvents },
+          userProfile: { update: profileUpdate }, interpreter: { update: interpreterUpdate } });
+      });
+      expect(await completeOnboarding()).toMatchObject({ success: true });
+      expect(interpreterUpdate).toHaveBeenCalledOnce();
+      expect(profileUpdate).toHaveBeenCalledTimes(provider === 'supabase' ? 1 : 0);
+      expect(txEvents).toHaveBeenCalledWith(expect.objectContaining({ where: { applicationId: 'app-1', eventType: 'DOCUMENT_UPLOADED', metadata: { path: ['documentId'], equals: binding.id } }, take: 2 }));
+      expect(readVerifiedDocumentBytes).toHaveBeenCalledTimes(1);
+    });
+
+    it('blocks activation if the evidence digest changes during finalization', async () => {
+      prepareRequired();
+      const update = vi.fn();
+      (prisma.$transaction as any).mockImplementationOnce(async (cb: any) => cb({
+        recruitmentDocument: { findFirst: vi.fn().mockResolvedValueOnce(binding).mockResolvedValueOnce(null).mockResolvedValueOnce(binding) },
+        recruitmentEvent: { findMany: vi.fn().mockResolvedValue([scanEvent('a'.repeat(64))]) },
+        userProfile: { update }, interpreter: { update },
+      }));
+      expect(await completeOnboarding()).toMatchObject({ success: false, code: 'CONFLICT' });
+      expect(update).not.toHaveBeenCalled();
+    });
+
     it('completes onboarding for Supabase user in transaction', async () => {
       (validateAction as any).mockResolvedValue(mockAuthResult);
       (prisma.recruitmentDocument.findFirst as any).mockResolvedValueOnce({ id: 'document-1', status: 'APPROVED', createdAt: new Date('2026-01-01T00:00:00Z') }).mockResolvedValueOnce(null);
@@ -287,6 +380,8 @@ describe('Onboarding Actions', () => {
 
       expect(result.success).toBe(true);
       expect(prisma.$transaction).toHaveBeenCalledWith(expect.any(Function), { isolationLevel: 'Serializable' });
+      expect(readVerifiedDocumentBytes).not.toHaveBeenCalled();
+      expect(prisma.recruitmentEvent.findMany).not.toHaveBeenCalled();
     });
   });
 
