@@ -105,6 +105,34 @@ describe('/api/v1/recruitment/[id] private candidate records', () => {
     expect(prisma.recruitmentCandidate.update).toHaveBeenCalled();
   });
 
+  it('rejects email reassignment and does not partially update the candidate', async () => {
+    const res = await PATCH(makePatch({ email: 'other@example.test', name: 'New Name' }), context);
+    expect(res.status).toBe(409);
+    expect(res.headers.get('Cache-Control')).toBe('private, no-store');
+    expect(prisma.recruitmentCandidate.update).not.toHaveBeenCalled();
+  });
+
+  it('accepts unchanged email from legacy clients without normalizing the stored value', async () => {
+    vi.mocked(prisma.recruitmentCandidate.findUnique).mockResolvedValueOnce({ id: 7, email: 'Private@Example.test' } as never);
+    const res = await PATCH(makePatch({ email: 'private@example.test', name: 'New Name' }), context);
+    expect(res.status).toBe(200);
+    expect(prisma.recruitmentCandidate.update).toHaveBeenCalledExactlyOnceWith({
+      where: { id: 7, email: 'Private@Example.test' }, data: { name: 'New Name' },
+    });
+  });
+
+  it('does not write an email-only no-op', async () => {
+    expect((await PATCH(makePatch({ email: 'private@example.test' }), context)).status).toBe(200);
+    expect(prisma.recruitmentCandidate.update).not.toHaveBeenCalled();
+  });
+
+  it('denies unauthorized email edits before reading candidate identity', async () => {
+    vi.mocked(guardApiAuth).mockResolvedValueOnce(Response.json({ success: false }, { status: 403 }) as never);
+    expect((await PATCH(makePatch({ email: 'other@example.test' }), context)).status).toBe(403);
+    expect(prisma.recruitmentCandidate.findUnique).not.toHaveBeenCalled();
+    expect(prisma.recruitmentCandidate.update).not.toHaveBeenCalled();
+  });
+
   it('deletes only after the candidate lock and evidence checks',async()=>{
     expect((await DELETE(makeDelete(),context)).status).toBe(200);
     expect(m.transaction).toHaveBeenCalledWith(expect.any(Function),{isolationLevel:'ReadCommitted'});

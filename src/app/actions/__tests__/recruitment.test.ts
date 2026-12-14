@@ -40,7 +40,7 @@ vi.mock('@/lib/supabase/auth-users', () => ({
 vi.mock('@/lib/prisma', () => ({
   default: {
     $transaction: vi.fn(),
-    recruitmentCandidate: { findUnique: m.candidateFindUnique },
+    recruitmentCandidate: { findUnique: m.candidateFindUnique, update: vi.fn() },
     recruitmentApplication: { findUnique: m.applicationFindUnique },
     recruitmentDocument: { findFirst: vi.fn() },
     recruitmentEvent: { findMany: vi.fn() },
@@ -71,6 +71,7 @@ import {
   markApplicationReadyAction,
   hireCandidate,
   deleteCandidate,
+  updateRecruitmentCandidateAction,
 } from '@/app/actions/recruitment';
 import { createApplicationRef, APPLICATION_REF_COOKIE } from '@/lib/recruitment/application-ref';
 
@@ -1098,5 +1099,47 @@ describe('deleteCandidate shared history guard',()=>{
     expect(await deleteCandidate(7)).toMatchObject({success:false,code:'UNAUTHORIZED'});
     expect(mockPrisma.$transaction).not.toHaveBeenCalled();
     expect(f.query).not.toHaveBeenCalled();
+  });
+});
+
+
+describe('administrative candidate editing preserves identity', () => {
+  const input = {
+    id: 7, name: 'Ana Perez', email: 'ana@example.com', telefono: '+18095551234',
+    pais: 'Santiago', englishLevel: 'C1', speedtestMbps: 50,
+  };
+  beforeEach(() => {
+    vi.clearAllMocks();
+    m.actor = { role: 'admin', userId: 'admin-1' };
+    m.candidateFindUnique.mockReset().mockResolvedValue({ id: 7, email: 'ana@example.com', notas: '{"legacy":"keep"}' });
+    mockPrisma.recruitmentCandidate.update.mockReset().mockResolvedValue({ id: 7 });
+  });
+
+  it('rejects a different email before writing any candidate fields', async () => {
+    expect(await updateRecruitmentCandidateAction({ ...input, email: 'other@example.com' })).toMatchObject({ success: false, code: 'CONFLICT' });
+    expect(mockPrisma.recruitmentCandidate.update).not.toHaveBeenCalled();
+  });
+
+  it('accepts unchanged email without writing it, preserves legacy notes and checks the original row', async () => {
+    m.candidateFindUnique.mockResolvedValue({ id: 7, email: 'Ana@Example.com', notas: '{"legacy":"keep"}' });
+    expect(await updateRecruitmentCandidateAction({ ...input, efsetLink: 'https://www.efset.org/cert/abc' })).toEqual({ success: true });
+    expect(mockPrisma.recruitmentCandidate.update).toHaveBeenCalledWith({
+      where: { id: 7, email: 'Ana@Example.com', notas: '{"legacy":"keep"}' },
+      data: { name: input.name, telefono: input.telefono, pais: input.pais, englishLevel: input.englishLevel,
+        speedtestMbps: input.speedtestMbps, notas: '{"legacy":"keep","efsetLink":"https://www.efset.org/cert/abc"}' },
+      select: { id: true },
+    });
+  });
+
+  it('returns conflict on concurrent identity or notes changes', async () => {
+    mockPrisma.recruitmentCandidate.update.mockRejectedValueOnce({ code: 'P2025' });
+    expect(await updateRecruitmentCandidateAction(input)).toMatchObject({ success: false, code: 'CONFLICT' });
+  });
+
+  it('denies a non-admin before reading the candidate', async () => {
+    m.actor = { role: 'candidate', userId: 'candidate-1' };
+    expect(await updateRecruitmentCandidateAction(input)).toMatchObject({ success: false, code: 'UNAUTHORIZED' });
+    expect(m.candidateFindUnique).not.toHaveBeenCalled();
+    expect(mockPrisma.recruitmentCandidate.update).not.toHaveBeenCalled();
   });
 });

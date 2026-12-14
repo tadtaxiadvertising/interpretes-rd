@@ -589,6 +589,7 @@ const UpdateRecruitmentCandidateSchema = z.object({
 export async function updateRecruitmentCandidateAction(input: unknown): Promise<ActionResult> {
   const auth = await validateAction('admin');
   if ('error' in auth) return { success: false, error: auth.error, code: auth.code };
+  if (auth.user.role !== 'admin') return { success: false, error: 'Access denied: insufficient permissions', code: 'UNAUTHORIZED' };
 
   const parsed = UpdateRecruitmentCandidateSchema.safeParse(input);
   if (!parsed.success) {
@@ -596,12 +597,18 @@ export async function updateRecruitmentCandidateAction(input: unknown): Promise<
   }
 
   try {
-    const { id, efsetLink, cvUrl, ...profile } = parsed.data;
+    const { id, email, efsetLink, cvUrl, ...profile } = parsed.data;
     const existing = await db.recruitmentCandidate.findUnique({
       where: { id },
-      select: { id: true, notas: true },
+      select: { id: true, email: true, notas: true },
     });
     if (!existing) return { success: false, error: 'Candidate not found', code: 'NOT_FOUND' };
+
+    // Email participates in authentication and mailbox ownership. Ordinary
+    // edits must neither transfer the application nor normalize stored identity.
+    if (email !== normalizeEmail(existing.email)) {
+      return { success: false, error: 'El correo de identidad requiere un procedimiento de verificación independiente.', code: 'CONFLICT' };
+    }
 
     let storedNotes: Record<string, unknown> = {};
     if (existing.notas) {
@@ -628,7 +635,7 @@ export async function updateRecruitmentCandidateAction(input: unknown): Promise<
     }
 
     await db.recruitmentCandidate.update({
-      where: { id },
+      where: { id, email: existing.email, notas: existing.notas },
       data: { ...profile, notas: JSON.stringify(nextNotes) },
       select: { id: true },
     });
@@ -636,10 +643,10 @@ export async function updateRecruitmentCandidateAction(input: unknown): Promise<
     return { success: true };
   } catch (error) {
     const isPrismaError = error && typeof error === 'object' && 'code' in error;
-    if (isPrismaError && error.code === 'P2002') {
-      return { success: false, error: 'Ese correo ya está asociado a otro candidato.', code: 'CONFLICT' };
+    if (isPrismaError && (error.code === 'P2025' || error.code === 'P2002' || error.code === 'P2034')) {
+      return { success: false, error: 'El expediente cambió. Actualiza la página antes de guardar.', code: 'CONFLICT' };
     }
-    console.error('[recruitment] Failed to update candidate:', error);
+    console.error('[recruitment] Failed to update candidate:', safeServerErrorCategory(error));
     return { success: false, error: 'No se pudieron guardar los cambios del candidato.', code: 'INTERNAL_ERROR' };
   }
 }

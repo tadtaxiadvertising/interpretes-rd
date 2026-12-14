@@ -5,6 +5,7 @@ import { apiError, numericIdParamSchema, parseJsonBody } from '@/lib/api-respons
 import { guardApiAuth } from '@/lib/api-auth';
 import { corsHeaders } from '@/lib/cors';
 import { safeServerErrorCategory } from '@/lib/security/safe-server-error';
+import { normalizeEmail } from '@/lib/admin-identity';
 import { deleteCandidateWithoutRoleplayHistory } from '@/lib/recruitment/delete-candidate-without-roleplay-history';
 
 const METHODS = 'GET, PATCH, DELETE, OPTIONS';
@@ -62,20 +63,25 @@ export async function PATCH(
 
     const { id } = numericIdParamSchema.parse(await params);
 
-    const body = await parseJsonBody(request, RecruitmentCandidatePatchSchema);
-    
-    // Partial validation
-    const validationResult = { success: true as const, data: body };
-    if (!validationResult.success) {
-      return privateCandidateJson(
-        { success: false, error: 'Validation failed', details: [] },
-        { status: 400 }
-      );
+    const { email, ...data } = await parseJsonBody(request, RecruitmentCandidatePatchSchema);
+    let expectedEmail: string | undefined;
+    if (email !== undefined) {
+      const existing = await prisma.recruitmentCandidate.findUnique({ where: { id } });
+      if (!existing) return privateCandidateJson({ success: false, error: 'Candidate not found' }, { status: 404 });
+      if (normalizeEmail(email) !== normalizeEmail(existing.email)) {
+        return privateCandidateJson(
+          { success: false, error: 'El correo de identidad requiere un procedimiento de verificación independiente.' },
+          { status: 409, headers: corsHeaders(request, METHODS) },
+        );
+      }
+      // Accept the unchanged email for older clients, but never write it.
+      if (Object.keys(data).length === 0) return privateCandidateJson(existing, { headers: corsHeaders(request, METHODS) });
+      expectedEmail = existing.email;
     }
 
     const updatedCandidate = await prisma.recruitmentCandidate.update({
-      where: { id },
-      data: validationResult.data,
+      where: { id, ...(expectedEmail !== undefined ? { email: expectedEmail } : {}) },
+      data,
     });
 
     return privateCandidateJson(updatedCandidate, { headers: corsHeaders(request, METHODS) });

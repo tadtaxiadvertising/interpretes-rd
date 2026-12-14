@@ -327,9 +327,11 @@ export function CandidateActions({ candidate }: CandidateActionsProps) {
                     max={key === 'speedtestMbps' ? 10000 : undefined}
                     step={key === 'speedtestMbps' ? 1 : undefined}
                     value={editForm[key]}
-                    onChange={(event) => setEditForm((prev) => ({...prev,[key]:event.target.value}))}
+                    readOnly={key === 'email'}
+                    onChange={key === 'email' ? undefined : (event) => setEditForm((prev) => ({...prev,[key]:event.target.value}))}
                     className="w-full rounded-xl border border-[var(--theme-control-border)] bg-[var(--theme-control-bg)] px-3 py-2.5 text-[var(--foreground)] outline-none focus:border-blue-500"
                   />
+                  {key === 'email' && <span className="block text-xs text-[var(--text-secondary)]">Correo de identidad protegido. Los cambios requieren verificación independiente.</span>}
                 </label>
               ))}
               <label className="space-y-1 text-sm text-[var(--text-secondary)]">
