@@ -2,6 +2,7 @@
 
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { STUDIO_RECOVERY_KEY, createStudioRecovery, openStudioRecovery, mergeProductionReceipts, type RecoveryProductionReceipt } from '@/lib/roleplay-studio/recovery';
+import { commitRecoverySnapshot } from '@/lib/roleplay-studio/recovery-storage';
 import { fingerprintLocalMedia } from '@/lib/roleplay-studio/long-media';
 import { productionReceipts, restoreProductionReceipts } from '@/lib/roleplay-studio/production-tracking';
 import type { StudioIntervention as Segment } from './StudioInterventionCard';
@@ -161,20 +162,19 @@ export function useStudioLocalRecovery({
       if (!window.confirm('¿Eliminar el respaldo local de este navegador? El proyecto abierto no se modificará.')) return;
       // A different tab may have written a newer backup during confirmation.
       // Do not delete a snapshot that the operator did not agree to remove.
-      const latest = localStorage.getItem(STUDIO_RECOVERY_KEY);
       recoveryOperation.current += 1;
       recoveryVerification.current = null;
       setRecoveryVerifying(false);
       setRecoveryEnabled(false);
       setRecoveryFingerprint(null);
-      if (latest !== raw) {
+      const result = commitRecoverySnapshot(raw, null);
+      if (result.status === 'changed') {
         recoveryExpected.current = null;
         recoveryReceipts.current = [];
-        setRecoveryAvailable(latest !== null);
+        setRecoveryAvailable(result.current !== null);
         setRecoveryStatus('No se eliminó el respaldo: cambió en otra pestaña. Revisa el respaldo antes de volver a intentarlo.');
         return;
       }
-      localStorage.removeItem(STUDIO_RECOVERY_KEY);
       recoveryExpected.current = null;
       recoveryReceipts.current = [];
       setRecoveryAvailable(false);
@@ -185,8 +185,7 @@ export function useStudioLocalRecovery({
   useEffect(() => {
     if (!recoveryEnabled || !audio || recoveryFingerprint?.file !== audio || !duration) return;
     const operation = recoveryOperation.current;
-    const stopIfBackupChanged = () => {
-      const latest = localStorage.getItem(STUDIO_RECOVERY_KEY);
+    const stopIfBackupChanged = (latest = localStorage.getItem(STUDIO_RECOVERY_KEY)) => {
       if (latest === recoveryExpected.current) return false;
       recoveryOperation.current += 1;
       setRecoveryEnabled(false);
@@ -204,7 +203,13 @@ export function useStudioLocalRecovery({
         const receipts = mergeProductionReceipts(recoveryReceipts.current, productionReceipts(activeProductionKeys?.values() ?? []));
         const raw = createStudioRecovery(audio.size, recoveryFingerprint.hash, duration, segments,
           confirmedIds, workspaceTurnId, player.current?.currentTime ?? 0, excludedTurns.map(entry => entry.turn), receipts, editorialTopic);
-        localStorage.setItem(STUDIO_RECOVERY_KEY, raw);
+        // Serializing a large draft can take time. Check again immediately
+        // before committing, without retrying over another tab's changes.
+        const result = commitRecoverySnapshot(recoveryExpected.current, raw);
+        if (result.status === 'changed') {
+          stopIfBackupChanged(result.current);
+          return;
+        }
         recoveryExpected.current = raw;
         recoveryReceipts.current = receipts;
         setRecoveryAvailable(true);
