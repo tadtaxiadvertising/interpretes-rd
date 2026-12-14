@@ -58,3 +58,62 @@ test('refuses resuming a paused backup changed in another real browser tab',asyn
   expect(await page.evaluate(k=>localStorage.getItem(k),key)).toBe('other-tab-snapshot');
   await other.close();
 });
+
+
+test('exclusive recovery prototype permits only one of two competing snapshots', async ({page,context})=>{
+  await page.goto('/recovery.html');
+  const other=await context.newPage();
+  try {
+    await other.goto('/recovery.html');
+    await page.waitForFunction(()=>typeof window.commitExclusiveRecovery==='function');
+    await other.waitForFunction(()=>typeof window.commitExclusiveRecovery==='function');
+    expect(await page.evaluate(k=>localStorage.getItem(k),key)).toBeNull();
+    const results=await Promise.all([
+      page.evaluate(()=>window.commitExclusiveRecovery(null,'snapshot-a')),
+      other.evaluate(()=>window.commitExclusiveRecovery(null,'snapshot-b')),
+    ]);
+    expect(results.filter(result=>result.status==='saved')).toHaveLength(1);
+    const winner=results[0].status==='saved'?'snapshot-a':'snapshot-b';
+    const loser=results.find(result=>result.status!=='saved');
+    expect(['busy','changed']).toContain(loser?.status);
+    expect(await page.evaluate(k=>localStorage.getItem(k),key)).toBe(winner);
+    expect(await other.evaluate(k=>localStorage.getItem(k),key)).toBe(winner);
+    expect(await other.evaluate(()=>window.commitExclusiveRecovery(null,null))).toEqual({status:'changed',current:winner});
+    expect(await page.evaluate(k=>localStorage.getItem(k),key)).toBe(winner);
+  } finally { await other.close(); }
+});
+
+test('exclusive recovery prototype refuses writes and deletion during another tab lock', async ({page,context})=>{
+  await page.goto('/recovery.html');
+  await page.waitForFunction(()=>typeof window.commitExclusiveRecovery==='function');
+  expect(await page.evaluate(()=>window.commitExclusiveRecovery(null,'original'))).toEqual({status:'saved'});
+  const other=await context.newPage();
+  try {
+    await other.goto('/recovery.html');
+    await other.waitForFunction(()=>typeof window.commitExclusiveRecovery==='function');
+    await other.evaluate(()=>new Promise<void>((resolve,reject)=>{
+      // Hold until this isolated tab closes; do not rely on timing sleeps.
+      void navigator.locks.request(window.recoveryLockName,{mode:'exclusive'},lock=>{
+        if(!lock) throw new Error('Expected exclusive lock');
+        resolve();
+        return new Promise<void>(()=>{});
+      }).catch(reject);
+    }));
+    expect(await page.evaluate(()=>window.commitExclusiveRecovery('original','replacement'))).toEqual({status:'busy'});
+    expect(await page.evaluate(()=>window.commitExclusiveRecovery('original',null))).toEqual({status:'busy'});
+    expect(await page.evaluate(k=>localStorage.getItem(k),key)).toBe('original');
+  } finally { await other.close(); }
+  await expect.poll(()=>page.evaluate(async()=>{
+    const state=await navigator.locks.query();
+    return state.held?.some(lock=>lock.name===window.recoveryLockName)??false;
+  })).toBe(false);
+  expect(await page.evaluate(()=>window.commitExclusiveRecovery('original','after-close'))).toEqual({status:'saved'});
+  expect(await page.evaluate(k=>localStorage.getItem(k),key)).toBe('after-close');
+});
+
+test('exclusive recovery prototype never falls back to an unprotected mutation', async ({page})=>{
+  await page.goto('/recovery.html');
+  await page.waitForFunction(()=>typeof window.commitExclusiveRecovery==='function');
+  expect(await page.evaluate(()=>window.commitExclusiveRecovery(null,'unsupported-write',null))).toEqual({status:'unsupported'});
+  expect(await page.evaluate(k=>localStorage.getItem(k),key)).toBeNull();
+});

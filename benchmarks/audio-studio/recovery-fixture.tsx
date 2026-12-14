@@ -7,6 +7,19 @@ import { planLocalWavParts, prepareLocalWavAssignment } from '@/lib/roleplay-stu
 import { stageLocalWavHandoff, peekLocalWavHandoff, clearStudioHandoff } from '@/lib/roleplay-studio/assignment-handoff';
 import { prepareRoleplayManifestImport } from '@/lib/roleplay-manifest-import';
 import { STUDIO_RECOVERY_KEY } from '@/lib/roleplay-studio/recovery';
+import { commitRecoverySnapshotExclusive, STUDIO_RECOVERY_LOCK } from '@/lib/roleplay-studio/recovery-storage-exclusive';
+
+declare global {
+  interface Window {
+    commitExclusiveRecovery: typeof commitRecoverySnapshotExclusive;
+    recoveryLockName: string;
+  }
+}
+// Isolated browser experiment only; the actual editor still uses its
+// synchronous writer. The tests must not enable that writer concurrently.
+window.commitExclusiveRecovery = commitRecoverySnapshotExclusive;
+window.recoveryLockName = STUDIO_RECOVERY_LOCK;
+
 
 // Deterministic mono PCM16, 8 kHz, 10 seconds. No uploaded or real speech.
 function syntheticWav() {
