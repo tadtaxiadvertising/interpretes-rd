@@ -13,9 +13,11 @@ const m = vi.hoisted(() => ({
   getBucket: vi.fn(),
   upload: vi.fn(),
   signedUrl: vi.fn(),
+  scan: vi.fn(),
 }));
 
 vi.mock('next/cache', () => ({ revalidatePath: vi.fn() }));
+vi.mock('@/lib/recruitment/document-malware-scan', () => ({ scanRecruitmentDocument: m.scan }));
 vi.mock('@/lib/auth/actions', () => ({ validateAction: m.validateAction }));
 vi.mock('@/lib/prisma', () => ({
   default: {
@@ -61,6 +63,7 @@ function pdfForm(type: string) {
 describe('recruitment document actions', () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    m.scan.mockResolvedValue('not-required');
     m.getBucket.mockResolvedValue({ data: { id: 'recruitment-documents', public: false }, error: null });
     m.upload.mockResolvedValue({ error: null });
     m.signedUrl.mockResolvedValue({ data: { signedUrl: 'https://signed.example/doc' }, error: null });
@@ -87,6 +90,32 @@ describe('recruitment document actions', () => {
     expect(result).toMatchObject({ success: true, data: { id: 'doc-1', type: 'CV', status: 'UPLOADED' } });
     expect(m.documentUpdateMany).toHaveBeenCalledWith(expect.objectContaining({ where: expect.objectContaining({ applicationId: 'app-1', type: 'CV' }) }));
     expect(m.upload).toHaveBeenCalledOnce();
+  });
+
+  it.each(['blocked','unavailable'])('does not write or replace documents for a scanner verdict %s', async verdict => {
+    m.validateAction.mockResolvedValue({ user: candidateActor, profile: candidateActor });
+    m.scan.mockResolvedValueOnce(verdict);
+    const result = await uploadRecruitmentDocumentAction(pdfForm('IDENTITY'));
+    expect(result).toMatchObject({ success: false, code: verdict === 'blocked' ? 'VALIDATION_ERROR' : 'SERVICE_UNAVAILABLE' });
+    expect(m.scan).toHaveBeenCalledTimes(1);
+    expect(m.upload).not.toHaveBeenCalled();
+    expect(m.documentUpdateMany).not.toHaveBeenCalled();
+    expect(m.documentCreate).not.toHaveBeenCalled();
+  });
+
+  it('stores the same scanned bytes only after a clean verdict', async () => {
+    m.validateAction.mockResolvedValue({ user: candidateActor, profile: candidateActor });
+    m.scan.mockResolvedValueOnce('clean');
+    expect(await uploadRecruitmentDocumentAction(pdfForm('CV'))).toMatchObject({ success: true });
+    expect(m.scan.mock.calls[0][0]).toBe(m.upload.mock.calls[0][1]);
+    expect(m.scan.mock.invocationCallOrder[0]).toBeLessThan(m.upload.mock.invocationCallOrder[0]);
+  });
+
+  it('does not send unauthorized or terminal application files to the scanner', async () => {
+    m.validateAction.mockResolvedValue({ user: candidateActor, profile: candidateActor });
+    m.applicationFindUnique.mockResolvedValue({ id: 'app-1', candidateId: 7, status: 'REJECTED' });
+    expect(await uploadRecruitmentDocumentAction(pdfForm('CV'))).toMatchObject({ success: false });
+    expect(m.scan).not.toHaveBeenCalled();
   });
 
   it.each([

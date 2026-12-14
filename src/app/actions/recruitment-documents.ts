@@ -5,9 +5,11 @@ import { validateAction } from '@/lib/auth/actions';
 import prisma from '@/lib/prisma';
 import type { ActionResult } from '@/lib/types';
 import { isApplicationTerminal } from '@/services/recruitment/funnel';
+import { scanRecruitmentDocument } from '@/lib/recruitment/document-malware-scan';
 import type { RecruitmentDocumentStatus, RecruitmentDocumentType } from '@/lib/prisma-types';
 import {
   buildDocumentStoragePath,
+  RECRUITMENT_DOCUMENT_MAX_BYTES,
   findOwnedApplicationId,
   hasApprovedIdentityDocument,
   isUploadableDocumentType,
@@ -106,6 +108,10 @@ export async function uploadRecruitmentDocumentAction(
   const file = asUploadedFile(formData.get('file'));
   if (!file) return { success: false, error: 'Selecciona un archivo.', code: 'VALIDATION_ERROR' };
 
+  if (!Number.isSafeInteger(file.size) || file.size <= 0 || file.size > RECRUITMENT_DOCUMENT_MAX_BYTES) {
+    return { success: false, error: 'Selecciona un archivo válido de hasta 10 MB.', code: 'VALIDATION_ERROR' };
+  }
+
   let bytes: Uint8Array;
   try {
     bytes = new Uint8Array(await file.arrayBuffer());
@@ -137,6 +143,16 @@ export async function uploadRecruitmentDocumentAction(
       if (!application || application.candidateId !== actor.candidateId || isApplicationTerminal(application.status)) {
         return { success: false, error: 'La postulación ya no permite cargar documentos.', code: 'UNAUTHORIZED' };
       }
+    }
+
+    // Scan only after resolving the authenticated owner, before any Storage
+    // write or replacement of the previously accepted document.
+    const scan = await scanRecruitmentDocument(bytes);
+    if (scan === 'blocked') {
+      return { success: false, error: 'El archivo no superó la revisión de seguridad. Selecciona otro documento.', code: 'VALIDATION_ERROR' };
+    }
+    if (scan !== 'clean' && scan !== 'not-required') {
+      return { success: false, error: 'La revisión de seguridad no está disponible. Inténtalo más tarde.', code: 'SERVICE_UNAVAILABLE' };
     }
 
     const path = buildDocumentStoragePath(
