@@ -1,4 +1,4 @@
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import type { CurrentActor } from '@/lib/auth/current-actor';
 import prisma from '@/lib/prisma';
 import { supabaseAdmin } from '@/lib/supabase/admin';
@@ -172,4 +172,61 @@ export async function signDocumentPath(path: string): Promise<string | null> {
     .createSignedUrl(path, RECRUITMENT_DOCUMENT_SIGN_SECONDS);
   if (error || !data?.signedUrl) return null;
   return data.signedUrl;
+}
+
+const MAX_VERIFIED_READS = 2;
+let verifiedReads = 0;
+
+/** Only for an already authorized document with a matching evidence digest.
+ * Never return the temporary Storage URL to a caller. Read bounded bytes and
+ * return exactly the verified snapshot, not a second fetch of the object.
+ */
+export async function readVerifiedDocumentBytes(
+  path: string, size: number, sha256: string,
+): Promise<ArrayBuffer | null> {
+  if (!Number.isSafeInteger(size) || size <= 0 || size > RECRUITMENT_DOCUMENT_MAX_BYTES ||
+      !/^[0-9a-f]{64}$/.test(sha256) || verifiedReads >= MAX_VERIFIED_READS) return null;
+  verifiedReads++;
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 8000);
+  let reader: ReadableStreamDefaultReader<Uint8Array> | undefined;
+  try {
+    // Existing signing helper also verifies bucket privacy. Do not follow
+    // redirects or accept a URL outside the configured Storage origin.
+    const signed = await signDocumentPath(path);
+    if (!signed || controller.signal.aborted) return null;
+    const url = new URL(signed);
+    const origin = new URL(process.env.NEXT_PUBLIC_SUPABASE_URL ?? '');
+    if (!['http:', 'https:'].includes(url.protocol) || url.origin !== origin.origin ||
+        url.username || url.password || url.hash) return null;
+    const response = await fetch(url, {
+      cache: 'no-store', redirect: 'error', credentials: 'omit', signal: controller.signal,
+    });
+    if (response.status !== 200 || !response.body) return null;
+    reader = response.body.getReader();
+    const contentLength = response.headers.get('content-length');
+    if (contentLength !== null && (!/^\d+$/.test(contentLength) || Number(contentLength) !== size)) return null;
+    const buffer = new ArrayBuffer(size);
+    const bytes = new Uint8Array(buffer);
+    const hash = createHash('sha256');
+    let offset = 0;
+    while (true) {
+      const { done, value } = await reader.read();
+      if (controller.signal.aborted) return null;
+      if (done) break;
+      if (!value || value.byteLength > size - offset) return null;
+      bytes.set(value, offset);
+      hash.update(value);
+      offset += value.byteLength;
+    }
+    if (offset !== size || hash.digest('hex') !== sha256) return null;
+    return buffer;
+  } catch {
+    return null;
+  } finally {
+    clearTimeout(timer);
+    controller.abort();
+    if (reader) void reader.cancel().catch(() => {});
+    verifiedReads--;
+  }
 }
