@@ -1,15 +1,39 @@
 'use server';
 
 import prisma from '@/lib/prisma';
+import type { Prisma } from '@prisma/client';
 import type { ActionResult } from '@/lib/types';
 import { revalidateInterpreterProfileRecords } from '@/lib/cache/revalidate-interpreter';
 import { validateAction } from '@/lib/auth/actions';
 import { z } from 'zod';
 import { headers } from 'next/headers';
 import { hasCurrentLegalAcceptance, recordCurrentLegalAcceptance } from '@/app/actions/legal-agreements';
-import { currentApprovedIdentityId, findOwnedApplicationId, hasApprovedIdentityDocument } from '@/lib/recruitment/documents';
+import { currentApprovedIdentityId, findOwnedApplicationId, hasApprovedIdentityDocument, readVerifiedDocumentBytes } from '@/lib/recruitment/documents';
+import { documentEvidenceMode, matchingDocumentDigest, DOCUMENT_EVIDENCE_SELECT, documentEvidenceWhere } from '@/lib/recruitment/document-scan-evidence';
 
 const db = prisma;
+
+/** Read only metadata scoped to the already authorized application and its
+ * approved identity. This helper never contacts Storage.
+ */
+async function approvedIdentityEvidence(
+  applicationId: string,
+  documentId: string,
+  client: Pick<Prisma.TransactionClient, 'recruitmentDocument' | 'recruitmentEvent'> = db,
+) {
+  const document = await client.recruitmentDocument.findFirst({
+    where: { id: documentId, applicationId, type: 'IDENTITY', status: 'APPROVED' },
+    select: { id: true, type: true, storagePath: true, size: true, mimeType: true },
+  });
+  if (!document) return null;
+  const events = await client.recruitmentEvent.findMany({
+    where: documentEvidenceWhere(applicationId, documentId),
+    select: DOCUMENT_EVIDENCE_SELECT,
+    take: 2,
+  });
+  const digest = matchingDocumentDigest(document, events);
+  return digest ? { ...document, digest } : null;
+}
 
 const CEDULA_REGEX = /^\d{3}-\d{7}-\d{1}$/;
 
@@ -335,10 +359,31 @@ export async function completeOnboarding(): Promise<ActionResult> {
       return { success: false, error: 'No interpreter profile linked to this RBAC user', code: 'NOT_FOUND' };
     }
 
-    // Re-read the exact approval in the same serializable transaction as the
-    // activation write. No Storage or scanner I/O inside this transaction.
+    const mode = documentEvidenceMode();
+    if (mode === 'invalid') {
+      return { success: false, error: 'La revisión de seguridad no está disponible. Inténtalo más tarde.', code: 'SERVICE_UNAVAILABLE' };
+    }
+    // Verify the stored bytes outside the database transaction. The
+    // compatibility mode does not perform additional reads or Storage I/O.
+    const evidence = mode === 'required'
+      ? await approvedIdentityEvidence(applicationId, approvedIdentityId)
+      : null;
+    if (mode === 'required' && (!evidence || !(await readVerifiedDocumentBytes(
+      evidence.storagePath, evidence.size, evidence.digest,
+    )))) {
+      return { success: false, error: 'No se pudo verificar la seguridad de la identificación aprobada. Solicita una nueva carga o inténtalo más tarde.', code: 'BAD_REQUEST' };
+    }
+
+    // Re-read the exact approval and evidence in the same serializable
+    // transaction as the activation write. No Storage or scanner I/O here.
     const completed = await db.$transaction(async (tx) => {
       if (await currentApprovedIdentityId(applicationId, tx) !== approvedIdentityId) return false;
+      if (mode === 'required') {
+        const current = await approvedIdentityEvidence(applicationId, approvedIdentityId, tx);
+        if (!evidence || !current || current.digest !== evidence.digest ||
+            current.storagePath !== evidence.storagePath || current.size !== evidence.size ||
+            current.mimeType !== evidence.mimeType) return false;
+      }
       if (isAuthJsUser) {
         await tx.interpreter.update({
           where: { id: actor.interpreterId! },
