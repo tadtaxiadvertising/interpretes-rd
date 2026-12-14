@@ -104,7 +104,10 @@ test.describe('Public candidate landing (read-only)', () => {
       const field = form.getByRole('textbox', { name, exact: true });
       await expect(field).toHaveAttribute('autocomplete', autocomplete);
       await expect(field).toHaveAttribute('required', '');
-      await expect(form.locator('label').filter({ has: field })).toBeVisible();
+      const label = form.locator('label').filter({ has: page.getByRole('textbox', { name, exact: true }) });
+      await expect(label).toBeVisible();
+      await expect(label).toHaveText(name);
+      await expect.poll(() => field.evaluate(el => (el as HTMLInputElement).labels?.length ?? 0)).toBe(1);
     }
     await expect(form.getByRole('textbox', { name: 'Enlace al currículum' })).not.toHaveAttribute('required', '');
     await expect(form.getByRole('link', { name: 'Inicia sesión para continuar tu proceso.' })).toHaveAttribute('href', '/login?next=%2Fcandidate');
