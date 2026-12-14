@@ -1,5 +1,6 @@
 'use server';
 
+import { createHash } from 'node:crypto';
 import { revalidatePath } from 'next/cache';
 import { validateAction } from '@/lib/auth/actions';
 import prisma from '@/lib/prisma';
@@ -161,24 +162,35 @@ export async function uploadRecruitmentDocumentAction(
       file.name ?? type.toLowerCase(),
       checked.extension
     );
+    // The verdict describes the bytes sent to clamd, not a later download.
+    // Do not claim an analysis occurred when compatibility mode is enabled.
+    const scanEvidence = {
+      version: 1,
+      verdict: scan === 'clean' ? 'clean' : 'not-scanned',
+      engine: scan === 'clean' ? 'clamd' : null,
+      sha256: scan === 'clean' ? createHash('sha256').update(bytes).digest('hex') : null,
+      objectKeySha256: createHash('sha256').update(path, 'utf8').digest('hex'),
+      checkedAt: scan === 'clean' ? new Date().toISOString() : null,
+      size: bytes.byteLength,
+      mimeType: checked.mimeType,
+    };
     await uploadDocumentObject(path, bytes, checked.mimeType);
 
     // Only one active document per type is authoritative. Re-uploads supersede
     // the previous file and must return it to review status.
     const created = await prisma.$transaction(async (tx) => {
-      if (actor.role === 'candidate') {
-        const application = await tx.recruitmentApplication.findUnique({
-          where: { id: applicationId }, select: { candidateId: true, status: true },
-        });
-        if (!application || application.candidateId !== actor.candidateId || isApplicationTerminal(application.status)) {
-          throw new Error('APPLICATION_DOCUMENT_UPLOAD_CLOSED');
-        }
+      const application = await tx.recruitmentApplication.findUnique({
+        where: { id: applicationId }, select: { candidateId: true, status: true },
+      });
+      if (!application || (actor.role === 'candidate' &&
+        (application.candidateId !== actor.candidateId || isApplicationTerminal(application.status)))) {
+        throw new Error('APPLICATION_DOCUMENT_UPLOAD_CLOSED');
       }
       await tx.recruitmentDocument.updateMany({
         where: { applicationId, type, status: { not: 'REJECTED' } },
         data: { status: 'REJECTED', rejectionReason: SUPERSEDED_REASON, reviewedAt: new Date() },
       });
-      return tx.recruitmentDocument.create({
+      const document = await tx.recruitmentDocument.create({
         data: {
           applicationId,
           type,
@@ -189,6 +201,20 @@ export async function uploadRecruitmentDocumentAction(
         },
         select: { id: true, status: true },
       });
+      // Same-state audit only. The application state machine and version
+      // remain untouched; never publish notifications or email from this event.
+      await tx.recruitmentEvent.create({
+        data: {
+          applicationId,
+          eventType: 'DOCUMENT_UPLOADED',
+          fromStatus: application.status,
+          toStatus: application.status,
+          actorType: actor.role,
+          actorId: actor.userId,
+          metadata: { documentId: document.id, documentType: type, scanEvidence },
+        },
+      });
+      return document;
     }, { isolationLevel: 'Serializable' });
 
     revalidatePath('/candidate');

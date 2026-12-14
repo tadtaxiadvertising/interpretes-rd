@@ -28,6 +28,7 @@ describe('recruitment notification recovery', () => {
       data: [recruitmentAdminEventRow(uid(1), { kind: 'interview-pending', applicationId: 'app-1', version: 3 })],
       skipDuplicates: true,
     });
+    expect(m.applications.mock.calls[0][0].select.events).toMatchObject({ where: { eventType: { not: 'DOCUMENT_UPLOADED' } }, take: 1 });
     expect(m.applications.mock.calls[0][0]).toMatchObject({
       where: { OR: [
         { status: 'APPLIED', createdAt: { gte: new Date(now - 86400000), lte: new Date(now) } },

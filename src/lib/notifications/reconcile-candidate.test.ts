@@ -31,6 +31,7 @@ describe('private candidate reconciliation', () => {
     await reconcileCandidateNotifications(a, now);
     expect(m.profile).toHaveBeenCalledWith({ where: { id: a.profileId }, select: { id: true, email: true, role: true, interpreterId: true } });
     expect(m.application).toHaveBeenCalledWith(expect.objectContaining({ where: { candidateId: 1 } }));
+    expect(m.application.mock.calls[0][0].select.events).toMatchObject({ where: { eventType: { not: 'DOCUMENT_UPLOADED' } }, take: 1 });
     expect(m.publish).toHaveBeenCalledExactlyOnceWith(candidateNotificationEvent(a.profileId!, { applicationId: 'app-1', status: 'INTERVIEW_PENDING', version: 3 }));
   });
 
