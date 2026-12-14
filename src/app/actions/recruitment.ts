@@ -157,39 +157,49 @@ async function resolveOwnership(): Promise<{
 
 type CandidateAccountAccess = 'invited' | 'existing' | 'manual';
 
+type CandidateAccountLookup = Pick<Prisma.TransactionClient, 'userProfile' | 'rbacUser' | 'interpreter'>;
+
+/** A public application is not authority to modify an operational account.
+ * Check case-insensitive collisions; do not disclose account details.
+ */
+async function inspectCandidateAccount(email: string, client: CandidateAccountLookup = db) {
+  if (!email || email !== normalizeEmail(email) || isProtectedAdminEmail(email)) {
+    return { allowed: false as const };
+  }
+  const [profiles, rbac, interpreter] = await Promise.all([
+    client.userProfile.findMany({
+      where: { email: { equals: email, mode: 'insensitive' } },
+      select: { id: true, email: true, role: true, interpreterId: true, onboardingComplete: true },
+      take: 2,
+    }),
+    client.rbacUser.findFirst({
+      where: { email: { equals: email, mode: 'insensitive' } },
+      select: { id: true },
+    }),
+    client.interpreter.findFirst({
+      where: { emailCorporativo: { equals: email, mode: 'insensitive' } },
+      select: { id: true },
+    }),
+  ]);
+  const profile = profiles[0];
+  if (rbac || interpreter || profiles.length > 1 ||
+      (profile && (profile.email !== email || profile.role !== 'candidate' ||
+        profile.interpreterId !== null || profile.onboardingComplete))) {
+    return { allowed: false as const };
+  }
+  return { allowed: true as const, profile };
+}
+
 async function provisionCandidateAccess(params: {
   email: string;
   name: string;
 }): Promise<CandidateAccountAccess> {
   try {
-    const [existingProfile, existingRbacUser] = await Promise.all([
-      db.userProfile.findUnique({
-        where: { email: params.email },
-        select: { id: true, role: true, interpreterId: true },
-      }),
-      db.rbacUser.findUnique({
-        where: { email: params.email },
-        select: { id: true },
-      }),
-    ]);
-
-    // Existing Auth.js identities remain intact. Their role is resolved from
-    // the persisted recruitment application after authentication.
-    if (existingRbacUser && !existingProfile) return 'existing';
-
-    if (existingProfile) {
-      if (existingProfile.role !== 'admin') {
-        await db.userProfile.update({
-          where: { id: existingProfile.id },
-          data: {
-            role: 'candidate',
-            interpreterId: null,
-            displayName: params.name,
-          },
-        });
-      }
-      return 'existing';
-    }
+    const before = await inspectCandidateAccount(params.email);
+    if (!before.allowed) return 'manual';
+    // Existing candidate profiles are read-only, even with a valid public
+    // application cookie. Never refresh the display name or role here.
+    if (before.profile) return 'existing';
 
     const configuredOrigin =
       process.env.NEXT_PUBLIC_SITE_URL ||
@@ -202,28 +212,38 @@ async function provisionCandidateAccess(params: {
       displayName: params.name,
       redirectTo,
     });
+    if (!user.id || normalizeEmail(user.email) !== params.email) return 'manual';
 
-    await db.userProfile.upsert({
-      where: { id: user.id },
-      update: {
-        email: params.email,
-        displayName: params.name,
-        role: 'candidate',
-        interpreterId: null,
-      },
-      create: {
-        id: user.id,
-        email: params.email,
-        displayName: params.name,
-        role: 'candidate',
-        interpreterId: null,
-      },
-    });
-
-    return invited ? 'invited' : 'existing';
+    // Provider call is outside the transaction. Re-check collisions before
+    // creating a profile and never upsert over an existing authenticated ID.
+    return await db.$transaction(async (tx) => {
+      const after = await inspectCandidateAccount(params.email, tx);
+      if (!after.allowed) return 'manual';
+      const byId = await tx.userProfile.findUnique({
+        where: { id: user.id },
+        select: { id: true, email: true, role: true, interpreterId: true, onboardingComplete: true },
+      });
+      if (after.profile || byId) {
+        return after.profile?.id === user.id && byId?.id === user.id &&
+          byId.email === params.email && byId.role === 'candidate' &&
+          byId.interpreterId === null && !byId.onboardingComplete ? 'existing' : 'manual';
+      }
+      // An already-existing provider identity without a compatible profile
+      // requires reconciliation; only a newly invited identity is created.
+      if (!invited) return 'manual';
+      await tx.userProfile.create({
+        data: {
+          id: user.id,
+          email: params.email,
+          displayName: params.name,
+          role: 'candidate',
+          interpreterId: null,
+        },
+      });
+      return 'invited';
+    }, { isolationLevel: 'Serializable' });
   } catch (error) {
-    // The application is already durably saved. Missing Supabase admin
-    // configuration must not erase or roll back the candidate's application.
+    // The saved application remains available for manual recovery.
     console.warn('[recruitment] Candidate account provisioning deferred:', safeServerErrorCategory(error));
     return 'manual';
   }
@@ -278,6 +298,10 @@ export async function submitApplicationAction(data: ApplicantData) {
     //    concurrent first submission racing on the unique email.
     const runSubmit = (): Promise<SubmitOutcome> =>
       db.$transaction(async (tx) => {
+        // Reject collisions before creating an application that could affect
+        // recruitment-based role resolution for an existing account.
+        const account = await inspectCandidateAccount(email, tx);
+        if (!account.allowed) throw new Error('RECRUITMENT_ACCOUNT_REVIEW_REQUIRED');
         const existing = await tx.recruitmentCandidate.findUnique({
           where: { email },
           select: {
@@ -385,7 +409,7 @@ export async function submitApplicationAction(data: ApplicantData) {
           owned: true,
           funnelStep,
         };
-      });
+      }, { isolationLevel: 'Serializable' });
 
     let outcome: SubmitOutcome;
     try {

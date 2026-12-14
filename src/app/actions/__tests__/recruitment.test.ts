@@ -47,10 +47,13 @@ vi.mock('@/lib/prisma', () => ({
     roleplaySession: { findFirst: m.sessionFindFirst },
     userProfile: {
       findUnique: vi.fn(),
+      findMany: vi.fn(),
+      create: vi.fn(),
       update: vi.fn(),
       upsert: vi.fn(),
     },
-    rbacUser: { findUnique: vi.fn() },
+    rbacUser: { findUnique: vi.fn(), findFirst: vi.fn() },
+    interpreter: { findFirst: vi.fn() },
   },
 }));
 
@@ -108,6 +111,12 @@ function makeTx(overrides: Record<string, any> = {}) {
       create: vi.fn().mockResolvedValue({ id: 99 }),
       update: vi.fn().mockResolvedValue({ id: 99 }),
     },
+    userProfile: {
+      findMany: vi.fn().mockResolvedValue([]),
+      findUnique: vi.fn().mockResolvedValue(null),
+      create: vi.fn().mockResolvedValue({ id: 'auth-user-1' }),
+    },
+    rbacUser: { findFirst: vi.fn().mockResolvedValue(null) },
     ...overrides,
   };
 }
@@ -132,9 +141,12 @@ describe('submitApplicationAction (create-or-resume with ownership)', () => {
     m.actor = null;
     m.cookieGet.mockReturnValue(undefined);
     (mockPrisma.userProfile.findUnique as any).mockResolvedValue(null);
+    mockPrisma.userProfile.findMany.mockResolvedValue([]);
+    mockPrisma.rbacUser.findFirst.mockResolvedValue(null);
+    mockPrisma.interpreter.findFirst.mockResolvedValue(null);
     (mockPrisma.userProfile.upsert as any).mockResolvedValue({ id: 'auth-user-1' });
     (mockPrisma.rbacUser.findUnique as any).mockResolvedValue(null);
-    m.inviteCandidateAuthUser.mockResolvedValue({ user: { id: 'auth-user-1' }, invited: true });
+    m.inviteCandidateAuthUser.mockResolvedValue({ user: { id: 'auth-user-1', email: 'ana@example.com' }, invited: true });
     process.env.AUTH_SECRET = 'test-secret-for-application-ref';
   });
 
@@ -160,9 +172,10 @@ describe('submitApplicationAction (create-or-resume with ownership)', () => {
       displayName: 'Ana Perez',
       redirectTo: expect.stringContaining('/auth/callback?next=%2Fcandidate'),
     }));
-    expect(mockPrisma.userProfile.upsert).toHaveBeenCalledWith(expect.objectContaining({
-      create: expect.objectContaining({ email: 'ana@example.com', role: 'candidate', interpreterId: null }),
+    expect(tx.userProfile.create).toHaveBeenCalledWith(expect.objectContaining({
+      data: expect.objectContaining({ id: 'auth-user-1', email: 'ana@example.com', role: 'candidate', interpreterId: null }),
     }));
+    expect(mockPrisma.userProfile.upsert).not.toHaveBeenCalled();
     expect('accountAccess' in result && result.accountAccess).toBe('invited');
     expect(tx.recruitmentCandidate.create).toHaveBeenCalledTimes(1);
     expect(tx.recruitmentCandidate.create).toHaveBeenCalledWith(
@@ -199,6 +212,62 @@ describe('submitApplicationAction (create-or-resume with ownership)', () => {
     } finally {
       warn.mockRestore();
     }
+  });
+
+  const safeProfile = { id: 'auth-user-1', email: 'ana@example.com', role: 'candidate', interpreterId: null, onboardingComplete: false };
+
+  it.each([
+    { role: 'admin' }, { role: 'interpreter' }, { role: null },
+    { interpreterId: 99 }, { onboardingComplete: true }, { email: 'ANA@example.com' },
+  ])('rejects incompatible existing account before creating an application (%j)', async change => {
+    const tx = makeTx();
+    tx.userProfile.findMany.mockResolvedValue([{ ...safeProfile, ...change }]);
+    mockPrisma.$transaction.mockImplementation(async (cb: any) => cb(tx));
+    expect(await submitApplicationAction(validApplicant)).toMatchObject({ success: false });
+    expect(tx.recruitmentCandidate.create).not.toHaveBeenCalled();
+    expect(tx.recruitmentApplication.create).not.toHaveBeenCalled();
+    expect(m.inviteCandidateAuthUser).not.toHaveBeenCalled();
+    expect(m.cookieSet).not.toHaveBeenCalled();
+  });
+
+  it.each(['rbac', 'interpreter', 'duplicate'])('rejects an existing %s collision before application mutation', async kind => {
+    const tx = makeTx();
+    if (kind === 'rbac') tx.rbacUser.findFirst.mockResolvedValue({ id: 'legacy' });
+    if (kind === 'interpreter') tx.interpreter.findFirst.mockResolvedValue({ id: 99 });
+    if (kind === 'duplicate') tx.userProfile.findMany.mockResolvedValue([safeProfile, { ...safeProfile, id: 'other' }]);
+    mockPrisma.$transaction.mockImplementation(async (cb: any) => cb(tx));
+    expect(await submitApplicationAction(validApplicant)).toMatchObject({ success: false });
+    expect(tx.recruitmentCandidate.create).not.toHaveBeenCalled();
+    expect(m.inviteCandidateAuthUser).not.toHaveBeenCalled();
+  });
+
+  it('preserves an existing compatible candidate without writing the profile', async () => {
+    const tx = makeTx();
+    tx.userProfile.findMany.mockResolvedValue([safeProfile]);
+    mockPrisma.userProfile.findMany.mockResolvedValue([safeProfile]);
+    mockPrisma.$transaction.mockImplementation(async (cb: any) => cb(tx));
+    expect(await submitApplicationAction(validApplicant)).toMatchObject({ success: true, accountAccess: 'existing' });
+    expect(tx.userProfile.create).not.toHaveBeenCalled();
+    expect(mockPrisma.userProfile.update).not.toHaveBeenCalled();
+    expect(mockPrisma.userProfile.upsert).not.toHaveBeenCalled();
+    expect(m.inviteCandidateAuthUser).not.toHaveBeenCalled();
+  });
+
+  it.each(['existing-provider', 'changed-role', 'id-collision', 'wrong-email', 'create-conflict'])('preserves the application and defers account provisioning on %s', async scenario => {
+    const tx = makeTx();
+    const provision = makeTx();
+    if (scenario === 'existing-provider') m.inviteCandidateAuthUser.mockResolvedValueOnce({ user: { id: 'auth-user-1', email: 'ana@example.com' }, invited: false });
+    if (scenario === 'wrong-email') m.inviteCandidateAuthUser.mockResolvedValueOnce({ user: { id: 'auth-user-1', email: 'other@example.com' }, invited: true });
+    if (scenario === 'changed-role') provision.userProfile.findMany.mockResolvedValue([{ ...safeProfile, role: 'interpreter' }]);
+    if (scenario === 'id-collision') provision.userProfile.findUnique.mockResolvedValue({ ...safeProfile, email: 'other@example.com' });
+    if (scenario === 'create-conflict') provision.userProfile.create.mockRejectedValueOnce({ code: 'P2002' });
+    mockPrisma.$transaction.mockImplementationOnce(async (cb: any) => cb(tx)).mockImplementationOnce(async (cb: any) => cb(provision));
+    expect(await submitApplicationAction(validApplicant)).toMatchObject({ success: true, accountAccess: 'manual' });
+    expect(tx.recruitmentApplication.create).toHaveBeenCalledOnce();
+    expect(mockPrisma.userProfile.update).not.toHaveBeenCalled();
+    expect(mockPrisma.userProfile.upsert).not.toHaveBeenCalled();
+    if (scenario !== 'create-conflict') expect(provision.userProfile.create).not.toHaveBeenCalled();
+    expect(m.notifyCandidateMilestone).not.toHaveBeenCalled();
   });
 
   it('resumes an existing candidate with the ownership cookie: full update, ids returned, cookie re-issued', async () => {
@@ -291,7 +360,7 @@ describe('submitApplicationAction (create-or-resume with ownership)', () => {
     expect(m.notifyRecruitmentAdmins).not.toHaveBeenCalled();
     expect(m.cookieSet).not.toHaveBeenCalled();
     // The unverified submission must not create or mutate the linked interpreter.
-    expect(tx.interpreter.findFirst).not.toHaveBeenCalled();
+    expect(tx.interpreter.findFirst).toHaveBeenCalledWith(expect.objectContaining({ where: { emailCorporativo: { equals: 'ana@example.com', mode: 'insensitive' } } }));
     expect(tx.interpreter.create).not.toHaveBeenCalled();
     expect(tx.interpreter.update).not.toHaveBeenCalled();
 
