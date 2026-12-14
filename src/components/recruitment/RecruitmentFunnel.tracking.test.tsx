@@ -19,6 +19,9 @@ vi.mock('next/navigation', () => ({
   useRouter: () => ({ push: m.routerPush }),
 }));
 
+vi.mock('./DocumentUploadPanel', () => ({
+  DocumentUploadPanel: ({ type, title }: { type: string; title: string }) => <section><h3>{title}</h3><input type="file" aria-label={title} data-document-type={type} /></section>,
+}));
 import RecruitmentFunnel from './RecruitmentFunnel';
 
 beforeEach(() => vi.clearAllMocks());

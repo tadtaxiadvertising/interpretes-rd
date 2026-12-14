@@ -482,6 +482,16 @@ export async function getMyApplicationAction() {
     }
 
     const funnelStep = await deriveFunnelStep(db, candidate.id, application.status);
+    // A public application reference can restore the funnel, but it is not
+    // sufficient authorization to read or upload private documents.
+    let canUploadCv = false;
+    if (!isApplicationTerminal(application.status)) {
+      try {
+        const auth = await validateAction('candidate');
+        canUploadCv = 'user' in auth && auth.user.role === 'candidate' &&
+          auth.user.candidateId === candidate.id;
+      } catch { /* Document access stays unavailable; restore remains usable. */ }
+    }
     return {
       success: true as const,
       data: {
@@ -490,6 +500,7 @@ export async function getMyApplicationAction() {
         email: candidate.email,
         applicationStatus: application.status,
         terminal: isApplicationTerminal(application.status),
+        canUploadCv,
         funnelStep,
       },
     };

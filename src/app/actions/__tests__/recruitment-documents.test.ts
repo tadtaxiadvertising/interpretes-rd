@@ -61,7 +61,7 @@ function pdfForm(type: string) {
 describe('recruitment document actions', () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    m.getBucket.mockResolvedValue({ data: { id: 'recruitment-documents' }, error: null });
+    m.getBucket.mockResolvedValue({ data: { id: 'recruitment-documents', public: false }, error: null });
     m.upload.mockResolvedValue({ error: null });
     m.signedUrl.mockResolvedValue({ data: { signedUrl: 'https://signed.example/doc' }, error: null });
     m.applicationFindUnique.mockResolvedValue({ id: 'app-1' });
@@ -84,6 +84,26 @@ describe('recruitment document actions', () => {
     expect(result).toMatchObject({ success: true, data: { id: 'doc-1', type: 'CV', status: 'UPLOADED' } });
     expect(m.documentUpdateMany).toHaveBeenCalledWith(expect.objectContaining({ where: expect.objectContaining({ applicationId: 'app-1', type: 'CV' }) }));
     expect(m.upload).toHaveBeenCalledOnce();
+  });
+
+  it.each([
+    { data: { id: 'recruitment-documents', public: true }, error: null },
+    { data: null, error: new Error('Synthetic storage lookup failure') },
+    { data: { id: 'recruitment-documents' }, error: null },
+  ])('fails closed before uploading when bucket privacy is not verified: %j', async bucket => {
+    m.validateAction.mockResolvedValue({ user: candidateActor, profile: candidateActor });
+    m.getBucket.mockResolvedValueOnce(bucket);
+    const result = await uploadRecruitmentDocumentAction(pdfForm('CV'));
+    expect(result).toMatchObject({ success: false, code: 'SERVICE_UNAVAILABLE' });
+    expect(m.upload).not.toHaveBeenCalled();
+    expect(m.documentCreate).not.toHaveBeenCalled();
+  });
+
+  it('does not sign a link if the bucket becomes public', async () => {
+    const { signDocumentPath } = await import('@/lib/recruitment/documents');
+    m.getBucket.mockResolvedValueOnce({ data: { id: 'recruitment-documents', public: true }, error: null });
+    expect(await signDocumentPath('synthetic/cv/test.pdf')).toBeNull();
+    expect(m.signedUrl).not.toHaveBeenCalled();
   });
 
   it('does not let an interpreter upload a candidate CV', async () => {

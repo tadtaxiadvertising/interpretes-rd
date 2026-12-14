@@ -11,6 +11,7 @@ import {
 import { startCandidateRoleplay } from "@/app/actions/roleplay";
 import { ApplicantSchema, ApplicantData, DOMINICAN_PROVINCES } from "@/lib/validators/recruitment";
 import { RecruitmentFollowUp } from "./RecruitmentFollowUp";
+import { DocumentUploadPanel } from "./DocumentUploadPanel";
 import { User, PlaySquare, Mic, ClipboardCheck, UploadCloud, CheckCircle2, AlertCircle } from "lucide-react";
 
 export default function RecruitmentFunnel() {
@@ -22,6 +23,7 @@ export default function RecruitmentFunnel() {
   const [infoMsg, setInfoMsg] = useState<string | null>(null);
   const [accessNextAction, setAccessNextAction] = useState<"login" | "register" | "recover" | null>(null);
   const [terminal, setTerminal] = useState(false);
+  const [canUploadCv, setCanUploadCv] = useState(false);
   const [applicationStatus, setApplicationStatus] = useState<string | null>(null);
 
   /**
@@ -30,7 +32,11 @@ export default function RecruitmentFunnel() {
    */
   const syncFromServer = async () => {
     const result = await getMyApplicationAction();
-    if (!result.success || !result.data.found) return;
+    if (!result.success || !result.data.found) {
+      setCanUploadCv(false);
+      return;
+    }
+    setCanUploadCv(result.data.canUploadCv === true);
     setStep(result.data.funnelStep);
     setTerminal(result.data.terminal === true);
     setApplicationStatus(result.data.applicationStatus);
@@ -59,6 +65,7 @@ export default function RecruitmentFunnel() {
         if (!data.found) return;
         const restoredName = data.name;
         const restoredEmail = data.email;
+        setCanUploadCv(data.canUploadCv === true);
         setStep(data.funnelStep);
         setTerminal(data.terminal === true);
         setApplicationStatus(data.applicationStatus);
@@ -267,7 +274,9 @@ export default function RecruitmentFunnel() {
 
           <div className="flex flex-col items-center justify-center rounded-xl border-2 border-dashed border-slate-300 bg-slate-50 px-5 py-6 text-center text-slate-600">
             <UploadCloud className="w-8 h-8 mb-2" />
-            <span className="text-sm">Revisa que los datos de contacto, nivel de inglés y conexión sean correctos.</span>
+            <span className="text-sm">Revisa tus datos antes de enviar la postulación.</span>
+            <p className="mt-2 text-sm font-semibold text-slate-800">Currículum como archivo</p>
+            <p className="mt-1 max-w-md text-xs leading-5">Después de guardar tu postulación y activar tu cuenta, podrás adjuntar tu CV en PDF, DOC o DOCX (hasta 10 MB). No necesitas publicar un enlace a tu documento.</p>
           </div>
 
           <button 
@@ -278,6 +287,25 @@ export default function RecruitmentFunnel() {
             {isPending ? "Procesando..." : "Enviar Postulación"}
           </button>
         </div>
+      )}
+
+      {/* Existing application: private document upload, not a new funnel step. */}
+      {step >= 2 && (
+        canUploadCv ? (
+          <div className="mb-6 rounded-2xl bg-slate-950 p-2 text-white">
+            <DocumentUploadPanel
+              type="CV"
+              title="Sube tu currículum"
+              description="Adjunta tu CV a esta postulación en PDF, DOC o DOCX (máximo 10 MB). La revisión corresponde al equipo de selección."
+            />
+          </div>
+        ) : (
+          <section className="mb-6 rounded-xl border border-slate-200 bg-slate-50 p-4 text-slate-800">
+            <h3 className="font-semibold">Adjunta tu currículum</h3>
+            <p className="mt-1 text-sm leading-6 text-slate-600">Activa tu acceso de candidato e inicia sesión para subir el archivo de forma privada. Tu enlace de postulación no autoriza el acceso a documentos.</p>
+            <Link href="/candidate" className="mt-2 inline-block text-sm font-semibold text-[var(--theme-recruitment-accent)] underline underline-offset-2">Ir a la carga privada del CV</Link>
+          </section>
+        )
       )}
 
       {/* STEP 2: Materials & Induction */}
