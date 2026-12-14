@@ -3,7 +3,7 @@ import Link from "next/link";
 import Image from "next/image";
 import { ThemeSwitcher } from "@/components/ThemeSwitcher";
 import { CandidateHighlights } from "@/components/recruitment/CandidateHighlights";
-import { ArrowRight, CheckCircle2, ClipboardCheck, Globe2, Headphones, ShieldCheck, Users, Clock3 } from "lucide-react";
+import { ArrowRight, CheckCircle2, ClipboardCheck, Globe2, Headphones, ShieldCheck, Users, Clock3, Mic, Phone, Video } from "lucide-react";
 import { redirect } from "next/navigation";
 import { resolveCurrentIdentity, resolveDestination } from "@/lib/identity/resolve-user";
 import { getLandingStats } from "@/lib/stats/landing-stats";
@@ -79,20 +79,32 @@ export default async function RootPage() {
               </div>
               <p className="mt-5 flex flex-wrap gap-x-5 gap-y-2 text-sm text-slate-300"><span className="inline-flex items-center gap-2"><CheckCircle2 size={17} aria-hidden="true" className="text-[var(--theme-public-accent)]" /> Proceso en línea</span><span className="inline-flex items-center gap-2"><ShieldCheck size={17} aria-hidden="true" className="text-[var(--theme-public-accent)]" /> Seguimiento privado</span></p>
             </div>
-            <div className="min-w-0 rounded-[2rem] border border-white/10 bg-[#0d1b2b] p-6 shadow-2xl shadow-black/15 sm:p-8">
-              <div className="flex items-center gap-4 border-b border-white/10 pb-5">
-                <span className="rounded-2xl bg-[#1764bf]/15 p-4 text-[var(--theme-public-accent)]"><Headphones size={32} aria-hidden="true" /></span>
-                <div><p className="text-sm text-slate-400">Tu camino profesional</p><h2 className="text-xl font-bold text-white">De postulante a intérprete</h2></div>
+            <div className="min-w-0 space-y-3">
+              <div className="relative isolate overflow-hidden rounded-[2rem] border border-white/10 bg-[#0d1b2b] p-5 shadow-2xl shadow-black/15 sm:p-7">
+                <div aria-hidden="true" className="pointer-events-none absolute inset-0 -z-10 bg-[radial-gradient(ellipse_at_50%_0%,rgba(38,117,255,0.20),transparent_65%)]" />
+                <div className="flex items-center justify-between gap-3">
+                  <span className="text-xs font-semibold uppercase tracking-[0.12em] text-[var(--theme-public-accent)]">Tu camino profesional</span>
+                  <span className="rounded-full border border-white/10 px-3 py-1 text-xs font-semibold text-slate-300">OPI · VRI</span>
+                </div>
+                <div className="relative mx-auto my-6 grid min-h-40 max-w-xs place-items-center sm:min-h-48" aria-hidden="true">
+                  <div className="absolute h-36 w-36 rounded-full border border-[#8ab4ff]/20 sm:h-44 sm:w-44" />
+                  <div className="absolute h-28 w-28 rounded-full border border-[#8ab4ff]/30 bg-[#1764bf]/10 sm:h-36 sm:w-36" />
+                  <div className="relative flex h-24 w-24 items-center justify-center rounded-3xl bg-[#1764bf] text-white shadow-lg shadow-[#1764bf]/30 sm:h-28 sm:w-28">
+                    <Headphones size={54} strokeWidth={1.5} />
+                  </div>
+                  <div className="absolute left-1 top-4 flex h-12 w-12 items-center justify-center rounded-2xl border border-white/10 bg-[#0b1928] text-[var(--theme-public-accent)] sm:left-2"><Globe2 size={24} /></div>
+                  <div className="absolute bottom-3 right-1 flex h-12 w-12 items-center justify-center rounded-2xl border border-white/10 bg-[#0b1928] text-[var(--theme-public-accent)] sm:right-2"><Mic size={24} /></div>
+                </div>
+                <h2 className="text-center text-2xl font-bold tracking-tight text-white sm:text-3xl">De postulante a intérprete</h2>
+                <p className="mt-2 text-center text-sm leading-6 text-slate-300">Conecta personas e idiomas a través de tus habilidades de comunicación.</p>
+                <div className="mt-6 grid grid-cols-2 gap-3">
+                  <div className="min-w-0 rounded-2xl border border-white/10 bg-[#0b1928] p-3 sm:p-4"><Phone size={22} aria-hidden="true" className="mb-2 text-[var(--theme-public-accent)]" /><p className="font-bold text-white">OPI</p><p className="mt-1 text-xs leading-5 text-slate-400">Por teléfono</p></div>
+                  <div className="min-w-0 rounded-2xl border border-white/10 bg-[#0b1928] p-3 sm:p-4"><Video size={22} aria-hidden="true" className="mb-2 text-[var(--theme-public-accent)]" /><p className="font-bold text-white">VRI</p><p className="mt-1 text-xs leading-5 text-slate-400">Por video</p></div>
+                </div>
               </div>
-              <ol className="mt-6 space-y-4">
-                {stages.map(({title, detail, icon: Icon}, i) => (
-                  <li key={title} className="flex items-center gap-4 rounded-2xl border border-white/10 bg-[#0b1928] p-4">
-                    <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-[#1764bf]/10 text-[var(--theme-public-accent)]"><Icon size={20} aria-hidden="true" /></span>
-                    <div className="min-w-0 flex-1"><p className="font-semibold text-white">{i+1}. {title}</p><p className="mt-1 text-sm leading-5 text-slate-400">{detail}</p></div>
-                  </li>
-                ))}
-              </ol>
-              <p className="mt-5 text-xs leading-5 text-slate-400">Cada etapa depende de tu avance y de la revisión del equipo de selección.</p>
+              <a href="#postulacion" className="flex min-h-14 items-center justify-between gap-3 rounded-2xl border border-white/10 bg-[#0b1928] p-4 text-sm font-semibold text-slate-200 hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#8ab4ff]">
+                <span className="min-w-0">Conoce las cuatro etapas de selección</span><ArrowRight className="shrink-0 text-[var(--theme-public-accent)]" size={20} aria-hidden="true" />
+              </a>
             </div>
           </div>
         </section>

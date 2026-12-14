@@ -116,4 +116,20 @@ test.describe('Public candidate landing (read-only)', () => {
     await expectNoHorizontalOverflow(page);
   });
 
+
+  test('interpreter hero explains OPI and VRI and links to the selection process', async ({ page }) => {
+    await page.setViewportSize({ width: 320, height: 800 });
+    await page.goto('/');
+    await expect(page.getByRole('heading', { name: 'De postulante a intérprete' })).toBeVisible();
+    await expect(page.getByText('OPI', { exact: true })).toBeVisible();
+    await expect(page.getByText('VRI', { exact: true })).toBeVisible();
+    for (const mode of ['Modo claro', 'Modo oscuro']) {
+      await page.getByRole('button', { name: mode }).click();
+      await expectNoHorizontalOverflow(page);
+    }
+    await page.getByRole('link', { name: 'Conoce las cuatro etapas de selección' }).click();
+    await expect(page).toHaveURL(/#postulacion$/);
+    await expect(page.getByRole('heading', { name: 'Cuatro pasos para empezar.' })).toBeVisible();
+  });
+
 });
