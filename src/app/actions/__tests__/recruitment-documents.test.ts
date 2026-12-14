@@ -46,6 +46,7 @@ vi.mock('@/lib/supabase/admin', () => ({
 }));
 
 import prisma from '@/lib/prisma';
+import { GET as downloadDocument } from '@/app/api/recruitment/documents/[id]/download/route';
 import { uploadRecruitmentDocumentAction, reviewRecruitmentDocumentAction, listCandidateDocumentsAction, listMyRecruitmentDocumentsAction } from '../recruitment-documents';
 
 const candidateActor = {
@@ -66,6 +67,8 @@ describe('recruitment document actions', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     vi.stubEnv('RECRUITMENT_DOCUMENT_SCAN_MODE', 'disabled');
+    vi.stubEnv('NEXT_PUBLIC_SUPABASE_URL', 'https://signed.example');
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(new Uint8Array(100).fill(65))));
     m.eventFindMany.mockResolvedValue([]);
     m.scan.mockResolvedValue('not-required');
     m.getBucket.mockResolvedValue({ data: { id: 'recruitment-documents', public: false }, error: null });
@@ -88,7 +91,7 @@ describe('recruitment document actions', () => {
     (prisma.$transaction as any).mockImplementation(async (cb: (client: unknown) => unknown) => cb(m.tx));
   });
 
-  afterEach(() => vi.unstubAllEnvs());
+  afterEach(() => { vi.unstubAllEnvs(); vi.unstubAllGlobals(); });
 
   const binding = {
     id: 'doc-evidence', applicationId: 'app-1', type: 'IDENTITY',
@@ -104,7 +107,7 @@ describe('recruitment document actions', () => {
       metadata: {
         documentId: binding.id, documentType: binding.type,
         scanEvidence: {
-          version: 1, verdict: 'clean', engine: 'clamd', sha256: 'a'.repeat(64),
+          version: 1, verdict: 'clean', engine: 'clamd', sha256: createHash('sha256').update(new Uint8Array(100).fill(65)).digest('hex'),
           objectKeySha256: createHash('sha256').update(binding.storagePath, 'utf8').digest('hex'),
           checkedAt: '2026-01-01T00:00:01.000Z', size: binding.size, mimeType: binding.mimeType,
           ...overrides,
@@ -146,9 +149,10 @@ describe('recruitment document actions', () => {
     m.eventFindMany.mockResolvedValue([evidence()]);
     m.documentUpdateMany.mockResolvedValueOnce({ count: 1 });
     const list = await listCandidateDocumentsAction(7);
-    expect(list).toMatchObject({ success: true, data: { documents: [{ id: binding.id, securityReview: 'evidence-recorded', downloadUrl: 'https://signed.example/doc' }] } });
+    expect(list).toMatchObject({ success: true, data: { documents: [{ id: binding.id, securityReview: 'evidence-recorded', downloadUrl: '/api/recruitment/documents/doc-evidence/download' }] } });
     expect(JSON.stringify(list)).not.toContain('sha256');
     expect(JSON.stringify(list)).not.toContain(binding.storagePath);
+    expect(m.signedUrl).not.toHaveBeenCalled();
     expect(await reviewRecruitmentDocumentAction({ documentId: binding.id, decision: 'APPROVED' })).toMatchObject({ success: true });
     expect(m.eventFindMany).toHaveBeenLastCalledWith(expect.objectContaining({
       where: { applicationId: binding.applicationId, eventType: 'DOCUMENT_UPLOADED', metadata: { path: ['documentId'], equals: binding.id } },
@@ -157,6 +161,57 @@ describe('recruitment document actions', () => {
     expect(m.documentUpdateMany).toHaveBeenCalledWith(expect.objectContaining({ where: expect.objectContaining({
       storagePath: binding.storagePath, mimeType: binding.mimeType, size: binding.size,
     }) }));
+  });
+
+  it('delivers verified bytes as an attachment without exposing the Storage URL', async () => {
+    vi.stubEnv('RECRUITMENT_DOCUMENT_SCAN_MODE', 'required');
+    m.validateAction.mockResolvedValue({ user: candidateActor, profile: candidateActor });
+    m.documentFindUnique.mockResolvedValueOnce(binding);
+    m.eventFindMany.mockResolvedValue([evidence()]);
+    const response = await downloadDocument(new Request('https://app.example/api/recruitment/documents/doc-evidence/download'), { params: Promise.resolve({ id: binding.id }) });
+    expect(response.status).toBe(200);
+    expect(response.headers.get('cache-control')).toContain('no-store');
+    expect(response.headers.get('content-disposition')).toBe('attachment; filename="identificacion.pdf"');
+    expect(response.headers.get('location')).toBeNull();
+    expect(new Uint8Array(await response.arrayBuffer())).toEqual(new Uint8Array(100).fill(65));
+  });
+
+  it('does not access Storage for another application or explicit authorization', async () => {
+    vi.stubEnv('RECRUITMENT_DOCUMENT_SCAN_MODE', 'required');
+    m.validateAction.mockResolvedValue({ user: candidateActor, profile: candidateActor });
+    m.documentFindUnique.mockResolvedValueOnce({ ...binding, applicationId: 'different-app' });
+    const url = 'https://app.example/api/recruitment/documents/doc-evidence/download';
+    const params = { params: Promise.resolve({ id: binding.id }) };
+    expect((await downloadDocument(new Request(url, { headers: { authorization: 'Bearer synthetic' } }), params)).status).toBe(401);
+    expect((await downloadDocument(new Request(url), params)).status).toBe(404);
+    expect(m.eventFindMany).not.toHaveBeenCalled();
+    expect(m.signedUrl).not.toHaveBeenCalled();
+    expect(fetch).not.toHaveBeenCalled();
+  });
+
+  it.each([99, 101, 100])('blocks altered or wrong-length bytes (%s) in download and approval', async length => {
+    vi.stubEnv('RECRUITMENT_DOCUMENT_SCAN_MODE', 'required');
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(new Uint8Array(length).fill(66))));
+    m.validateAction.mockResolvedValue({ user: adminActor, profile: adminActor });
+    m.documentFindUnique.mockResolvedValue(binding);
+    m.eventFindMany.mockResolvedValue([evidence()]);
+    const response = await downloadDocument(new Request('https://app.example/api/recruitment/documents/doc-evidence/download'), { params: Promise.resolve({ id: binding.id }) });
+    expect(response.status).toBe(409);
+    expect(response.headers.get('content-disposition')).toBeNull();
+    expect(await reviewRecruitmentDocumentAction({ documentId: binding.id, decision: 'APPROVED' })).toMatchObject({ success: false });
+    expect(m.documentUpdateMany).not.toHaveBeenCalled();
+    expect(m.eventCreate).not.toHaveBeenCalled();
+  });
+
+  it('rejects signed URLs outside configured origin before fetching', async () => {
+    vi.stubEnv('RECRUITMENT_DOCUMENT_SCAN_MODE', 'required');
+    m.validateAction.mockResolvedValue({ user: adminActor, profile: adminActor });
+    m.documentFindUnique.mockResolvedValueOnce(binding);
+    m.eventFindMany.mockResolvedValue([evidence()]);
+    m.signedUrl.mockResolvedValueOnce({ data: { signedUrl: 'https://untrusted.example/doc' }, error: null });
+    const response = await downloadDocument(new Request('https://app.example/api/recruitment/documents/doc-evidence/download'), { params: Promise.resolve({ id: binding.id }) });
+    expect(response.status).toBe(409);
+    expect(fetch).not.toHaveBeenCalled();
   });
 
   it('fails closed on invalid configuration and truncated history', async () => {

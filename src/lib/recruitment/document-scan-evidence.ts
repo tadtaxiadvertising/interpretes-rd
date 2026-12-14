@@ -34,13 +34,13 @@ const SHA256 = /^[0-9a-f]{64}$/;
  * Scope events to the authorized application before calling this helper.
  * Missing, ambiguous or malformed evidence fails closed.
  */
-export function hasMatchingDocumentEvidence(
+export function matchingDocumentDigest(
   document: DocumentBinding,
   events: readonly EvidenceEvent[],
   now = new Date(),
-): boolean {
+): string | null {
   const matches = events.filter(event => record(event.metadata)?.documentId === document.id);
-  if (matches.length !== 1) return false;
+  if (matches.length !== 1) return null;
   const event = matches[0];
   const metadata = record(event.metadata);
   const evidence = record(metadata?.scanEvidence);
@@ -54,9 +54,23 @@ export function hasMatchingDocumentEvidence(
       typeof evidence.sha256 !== 'string' || !SHA256.test(evidence.sha256) ||
       evidence.size !== document.size || evidence.mimeType !== document.mimeType ||
       evidence.objectKeySha256 !== createHash('sha256').update(document.storagePath, 'utf8').digest('hex') ||
-      typeof evidence.checkedAt !== 'string') return false;
+      typeof evidence.checkedAt !== 'string') return null;
   const checkedAt = new Date(evidence.checkedAt);
   if (!Number.isFinite(checkedAt.getTime()) || checkedAt.toISOString() !== evidence.checkedAt ||
-      !Number.isFinite(event.createdAt.getTime()) || !Number.isFinite(now.getTime())) return false;
-  return checkedAt <= event.createdAt && event.createdAt <= now;
+      !Number.isFinite(event.createdAt.getTime()) || !Number.isFinite(now.getTime())) return null;
+  return checkedAt <= event.createdAt && event.createdAt <= now ? evidence.sha256 : null;
+}
+
+export function hasMatchingDocumentEvidence(
+  document: DocumentBinding, events: readonly EvidenceEvent[], now = new Date(),
+): boolean {
+  return matchingDocumentDigest(document, events, now) !== null;
+}
+
+export const DOCUMENT_EVIDENCE_SELECT = {
+  actorType: true, fromStatus: true, toStatus: true, createdAt: true, metadata: true,
+} as const;
+
+export function documentEvidenceWhere(applicationId: string, documentId: string) {
+  return { applicationId, eventType: 'DOCUMENT_UPLOADED' as const, metadata: { path: ['documentId'], equals: documentId } };
 }
