@@ -45,7 +45,7 @@ export async function acquireRecoveryLease(
   return new Promise<RecoveryLeaseResult>((resolve, reject) => {
     let active = false;
     let finish: (() => void) | undefined;
-    const request: Promise<void> = locks.request(STUDIO_RECOVERY_LOCK, { mode: 'exclusive', ifAvailable: true }, lock => {
+    const request = locks.request(STUDIO_RECOVERY_LOCK, { mode: 'exclusive', ifAvailable: true }, lock => {
       if (!lock) {
         resolve({ status: 'busy' });
         return;
@@ -59,10 +59,12 @@ export async function acquireRecoveryLease(
             commit: (expected, replacement) => active
               ? commitRecoverySnapshot(expected, replacement)
               : { status: 'released' },
-            release: () => {
+            release: async () => {
               active = false;
               finish?.();
-              return request;
+              // DOM typings can model the callback promise as a nested
+              // promise. Await completion without exposing its return type.
+              await request;
             },
           },
         });
