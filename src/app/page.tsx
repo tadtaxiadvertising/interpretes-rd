@@ -6,7 +6,6 @@ import { CandidateHighlights } from "@/components/recruitment/CandidateHighlight
 import { ArrowRight, CheckCircle2, ClipboardCheck, Globe2, Headphones, ShieldCheck, Users, Clock3, Mic, Phone, Video } from "lucide-react";
 import { redirect } from "next/navigation";
 import { resolveCurrentIdentity, resolveDestination } from "@/lib/identity/resolve-user";
-import { getLandingStats } from "@/lib/stats/landing-stats";
 
 export const metadata: Metadata = {
   title: "Intérprete remoto en República Dominicana | Intérpretes RD",
@@ -26,7 +25,6 @@ export const metadata: Metadata = {
 
 export const dynamic = "force-dynamic";
 
-const numberFormatter = new Intl.NumberFormat("es-DO");
 const primary = "min-h-12 min-w-0 max-w-full items-center justify-center gap-2 text-center rounded-xl bg-[#1764bf] px-6 py-3 font-bold text-white transition hover:bg-[#1554a8] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#8ab4ff]";
 const secondary = "inline-flex min-h-12 items-center justify-center rounded-xl border border-white/15 px-5 py-3 font-semibold text-white transition hover:bg-white/5 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#8ab4ff]";
 const stages = [
@@ -45,7 +43,6 @@ const questions = [
 export default async function RootPage() {
   const identity = await resolveCurrentIdentity();
   if (identity) redirect(resolveDestination(identity));
-  const stats = await getLandingStats();
 
   return (
     <div className="theme-public w-full min-w-0 min-h-screen bg-[#07111f] text-slate-100">
@@ -110,7 +107,6 @@ export default async function RootPage() {
         </section>
         <div id="impacto" className="mx-auto max-w-7xl scroll-mt-32 px-5 pb-12 sm:px-8 sm:pb-20">
           <CandidateHighlights />
-          {stats && <div aria-label="Registros actuales de la plataforma" className="mt-4 flex min-w-0 flex-wrap gap-x-6 gap-y-2 text-sm text-slate-400"><span>Registros del portal:</span><span><strong className="text-slate-200">{numberFormatter.format(stats.interpreters)}</strong> intérpretes registrados</span><span><strong className="text-slate-200">{numberFormatter.format(stats.accountsWorked)}</strong> cuentas con producción en los últimos 5 años</span></div>}
         </div>
         <section id="plataforma" className="border-y border-white/10 bg-[#0b1928]">
           <div className="mx-auto max-w-7xl px-5 py-14 sm:px-8 sm:py-20">
