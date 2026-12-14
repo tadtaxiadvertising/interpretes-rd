@@ -12,7 +12,7 @@ import { startCandidateRoleplay } from "@/app/actions/roleplay";
 import { ApplicantSchema, ApplicantData, DOMINICAN_PROVINCES } from "@/lib/validators/recruitment";
 import { RecruitmentFollowUp } from "./RecruitmentFollowUp";
 import { DocumentUploadPanel } from "./DocumentUploadPanel";
-import { User, PlaySquare, Mic, ClipboardCheck, UploadCloud, CheckCircle2, AlertCircle } from "lucide-react";
+import { User, PlaySquare, Mic, ClipboardCheck, UploadCloud, CheckCircle2, AlertCircle, type LucideIcon } from "lucide-react";
 
 export default function RecruitmentFunnel() {
   const router = useRouter();
@@ -173,17 +173,23 @@ export default function RecruitmentFunnel() {
       ) : (
         <>
       {/* Visual Progress */}
-      <div className="flex items-start justify-between gap-1 sm:gap-2 mb-8 border-b border-slate-200 pb-5">
+      <div className="mb-6 border-b border-slate-200 pb-5">
+        <p className="mb-3 text-sm font-semibold text-[var(--theme-recruitment-accent)]" aria-live="polite">Etapa {step} de 4</p>
+        <div role="list" aria-label="Etapas de la postulación" className="flex items-start justify-between gap-1 sm:gap-2">
         <StepIndicator icon={User} label="Postulación" active={step >= 1} current={step === 1} />
         <StepIndicator icon={PlaySquare} label="Inducción" active={step >= 2} current={step === 2} />
         <StepIndicator icon={Mic} label="Roleplay" active={step >= 3} current={step === 3} />
         <StepIndicator icon={ClipboardCheck} label="Seguimiento" active={step >= 4} current={step === 4} />
+        </div>
       </div>
 
       {/* STEP 1: Application Form */}
       {step === 1 && (
         <div className="space-y-6 animate-in fade-in">
-          <h2 className="text-xl font-bold tracking-tight text-slate-900">Inicia tu proceso de postulación</h2>
+          <div>
+            <h2 className="text-xl font-bold tracking-tight text-slate-900">Inicia tu proceso de postulación</h2>
+            <p className="mt-2 text-sm leading-6 text-slate-600">Completa tus datos de contacto y preparación. El currículum es opcional en esta etapa.</p>
+          </div>
           
           {errorMsg && (
             <div role="alert" className="flex items-center gap-2 rounded-xl border border-red-200 bg-red-50 p-3.5 text-sm font-medium text-red-700">
@@ -200,21 +206,32 @@ export default function RecruitmentFunnel() {
           {accessNextAction && <CandidateAccessLinks action={accessNextAction} />}
 
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 sm:gap-4">
+            <label className="flex min-w-0 flex-col gap-2 text-sm font-semibold text-slate-700">
+              Nombre completo
             <input 
-              type="text" aria-label="Nombre completo" placeholder="Nombre completo" 
+              type="text" autoComplete="name" required aria-label="Nombre completo" placeholder="Nombre completo" 
               className="w-full rounded-xl border border-slate-300 bg-white px-4 py-3.5 text-sm font-medium text-slate-900 placeholder:text-slate-500 shadow-sm outline-none transition duration-200 hover:border-slate-400 focus:border-[#1764bf] focus:ring-4 focus:ring-[#1764bf]/15"
               value={formData.name} onChange={(e) => setFormData({...formData, name: e.target.value})}
             />
+            </label>
+            <label className="flex min-w-0 flex-col gap-2 text-sm font-semibold text-slate-700">
+              Correo electrónico
             <input 
-              type="email" aria-label="Correo electrónico" placeholder="Correo electrónico" 
+              type="email" autoComplete="email" required aria-label="Correo electrónico" placeholder="Correo electrónico" 
               className="w-full rounded-xl border border-slate-300 bg-white px-4 py-3.5 text-sm font-medium text-slate-900 placeholder:text-slate-500 shadow-sm outline-none transition duration-200 hover:border-slate-400 focus:border-[#1764bf] focus:ring-4 focus:ring-[#1764bf]/15"
               value={formData.email} onChange={(e) => setFormData({...formData, email: e.target.value})}
             />
+            </label>
+            <label className="flex min-w-0 flex-col gap-2 text-sm font-semibold text-slate-700">
+              Teléfono
             <input 
-              type="tel" aria-label="Teléfono" placeholder="Teléfono (Ej: +123456789)" 
+              type="tel" autoComplete="tel" required aria-label="Teléfono" placeholder="Teléfono (Ej: +123456789)" 
               className="w-full rounded-xl border border-slate-300 bg-white px-4 py-3.5 text-sm font-medium text-slate-900 placeholder:text-slate-500 shadow-sm outline-none transition duration-200 hover:border-slate-400 focus:border-[#1764bf] focus:ring-4 focus:ring-[#1764bf]/15"
               value={formData.phone} onChange={(e) => setFormData({...formData, phone: e.target.value})}
             />
+            </label>
+            <label className="flex min-w-0 flex-col gap-2 text-sm font-semibold text-slate-700">
+              Provincia de residencia
             <select
               required aria-label="Provincia de residencia"
               className="w-full rounded-xl border border-slate-300 bg-white px-4 py-3.5 text-sm font-medium text-slate-900 shadow-sm outline-none transition hover:border-slate-400 focus:border-[#1764bf] focus:ring-4 focus:ring-[#1764bf]/15"
@@ -223,6 +240,9 @@ export default function RecruitmentFunnel() {
               <option value="" disabled>Selecciona tu provincia</option>
               {DOMINICAN_PROVINCES.map((province) => <option key={province} value={province}>{province}</option>)}
             </select>
+            </label>
+            <label className="flex min-w-0 flex-col gap-2 text-sm font-semibold text-slate-700">
+              Nivel de inglés
             <select required aria-label="Nivel de inglés" className="w-full rounded-xl border border-slate-300 bg-white px-4 py-3.5 text-sm font-medium text-slate-900 shadow-sm outline-none transition hover:border-slate-400 focus:border-[#1764bf] focus:ring-4 focus:ring-[#1764bf]/15"
               value={formData.englishLevel}
               onChange={(e) => setFormData({ ...formData, englishLevel: e.target.value as ApplicantData["englishLevel"] })}
@@ -232,7 +252,8 @@ export default function RecruitmentFunnel() {
               <option value="C1">Inglés C1 — Avanzado</option>
               <option value="C2">Inglés C2 — Dominio</option>
             </select>
-            <label className="flex flex-col gap-2 text-sm font-semibold text-slate-700">
+            </label>
+            <label className="flex min-w-0 flex-col gap-2 text-sm font-semibold text-slate-700">
               Velocidad de descarga (Mbps)
               <input type="text" inputMode="numeric" pattern="[0-9]+" required
                 className="w-full rounded-xl border border-slate-300 bg-white px-4 py-3.5 text-sm font-medium text-slate-900 placeholder:text-slate-500 shadow-sm outline-none transition duration-200 hover:border-slate-400 focus:border-[#1764bf] focus:ring-4 focus:ring-[#1764bf]/15"
@@ -246,11 +267,14 @@ export default function RecruitmentFunnel() {
                 }}
               />
             </label>
+            <label className="flex min-w-0 flex-col gap-2 text-sm font-semibold text-slate-700 sm:col-span-2">
+              Enlace al currículum (opcional)
             <input type="url" aria-label="Enlace al currículum" placeholder="Enlace al currículum (opcional, HTTPS)"
               className="w-full rounded-xl border border-slate-300 bg-white px-4 py-3.5 text-sm font-medium text-slate-900 placeholder:text-slate-500 shadow-sm outline-none transition duration-200 hover:border-slate-400 focus:border-[#1764bf] focus:ring-4 focus:ring-[#1764bf]/15"
               value={formData.cvUrl ?? ""}
               onChange={(e) => setFormData({ ...formData, cvUrl: e.target.value || undefined })}
             />
+            </label>
             <div className="space-y-2 sm:col-span-2">
               <label htmlFor="efset-certificate-url" className="block text-sm font-semibold text-slate-700">
                 Enlace del certificado EFSET <span className="text-[var(--candidate-error-text)]">(obligatorio)</span>
@@ -287,6 +311,7 @@ export default function RecruitmentFunnel() {
           >
             {isPending ? "Procesando..." : "Enviar Postulación"}
           </button>
+          <p className="text-center text-xs leading-5 text-slate-600">¿Ya enviaste tu solicitud? <Link href="/login?next=%2Fcandidate" className="font-semibold text-[var(--theme-recruitment-accent)] underline underline-offset-2">Inicia sesión para continuar tu proceso.</Link></p>
         </div>
       )}
 
@@ -386,11 +411,11 @@ export default function RecruitmentFunnel() {
 }
 
 // Visual indicator component
-function StepIndicator({ icon: Icon, label, active, current }: { icon: any, label: string, active: boolean, current: boolean }) {
+function StepIndicator({ icon: Icon, label, active, current }: { icon: LucideIcon, label: string, active: boolean, current: boolean }) {
   return (
-    <div className={`flex min-w-0 flex-1 flex-col items-center gap-1 sm:gap-2 text-center ${active ? 'text-[var(--theme-recruitment-accent)]' : 'text-slate-500'}`}>
+    <div role="listitem" aria-current={current ? "step" : undefined} className={`flex min-w-0 flex-1 flex-col items-center gap-1 sm:gap-2 text-center ${active ? 'text-[var(--theme-recruitment-accent)]' : 'text-slate-500'}`}>
       <div className={`w-8 h-8 sm:w-10 sm:h-10 rounded-full flex items-center justify-center border-2 transition-colors ${current ? 'border-[#1764bf] bg-[#1764bf]/10 text-[var(--theme-recruitment-accent)]' : active ? 'border-[#1764bf] bg-[#1764bf] text-white' : 'border-slate-200 bg-slate-50 text-slate-500'}`}>
-        <Icon className="w-5 h-5" />
+        <Icon className="w-5 h-5" aria-hidden="true" />
       </div>
       <span className="max-w-full text-[10px] sm:text-xs leading-tight font-semibold break-words">{label}</span>
     </div>
