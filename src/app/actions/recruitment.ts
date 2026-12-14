@@ -25,6 +25,7 @@ import {
 import type { RecruitmentApplicationStatus } from '@/lib/prisma-types';
 import { inviteCandidateAuthUser } from '@/lib/supabase/auth-users';
 import { safeServerErrorCategory } from '@/lib/security/safe-server-error';
+import { isProtectedAdminEmail, normalizeEmail } from '@/lib/admin-identity';
 import { approvedIdentityEvidence, currentApprovedIdentityId, readVerifiedDocumentBytes } from '@/lib/recruitment/documents';
 import { documentEvidenceMode } from '@/lib/recruitment/document-scan-evidence';
 import { deleteCandidateWithoutRoleplayHistory } from '@/lib/recruitment/delete-candidate-without-roleplay-history';
@@ -823,12 +824,43 @@ export async function hireCandidate(id: number): Promise<ActionResult> {
         return { ok: false as const, error: 'Configure DEFAULT_INTERPRETER_TARIFF_PER_MINUTE in system_configs before hiring.', code: 'SERVICE_UNAVAILABLE' as const };
       }
 
-      // Reuse the restricted interpreter record created during application instead
-      // of creating a duplicate. Candidate becomes the same interpreter account.
-      const existing = await tx.interpreter.findFirst({
-        where: { emailCorporativo: candidate.email },
-        select: { id: true, status: true },
+      // Email is a discovery key only. Never overwrite an unrelated
+      // operational identity or promote an ambiguous/privileged account.
+      const email = normalizeEmail(candidate.email);
+      const bindingConflict = {
+        ok: false as const, code: 'CONFLICT' as const,
+        error: 'La vinculación de cuenta requiere revisión administrativa antes de contratar.',
+      };
+      if (!email || email !== candidate.email || isProtectedAdminEmail(email) ||
+          application.hiredInterpreterId !== null) return bindingConflict;
+      const profiles = await tx.userProfile.findMany({
+        where: { email: { equals: email, mode: 'insensitive' } },
+        select: { id: true, email: true, role: true, interpreterId: true, onboardingComplete: true },
+        take: 2,
       });
+      if (profiles.length !== 1) return bindingConflict;
+      const profile = profiles[0];
+      if (profile.email !== email || profile.role !== 'candidate' || profile.onboardingComplete) return bindingConflict;
+      const privilegedRbac = await tx.rbacUser.findFirst({
+        where: { email: { equals: email, mode: 'insensitive' }, role: { in: ['ADMIN', 'HOLDER'] } },
+        select: { id: true },
+      });
+      if (privilegedRbac) return bindingConflict;
+      const externalId = `recruitment-candidate-${candidate.id}`;
+      const existingMatches = await tx.interpreter.findMany({
+        where: { OR: [{ emailCorporativo: { equals: email, mode: 'insensitive' } }, { externalId }] },
+        select: { id: true, externalId: true, emailCorporativo: true, status: true, documentosCompleto: true,
+          userProfile: { select: { id: true } }, hiredRecruitmentApplication: { select: { id: true } } },
+        take: 2,
+      });
+      if (existingMatches.length > 1) return bindingConflict;
+      const existing = existingMatches[0];
+      if (existing && (existing.externalId !== externalId || existing.emailCorporativo !== email ||
+          existing.status !== 'Inactivo' || existing.documentosCompleto !== false ||
+          existing.hiredRecruitmentApplication || (existing.userProfile && existing.userProfile.id !== profile.id))) {
+        return bindingConflict;
+      }
+      if (profile.interpreterId !== null && profile.interpreterId !== existing?.id) return bindingConflict;
 
       // The recruitment location field retains its legacy name, but new
       // applications store a Dominican province there. Do not copy a province
@@ -862,7 +894,7 @@ export async function hireCandidate(id: number): Promise<ActionResult> {
       } else {
         const created = await tx.interpreter.create({
           data: {
-            externalId: `recruitment-candidate-${candidate.id}`,
+            externalId,
             name: candidate.name,
             status: 'Activo',
             emailCorporativo: candidate.email,
@@ -887,10 +919,13 @@ export async function hireCandidate(id: number): Promise<ActionResult> {
 
       // Promote the same authenticated identity only after the recruitment
       // transaction has created/reused its operational interpreter record.
-      await tx.userProfile.updateMany({
-        where: { email: candidate.email },
+      const promoted = await tx.userProfile.updateMany({
+        where: { id: profile.id, email, role: 'candidate', interpreterId: profile.interpreterId, onboardingComplete: false },
         data: { role: 'interpreter', interpreterId: interpreter.id },
       });
+      if (promoted.count !== 1) {
+        throw new TransactionAborted({ success: false, error: 'La vinculación de cuenta cambió durante la contratación.', code: 'CONFLICT' });
+      }
 
       const advanced = await advanceApplication({
         db: tx,

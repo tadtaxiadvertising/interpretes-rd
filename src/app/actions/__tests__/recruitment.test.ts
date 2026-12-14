@@ -636,12 +636,15 @@ describe('admin activation actions (transactional state machine)', () => {
       recruitmentEvent: { create: vi.fn().mockResolvedValue({ id: 'evt-1' }), findMany: vi.fn().mockResolvedValue([evidenceEvent()]) },
       systemConfig: { findUnique: vi.fn().mockResolvedValue({ value: '0.5' }) },
       interpreter: {
-        findFirst: vi.fn().mockResolvedValue(null),
+        findMany: vi.fn().mockResolvedValue([]),
         create: vi.fn().mockResolvedValue({ id: 42 }),
+        update: vi.fn().mockResolvedValue({ id: 42 }),
       },
       userProfile: {
+        findMany: vi.fn().mockResolvedValue([{ id: 'profile-7', email: 'ana@example.com', role: 'candidate', interpreterId: null, onboardingComplete: false }]),
         updateMany: vi.fn().mockResolvedValue({ count: 1 }),
       },
+      rbacUser: { findFirst: vi.fn().mockResolvedValue(null) },
       ...overrides,
     };
   }
@@ -820,7 +823,7 @@ describe('admin activation actions (transactional state machine)', () => {
   it('preserves the province when reusing an existing interpreter', async () => {
     const tx = activationTx(
       { id: 'app-1', status: 'READY_FOR_ACTIVATION', version: 5, hiredInterpreterId: null },
-      { interpreter: { findFirst: vi.fn().mockResolvedValue({ id: 42, status: 'Inactivo' }), create: vi.fn(), update: vi.fn().mockResolvedValue({ id: 42 }) } }
+      { interpreter: { findMany: vi.fn().mockResolvedValue([{ id: 42, status: 'Inactivo', externalId: 'recruitment-candidate-7', emailCorporativo: 'ana@example.com', documentosCompleto: false, userProfile: null, hiredRecruitmentApplication: null }]), create: vi.fn(), update: vi.fn().mockResolvedValue({ id: 42 }) } }
     );
     const candidate = await tx.recruitmentCandidate.findUnique();
     tx.recruitmentCandidate.findUnique.mockResolvedValue({ ...candidate, pais: 'La Vega' });
@@ -833,6 +836,65 @@ describe('admin activation actions (transactional state machine)', () => {
       data: expect.objectContaining({ pais: 'República Dominicana' }),
     }));
     expect(JSON.parse(tx.interpreter.update.mock.calls[0][0].data.notas).province).toBe('La Vega');
+  });
+
+  const candidateProfile = { id: 'profile-7', email: 'ana@example.com', role: 'candidate', interpreterId: null, onboardingComplete: false };
+  const reservedInterpreter = { id: 42, status: 'Inactivo', externalId: 'recruitment-candidate-7', emailCorporativo: 'ana@example.com', documentosCompleto: false, userProfile: null, hiredRecruitmentApplication: null };
+
+  it.each([
+    [],
+    [{ ...candidateProfile, role: 'admin' }],
+    [{ ...candidateProfile, role: 'interpreter' }],
+    [{ ...candidateProfile, onboardingComplete: true }],
+    [{ ...candidateProfile, interpreterId: 99 }],
+    [candidateProfile, { ...candidateProfile, id: 'another' }],
+  ])('blocks incompatible candidate profiles before operational writes (%j)', async profiles => {
+    const tx = activationTx(readyApplication);
+    tx.userProfile.findMany.mockResolvedValue(profiles);
+    mockPrisma.$transaction.mockImplementation(async (cb: any) => cb(tx));
+    expect(await hireCandidate(7)).toMatchObject({ success: false, code: 'CONFLICT' });
+    expect(tx.interpreter.create).not.toHaveBeenCalled();
+    expect(tx.interpreter.update).not.toHaveBeenCalled();
+    expect(tx.userProfile.updateMany).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    { status: 'Suspendido' },
+    { status: 'Activo' },
+    { status: null },
+    { externalId: 'unrelated-identity' },
+    { documentosCompleto: true },
+    { userProfile: { id: 'other-profile' } },
+    { hiredRecruitmentApplication: { id: 'other-application' } },
+  ])('blocks unsafe reuse of an existing interpreter (%j)', async change => {
+    const tx = activationTx(readyApplication);
+    tx.interpreter.findMany.mockResolvedValue([{ ...reservedInterpreter, ...change }]);
+    mockPrisma.$transaction.mockImplementation(async (cb: any) => cb(tx));
+    expect(await hireCandidate(7)).toMatchObject({ success: false, code: 'CONFLICT' });
+    expect(tx.interpreter.update).not.toHaveBeenCalled();
+    expect(tx.interpreter.create).not.toHaveBeenCalled();
+    expect(tx.userProfile.updateMany).not.toHaveBeenCalled();
+  });
+
+  it('blocks privileged RBAC collisions before changing the interpreter', async () => {
+    const tx = activationTx(readyApplication);
+    tx.rbacUser.findFirst.mockResolvedValue({ id: 'privileged' });
+    mockPrisma.$transaction.mockImplementation(async (cb: any) => cb(tx));
+    expect(await hireCandidate(7)).toMatchObject({ success: false, code: 'CONFLICT' });
+    expect(tx.interpreter.findMany).not.toHaveBeenCalled();
+  });
+
+  it('promotes only the selected candidate profile and aborts on a failed compare-and-set', async () => {
+    const tx = activationTx(readyApplication);
+    tx.userProfile.updateMany.mockResolvedValue({ count: 0 });
+    mockPrisma.$transaction.mockImplementation(async (cb: any) => cb(tx));
+    expect(await hireCandidate(7)).toMatchObject({ success: false, code: 'CONFLICT' });
+    expect(tx.userProfile.updateMany).toHaveBeenCalledExactlyOnceWith({
+      where: { id: 'profile-7', email: 'ana@example.com', role: 'candidate', interpreterId: null, onboardingComplete: false },
+      data: { role: 'interpreter', interpreterId: 42 },
+    });
+    expect(tx.recruitmentApplication.updateMany).not.toHaveBeenCalled();
+    expect(tx.recruitmentCandidate.update).not.toHaveBeenCalled();
   });
 
   it('hireCandidate refuses an application that is not ready for activation', async () => {
