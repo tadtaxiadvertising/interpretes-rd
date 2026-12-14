@@ -48,7 +48,9 @@ describe('recruitment document validation', () => {
 
   it('does not trust client-controlled filenames in storage paths', () => {
     const path = buildDocumentStoragePath('app-1', 'IDENTITY', '..\\..\\private/id-card.png', '.png');
-    expect(path).toMatch(/^app-1\/identity\/[0-9a-f-]+-id-card\.png$/);
+    expect(path).toMatch(/^app-1\/identity\/[0-9a-f-]+\.png$/);
+    expect(path).not.toContain('id-card');
+    expect(buildDocumentStoragePath('app-1', 'CV', 'synthetic-name-12345678901.pdf', '.pdf')).not.toMatch(/synthetic-name|12345678901/);
     expect(path).not.toContain('..');
     expect(path).not.toContain('\\');
   });

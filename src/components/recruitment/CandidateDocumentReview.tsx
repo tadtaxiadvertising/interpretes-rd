@@ -22,19 +22,35 @@ const TYPE_LABELS: Record<string, string> = {
 };
 
 export function CandidateDocumentReview({ candidateId }: { candidateId: number }) {
+  // Remount the document state on selection changes; never show the previous dossier.
+  return <CandidateDocumentReviewContent key={candidateId} candidateId={candidateId} />;
+}
+
+function CandidateDocumentReviewContent({ candidateId }: { candidateId: number }) {
   const router = useRouter();
   const [documents, setDocuments] = useState<RecruitmentDocumentView[]>([]);
   const [reasons, setReasons] = useState<Record<string, string>>({});
   const [busyId, setBusyId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [isLoading, setIsLoading] = useState(true);
 
   const load = useCallback(async () => {
-    const result = await listCandidateDocumentsAction(candidateId);
-    if (!result.success || !result.data) {
-      setError(result.error ?? 'No se pudieron cargar los documentos.');
-      return;
+    setIsLoading(true);
+    setError(null);
+    try {
+      const result = await listCandidateDocumentsAction(candidateId);
+      if (!result.success || !result.data) {
+        setDocuments([]);
+        setError(result.error ?? 'No se pudieron cargar los documentos.');
+        return;
+      }
+      setDocuments(result.data.documents);
+    } catch {
+      setDocuments([]);
+      setError('No se pudieron cargar los documentos. Inténtalo de nuevo.');
+    } finally {
+      setIsLoading(false);
     }
-    setDocuments(result.data.documents);
   }, [candidateId]);
 
   useEffect(() => {
@@ -63,13 +79,15 @@ export function CandidateDocumentReview({ candidateId }: { candidateId: number }
     }
   }
 
+  if (isLoading) return <p role="status" className="py-6 text-center text-sm text-[var(--text-secondary)]">Consultando documentos…</p>;
+
   if (documents.length === 0 && !error) {
     return <p className="py-6 text-center text-sm text-[var(--text-secondary)]">Todavía no hay documentos cargados.</p>;
   }
 
   return (
     <div className="space-y-3">
-      {error && <p role="alert" className="flex items-center gap-2 rounded-xl border border-red-500/20 bg-red-500/10 p-3 text-sm text-[var(--theme-danger)]"><AlertCircle size={15} />{error}</p>}
+      {error && <div><p role="alert" className="flex items-center gap-2 rounded-xl border border-red-500/20 bg-red-500/10 p-3 text-sm text-[var(--theme-danger)]"><AlertCircle size={15} />{error}</p><button type="button" onClick={() => void load()} className="mt-2 text-sm underline">Actualizar documentos</button></div>}
       {documents.map((document) => {
         const isBusy = busyId === document.id;
         const superseded = document.status === 'REJECTED' && document.rejectionReason === 'Reemplazado por una carga más reciente';
