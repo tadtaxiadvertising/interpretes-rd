@@ -7,6 +7,7 @@ import prisma from '@/lib/prisma';
 import type { ActionResult } from '@/lib/types';
 import { isApplicationTerminal } from '@/services/recruitment/funnel';
 import { scanRecruitmentDocument } from '@/lib/recruitment/document-malware-scan';
+import { documentEvidenceMode, hasMatchingDocumentEvidence } from '@/lib/recruitment/document-scan-evidence';
 import type { RecruitmentDocumentStatus, RecruitmentDocumentType } from '@/lib/prisma-types';
 import {
   buildDocumentStoragePath,
@@ -30,6 +31,7 @@ export type RecruitmentDocumentView = {
   reviewedAt: string | null;
   rejectionReason: string | null;
   downloadUrl: string | null;
+  securityReview?: 'evidence-recorded' | 'blocked';
 };
 
 type UploadResult = {
@@ -39,6 +41,9 @@ type UploadResult = {
 };
 
 type UploadedFile = Blob & { name?: string };
+
+const MAX_EVIDENCE_EVENTS = 500;
+const EVIDENCE_SELECT = { actorType: true, fromStatus: true, toStatus: true, createdAt: true, metadata: true } as const;
 
 const SUPERSEDED_REASON = 'Reemplazado por una carga más reciente';
 
@@ -69,17 +74,32 @@ async function toViews(applicationId: string, type?: UploadableDocumentType): Pr
     },
   });
 
-  return Promise.all(documents.map(async (document) => ({
-    id: document.id,
-    type: document.type,
-    status: document.status,
-    mimeType: document.mimeType,
-    size: document.size,
-    createdAt: document.createdAt.toISOString(),
-    reviewedAt: document.reviewedAt?.toISOString() ?? null,
-    rejectionReason: document.rejectionReason,
-    downloadUrl: await signDocumentPath(document.storagePath),
-  })));
+  const mode = documentEvidenceMode();
+  // Bound the application-scoped metadata query. Do not silently treat a
+  // truncated history as complete or query evidence in compatibility mode.
+  const events = mode === 'required' && documents.length > 0
+    ? await prisma.recruitmentEvent.findMany({
+      where: { applicationId, eventType: 'DOCUMENT_UPLOADED' },
+      select: EVIDENCE_SELECT,
+      take: MAX_EVIDENCE_EVENTS + 1,
+    })
+    : [];
+  return Promise.all(documents.map(async (document) => {
+    const permitted = mode === 'compatibility' || (mode === 'required' &&
+      events.length <= MAX_EVIDENCE_EVENTS && hasMatchingDocumentEvidence(document, events));
+    return {
+      id: document.id,
+      type: document.type,
+      status: document.status,
+      mimeType: document.mimeType,
+      size: document.size,
+      createdAt: document.createdAt.toISOString(),
+      reviewedAt: document.reviewedAt?.toISOString() ?? null,
+      rejectionReason: document.rejectionReason,
+      ...(mode === 'compatibility' ? {} : { securityReview: permitted ? 'evidence-recorded' as const : 'blocked' as const }),
+      downloadUrl: permitted ? await signDocumentPath(document.storagePath) : null,
+    };
+  }));
 }
 
 /**
@@ -307,6 +327,9 @@ export async function reviewRecruitmentDocumentAction(input: {
         type: true,
         status: true,
         rejectionReason: true,
+        storagePath: true,
+        size: true,
+        mimeType: true,
         application: { select: { status: true } },
       },
     });
@@ -322,9 +345,28 @@ export async function reviewRecruitmentDocumentAction(input: {
     }
 
     const now = new Date();
+    const mode = documentEvidenceMode();
     const changed = await prisma.$transaction(async (tx) => {
+      if (input.decision === 'APPROVED' && mode !== 'compatibility') {
+        if (mode !== 'required') return 'security-blocked' as const;
+        const events = await tx.recruitmentEvent.findMany({
+          where: {
+            applicationId: document.applicationId,
+            eventType: 'DOCUMENT_UPLOADED',
+            metadata: { path: ['documentId'], equals: document.id },
+          },
+          select: EVIDENCE_SELECT,
+          take: 2,
+        });
+        if (!hasMatchingDocumentEvidence(document, events, now)) return 'security-blocked' as const;
+      }
       const updated = await tx.recruitmentDocument.updateMany({
-        where: { id: document.id, status: document.status, rejectionReason: document.rejectionReason },
+        where: {
+          id: document.id, status: document.status, rejectionReason: document.rejectionReason,
+          ...(input.decision === 'APPROVED' && mode === 'required' ? {
+            storagePath: document.storagePath, size: document.size, mimeType: document.mimeType,
+          } : {}),
+        },
         data: {
           status: input.decision,
           reviewedAt: now,
@@ -346,6 +388,9 @@ export async function reviewRecruitmentDocumentAction(input: {
       });
       return true;
     }, { isolationLevel: 'Serializable' });
+    if (changed === 'security-blocked') {
+      return { success: false, error: 'No hay evidencia de seguridad válida para aprobar este documento. Solicita una nueva carga.', code: 'BAD_REQUEST' };
+    }
     if (!changed) return { success: false, error: 'El documento cambió durante la revisión. Actualiza el expediente.', code: 'BAD_REQUEST' };
 
     revalidatePath('/candidate');
