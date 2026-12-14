@@ -97,6 +97,26 @@ describe('Audio Studio recovery pause', () => {
     expect(read().segments[0].title).toBe('Original');
   });
 
+  it('rejects a competing write between the initial check and final commit', async () => {
+    const { result, rerender, turn } = setup();
+    await act(async () => { await result.current.startRecovery(false); });
+    act(() => { vi.advanceTimersByTime(650); });
+    rerender({ segments: [{ ...turn, title: 'Current edit' }] });
+    const originalGet = Storage.prototype.getItem;
+    const get = vi.spyOn(Storage.prototype, 'getItem').mockImplementationOnce(function (this: Storage, key: string) {
+      const previous = originalGet.call(this, key);
+      this.setItem(STUDIO_RECOVERY_KEY, 'competing snapshot');
+      return previous;
+    });
+    let saved: string | undefined;
+    act(() => { saved = result.current.flushRecovery.current?.(); });
+    expect(saved).toBeUndefined();
+    expect(get).toHaveBeenCalledTimes(2);
+    expect(originalGet.call(localStorage, STUDIO_RECOVERY_KEY)).toBe('competing snapshot');
+    expect(result.current.recoveryEnabled).toBe(false);
+    expect(result.current.recoveryStatus).toContain('otra pestaña');
+  });
+
   it('does not overwrite a backup modified by another tab', async () => {
     const { result, rerender, turn } = setup();
     await act(async () => { await result.current.startRecovery(false); });

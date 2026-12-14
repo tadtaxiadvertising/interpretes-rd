@@ -1,6 +1,7 @@
 import { fingerprintLocalMedia } from './long-media';
 import { STUDIO_MAX_EDITOR_SEGMENTS, type StudioDraftSegment } from './draft';
 import { STUDIO_RECOVERY_KEY, updateRecoveryProduction, type RecoveryProductionReceipt } from './recovery';
+import { commitRecoverySnapshot } from './recovery-storage';
 
 export type ProductionStatus = 'transferred' | 'verified' | 'unconfirmed' | 'created';
 const MAX_RECORDS = STUDIO_MAX_EDITOR_SEGMENTS;
@@ -84,7 +85,7 @@ export function advanceProductionTransfer(token: string, status: Exclude<Product
   try {
     if (localStorage.getItem(STUDIO_RECOVERY_KEY) !== transfer.expectedBackup) throw new Error('Backup changed');
     const updated = updateRecoveryProduction(transfer.expectedBackup,{key,status:durableStatus});
-    localStorage.setItem(STUDIO_RECOVERY_KEY,updated);
+    if (commitRecoverySnapshot(transfer.expectedBackup, updated).status === 'changed') throw new Error('Backup changed');
     transfer.expectedBackup = status === 'created' ? undefined : updated;
     return 'saved' as const;
   } catch {

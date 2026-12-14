@@ -77,6 +77,20 @@ describe('advisory same-tab production tracking',()=>{
     expect(storage.get(STUDIO_RECOVERY_KEY)).toBe(raw);
     expect(setItem).toHaveBeenCalledTimes(2);
   });
+  it('preserves a competing snapshot arriving before the production receipt commit',()=>{
+    const hash='ab'.repeat(32), key='ab'.repeat(31)+'cd';
+    const raw=createStudioRecovery(300,hash,120,[{...turn,id:'a'}],new Set(),undefined,0);
+    const newer=createStudioRecovery(300,hash,120,[{...turn,id:'a',title:'Newer edit'}],new Set(),undefined,0);
+    const getItem=vi.fn().mockReturnValueOnce(raw).mockReturnValue(newer);
+    const setItem=vi.fn();
+    vi.stubGlobal('localStorage',{getItem,setItem});
+    trackProductionTransfer('competing-receipt',key,raw);
+    expect(advanceProductionTransfer('competing-receipt','unconfirmed')).toBe('backup-changed');
+    expect(getItem).toHaveBeenCalledTimes(2);
+    expect(advanceProductionTransfer('competing-receipt','created')).toBe('backup-changed');
+    expect(setItem).not.toHaveBeenCalled();
+    expect(productionStatus(key)).toBe('created');
+  });
   it('does not re-arm a changed backup or rebind an active production reference',()=>{
     const hash='ab'.repeat(32), key='88'.repeat(32), other='99'.repeat(32);
     const raw=createStudioRecovery(300,hash,120,[{...turn,id:'a'}],new Set(),undefined,0);
