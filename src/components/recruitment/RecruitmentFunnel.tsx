@@ -277,6 +277,7 @@ export default function RecruitmentFunnel() {
             <span className="text-sm">Revisa tus datos antes de enviar la postulación.</span>
             <p className="mt-2 text-sm font-semibold text-slate-800">Currículum como archivo</p>
             <p className="mt-1 max-w-md text-xs leading-5">Después de guardar tu postulación y activar tu cuenta, podrás adjuntar tu CV en PDF, DOC o DOCX (hasta 10 MB). No necesitas publicar un enlace a tu documento.</p>
+            <p className="mt-2 max-w-md text-xs leading-5">También podrás adjuntar ambas caras de tu cédula en un único PDF privado (hasta 10 MB) para revisión de identidad.</p>
           </div>
 
           <button 
@@ -298,11 +299,15 @@ export default function RecruitmentFunnel() {
               title="Sube tu currículum"
               description="Adjunta tu CV a esta postulación en PDF, DOC o DOCX (máximo 10 MB). La revisión corresponde al equipo de selección."
             />
+            <div className="mt-3">
+              <DocumentUploadPanel type="IDENTITY" title="Sube tu cédula" pdfOnly
+                description="Incluye el frente y reverso legibles en un solo PDF (máximo 10 MB). El equipo de selección debe verificar ambas caras; subirlo no confirma tu identidad." />
+            </div>
           </div>
         ) : (
           <section className="mb-6 rounded-xl border border-slate-200 bg-slate-50 p-4 text-slate-800">
             <h3 className="font-semibold">Adjunta tu currículum</h3>
-            <p className="mt-1 text-sm leading-6 text-slate-600">Activa tu acceso de candidato e inicia sesión para subir el archivo de forma privada. Tu enlace de postulación no autoriza el acceso a documentos.</p>
+            <p className="mt-1 text-sm leading-6 text-slate-600">Activa tu acceso de candidato e inicia sesión para subir el CV y la cédula de forma privada. Tu enlace de postulación no autoriza el acceso a documentos.</p>
             <Link href="/candidate" className="mt-2 inline-block text-sm font-semibold text-[var(--theme-recruitment-accent)] underline underline-offset-2">Ir a la carga privada del CV</Link>
           </section>
         )

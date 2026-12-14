@@ -64,14 +64,15 @@ describe('recruitment document actions', () => {
     m.getBucket.mockResolvedValue({ data: { id: 'recruitment-documents', public: false }, error: null });
     m.upload.mockResolvedValue({ error: null });
     m.signedUrl.mockResolvedValue({ data: { signedUrl: 'https://signed.example/doc' }, error: null });
-    m.applicationFindUnique.mockResolvedValue({ id: 'app-1' });
+    m.applicationFindUnique.mockResolvedValue({ id: 'app-1', candidateId: 7, status: 'APPLIED' });
     m.documentUpdateMany.mockResolvedValue({ count: 0 });
     m.documentCreate.mockResolvedValue({ id: 'doc-1', status: 'UPLOADED' });
     m.documentFindUnique.mockResolvedValue({
-      id: 'doc-1', applicationId: 'app-1', type: 'IDENTITY', status: 'UPLOADED', application: { status: 'READY_FOR_ACTIVATION' },
+      id: 'doc-1', applicationId: 'app-1', type: 'IDENTITY', status: 'UPLOADED', rejectionReason: null, application: { status: 'READY_FOR_ACTIVATION' },
     });
     m.eventCreate.mockResolvedValue({ id: 'event-1' });
     m.tx = {
+      recruitmentApplication: { findUnique: m.applicationFindUnique },
       recruitmentDocument: { updateMany: m.documentUpdateMany, create: m.documentCreate, update: vi.fn() },
       recruitmentEvent: { create: m.eventCreate },
     };
@@ -113,8 +114,55 @@ describe('recruitment document actions', () => {
     expect(m.upload).not.toHaveBeenCalled();
   });
 
+  it('accepts a candidate identity PDF only for the owned active application', async () => {
+    m.validateAction.mockResolvedValue({ user: candidateActor, profile: candidateActor });
+    const result = await uploadRecruitmentDocumentAction(pdfForm('IDENTITY'));
+    expect(result).toMatchObject({ success: true, data: { type: 'IDENTITY', status: 'UPLOADED' } });
+    expect(m.documentCreate).toHaveBeenCalledWith(expect.objectContaining({ data: expect.objectContaining({ applicationId: 'app-1', status: 'UPLOADED' }) }));
+    expect(m.upload).toHaveBeenCalledOnce();
+  });
+
+  it('rejects a candidate image instead of a combined PDF', async () => {
+    m.validateAction.mockResolvedValue({ user: candidateActor, profile: candidateActor });
+    const form = new FormData();
+    form.set('type', 'IDENTITY');
+    form.set('file', new File([new Uint8Array([255,216,255,224])], 'synthetic.jpg', { type: 'image/jpeg' }));
+    expect(await uploadRecruitmentDocumentAction(form)).toMatchObject({ success: false, code: 'VALIDATION_ERROR' });
+    expect(m.upload).not.toHaveBeenCalled();
+  });
+
+  it.each(['HIRED','REJECTED','WITHDRAWN','EXPIRED'])('denies candidate uploads for terminal status %s', async status => {
+    m.validateAction.mockResolvedValue({ user: candidateActor, profile: candidateActor });
+    m.applicationFindUnique.mockResolvedValue({ id: 'app-1', candidateId: 7, status });
+    expect(await uploadRecruitmentDocumentAction(pdfForm('IDENTITY'))).toMatchObject({ success: false, code: 'UNAUTHORIZED' });
+    expect(m.upload).not.toHaveBeenCalled();
+  });
+
+  it('rejects a replaced document and does not emit a new approval event', async () => {
+    m.validateAction.mockResolvedValue({ user: adminActor, profile: adminActor });
+    m.documentFindUnique.mockResolvedValueOnce({ id: 'doc-1', applicationId: 'app-1', type: 'IDENTITY', status: 'REJECTED', rejectionReason: 'Reemplazado por una carga más reciente', application: { status: 'APPLIED' } });
+    expect(await reviewRecruitmentDocumentAction({ documentId: 'doc-1', decision: 'APPROVED' })).toMatchObject({ success: false });
+    expect(m.documentUpdateMany).not.toHaveBeenCalled();
+    expect(m.eventCreate).not.toHaveBeenCalled();
+  });
+
+  it('requires a new upload rather than reapproving a previously rejected file', async () => {
+    m.validateAction.mockResolvedValue({ user: adminActor, profile: adminActor });
+    m.documentFindUnique.mockResolvedValueOnce({ id: 'doc-1', applicationId: 'app-1', type: 'IDENTITY', status: 'REJECTED', rejectionReason: 'Synthetic unreadable document', application: { status: 'APPLIED' } });
+    expect(await reviewRecruitmentDocumentAction({ documentId: 'doc-1', decision: 'APPROVED' })).toMatchObject({ success: false });
+    expect(m.documentUpdateMany).not.toHaveBeenCalled();
+  });
+
+  it('does not emit approval when a concurrent review or replacement changes the row', async () => {
+    m.validateAction.mockResolvedValue({ user: adminActor, profile: adminActor });
+    m.documentUpdateMany.mockResolvedValueOnce({ count: 0 });
+    expect(await reviewRecruitmentDocumentAction({ documentId: 'doc-1', decision: 'APPROVED' })).toMatchObject({ success: false });
+    expect(m.eventCreate).not.toHaveBeenCalled();
+  });
+
   it('requires an admin to approve an identity document', async () => {
     m.validateAction.mockResolvedValue({ user: adminActor, profile: adminActor });
+    m.documentUpdateMany.mockResolvedValueOnce({ count: 1 });
     const result = await reviewRecruitmentDocumentAction({ documentId: 'doc-1', decision: 'APPROVED' });
     expect(result).toMatchObject({ success: true, data: { id: 'doc-1', status: 'APPROVED' } });
     expect(m.eventCreate).toHaveBeenCalledWith(expect.objectContaining({
