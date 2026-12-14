@@ -89,3 +89,41 @@ test('mobile recruitment application stays readable in both modes, without submi
   );
   expect(overflow, 'Application page should not overflow horizontally on mobile').toBe(false);
 });
+
+
+test('public hero and active theme control retain contrast against their blue surfaces', async ({ page }) => {
+  await page.goto('/');
+  for (const name of ['Modo claro', 'Modo oscuro']) {
+    const toggle = page.getByRole('button', { name });
+    await toggle.click();
+    await expect(toggle).toHaveAttribute('aria-pressed', 'true');
+    await expect.poll(() => contrastRatio(toggle)).toBeGreaterThanOrEqual(4.5);
+    const hero = page.locator('div[class~="shadow-[#1764bf]/30"]');
+    await expect(hero).toBeVisible();
+    await expect.poll(() => contrastRatio(hero)).toBeGreaterThanOrEqual(4.5);
+  }
+});
+
+test('curriculum instructions retain readable heading contrast in both themes', async ({ page }) => {
+  await page.goto('/postular');
+  const title = page.getByText('Currículum como archivo', { exact: true });
+  for (const name of ['Modo claro', 'Modo oscuro']) {
+    await page.getByRole('button', { name }).click();
+    await expect(title).toBeVisible();
+    const ratio = await title.evaluate(node => {
+      const rgb = (color: string) => {
+        const values = color.match(/[\d.]+/g)?.slice(0, 3).map(Number);
+        if (!values || values.length !== 3) throw new Error('Expected RGB');
+        const channels = values.map(value => {
+          const x = value / 255;
+          return x <= 0.04045 ? x / 12.92 : ((x + 0.055) / 1.055) ** 2.4;
+        });
+        return channels[0] * 0.2126 + channels[1] * 0.7152 + channels[2] * 0.0722;
+      };
+      const a = rgb(getComputedStyle(node).color);
+      const b = rgb(getComputedStyle(node.parentElement!).backgroundColor);
+      return (Math.max(a,b) + 0.05) / (Math.min(a,b) + 0.05);
+    });
+    expect(ratio, name).toBeGreaterThanOrEqual(4.5);
+  }
+});
