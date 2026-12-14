@@ -10,7 +10,7 @@ import { getLandingStats } from "@/lib/stats/landing-stats";
 export const dynamic = "force-dynamic";
 
 const numberFormatter = new Intl.NumberFormat("es-DO");
-const primary = "inline-flex min-h-12 items-center justify-center gap-2 rounded-xl bg-[#1764bf] px-6 py-3 font-bold text-white transition hover:bg-[#1554a8] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#8ab4ff]";
+const primary = "min-h-12 min-w-0 max-w-full items-center justify-center gap-2 text-center rounded-xl bg-[#1764bf] px-6 py-3 font-bold text-white transition hover:bg-[#1554a8] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#8ab4ff]";
 const secondary = "inline-flex min-h-12 items-center justify-center rounded-xl border border-white/15 px-5 py-3 font-semibold text-white transition hover:bg-white/5 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#8ab4ff]";
 const stages = [
   { title: "Postúlate", detail: "Completa tus datos y comparte tu certificado de inglés.", icon: Users },
@@ -31,9 +31,9 @@ export default async function RootPage() {
   const stats = await getLandingStats();
 
   return (
-    <div className="theme-public min-h-screen bg-[#07111f] text-slate-100">
+    <div className="theme-public w-full min-w-0 min-h-screen bg-[#07111f] text-slate-100">
       <header className="sticky top-0 z-20 border-b border-white/10 bg-[#07111f]/90 backdrop-blur-lg">
-        <nav aria-label="Navegación principal" className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-3 px-4 py-3 sm:px-8">
+        <nav aria-label="Navegación principal" className="mx-auto flex w-full max-w-7xl flex-wrap items-center justify-between gap-3 px-4 py-3 sm:px-8">
           <Link href="/" className="flex items-center gap-3" aria-label="Intérpretes RD, inicio">
             <Image src="/interpretes-rd-logo.webp" alt="" width={44} height={44} className="shrink-0 rounded-xl bg-white p-1" />
             <span className="text-sm font-bold text-white">INTÉRPRETES RD</span>
@@ -41,7 +41,7 @@ export default async function RootPage() {
           <div className="hidden items-center gap-6 text-sm font-medium text-slate-300 lg:flex">
             <a href="#impacto">Nuestra trayectoria</a><a href="#postulacion">Cómo aplicar</a><a href="#preguntas">Preguntas</a>
           </div>
-          <div className="flex items-center gap-2">
+          <div className="flex min-w-0 max-w-full flex-wrap items-center gap-2">
             <ThemeSwitcher />
             <Link href="/login" className="rounded-xl px-3 py-3 text-sm font-semibold text-slate-200 hover:underline">Ingresar</Link>
             <Link href="/postular" className={primary + " hidden sm:inline-flex text-sm"}>Postularme <ArrowRight size={16} aria-hidden="true" /></Link>
@@ -51,18 +51,18 @@ export default async function RootPage() {
       <main>
         <section className="relative isolate overflow-hidden">
           <div aria-hidden="true" className="pointer-events-none absolute inset-0 -z-10 bg-[radial-gradient(ellipse_at_80%_20%,rgba(38,117,255,0.23),transparent_55%)]" />
-          <div className="mx-auto grid max-w-7xl items-center gap-10 px-5 py-14 sm:px-8 sm:py-20 lg:grid-cols-[1.1fr_0.9fr] lg:py-24">
-            <div>
-              <p className="inline-flex items-center gap-2 rounded-full border border-[#8ab4ff]/25 bg-[#1764bf]/10 px-4 py-2 text-sm font-semibold text-[var(--theme-public-accent)]"><Globe2 size={16} aria-hidden="true" /> Interpretación remota · República Dominicana</p>
+          <div className="mx-auto grid w-full max-w-7xl grid-cols-1 items-center gap-10 px-5 py-14 sm:px-8 sm:py-20 lg:grid-cols-[1.1fr_0.9fr] lg:py-24">
+            <div className="min-w-0">
+              <p className="inline-flex max-w-full items-center gap-2 rounded-full border border-[#8ab4ff]/25 bg-[#1764bf]/10 px-3 py-2 text-sm font-semibold text-[var(--theme-public-accent)]"><Globe2 size={16} aria-hidden="true" /> Interpretación remota · República Dominicana</p>
               <h1 className="mt-6 max-w-3xl text-4xl font-extrabold leading-[1.08] tracking-tight text-white sm:text-6xl lg:text-7xl">Tu inglés puede abrirte <span className="text-[var(--theme-public-accent)]">nuevas oportunidades.</span></h1>
               <p className="mt-5 max-w-xl text-lg leading-8 text-slate-300">Postúlate para trabajar como intérprete remoto por teléfono o video. Completa tu perfil, demuestra tus habilidades y sigue tu proceso en línea.</p>
               <div className="mt-7 flex flex-col gap-3 sm:flex-row">
-                <Link href="/postular" className={primary}>Comenzar mi postulación <ArrowRight size={19} aria-hidden="true" /></Link>
+                <Link href="/postular" className={primary + " inline-flex"}>Comenzar mi postulación <ArrowRight size={19} aria-hidden="true" /></Link>
                 <Link href="/login" className={secondary}>Ya tengo una cuenta</Link>
               </div>
               <p className="mt-5 flex flex-wrap gap-x-5 gap-y-2 text-sm text-slate-300"><span className="inline-flex items-center gap-2"><CheckCircle2 size={17} aria-hidden="true" className="text-[var(--theme-public-accent)]" /> Proceso en línea</span><span className="inline-flex items-center gap-2"><ShieldCheck size={17} aria-hidden="true" className="text-[var(--theme-public-accent)]" /> Seguimiento privado</span></p>
             </div>
-            <div className="rounded-[2rem] border border-white/10 bg-[#0d1b2b] p-6 shadow-2xl shadow-black/15 sm:p-8">
+            <div className="min-w-0 rounded-[2rem] border border-white/10 bg-[#0d1b2b] p-6 shadow-2xl shadow-black/15 sm:p-8">
               <div className="flex items-center gap-4 border-b border-white/10 pb-5">
                 <span className="rounded-2xl bg-[#1764bf]/15 p-4 text-[var(--theme-public-accent)]"><Headphones size={32} aria-hidden="true" /></span>
                 <div><p className="text-sm text-slate-400">Tu camino profesional</p><h2 className="text-xl font-bold text-white">De postulante a intérprete</h2></div>
@@ -71,7 +71,7 @@ export default async function RootPage() {
                 {stages.map(({title, detail, icon: Icon}, i) => (
                   <li key={title} className="flex items-center gap-4 rounded-2xl border border-white/10 bg-[#0b1928] p-4">
                     <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-[#1764bf]/10 text-[var(--theme-public-accent)]"><Icon size={20} aria-hidden="true" /></span>
-                    <div className="flex-1"><p className="font-semibold text-white">{i+1}. {title}</p><p className="mt-1 text-sm leading-5 text-slate-400">{detail}</p></div>
+                    <div className="min-w-0 flex-1"><p className="font-semibold text-white">{i+1}. {title}</p><p className="mt-1 text-sm leading-5 text-slate-400">{detail}</p></div>
                   </li>
                 ))}
               </ol>
@@ -81,12 +81,12 @@ export default async function RootPage() {
         </section>
         <div id="impacto" className="mx-auto max-w-7xl scroll-mt-32 px-5 pb-12 sm:px-8 sm:pb-20">
           <CandidateHighlights />
-          {stats && <div aria-label="Registros actuales de la plataforma" className="mt-4 flex flex-wrap gap-x-6 gap-y-2 text-sm text-slate-400"><span>Registros del portal:</span><span><strong className="text-slate-200">{numberFormatter.format(stats.interpreters)}</strong> intérpretes registrados</span><span><strong className="text-slate-200">{numberFormatter.format(stats.accountsWorked)}</strong> cuentas con producción en los últimos 5 años</span></div>}
+          {stats && <div aria-label="Registros actuales de la plataforma" className="mt-4 flex min-w-0 flex-wrap gap-x-6 gap-y-2 text-sm text-slate-400"><span>Registros del portal:</span><span><strong className="text-slate-200">{numberFormatter.format(stats.interpreters)}</strong> intérpretes registrados</span><span><strong className="text-slate-200">{numberFormatter.format(stats.accountsWorked)}</strong> cuentas con producción en los últimos 5 años</span></div>}
         </div>
         <section id="plataforma" className="border-y border-white/10 bg-[#0b1928]">
           <div className="mx-auto max-w-7xl px-5 py-14 sm:px-8 sm:py-20">
             <h2 className="candidate-scroll-reveal max-w-2xl text-3xl font-bold tracking-tight text-white sm:text-4xl">Trabaja con tus habilidades. Avanza a tu ritmo.</h2>
-            <div className="mt-7 grid gap-4 md:grid-cols-3">
+            <div className="mt-7 grid grid-cols-1 gap-4 md:grid-cols-3">
               {[
                 {icon: Headphones, title: "Interpretación remota", detail: "Oportunidades de interpretación por teléfono (OPI) y video (VRI)."},
                 {icon: Clock3, title: "Pagos mensuales", detail: "Consulta las condiciones de la cuenta antes de comenzar a trabajar."},
@@ -96,9 +96,9 @@ export default async function RootPage() {
           </div>
         </section>
         <section id="postulacion" className="mx-auto max-w-7xl scroll-mt-32 px-5 py-14 sm:px-8 sm:py-20">
-          <div className="grid items-start gap-8 lg:grid-cols-[0.8fr_1.2fr]">
-            <div className="candidate-scroll-reveal"><p className="text-sm font-bold text-[var(--theme-public-accent)]">CÓMO APLICAR</p><h2 className="mt-3 text-3xl font-bold tracking-tight text-white sm:text-4xl">Cuatro pasos para empezar.</h2><p className="mt-4 leading-7 text-slate-300">Tu avance se guarda en tu cuenta para que puedas continuar sin volver a empezar.</p><Link href="/postular" className={primary + " mt-6"}>Quiero postularme <ArrowRight size={18} aria-hidden="true" /></Link></div>
-            <ol className="grid gap-4 sm:grid-cols-2">
+          <div className="grid grid-cols-1 items-start gap-8 lg:grid-cols-[0.8fr_1.2fr]">
+            <div className="candidate-scroll-reveal"><p className="text-sm font-bold text-[var(--theme-public-accent)]">CÓMO APLICAR</p><h2 className="mt-3 text-3xl font-bold tracking-tight text-white sm:text-4xl">Cuatro pasos para empezar.</h2><p className="mt-4 leading-7 text-slate-300">Tu avance se guarda en tu cuenta para que puedas continuar sin volver a empezar.</p><Link href="/postular" className={primary + " inline-flex mt-6"}>Quiero postularme <ArrowRight size={18} aria-hidden="true" /></Link></div>
+            <ol className="grid min-w-0 grid-cols-1 gap-4 sm:grid-cols-2">
               {stages.map(({title, detail}, i) => <li key={title} className="candidate-scroll-reveal rounded-2xl border border-white/10 bg-[#0b1928] p-5"><span className="text-xl font-bold text-[var(--theme-public-accent)]">0{i+1}</span><h3 className="mt-3 font-bold text-white">{title}</h3><p className="mt-2 text-sm leading-6 text-slate-300">{detail}</p></li>)}
             </ol>
           </div>
@@ -108,7 +108,7 @@ export default async function RootPage() {
           <div className="space-y-3">{questions.map(([question, answer]) => <details key={question} className="rounded-2xl border border-white/10 bg-[#0b1928] p-5"><summary className="cursor-pointer font-semibold text-white focus-visible:outline-2 focus-visible:outline-offset-4">{question}</summary><p className="mt-3 leading-7 text-slate-300">{answer}</p></details>)}</div>
         </section>
         <section className="mx-auto max-w-7xl px-5 pb-16 sm:px-8">
-          <div className="candidate-scroll-reveal rounded-3xl border border-white/10 bg-[#0d1b2b] px-6 py-12 text-center sm:px-12"><h2 className="text-3xl font-bold text-white sm:text-4xl">Empieza tu próximo capítulo.</h2><p className="mt-3 text-slate-300">Completa tu postulación y conoce los siguientes pasos.</p><Link href="/postular" className={primary + " mt-6"}>Comenzar ahora <ArrowRight size={18} aria-hidden="true" /></Link></div>
+          <div className="candidate-scroll-reveal min-w-0 rounded-3xl border border-white/10 bg-[#0d1b2b] px-4 py-12 text-center sm:px-12"><h2 className="text-3xl font-bold text-white sm:text-4xl">Empieza tu próximo capítulo.</h2><p className="mt-3 text-slate-300">Completa tu postulación y conoce los siguientes pasos.</p><Link href="/postular" className={primary + " inline-flex mt-6"}>Comenzar ahora <ArrowRight size={18} aria-hidden="true" /></Link></div>
         </section>
       </main>
       <footer className="border-t border-white/10"><div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-4 px-5 py-6 text-sm text-slate-400 sm:px-8"><span>© {new Date().getFullYear()} Intérpretes RD</span><Link href="/login" className="hover:underline">Acceso al portal</Link></div></footer>
