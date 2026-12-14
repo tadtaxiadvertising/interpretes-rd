@@ -1004,3 +1004,23 @@ html[data-theme="light"] .theme-postular .recruitment-funnel button[class~="disa
   gap: .5rem;
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 10rem), 1fr));
 }
+
+
+/* Progressive scroll-driven motion: content is visible with or without CSS support.
+   Scope to marketing cards and respect the user's reduced-motion preference. */
+@keyframes candidate-scroll-enter {
+  from { transform: translateY(18px); }
+  to { transform: translateY(0); }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  html:has(.theme-public) { scroll-behavior: smooth; }
+  @supports (animation-timeline: view()) and (animation-range: entry 0% entry 100%) {
+    .theme-public .candidate-scroll-reveal {
+      animation: candidate-scroll-enter linear both;
+      animation-timeline: view();
+      animation-range: entry 0% entry 100%;
+    }
+    .theme-public .candidate-scroll-reveal:focus-within { animation: none; transform: none; }
+  }
+}
