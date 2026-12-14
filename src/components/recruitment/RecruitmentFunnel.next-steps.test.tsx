@@ -17,6 +17,9 @@ vi.mock('@/app/actions/recruitment', () => ({
 vi.mock('@/app/actions/roleplay', () => ({ startCandidateRoleplay: m.startCandidateRoleplay }));
 vi.mock('next/navigation', () => ({ useRouter: () => ({ push: m.routerPush }) }));
 
+vi.mock('./DocumentUploadPanel', () => ({
+  DocumentUploadPanel: ({ type, title }: { type: string; title: string }) => <section><h3>{title}</h3><input type="file" aria-label={title} data-document-type={type} /></section>,
+}));
 import RecruitmentFunnel from './RecruitmentFunnel';
 
 const notFound = { success: true, data: { found: false, funnelStep: 1 } };
@@ -55,6 +58,31 @@ beforeEach(() => {
 afterEach(() => cleanup());
 
 describe('Registration completion and next actions', () => {
+  it('explains the authenticated CV upload before application submission', () => {
+    render(<RecruitmentFunnel />);
+    expect(screen.getByText('Currículum como archivo')).toBeTruthy();
+    expect(screen.getByText(/Después de guardar tu postulación y activar tu cuenta/)).toBeTruthy();
+    expect(screen.queryByLabelText('Sube tu currículum')).toBeNull();
+  });
+
+  it.each([false, true])('restores the existing funnel and only offers file upload with verified candidate access (%s)', async canUploadCv => {
+    m.getMyApplicationAction.mockResolvedValue({ success: true, data: {
+      found: true, funnelStep: 2, terminal: false, applicationStatus: 'APPLIED',
+      name: 'Candidato sintético', email: 'candidate@example.test', canUploadCv,
+    } });
+    render(<RecruitmentFunnel />);
+    await screen.findByRole('heading', { name: 'Conoce más sobre Intérpretes RD' });
+    if (canUploadCv) {
+      expect(screen.getByLabelText('Sube tu currículum').getAttribute('data-document-type')).toBe('CV');
+      expect(screen.queryByRole('link', { name: 'Ir a la carga privada del CV' })).toBeNull();
+    } else {
+      expect(screen.queryByLabelText('Sube tu currículum')).toBeNull();
+      expect(screen.getByRole('link', { name: 'Ir a la carga privada del CV' }).getAttribute('href')).toBe('/candidate');
+    }
+    expect(screen.getByRole('button', { name: 'Continuar al Roleplay' })).toBeTruthy();
+    expect(m.submitApplicationAction).not.toHaveBeenCalled();
+  });
+
   it('keeps the speed field empty when cleared and removes leading zeroes before submitting', async () => {
     m.submitApplicationAction.mockResolvedValue({ success: true, accountAccess: 'existing' });
     render(<RecruitmentFunnel />);

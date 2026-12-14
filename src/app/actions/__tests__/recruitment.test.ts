@@ -436,6 +436,23 @@ describe('getMyApplicationAction (recovery)', () => {
     expect(result.data.funnelStep).toBe(2);
   });
 
+  it.each([
+    { actor: null, allowed: false },
+    { actor: { role: 'candidate', candidateId: 7 }, allowed: true },
+    { actor: { role: 'candidate', candidateId: 99 }, allowed: false },
+    { actor: { role: 'admin', candidateId: 7 }, allowed: false },
+  ])('does not treat the public application cookie as document authorization: %j', async ({ actor, allowed }) => {
+    m.actor = actor;
+    m.cookieGet.mockReturnValue({ value: createApplicationRef(7, 'app-existing') });
+    m.candidateFindUnique.mockResolvedValue({
+      id: 7, name: 'Synthetic candidate', email: 'candidate@example.test',
+      applications: [{ id: 'app-existing', status: 'APPLIED', currentStep: 'APPLICATION' }],
+    });
+    m.sessionFindFirst.mockResolvedValue(null);
+    const result = await getMyApplicationAction();
+    expect(result).toMatchObject({ success: true, data: { found: true, canUploadCv: allowed, funnelStep: 2 } });
+  });
+
   it('derives step 4 from a submitted roleplay session (client cannot fake progress)', async () => {
     m.cookieGet.mockReturnValue({ value: createApplicationRef(7, 'app-existing') });
     m.candidateFindUnique.mockResolvedValue({
