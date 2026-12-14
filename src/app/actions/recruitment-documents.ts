@@ -7,7 +7,7 @@ import prisma from '@/lib/prisma';
 import type { ActionResult } from '@/lib/types';
 import { isApplicationTerminal } from '@/services/recruitment/funnel';
 import { scanRecruitmentDocument } from '@/lib/recruitment/document-malware-scan';
-import { documentEvidenceMode, hasMatchingDocumentEvidence } from '@/lib/recruitment/document-scan-evidence';
+import { documentEvidenceMode, hasMatchingDocumentEvidence, matchingDocumentDigest, DOCUMENT_EVIDENCE_SELECT, documentEvidenceWhere } from '@/lib/recruitment/document-scan-evidence';
 import type { RecruitmentDocumentStatus, RecruitmentDocumentType } from '@/lib/prisma-types';
 import {
   buildDocumentStoragePath,
@@ -16,6 +16,7 @@ import {
   hasApprovedIdentityDocument,
   isUploadableDocumentType,
   signDocumentPath,
+  readVerifiedDocumentBytes,
   uploadDocumentObject,
   validateDocumentFile,
   type UploadableDocumentType,
@@ -43,7 +44,6 @@ type UploadResult = {
 type UploadedFile = Blob & { name?: string };
 
 const MAX_EVIDENCE_EVENTS = 500;
-const EVIDENCE_SELECT = { actorType: true, fromStatus: true, toStatus: true, createdAt: true, metadata: true } as const;
 
 const SUPERSEDED_REASON = 'Reemplazado por una carga más reciente';
 
@@ -80,7 +80,7 @@ async function toViews(applicationId: string, type?: UploadableDocumentType): Pr
   const events = mode === 'required' && documents.length > 0
     ? await prisma.recruitmentEvent.findMany({
       where: { applicationId, eventType: 'DOCUMENT_UPLOADED' },
-      select: EVIDENCE_SELECT,
+      select: DOCUMENT_EVIDENCE_SELECT,
       take: MAX_EVIDENCE_EVENTS + 1,
     })
     : [];
@@ -97,7 +97,9 @@ async function toViews(applicationId: string, type?: UploadableDocumentType): Pr
       reviewedAt: document.reviewedAt?.toISOString() ?? null,
       rejectionReason: document.rejectionReason,
       ...(mode === 'compatibility' ? {} : { securityReview: permitted ? 'evidence-recorded' as const : 'blocked' as const }),
-      downloadUrl: permitted ? await signDocumentPath(document.storagePath) : null,
+      downloadUrl: !permitted ? null : mode === 'required'
+        ? '/api/recruitment/documents/' + encodeURIComponent(document.id) + '/download'
+        : await signDocumentPath(document.storagePath),
     };
   }));
 }
@@ -344,21 +346,30 @@ export async function reviewRecruitmentDocumentAction(input: {
       return { success: true, data: { id: document.id, status: document.status } };
     }
 
-    const now = new Date();
     const mode = documentEvidenceMode();
+    let verifiedDigest: string | null = null;
+    if (input.decision === 'APPROVED' && mode !== 'compatibility') {
+      if (mode === 'required') {
+        const events = await prisma.recruitmentEvent.findMany({
+          where: documentEvidenceWhere(document.applicationId, document.id),
+          select: DOCUMENT_EVIDENCE_SELECT, take: 2,
+        });
+        verifiedDigest = matchingDocumentDigest(document, events);
+      }
+      if (!verifiedDigest || !(await readVerifiedDocumentBytes(document.storagePath, document.size, verifiedDigest))) {
+        return { success: false, error: 'No se pudo verificar la integridad del documento. Solicita una nueva carga o vuelve a intentarlo.', code: 'BAD_REQUEST' };
+      }
+    }
+    const now = new Date();
     const changed = await prisma.$transaction(async (tx) => {
       if (input.decision === 'APPROVED' && mode !== 'compatibility') {
         if (mode !== 'required') return 'security-blocked' as const;
         const events = await tx.recruitmentEvent.findMany({
-          where: {
-            applicationId: document.applicationId,
-            eventType: 'DOCUMENT_UPLOADED',
-            metadata: { path: ['documentId'], equals: document.id },
-          },
-          select: EVIDENCE_SELECT,
+          where: documentEvidenceWhere(document.applicationId, document.id),
+          select: DOCUMENT_EVIDENCE_SELECT,
           take: 2,
         });
-        if (!hasMatchingDocumentEvidence(document, events, now)) return 'security-blocked' as const;
+        if (!verifiedDigest || matchingDocumentDigest(document, events, now) !== verifiedDigest) return 'security-blocked' as const;
       }
       const updated = await tx.recruitmentDocument.updateMany({
         where: {
