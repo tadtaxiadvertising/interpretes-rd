@@ -39,10 +39,24 @@ describe('Root entry routing with synthetic identities', () => {
 
     const formattedInterpreters = new Intl.NumberFormat('es-DO').format(1234);
 
-    expect(html).toContain('Conectamos idiomas con');
+    expect(html).toContain('Tu inglés puede abrirte');
+    expect(html).toContain('+6,000');
+    expect(html).toContain('+2,500');
+    expect(html).toContain('Pagos mensuales');
+    expect(html).toContain('Cifras históricas informadas');
+    expect(html).toContain('Registros del portal:');
+    expect(html).toContain('href="/postular"');
     expect(html).toContain(formattedInterpreters);
     expect(html).toContain('567');
     expect(redirect).not.toHaveBeenCalled();
+  });
+
+  it('keeps the historical figures separate when live statistics are unavailable', async () => {
+    vi.mocked(getLandingStats).mockResolvedValue(null);
+    const html = renderToStaticMarkup(await HomePage());
+    expect(html).toContain('+6,000');
+    expect(html).toContain('+2,500');
+    expect(html).not.toContain('Registros del portal:');
   });
 
   it.each(
