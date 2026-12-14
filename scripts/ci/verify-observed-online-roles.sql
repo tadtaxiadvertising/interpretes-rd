@@ -69,9 +69,10 @@ BEGIN
   THEN RAISE EXCEPTION 'Unexpected runtime privilege'; END IF;
 
   -- Existing fixture interpreter 3 has 60 seconds on October 1.
-  IF NOT public.record_interpreter_online_observation(3,'2026-10-01 04:02:00+00')
-    OR public.record_interpreter_online_observation(3,'2026-10-01 04:02:00+00')
-  THEN RAISE EXCEPTION 'Accumulator or deduplication failed'; END IF;
+  IF NOT public.record_interpreter_online_observation(3,'2026-10-01 04:02:00+00') THEN
+    RAISE EXCEPTION 'Accumulator failed'; END IF;
+  IF public.record_interpreter_online_observation(3,'2026-10-01 04:02:00+00') THEN
+    RAISE EXCEPTION 'Deduplication failed'; END IF;
   SELECT observed_ms INTO STRICT total FROM public.interpreter_online_month
     WHERE interpreter_id=3 AND period_start='2026-10-01';
   IF total <> 120000 THEN RAISE EXCEPTION 'Unexpected runtime total'; END IF;
