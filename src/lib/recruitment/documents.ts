@@ -150,34 +150,15 @@ export async function hasApprovedIdentityDocument(applicationId: string): Promis
   return !!document;
 }
 
-let bucketReady: Promise<void> | null = null;
-
-/** The document bucket must be private; create it once when it is missing. */
+/** Fail closed if the bucket is absent, public, or its privacy cannot be verified.
+ * Do not create or change a bucket from a candidate request. Provisioning is
+ * an explicit operational prerequisite, and a cached check can become stale.
+ */
 export async function ensureDocumentBucket(): Promise<void> {
-  if (!bucketReady) {
-    bucketReady = (async () => {
-      const storage = supabaseAdmin.storage;
-      const existing = await storage.getBucket(RECRUITMENT_DOCUMENT_BUCKET);
-      if (existing.data && !existing.error) return;
-
-      const created = await storage.createBucket(RECRUITMENT_DOCUMENT_BUCKET, {
-        public: false,
-        fileSizeLimit: RECRUITMENT_DOCUMENT_MAX_BYTES,
-        allowedMimeTypes: [
-          'application/pdf',
-          'image/png',
-          'image/jpeg',
-          'application/msword',
-          'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
-        ],
-      });
-      if (created.error) throw new Error('DOCUMENT_STORAGE_UNAVAILABLE');
-    })().catch((error) => {
-      bucketReady = null;
-      throw error;
-    });
+  const existing = await supabaseAdmin.storage.getBucket(RECRUITMENT_DOCUMENT_BUCKET);
+  if (existing.error || !existing.data || existing.data.public !== false) {
+    throw new Error('DOCUMENT_STORAGE_UNAVAILABLE');
   }
-  return bucketReady;
 }
 
 export async function uploadDocumentObject(
@@ -193,6 +174,7 @@ export async function uploadDocumentObject(
 }
 
 export async function signDocumentPath(path: string): Promise<string | null> {
+  try { await ensureDocumentBucket(); } catch { return null; }
   const { data, error } = await supabaseAdmin.storage
     .from(RECRUITMENT_DOCUMENT_BUCKET)
     .createSignedUrl(path, RECRUITMENT_DOCUMENT_SIGN_SECONDS);
