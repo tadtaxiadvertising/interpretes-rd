@@ -6,10 +6,15 @@ test('public recruitment metadata and canonical URLs', async ({ page }) => {
   for (const path of ['/', '/postular']) {
     await page.goto(path);
     await expect(page).toHaveTitle(/intérprete remoto/i);
-    await expect(page.locator('link[rel="canonical"]')).toHaveAttribute('href', origin + path);
+    // Next may serialize the root URL without the trailing slash.
+    // Match the exact HTTPS origin and path; permit only that root equivalence.
+    const expectedUrl = path === '/'
+      ? /^https:\/\/interpretes\.rd\.ibusiness\.com\.do\/?$/
+      : origin + path;
+    await expect(page.locator('link[rel="canonical"]')).toHaveAttribute('href', expectedUrl);
     await expect(page.locator('meta[name="robots"]')).toHaveAttribute('content', /(^|,\s*)index(,|$)/);
     await expect(page.locator('meta[property="og:locale"]')).toHaveAttribute('content', 'es_DO');
-    await expect(page.locator('meta[property="og:url"]')).toHaveAttribute('content', origin + path);
+    await expect(page.locator('meta[property="og:url"]')).toHaveAttribute('content', expectedUrl);
   }
 
   for (const path of ['/login', '/register', '/forgot-password']) {
