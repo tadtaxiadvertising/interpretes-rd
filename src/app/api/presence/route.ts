@@ -4,6 +4,7 @@ import { privateAdminJson, privateAdminResponse } from '@/lib/security/private-a
 import prisma from '@/lib/prisma';
 import { PresenceSchema } from '@/lib/api-schemas';
 import { apiError, parseJsonBody } from '@/lib/api-responses';
+import { recordObservedOnlineHeartbeat } from '@/lib/observed-online-persistence';
 
 const db = prisma;
 
@@ -81,6 +82,10 @@ export async function POST(req: Request) {
           data: { lastHeartbeat: now },
           select: { id: true },
         });
+        // Telemetry is separate from status and never uses a body-supplied ID.
+        if (profile.role === 'interpreter') {
+          await recordObservedOnlineHeartbeat(profile.interpreterId, now);
+        }
       }
       return privateAdminJson({ success: true, heartbeat: true, ts: now.toISOString() });
     }

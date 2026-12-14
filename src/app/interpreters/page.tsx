@@ -14,6 +14,7 @@ import { getCurrentActor } from '@/lib/auth/current-actor';
 import { redirect } from 'next/navigation';
 import { getEffectiveLogMinutes, getMonthBounds, getMonthBoundsForPeriod } from '@/lib/interpreter-metrics';
 import { safeServerErrorCategory } from '@/lib/security/safe-server-error';
+import { readObservedOnlineMonth } from '@/lib/observed-online-persistence';
 
 export const dynamic = 'force-dynamic';
 
@@ -107,7 +108,9 @@ export default async function InterpretersPage({ searchParams }: {
     /^[1-9]\d{3}-(0[1-9]|1[0-2])$/.test(requestedPeriod) &&
     requestedPeriod <= currentPeriod ? requestedPeriod : currentPeriod;
   const interpreters = await getInterpreters();
-  const production = await getMonthlyProduction(interpreters.map(interpreter => interpreter.id), period);
+  const interpreterIds = interpreters.map(interpreter => interpreter.id);
+  const production = await getMonthlyProduction(interpreterIds, period);
+  const online = await readObservedOnlineMonth(interpreterIds, period);
   const totalMinutes = production === null ? null :
     Array.from(production.values()).reduce((sum, item) => sum + item.minutes, 0);
 
@@ -135,7 +138,7 @@ export default async function InterpretersPage({ searchParams }: {
           </div>
           <form method="get" className="flex flex-wrap items-end gap-2">
             <label className="flex flex-col gap-1 text-sm text-[var(--text-secondary)]">
-              Mes de producción
+              Mes de consulta
               <input type="month" name="month" defaultValue={period} max={currentPeriod}
                 className="rounded-xl border border-[var(--theme-control-border)] bg-[var(--theme-control-bg)] p-2 text-[var(--theme-control-text)]" />
             </label>
@@ -178,6 +181,12 @@ export default async function InterpretersPage({ searchParams }: {
         {interpreters.map((interpreter) => {
           const isActive = interpreter.status === 'Activo';
           const monthly = production?.get(interpreter.id);
+          const onlineMs = online.status === 'ready' ? online.byId.get(interpreter.id) : undefined;
+          const onlineLabel = online.status === 'disabled' ? 'Medición no habilitada' :
+            online.status === 'unavailable' ? 'No disponible' :
+            onlineMs === undefined ? 'Sin registros' :
+            onlineMs === 0 ? 'Evidencia insuficiente' :
+            onlineMs < 60000 ? 'Menos de 1 min' : formatMinutes(Math.floor(onlineMs / 60000));
           return (
             <div key={interpreter.id} className="group relative overflow-visible rounded-3xl border border-[var(--border)] bg-[var(--theme-panel)] p-5 sm:p-6 transition-colors duration-300 hover:bg-[var(--theme-hover)] hover:border-blue-500/30 focus-within:z-30">
               <div className="absolute top-0 right-0 z-10 p-2 opacity-100 sm:p-4 sm:opacity-0 sm:group-hover:opacity-100 sm:group-focus-within:opacity-100 transition-opacity">
@@ -244,6 +253,14 @@ export default async function InterpretersPage({ searchParams }: {
                   <p className="text-right font-bold tabular-nums text-[var(--foreground)]">
                     {production === null ? 'No disponible' : monthly ? formatMinutes(monthly.minutes) : 'Sin registros'}
                   </p>
+                </div>
+
+                <div className="flex items-center justify-between gap-2 border-t border-[var(--border)] pt-3">
+                  <div>
+                    <p className="text-sm text-[var(--text-secondary)]">Tiempo online observado</p>
+                    <p className="text-xs text-[var(--text-tertiary)]">Estimado · Cobertura puede ser parcial</p>
+                  </div>
+                  <p className="text-right font-bold tabular-nums text-[var(--foreground)]">{onlineLabel}</p>
                 </div>
 
                 {/* Payroll / Banking Info */}
