@@ -18,6 +18,9 @@ CREATE TABLE public.interpreters(id integer PRIMARY KEY);
 INSERT INTO public.interpreters VALUES(1),(2),(3);
 SQL
 schema="$root/docs/operations/staged-sql/interpreter-observed-online.sql"
+readiness="$root/scripts/ci/observed-online-readiness.sql"
+storage_readiness="$root/scripts/ci/recruitment-document-storage-readiness.sql"
+db < "$readiness" | jq -e '.tablesPresent == false and .columnsMatch == false and .externalTableAccessDenied == false and .externalFunctionAccessDenied == false' >/dev/null
 db < "$schema"
 [[ "$(db -c "SELECT to_regclass('public.interpreter_online_cursor') IS NULL AND to_regclass('public.interpreter_online_month') IS NULL")" == t ]]
 # Commit only inside this disposable database, to test independent connections.
@@ -56,6 +59,27 @@ BEGIN
 END
 $test$;
 SQL
+# Catalog diagnostics must detect both effective permissions and unsafe defaults.
+db < "$readiness" | jq -e '.tablesPresent and .columnsMatch and .primaryKeysMatch and .rlsEnabled and .noTablePolicies and .functionContractMatches and .externalRolesPresent and .externalTableAccessDenied and .externalFunctionAccessDenied and .runtimeTableDmlGranted and .runtimeFunctionExecuteGranted and .runtimeElevatedRole and .runtimeOwnsTarget and (.runtimeRlsActive == false)' >/dev/null
+db -c 'GRANT SELECT (observed_ms) ON public.interpreter_online_month TO authenticated'
+db < "$readiness" | jq -e '.externalTableAccessDenied == false' >/dev/null
+db -c 'REVOKE SELECT (observed_ms) ON public.interpreter_online_month FROM authenticated; GRANT EXECUTE ON FUNCTION public.record_interpreter_online_observation(integer,timestamptz) TO PUBLIC'
+db < "$readiness" | jq -e '.externalTableAccessDenied and (.externalFunctionAccessDenied == false)' >/dev/null
+db -c 'REVOKE EXECUTE ON FUNCTION public.record_interpreter_online_observation(integer,timestamptz) FROM PUBLIC'
+# Synthetic Storage metadata only; no objects or personal documents.
+db <<'SQL'
+CREATE SCHEMA storage;
+CREATE TABLE storage.buckets(id text PRIMARY KEY,public boolean,file_size_limit bigint,allowed_mime_types text[]);
+CREATE TABLE storage.objects(id integer PRIMARY KEY);
+ALTER TABLE storage.objects ENABLE ROW LEVEL SECURITY;
+SQL
+db < "$storage_readiness" | jq -e '.bucketPresent == false and .bucketPrivate == false and .policyAuthorizationVerified == false' >/dev/null
+db <<'SQL'
+INSERT INTO storage.buckets VALUES('recruitment-documents',false,10485760,ARRAY['application/pdf','image/png','image/jpeg','application/msword','application/vnd.openxmlformats-officedocument.wordprocessingml.document']);
+SQL
+db < "$storage_readiness" | jq -e '.bucketPresent and .bucketPrivate and .fileLimitMatches and .mimeAllowlistMatches and .objectRlsEnabled and (.policyAuthorizationVerified == false)' >/dev/null
+db -c "UPDATE storage.buckets SET public=true,allowed_mime_types=ARRAY['application/pdf']"
+db < "$storage_readiness" | jq -e '.bucketPresent and (.bucketPrivate == false) and (.mimeAllowlistMatches == false)' >/dev/null
 # Separate concurrent connections: same receipt must contribute once.
 db -c "SELECT public.record_interpreter_online_observation(3,'2026-10-01 04:00:00+00')" >/dev/null
 db -c "BEGIN; SELECT public.record_interpreter_online_observation(3,'2026-10-01 04:01:00+00'); SELECT pg_sleep(1); COMMIT;" >/dev/null &

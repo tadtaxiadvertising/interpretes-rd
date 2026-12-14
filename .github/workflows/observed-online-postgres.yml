@@ -4,6 +4,8 @@ on:
     paths:
       - 'docs/operations/staged-sql/interpreter-observed-online.sql'
       - 'scripts/ci/verify-observed-online-postgres.sh'
+      - 'scripts/ci/observed-online-readiness.sql'
+      - 'scripts/ci/recruitment-document-storage-readiness.sql'
       - '.github/workflows/observed-online-postgres.yml'
       - 'prisma/schema.prisma'
   push:
