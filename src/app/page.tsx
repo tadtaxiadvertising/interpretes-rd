@@ -89,7 +89,7 @@ export default async function RootPage() {
                 <div className="relative mx-auto my-6 grid min-h-40 max-w-xs place-items-center sm:min-h-48" aria-hidden="true">
                   <div className="absolute h-36 w-36 rounded-full border border-[#8ab4ff]/20 sm:h-44 sm:w-44" />
                   <div className="absolute h-28 w-28 rounded-full border border-[#8ab4ff]/30 bg-[#1764bf]/10 sm:h-36 sm:w-36" />
-                  <div className="relative flex h-24 w-24 items-center justify-center rounded-3xl bg-[#1764bf] text-white shadow-lg shadow-[#1764bf]/30 sm:h-28 sm:w-28">
+                  <div className="relative flex h-24 w-24 items-center justify-center rounded-3xl bg-[#1764bf] text-[#ffffff] shadow-lg shadow-[#1764bf]/30 sm:h-28 sm:w-28">
                     <Headphones size={54} strokeWidth={1.5} />
                   </div>
                   <div className="absolute left-1 top-4 flex h-12 w-12 items-center justify-center rounded-2xl border border-white/10 bg-[#0b1928] text-[var(--theme-public-accent)] sm:left-2"><Globe2 size={24} /></div>
