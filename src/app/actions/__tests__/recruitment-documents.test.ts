@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const m = vi.hoisted(() => ({
@@ -90,6 +91,16 @@ describe('recruitment document actions', () => {
     expect(result).toMatchObject({ success: true, data: { id: 'doc-1', type: 'CV', status: 'UPLOADED' } });
     expect(m.documentUpdateMany).toHaveBeenCalledWith(expect.objectContaining({ where: expect.objectContaining({ applicationId: 'app-1', type: 'CV' }) }));
     expect(m.upload).toHaveBeenCalledOnce();
+    expect(m.eventCreate).toHaveBeenCalledExactlyOnceWith({
+      data: expect.objectContaining({
+        applicationId: 'app-1', eventType: 'DOCUMENT_UPLOADED', actorType: 'candidate', actorId: candidateActor.userId,
+        fromStatus: 'APPLIED', toStatus: 'APPLIED',
+        metadata: expect.objectContaining({
+          documentId: 'doc-1', documentType: 'CV',
+          scanEvidence: expect.objectContaining({ version: 1, verdict: 'not-scanned', engine: null, sha256: null, checkedAt: null }),
+        }),
+      }),
+    });
   });
 
   it.each(['blocked','unavailable'])('does not write or replace documents for a scanner verdict %s', async verdict => {
@@ -101,6 +112,7 @@ describe('recruitment document actions', () => {
     expect(m.upload).not.toHaveBeenCalled();
     expect(m.documentUpdateMany).not.toHaveBeenCalled();
     expect(m.documentCreate).not.toHaveBeenCalled();
+    expect(m.eventCreate).not.toHaveBeenCalled();
   });
 
   it('stores the same scanned bytes only after a clean verdict', async () => {
@@ -109,6 +121,43 @@ describe('recruitment document actions', () => {
     expect(await uploadRecruitmentDocumentAction(pdfForm('CV'))).toMatchObject({ success: true });
     expect(m.scan.mock.calls[0][0]).toBe(m.upload.mock.calls[0][1]);
     expect(m.scan.mock.invocationCallOrder[0]).toBeLessThan(m.upload.mock.invocationCallOrder[0]);
+    const [path, bytes] = m.upload.mock.calls[0];
+    expect(m.eventCreate).toHaveBeenCalledExactlyOnceWith({
+      data: expect.objectContaining({
+        eventType: 'DOCUMENT_UPLOADED', fromStatus: 'APPLIED', toStatus: 'APPLIED',
+        metadata: {
+          documentId: 'doc-1', documentType: 'CV',
+          scanEvidence: {
+            version: 1, verdict: 'clean', engine: 'clamd',
+            sha256: createHash('sha256').update(bytes).digest('hex'),
+            objectKeySha256: createHash('sha256').update(path, 'utf8').digest('hex'),
+            checkedAt: expect.any(String), size: bytes.byteLength, mimeType: 'application/pdf',
+          },
+        },
+      }),
+    });
+    expect(m.documentCreate.mock.invocationCallOrder[0]).toBeLessThan(m.eventCreate.mock.invocationCallOrder[0]);
+    expect(JSON.stringify(m.eventCreate.mock.calls)).not.toContain(path);
+    expect(JSON.stringify(m.eventCreate.mock.calls)).not.toContain('hoja de vida');
+  });
+
+  it('does not report success if the transactional upload evidence cannot be recorded', async () => {
+    m.validateAction.mockResolvedValue({ user: candidateActor, profile: candidateActor });
+    m.scan.mockResolvedValueOnce('clean');
+    m.eventCreate.mockRejectedValueOnce(new Error('Synthetic audit failure'));
+    expect(await uploadRecruitmentDocumentAction(pdfForm('CV'))).toMatchObject({ success: false, code: 'SERVICE_UNAVAILABLE' });
+    expect(m.documentCreate).toHaveBeenCalledOnce();
+    expect(m.eventCreate).toHaveBeenCalledOnce();
+    expect(prisma.$transaction).toHaveBeenCalledWith(expect.any(Function), { isolationLevel: 'Serializable' });
+  });
+
+  it('does not create evidence after a failed Storage write', async () => {
+    m.validateAction.mockResolvedValue({ user: candidateActor, profile: candidateActor });
+    m.scan.mockResolvedValueOnce('clean');
+    m.upload.mockResolvedValueOnce({ error: new Error('Synthetic upload failure') });
+    expect(await uploadRecruitmentDocumentAction(pdfForm('CV'))).toMatchObject({ success: false, code: 'SERVICE_UNAVAILABLE' });
+    expect(m.documentCreate).not.toHaveBeenCalled();
+    expect(m.eventCreate).not.toHaveBeenCalled();
   });
 
   it('does not send unauthorized or terminal application files to the scanner', async () => {
