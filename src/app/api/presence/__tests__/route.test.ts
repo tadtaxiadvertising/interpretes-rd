@@ -1,5 +1,5 @@
 // @vitest-environment node
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const m = vi.hoisted(() => ({
   getCurrentUser: vi.fn(),
@@ -8,6 +8,8 @@ const m = vi.hoisted(() => ({
   update: vi.fn(),
   statusCreate: vi.fn(),
   transaction: vi.fn(),
+  executeRaw: vi.fn(),
+  queryRaw: vi.fn(),
   parseJsonBody: vi.fn(),
 }));
 
@@ -55,7 +57,10 @@ function expectPrivate(response: Response) {
 
 describe('Presence cookie/Bearer identity safety', () => {
   beforeEach(() => {
-    vi.clearAllMocks();
+    vi.resetAllMocks();
+    vi.stubEnv('OBSERVED_ONLINE_TIME_ENABLED', '');
+    m.transaction.mockImplementation(async work => work({ $executeRaw: m.executeRaw, $queryRaw: m.queryRaw }));
+    m.queryRaw.mockResolvedValue([{ record_interpreter_online_observation: true }]);
     m.getCurrentUser.mockResolvedValue(cookieUser);
     m.actorFromBearer.mockResolvedValue(matchingBearer);
     m.findUnique.mockResolvedValue({
@@ -66,6 +71,51 @@ describe('Presence cookie/Bearer identity safety', () => {
     });
     m.update.mockResolvedValue({ id: 42 });
     m.parseJsonBody.mockResolvedValue({ type: 'heartbeat' });
+  });
+
+  afterEach(() => vi.unstubAllEnvs());
+
+  it('does not touch staged persistence by default', async () => {
+    const res = await POST(request('POST'));
+    expect(res.status).toBe(200);
+    expect(m.transaction).not.toHaveBeenCalled();
+  });
+
+  it('captures only the authenticated interpreter with the server heartbeat timestamp when enabled', async () => {
+    vi.stubEnv('OBSERVED_ONLINE_TIME_ENABLED', 'true');
+    m.parseJsonBody.mockResolvedValueOnce({ type: 'heartbeat', interpreterId: 999, receivedAt: '2001-01-01' });
+    const res = await POST(request('POST'));
+    expect(res.status).toBe(200);
+    const timestamp = m.update.mock.calls[0][0].data.lastHeartbeat;
+    expect(m.queryRaw).toHaveBeenCalledTimes(1);
+    expect(m.queryRaw.mock.calls[0].slice(1)).toEqual([42, timestamp]);
+    expect(m.transaction).toHaveBeenCalledWith(expect.any(Function), { isolationLevel: 'ReadCommitted', maxWait: 500, timeout: 1500 });
+    expectPrivate(res);
+  });
+
+  it('keeps heartbeat success private when optional storage fails', async () => {
+    vi.stubEnv('OBSERVED_ONLINE_TIME_ENABLED', 'true');
+    m.queryRaw.mockRejectedValueOnce(new Error('PRIVATE_DATABASE_DETAILS'));
+    const res = await POST(request('POST'));
+    expect(res.status).toBe(200);
+    expect((await res.json()).heartbeat).toBe(true);
+    expectPrivate(res);
+  });
+
+  it('does not capture if the heartbeat write fails or an authenticated role is not an interpreter', async () => {
+    vi.stubEnv('OBSERVED_ONLINE_TIME_ENABLED', 'true');
+    m.update.mockRejectedValueOnce(new Error('Synthetic write failure'));
+    expect((await POST(request('POST'))).status).toBe(500);
+    m.getCurrentUser.mockResolvedValueOnce({ ...cookieUser, profile: { role: 'admin', interpreterId: 42 } });
+    expect((await POST(request('POST'))).status).toBe(200);
+    expect(m.transaction).not.toHaveBeenCalled();
+  });
+
+  it('blocks mismatched identities even if telemetry is enabled', async () => {
+    vi.stubEnv('OBSERVED_ONLINE_TIME_ENABLED', 'true');
+    m.actorFromBearer.mockResolvedValueOnce({ ...matchingBearer, interpreterId: 99 });
+    expect((await POST(request('POST', 'Bearer mismatched'))).status).toBe(403);
+    expect(m.transaction).not.toHaveBeenCalled();
   });
 
   it('keeps browser cookie-only presence reads working', async () => {
