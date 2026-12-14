@@ -42,7 +42,7 @@ vi.mock('@/lib/supabase/admin', () => ({
 }));
 
 import prisma from '@/lib/prisma';
-import { uploadRecruitmentDocumentAction, reviewRecruitmentDocumentAction, listCandidateDocumentsAction } from '../recruitment-documents';
+import { uploadRecruitmentDocumentAction, reviewRecruitmentDocumentAction, listCandidateDocumentsAction, listMyRecruitmentDocumentsAction } from '../recruitment-documents';
 
 const candidateActor = {
   provider: 'supabase', userId: 'user-1', email: 'candidate@example.test', role: 'candidate' as const,
@@ -66,6 +66,8 @@ describe('recruitment document actions', () => {
     m.signedUrl.mockResolvedValue({ data: { signedUrl: 'https://signed.example/doc' }, error: null });
     m.applicationFindUnique.mockResolvedValue({ id: 'app-1', candidateId: 7, status: 'APPLIED' });
     m.documentUpdateMany.mockResolvedValue({ count: 0 });
+    m.documentFindMany.mockResolvedValue([]);
+    m.documentFindFirst.mockResolvedValue(null);
     m.documentCreate.mockResolvedValue({ id: 'doc-1', status: 'UPLOADED' });
     m.documentFindUnique.mockResolvedValue({
       id: 'doc-1', applicationId: 'app-1', type: 'IDENTITY', status: 'UPLOADED', rejectionReason: null, application: { status: 'READY_FOR_ACTIVATION' },
@@ -178,6 +180,31 @@ describe('recruitment document actions', () => {
     const result = await reviewRecruitmentDocumentAction({ documentId: 'doc-1', decision: 'APPROVED' });
     expect(result).toMatchObject({ success: false, code: 'UNAUTHORIZED' });
     expect(m.documentFindUnique).not.toHaveBeenCalled();
+  });
+
+  it('limits a candidate panel to the latest requested document type before signing', async () => {
+    m.validateAction.mockResolvedValue({ user: candidateActor, profile: candidateActor });
+    m.documentFindMany.mockResolvedValueOnce([{
+      id: 'doc-1', type: 'CV', status: 'UPLOADED', mimeType: 'application/pdf', size: 100,
+      createdAt: new Date('2026-01-01T00:00:00Z'), reviewedAt: null, rejectionReason: null, storagePath: 'app-1/cv/synthetic.pdf',
+    }]);
+    expect(await listMyRecruitmentDocumentsAction('CV')).toMatchObject({
+      success: true, data: { documents: [{ id: 'doc-1', type: 'CV' }], identityApproved: false },
+    });
+    expect(m.documentFindMany).toHaveBeenCalledWith(expect.objectContaining({
+      where: { applicationId: 'app-1', type: 'CV' }, take: 1,
+    }));
+    expect(m.signedUrl).toHaveBeenCalledTimes(1);
+  });
+
+  it('rejects unsupported filters and admin calls to the self-service document list', async () => {
+    m.validateAction.mockResolvedValue({ user: candidateActor, profile: candidateActor });
+    expect(await listMyRecruitmentDocumentsAction('CONTRACT' as never)).toMatchObject({ success: false, code: 'VALIDATION_ERROR' });
+    m.validateAction.mockResolvedValue({ user: adminActor, profile: adminActor });
+    expect(await listMyRecruitmentDocumentsAction('CV')).toMatchObject({ success: false, code: 'UNAUTHORIZED' });
+    expect(m.applicationFindUnique).not.toHaveBeenCalled();
+    expect(m.documentFindMany).not.toHaveBeenCalled();
+    expect(m.signedUrl).not.toHaveBeenCalled();
   });
 
   it('does not expose another candidate documents to non-admin accounts', async () => {

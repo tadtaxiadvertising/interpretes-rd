@@ -95,24 +95,16 @@ export function validateDocumentFile(
   return { valid: true, extension: format.extension, mimeType: normalizedMime };
 }
 
-/** Build an unguessable object key without trusting the client filename. */
+/** New object keys contain no original filename or other user-provided text. */
 export function buildDocumentStoragePath(
   applicationId: string,
   type: UploadableDocumentType,
   filename: string,
   extension: string
 ): string {
-  const base = filename
-    .replace(/\\/g, '/')
-    .split('/')
-    .pop()
-    ?.replace(/\.[^.]+$/, '')
-    .replace(/[^a-zA-Z0-9._-]/g, '-')
-    .replace(/-+/g, '-')
-    .replace(/^[.-]+|[.-]+$/g, '')
-    .slice(0, 60) ?? '';
-  const safeBase = base || type.toLowerCase();
-  return `${applicationId}/${type.toLowerCase()}/${randomUUID()}-${safeBase}${extension}`;
+  // Keep the existing call signature for compatibility; never persist filename.
+  void filename;
+  return `${applicationId}/${type.toLowerCase()}/${randomUUID()}${extension}`;
 }
 
 /**

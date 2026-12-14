@@ -48,10 +48,11 @@ function asUploadedFile(value: FormDataEntryValue | null): UploadedFile | null {
   return value as UploadedFile;
 }
 
-async function toViews(applicationId: string): Promise<RecruitmentDocumentView[]> {
+async function toViews(applicationId: string, type?: UploadableDocumentType): Promise<RecruitmentDocumentView[]> {
   const documents = await prisma.recruitmentDocument.findMany({
-    where: { applicationId },
-    orderBy: [{ type: 'asc' }, { createdAt: 'desc' }],
+    where: { applicationId, ...(type ? { type } : {}) },
+    ...(type ? { take: 1 } : {}),
+    orderBy: [{ type: 'asc' }, { createdAt: 'desc' }, { id: 'desc' }],
     select: {
       id: true,
       type: true,
@@ -183,17 +184,24 @@ export async function uploadRecruitmentDocumentAction(
   }
 }
 
-export async function listMyRecruitmentDocumentsAction(): Promise<
+export async function listMyRecruitmentDocumentsAction(type?: UploadableDocumentType): Promise<
   ActionResult<{ documents: RecruitmentDocumentView[]; identityApproved: boolean }>
 > {
   const auth = await validateAction();
   if ('error' in auth) return { success: false, error: auth.error, code: auth.code };
 
+  if (auth.user.role !== 'candidate' && auth.user.role !== 'interpreter') {
+    return { success: false, error: 'Acceso no autorizado.', code: 'UNAUTHORIZED' };
+  }
+  if (type !== undefined && !isUploadableDocumentType(type)) {
+    return { success: false, error: 'Tipo de documento no válido.', code: 'VALIDATION_ERROR' };
+  }
+
   try {
     const applicationId = await findOwnedApplicationId(auth.user);
     if (!applicationId) return { success: false, error: 'Postulación no encontrada.', code: 'NOT_FOUND' };
     const [documents, identityApproved] = await Promise.all([
-      toViews(applicationId),
+      toViews(applicationId, type),
       hasApprovedIdentityDocument(applicationId),
     ]);
     return { success: true, data: { documents, identityApproved } };
