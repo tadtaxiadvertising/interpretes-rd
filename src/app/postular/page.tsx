@@ -13,8 +13,8 @@ export const metadata: Metadata = {
 
 export default function PostularPage() {
   return (
-    <div className="theme-public theme-postular min-h-screen bg-[#07111f] text-slate-100">
-      <header className="border-b border-white/10 bg-[#07111f]">
+    <div className="theme-postular min-h-screen bg-[#07111f] text-slate-100">
+      <header className="theme-public border-b border-white/10 bg-[#07111f]">
         <nav aria-label="Navegación principal" className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-3 px-5 py-4 sm:px-8">
           <Link href="/" className="flex items-center gap-3" aria-label="Intérpretes RD, volver al inicio">
             <Image src="/interpretes-rd-logo.webp" alt="" width={44} height={44} className="rounded-xl bg-white p-1" />
@@ -28,7 +28,7 @@ export default function PostularPage() {
       </header>
       <main className="mx-auto max-w-7xl px-5 pb-16 pt-8 sm:px-8 sm:pt-14">
         <div className="grid items-start gap-7 lg:grid-cols-[minmax(0,0.7fr)_minmax(0,1.3fr)] lg:gap-10">
-          <aside className="space-y-5">
+          <aside className="theme-public space-y-5">
             <p className="inline-flex items-center gap-2 rounded-full border border-[#8ab4ff]/25 bg-[#1764bf]/10 px-3 py-2 text-xs font-semibold text-[var(--theme-public-accent)]"><Headphones size={16} aria-hidden="true" /> INTERPRETACIÓN REMOTA</p>
             <h1 className="text-4xl font-extrabold leading-tight tracking-tight text-white sm:text-5xl">Tu futuro como intérprete <span className="text-[var(--theme-public-accent)]">empieza aquí.</span></h1>
             <p className="text-base leading-7 text-slate-300">Completa tu perfil para postularte a oportunidades de interpretación por teléfono o video. Te indicaremos qué hacer en cada etapa.</p>
@@ -49,7 +49,7 @@ export default function PostularPage() {
             <RecruitmentFunnel />
           </section>
         </div>
-        <div className="mt-10 sm:mt-14"><CandidateHighlights /></div>
+        <div className="theme-public mt-10 sm:mt-14"><CandidateHighlights /></div>
       </main>
     </div>
   );
