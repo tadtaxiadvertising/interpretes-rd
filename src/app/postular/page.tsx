@@ -9,6 +9,17 @@ import RecruitmentFunnel from "@/components/recruitment/RecruitmentFunnel";
 export const metadata: Metadata = {
   title: "Postúlate como intérprete remoto | Intérpretes RD",
   description: "Completa tu postulación para interpretación remota por teléfono o video. Conoce los requisitos y sigue tu candidatura en línea.",
+  alternates: { canonical: "/postular" },
+  robots: { index: true, follow: true },
+  openGraph: {
+    type: "website",
+    locale: "es_DO",
+    siteName: "Intérpretes RD",
+    title: "Postúlate como intérprete remoto | Intérpretes RD",
+    description: "Consulta los requisitos y completa tu postulación en línea.",
+    url: "/postular",
+    images: [{ url: "/interpretes-rd-logo.webp", alt: "Intérpretes RD" }],
+  },
 };
 
 export default function PostularPage() {
