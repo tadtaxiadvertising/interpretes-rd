@@ -28,6 +28,7 @@ import { safeServerErrorCategory } from '@/lib/security/safe-server-error';
 import { isProtectedAdminEmail, normalizeEmail } from '@/lib/admin-identity';
 import { approvedIdentityEvidence, currentApprovedIdentityId, readVerifiedDocumentBytes } from '@/lib/recruitment/documents';
 import { documentEvidenceMode } from '@/lib/recruitment/document-scan-evidence';
+import { inspectCandidateAccount } from '@/lib/recruitment/candidate-account-guard';
 import { deleteCandidateWithoutRoleplayHistory } from '@/lib/recruitment/delete-candidate-without-roleplay-history';
 
 const db = prisma;
@@ -157,45 +158,12 @@ async function resolveOwnership(): Promise<{
 
 type CandidateAccountAccess = 'invited' | 'existing' | 'manual';
 
-type CandidateAccountLookup = Pick<Prisma.TransactionClient, 'userProfile' | 'rbacUser' | 'interpreter'>;
-
-/** A public application is not authority to modify an operational account.
- * Check case-insensitive collisions; do not disclose account details.
- */
-async function inspectCandidateAccount(email: string, client: CandidateAccountLookup = db) {
-  if (!email || email !== normalizeEmail(email) || isProtectedAdminEmail(email)) {
-    return { allowed: false as const };
-  }
-  const [profiles, rbac, interpreter] = await Promise.all([
-    client.userProfile.findMany({
-      where: { email: { equals: email, mode: 'insensitive' } },
-      select: { id: true, email: true, role: true, interpreterId: true, onboardingComplete: true },
-      take: 2,
-    }),
-    client.rbacUser.findFirst({
-      where: { email: { equals: email, mode: 'insensitive' } },
-      select: { id: true },
-    }),
-    client.interpreter.findFirst({
-      where: { emailCorporativo: { equals: email, mode: 'insensitive' } },
-      select: { id: true },
-    }),
-  ]);
-  const profile = profiles[0];
-  if (rbac || interpreter || profiles.length > 1 ||
-      (profile && (profile.email !== email || profile.role !== 'candidate' ||
-        profile.interpreterId !== null || profile.onboardingComplete))) {
-    return { allowed: false as const };
-  }
-  return { allowed: true as const, profile };
-}
-
 async function provisionCandidateAccess(params: {
   email: string;
   name: string;
 }): Promise<CandidateAccountAccess> {
   try {
-    const before = await inspectCandidateAccount(params.email);
+    const before = await inspectCandidateAccount(params.email, db);
     if (!before.allowed) return 'manual';
     // Existing candidate profiles are read-only, even with a valid public
     // application cookie. Never refresh the display name or role here.

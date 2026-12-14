@@ -7,6 +7,8 @@ import { corsHeaders } from '@/lib/cors';
 import { isCanonicalStatus } from '@/lib/recruitment/status-display';
 import { z } from 'zod';
 import { safeServerErrorCategory } from '@/lib/security/safe-server-error';
+import { normalizeEmail } from '@/lib/admin-identity';
+import { inspectCandidateAccount } from '@/lib/recruitment/candidate-account-guard';
 
 function secureAdminRecruitmentResponse(response: NextResponse): NextResponse {
   response.headers.set('Cache-Control', 'private, no-store');
@@ -91,14 +93,27 @@ export async function POST(request: Request) {
     if (denied) return secureAdminRecruitmentResponse(denied);
 
     const data = await parseJsonBody(request, RecruitmentCandidateSchema);
-    // The guard already proved the caller is an admin; resolve the actor for
-    // the audit trail (best-effort, never blocks the write).
-    const actor = await resolveApiActor(request).catch(() => null);
+    const actor = await resolveApiActor(request);
+    if (!actor || !actor.userId) {
+      return privateAdminJson({ success: false, error: 'Unauthorized' }, { status: 401, headers: corsHeaders(request) });
+    }
+    if (actor.role !== 'admin') {
+      return privateAdminJson({ success: false, error: 'Forbidden' }, { status: 403, headers: corsHeaders(request) });
+    }
+    const email = normalizeEmail(data.email);
 
     // Admin registration ("New Application") must produce the same persisted
     // shape as the public funnel: candidate + APPLIED application + event.
     const newCandidate = await prisma.$transaction(async (tx) => {
-      const candidate = await tx.recruitmentCandidate.create({ data });
+      const account = await inspectCandidateAccount(email, tx);
+      if (!account.allowed) return { outcome: 'account-conflict' as const };
+      // A historical case variant must not become a second candidate.
+      const duplicate = await tx.recruitmentCandidate.findFirst({
+        where: { email: { equals: email, mode: 'insensitive' } },
+        select: { id: true },
+      });
+      if (duplicate) return { outcome: 'duplicate' as const };
+      const candidate = await tx.recruitmentCandidate.create({ data: { ...data, email } });
       const application = await tx.recruitmentApplication.create({
         data: {
           candidateId: candidate.id,
@@ -114,20 +129,34 @@ export async function POST(request: Request) {
           eventType: 'APPLICATION_CREATED',
           toStatus: 'APPLIED',
           actorType: 'admin',
-          actorId: actor?.userId ?? 'admin',
+          actorId: actor.userId,
           metadata: { source: 'Admin Portal' },
         },
       });
-      return candidate;
-    });
+      return { outcome: 'created' as const, candidate };
+    }, { isolationLevel: 'Serializable' });
 
-    return privateAdminJson(newCandidate, {
+    if (newCandidate.outcome !== 'created') {
+      return privateAdminJson(
+        { success: false, error: newCandidate.outcome === 'duplicate'
+          ? 'Candidate with this email already exists.'
+          : 'La cuenta requiere revisión administrativa antes de crear la postulación.' },
+        { status: 409, headers: corsHeaders(request) },
+      );
+    }
+    return privateAdminJson(newCandidate.candidate, {
       status: 201,
       headers: corsHeaders(request),
     });
   } catch (error) {
     console.error('Error creating candidate:', safeServerErrorCategory(error));
     const isPrismaError = error && typeof error === 'object' && 'code' in error;
+    if (isPrismaError && error.code === 'P2034') {
+      return privateAdminJson(
+        { success: false, error: 'La cuenta o el expediente cambió. Actualiza la página e inténtalo de nuevo.' },
+        { status: 409, headers: corsHeaders(request) },
+      );
+    }
     if (isPrismaError && error.code === 'P2002') {
       return privateAdminJson(
         { success: false, error: 'Candidate with this email already exists.' },
