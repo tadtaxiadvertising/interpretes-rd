@@ -294,8 +294,8 @@ export async function submitApplicationAction(data: ApplicantData) {
     const cookieStore = await cookies();
     const ownership = await resolveOwnership();
 
-    // 2. Create-or-resume inside a transaction. Retry once to absorb a
-    //    concurrent first submission racing on the unique email.
+    // 2. Create-or-resume in a serializable transaction. Retry only
+    //    known rolled-back conflicts, including concurrent first submissions.
     const runSubmit = (): Promise<SubmitOutcome> =>
       db.$transaction(async (tx) => {
         // Reject collisions before creating an application that could affect
@@ -411,16 +411,23 @@ export async function submitApplicationAction(data: ApplicantData) {
         };
       }, { isolationLevel: 'Serializable' });
 
-    let outcome: SubmitOutcome;
-    try {
-      outcome = await runSubmit();
-    } catch (error) {
-      const isUniqueViolation =
-        error && typeof error === 'object' && 'code' in error && error.code === 'P2002';
-      if (!isUniqueViolation) throw error;
-      // Concurrent first submission won the race; resume now.
-      outcome = await runSubmit();
-    }
+    // A serializable write conflict (P2034) can replace the unique
+    // violation (P2002) observed under the former isolation level.
+    // Each attempt re-runs the account guard and reads fresh state.
+    // Keep notifications, cookies and provider calls outside the retry loop.
+    const submitWithRetry = async (): Promise<SubmitOutcome> => {
+      const maxAttempts = 3;
+      for (let attempt = 1; ; attempt++) {
+        try {
+          return await runSubmit();
+        } catch (error) {
+          const retryable = error && typeof error === 'object' && 'code' in error &&
+            (error.code === 'P2002' || error.code === 'P2034');
+          if (!retryable || attempt >= maxAttempts) throw error;
+        }
+      }
+    };
+    const outcome = await submitWithRetry();
 
     if (outcome.applicationCreated) {
       await notifyRecruitmentAdmins({ kind: 'application-created', applicationId: outcome.applicationId });

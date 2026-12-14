@@ -427,7 +427,7 @@ describe('submitApplicationAction (create-or-resume with ownership)', () => {
     );
   });
 
-  it('recovers from a concurrent unique-constraint race (P2002) by resuming', async () => {
+  it.each(['P2002', 'P2034'])('recovers from a concurrent %s race by resuming', async code => {
     const tx = makeTx({
       recruitmentCandidate: {
         findUnique: vi.fn().mockResolvedValue(existingCandidate()),
@@ -436,11 +436,11 @@ describe('submitApplicationAction (create-or-resume with ownership)', () => {
       },
     });
 
-    const uniqueViolation = Object.assign(new Error('Unique constraint failed'), { code: 'P2002' });
+    const conflict = Object.assign(new Error('Concurrent write conflict'), { code });
     let call = 0;
     mockPrisma.$transaction.mockImplementation(async (cb: any) => {
       call += 1;
-      if (call === 1) throw uniqueViolation;
+      if (call === 1) throw conflict;
       return cb(tx);
     });
 
@@ -448,7 +448,37 @@ describe('submitApplicationAction (create-or-resume with ownership)', () => {
 
     expect(result.success).toBe(true);
     expect(mockPrisma.$transaction).toHaveBeenCalledTimes(2);
+    expect(result).toMatchObject({ alreadyApplied: true });
+    expect(result).not.toHaveProperty('candidateId');
+    expect(m.cookieSet).not.toHaveBeenCalled();
+    expect(m.inviteCandidateAuthUser).not.toHaveBeenCalled();
   });
+
+  it('rechecks protected accounts after a serialization conflict', async () => {
+    const tx = makeTx();
+    tx.userProfile.findMany.mockResolvedValue([{ ...safeProfile, role: 'interpreter', interpreterId: 42 }]);
+    mockPrisma.$transaction
+      .mockRejectedValueOnce({ code: 'P2034' })
+      .mockImplementation(async (cb: any) => cb(tx));
+    expect(await submitApplicationAction(validApplicant)).toMatchObject({ success: false });
+    expect(mockPrisma.$transaction).toHaveBeenCalledTimes(2);
+    expect(tx.recruitmentCandidate.create).not.toHaveBeenCalled();
+    expect(tx.recruitmentApplication.create).not.toHaveBeenCalled();
+    expect(m.cookieSet).not.toHaveBeenCalled();
+    expect(m.inviteCandidateAuthUser).not.toHaveBeenCalled();
+  });
+
+  it.each([{ code: 'P2034', attempts: 3 }, { code: 'P2002', attempts: 3 }, { code: 'P2028', attempts: 1 }])(
+    'bounds retries for $code and never repeats external side effects', async ({ code, attempts }) => {
+      mockPrisma.$transaction.mockRejectedValue({ code });
+      expect(await submitApplicationAction(validApplicant)).toMatchObject({ success: false });
+      expect(mockPrisma.$transaction).toHaveBeenCalledTimes(attempts);
+      expect(m.notifyRecruitmentAdmins).not.toHaveBeenCalled();
+      expect(m.notifyCandidateMilestone).not.toHaveBeenCalled();
+      expect(m.cookieSet).not.toHaveBeenCalled();
+      expect(m.inviteCandidateAuthUser).not.toHaveBeenCalled();
+    },
+  );
 
   it('derives funnel step 4 when the candidate already submitted the roleplay', async () => {
     const tx = makeTx({
