@@ -36,6 +36,10 @@ vi.mock('@/lib/prisma', () => ({
   },
 }));
 vi.mock('@/lib/supabase/admin', () => ({
+  createAbortableAdminStorage: () => ({
+    getBucket: m.getBucket,
+    from: () => ({ createSignedUrl: m.signedUrl }),
+  }),
   supabaseAdmin: {
     storage: {
       getBucket: m.getBucket,

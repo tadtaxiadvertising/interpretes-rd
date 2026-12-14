@@ -1,7 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto';
 import type { CurrentActor } from '@/lib/auth/current-actor';
 import prisma from '@/lib/prisma';
-import { supabaseAdmin } from '@/lib/supabase/admin';
+import { createAbortableAdminStorage, supabaseAdmin } from '@/lib/supabase/admin';
 import type { RecruitmentDocumentType } from '@/lib/prisma-types';
 
 export const RECRUITMENT_DOCUMENT_BUCKET = 'recruitment-documents';
@@ -191,10 +191,15 @@ export async function readVerifiedDocumentBytes(
   const timer = setTimeout(() => controller.abort(), 8000);
   let reader: ReadableStreamDefaultReader<Uint8Array> | undefined;
   try {
-    // Existing signing helper also verifies bucket privacy. Do not follow
-    // redirects or accept a URL outside the configured Storage origin.
-    const signed = await signDocumentPath(path);
-    if (!signed || controller.signal.aborted) return null;
+    // Use one abort signal for bucket metadata, signing and byte transfer.
+    // Never share the scoped client or its signal with other admin operations.
+    const storage = createAbortableAdminStorage(controller.signal);
+    const bucket = await storage.getBucket(RECRUITMENT_DOCUMENT_BUCKET);
+    if (controller.signal.aborted || bucket.error || bucket.data?.public !== false) return null;
+    const signedResult = await storage.from(RECRUITMENT_DOCUMENT_BUCKET)
+      .createSignedUrl(path, 30);
+    const signed = signedResult.data?.signedUrl;
+    if (signedResult.error || !signed || controller.signal.aborted) return null;
     const url = new URL(signed);
     const origin = new URL(process.env.NEXT_PUBLIC_SUPABASE_URL ?? '');
     if (!['http:', 'https:'].includes(url.protocol) || url.origin !== origin.origin ||
@@ -202,8 +207,10 @@ export async function readVerifiedDocumentBytes(
     const response = await fetch(url, {
       cache: 'no-store', redirect: 'error', credentials: 'omit', signal: controller.signal,
     });
-    if (response.status !== 200 || !response.body) return null;
-    reader = response.body.getReader();
+    // Acquire the reader even for an unsuccessful response so finally
+    // cancels its body instead of leaving the connection consuming bytes.
+    if (response.body) reader = response.body.getReader();
+    if (response.status !== 200 || !reader) return null;
     const contentLength = response.headers.get('content-length');
     if (contentLength !== null && (!/^\d+$/.test(contentLength) || Number(contentLength) !== size)) return null;
     const buffer = new ArrayBuffer(size);
