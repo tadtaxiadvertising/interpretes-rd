@@ -30,49 +30,77 @@ export type RecoveryLease = {
 };
 export type RecoveryLeaseResult =
   | { status: 'acquired'; lease: RecoveryLease }
-  | { status: 'busy' | 'unsupported' };
+  | { status: 'busy' | 'unsupported' | 'cancelled' };
 
 /**
  * Experimental session ownership: acquire asynchronously, then keep the
  * synchronous compare/write path while the browser holds the exclusive lock.
  * The caller must release the lease on every exit path. Old handles cannot
  * mutate storage after release. All other writers must cooperate.
+ * An optional signal cancels a pending acquisition or revokes an active lease.
+ * Do not combine a Web Locks request signal with ifAvailable.
  */
 export async function acquireRecoveryLease(
   locks: LockManager | null = typeof navigator !== 'undefined' ? navigator.locks ?? null : null,
+  signal?: AbortSignal,
 ): Promise<RecoveryLeaseResult> {
+  if (signal?.aborted) return { status: 'cancelled' };
   if (!locks) return { status: 'unsupported' };
   return new Promise<RecoveryLeaseResult>((resolve, reject) => {
     let active = false;
+    let cancelled = false;
     let finish: (() => void) | undefined;
-    const request = locks.request(STUDIO_RECOVERY_LOCK, { mode: 'exclusive', ifAvailable: true }, lock => {
-      if (!lock) {
-        resolve({ status: 'busy' });
-        return;
-      }
-      active = true;
-      return new Promise<void>(release => {
-        finish = release;
-        resolve({
-          status: 'acquired',
-          lease: {
-            commit: (expected, replacement) => active
-              ? commitRecoverySnapshot(expected, replacement)
-              : { status: 'released' },
-            release: async () => {
-              active = false;
-              finish?.();
-              // DOM typings can model the callback promise as a nested
-              // promise. Await completion without exposing its return type.
-              await request;
+    const cleanup = () => signal?.removeEventListener('abort', cancel);
+    const revoke = () => {
+      active = false;
+      cleanup();
+      finish?.();
+    };
+    const cancel = () => {
+      cancelled = true;
+      revoke();
+      // If already acquired, the original promise stays resolved, but the
+      // lease becomes unusable immediately. A late grant cannot reactivate it.
+      resolve({ status: 'cancelled' });
+    };
+    signal?.addEventListener('abort', cancel, { once: true });
+    if (signal?.aborted) {
+      cancel();
+      return;
+    }
+    try {
+      const request = locks.request(STUDIO_RECOVERY_LOCK, { mode: 'exclusive', ifAvailable: true }, lock => {
+        if (cancelled) return;
+        if (!lock) {
+          cleanup();
+          resolve({ status: 'busy' });
+          return;
+        }
+        active = true;
+        return new Promise<void>(release => {
+          finish = release;
+          resolve({
+            status: 'acquired',
+            lease: {
+              commit: (expected, replacement) => active
+                ? commitRecoverySnapshot(expected, replacement)
+                : { status: 'released' },
+              release: async () => {
+                revoke();
+                // Await completion without exposing DOM callback return types.
+                await request;
+              },
             },
-          },
+          });
         });
       });
-    });
-    void request.catch(error => {
-      active = false;
+      void request.catch(error => {
+        revoke();
+        reject(error);
+      });
+    } catch (error) {
+      revoke();
       reject(error);
-    });
+    }
   });
 }

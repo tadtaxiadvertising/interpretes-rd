@@ -13,7 +13,8 @@ declare global {
   interface Window {
     commitExclusiveRecovery: typeof commitRecoverySnapshotExclusive;
     recoveryLockName: string;
-    beginRecoveryLease: (unsupported?: boolean) => Promise<'acquired' | 'busy' | 'unsupported'>;
+    beginRecoveryLease: (unsupported?: boolean) => Promise<'acquired' | 'busy' | 'unsupported' | 'cancelled'>;
+    cancelRecoveryLease: () => void;
     commitLeasedRecovery: RecoveryLease['commit'];
     releaseRecoveryLease: RecoveryLease['release'];
   }
@@ -23,11 +24,17 @@ declare global {
 window.commitExclusiveRecovery = commitRecoverySnapshotExclusive;
 window.recoveryLockName = STUDIO_RECOVERY_LOCK;
 let lease: RecoveryLease | undefined;
+let leaseController: AbortController | undefined;
 window.beginRecoveryLease = async (unsupported = false) => {
-  const result = await acquireRecoveryLease(unsupported ? null : undefined);
-  if (result.status === 'acquired') lease = result.lease;
+  const controller = new AbortController();
+  const result = await acquireRecoveryLease(unsupported ? null : undefined, controller.signal);
+  if (result.status === 'acquired') {
+    lease = result.lease;
+    leaseController = controller;
+  }
   return result.status;
 };
+window.cancelRecoveryLease = () => leaseController?.abort();
 window.commitLeasedRecovery = (expected, replacement) => lease?.commit(expected, replacement) ?? { status: 'released' };
 window.releaseRecoveryLease = async () => { await lease?.release(); };
 
