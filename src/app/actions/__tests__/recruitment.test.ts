@@ -138,6 +138,9 @@ function existingCandidate(overrides: Record<string, any> = {}) {
 describe('submitApplicationAction (create-or-resume with ownership)', () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    // clearAllMocks does not clear queued mockImplementationOnce callbacks.
+    // A rejected provider identity may never reach the provisioning transaction.
+    mockPrisma.$transaction.mockReset();
     m.actor = null;
     m.cookieGet.mockReturnValue(undefined);
     (mockPrisma.userProfile.findUnique as any).mockResolvedValue(null);
@@ -261,12 +264,25 @@ describe('submitApplicationAction (create-or-resume with ownership)', () => {
     if (scenario === 'changed-role') provision.userProfile.findMany.mockResolvedValue([{ ...safeProfile, role: 'interpreter' }]);
     if (scenario === 'id-collision') provision.userProfile.findUnique.mockResolvedValue({ ...safeProfile, email: 'other@example.com' });
     if (scenario === 'create-conflict') provision.userProfile.create.mockRejectedValueOnce({ code: 'P2002' });
-    mockPrisma.$transaction.mockImplementationOnce(async (cb: any) => cb(tx)).mockImplementationOnce(async (cb: any) => cb(provision));
+    const expectedTransactions = scenario === 'wrong-email' ? 1 : 2;
+    let transactionCount = 0;
+    mockPrisma.$transaction.mockImplementation(async (cb: any) => {
+      transactionCount++;
+      if (transactionCount > expectedTransactions) throw new Error('Unexpected transaction in fixture');
+      return cb(transactionCount === 1 ? tx : provision);
+    });
     expect(await submitApplicationAction(validApplicant)).toMatchObject({ success: true, accountAccess: 'manual' });
+    expect(mockPrisma.$transaction).toHaveBeenCalledTimes(expectedTransactions);
     expect(tx.recruitmentApplication.create).toHaveBeenCalledOnce();
     expect(mockPrisma.userProfile.update).not.toHaveBeenCalled();
     expect(mockPrisma.userProfile.upsert).not.toHaveBeenCalled();
-    if (scenario !== 'create-conflict') expect(provision.userProfile.create).not.toHaveBeenCalled();
+    if (scenario === 'create-conflict') {
+      expect(provision.userProfile.create).toHaveBeenCalledExactlyOnceWith({
+        data: { id: 'auth-user-1', email: 'ana@example.com', displayName: 'Ana Perez', role: 'candidate', interpreterId: null },
+      });
+    } else {
+      expect(provision.userProfile.create).not.toHaveBeenCalled();
+    }
     expect(m.notifyCandidateMilestone).not.toHaveBeenCalled();
   });
 
