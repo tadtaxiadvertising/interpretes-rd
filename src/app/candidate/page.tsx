@@ -17,6 +17,7 @@ import { ROLEPLAY_PASS_THRESHOLD } from '@/lib/roleplay/scoring';
 import { candidateStatusDisplay } from '@/lib/recruitment/status-display';
 import { hasCompleteRoleplaySelfAssessment } from '@/lib/roleplay/self-assessment';
 import { DocumentUploadPanel } from '@/components/recruitment/DocumentUploadPanel';
+import { isApplicationTerminal } from '@/services/recruitment/funnel';
 
 export const dynamic = 'force-dynamic';
 
@@ -202,11 +203,17 @@ export default async function CandidatePortalPage() {
         {identity.provider === 'supabase' ? <CandidatePasswordSetup /> : null}
         {showEmailBinding ? <CandidateEmailBinding initialState={mailboxState} /> : null}
 
-        <DocumentUploadPanel
-          type="CV"
-          title="Sube tu currículum"
-          description="Adjunta tu CV en PDF, DOC o DOCX (máximo 10 MB). Reemplázalo cuando quieras antes de la contratación."
-        />
+        {application && !isApplicationTerminal(application.status) && (
+          <div className="grid gap-4 md:grid-cols-2">
+            <DocumentUploadPanel
+              type="CV"
+              title="Sube tu currículum"
+              description="Adjunta tu CV en PDF, DOC o DOCX (máximo 10 MB). Reemplázalo cuando quieras antes de la contratación."
+            />
+            <DocumentUploadPanel type="IDENTITY" title="Sube tu cédula" pdfOnly
+              description="Incluye frente y reverso legibles en un solo PDF (máximo 10 MB). La identidad queda pendiente hasta revisión administrativa." />
+          </div>
+        )}
 
         <section className="grid gap-5 md:grid-cols-2">
           <div className="rounded-3xl border border-blue-300/20 bg-blue-300/[0.06] p-6">

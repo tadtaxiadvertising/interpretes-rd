@@ -4,6 +4,7 @@ import { revalidatePath } from 'next/cache';
 import { validateAction } from '@/lib/auth/actions';
 import prisma from '@/lib/prisma';
 import type { ActionResult } from '@/lib/types';
+import { isApplicationTerminal } from '@/services/recruitment/funnel';
 import type { RecruitmentDocumentStatus, RecruitmentDocumentType } from '@/lib/prisma-types';
 import {
   buildDocumentStoragePath,
@@ -35,6 +36,8 @@ type UploadResult = {
 };
 
 type UploadedFile = Blob & { name?: string };
+
+const SUPERSEDED_REASON = 'Reemplazado por una carga más reciente';
 
 const REVIEW_DECISIONS = ['APPROVED', 'REJECTED'] as const;
 type ReviewDecision = (typeof REVIEW_DECISIONS)[number];
@@ -76,8 +79,8 @@ async function toViews(applicationId: string): Promise<RecruitmentDocumentView[]
 }
 
 /**
- * Candidate CV: candidate portal only.
- * Identity document: interpreter onboarding only.
+ * Candidate CV and identity: authenticated, nonterminal recruitment application.
+ * Interpreter identity: existing onboarding path.
  * Both are bound to the authenticated actor's recruitment application.
  */
 export async function uploadRecruitmentDocumentAction(
@@ -95,8 +98,8 @@ export async function uploadRecruitmentDocumentAction(
   if (type === 'CV' && actor.role !== 'candidate') {
     return { success: false, error: 'Solo el candidato puede subir su currículum.', code: 'UNAUTHORIZED' };
   }
-  if (type === 'IDENTITY' && actor.role !== 'interpreter') {
-    return { success: false, error: 'La identificación se sube durante el onboarding del intérprete.', code: 'UNAUTHORIZED' };
+  if (type === 'IDENTITY' && actor.role !== 'interpreter' && actor.role !== 'candidate') {
+    return { success: false, error: 'Solo el candidato o intérprete puede subir su identificación.', code: 'UNAUTHORIZED' };
   }
 
   const file = asUploadedFile(formData.get('file'));
@@ -116,11 +119,23 @@ export async function uploadRecruitmentDocumentAction(
     bytes,
   });
   if (!checked.valid) return { success: false, error: checked.error, code: 'VALIDATION_ERROR' };
+  if (actor.role === 'candidate' && type === 'IDENTITY' && checked.mimeType !== 'application/pdf') {
+    return { success: false, error: 'Adjunta ambas caras de tu cédula en un solo archivo PDF.', code: 'VALIDATION_ERROR' };
+  }
 
   try {
     const applicationId = await findOwnedApplicationId(actor);
     if (!applicationId) {
       return { success: false, error: 'No hay una postulación vinculada a esta cuenta.', code: 'NOT_FOUND' };
+    }
+
+    if (actor.role === 'candidate') {
+      const application = await prisma.recruitmentApplication.findUnique({
+        where: { id: applicationId }, select: { candidateId: true, status: true },
+      });
+      if (!application || application.candidateId !== actor.candidateId || isApplicationTerminal(application.status)) {
+        return { success: false, error: 'La postulación ya no permite cargar documentos.', code: 'UNAUTHORIZED' };
+      }
     }
 
     const path = buildDocumentStoragePath(
@@ -134,9 +149,17 @@ export async function uploadRecruitmentDocumentAction(
     // Only one active document per type is authoritative. Re-uploads supersede
     // the previous file and must return it to review status.
     const created = await prisma.$transaction(async (tx) => {
+      if (actor.role === 'candidate') {
+        const application = await tx.recruitmentApplication.findUnique({
+          where: { id: applicationId }, select: { candidateId: true, status: true },
+        });
+        if (!application || application.candidateId !== actor.candidateId || isApplicationTerminal(application.status)) {
+          throw new Error('APPLICATION_DOCUMENT_UPLOAD_CLOSED');
+        }
+      }
       await tx.recruitmentDocument.updateMany({
         where: { applicationId, type, status: { not: 'REJECTED' } },
-        data: { status: 'REJECTED', rejectionReason: 'Reemplazado por una carga más reciente', reviewedAt: new Date() },
+        data: { status: 'REJECTED', rejectionReason: SUPERSEDED_REASON, reviewedAt: new Date() },
       });
       return tx.recruitmentDocument.create({
         data: {
@@ -149,7 +172,7 @@ export async function uploadRecruitmentDocumentAction(
         },
         select: { id: true, status: true },
       });
-    });
+    }, { isolationLevel: 'Serializable' });
 
     revalidatePath('/candidate');
     revalidatePath('/onboarding');
@@ -233,18 +256,22 @@ export async function reviewRecruitmentDocumentAction(input: {
         applicationId: true,
         type: true,
         status: true,
+        rejectionReason: true,
         application: { select: { status: true } },
       },
     });
     if (!document) return { success: false, error: 'Documento no encontrado.', code: 'NOT_FOUND' };
+    if (document.status === 'REJECTED' && document.rejectionReason === SUPERSEDED_REASON) {
+      return { success: false, error: 'Este archivo fue reemplazado. Revisa el documento vigente.', code: 'BAD_REQUEST' };
+    }
     if (document.status === input.decision) {
       return { success: true, data: { id: document.id, status: document.status } };
     }
 
     const now = new Date();
-    await prisma.$transaction(async (tx) => {
-      await tx.recruitmentDocument.update({
-        where: { id: document.id },
+    const changed = await prisma.$transaction(async (tx) => {
+      const updated = await tx.recruitmentDocument.updateMany({
+        where: { id: document.id, status: document.status, rejectionReason: document.rejectionReason },
         data: {
           status: input.decision,
           reviewedAt: now,
@@ -252,6 +279,7 @@ export async function reviewRecruitmentDocumentAction(input: {
           rejectionReason: input.decision === 'REJECTED' ? input.rejectionReason!.trim() : null,
         },
       });
+      if (updated.count !== 1) return false;
       await tx.recruitmentEvent.create({
         data: {
           applicationId: document.applicationId,
@@ -263,7 +291,9 @@ export async function reviewRecruitmentDocumentAction(input: {
           metadata: { documentId: document.id, documentType: document.type },
         },
       });
-    });
+      return true;
+    }, { isolationLevel: 'Serializable' });
+    if (!changed) return { success: false, error: 'El documento cambió durante la revisión. Actualiza el expediente.', code: 'BAD_REQUEST' };
 
     revalidatePath('/candidate');
     revalidatePath('/onboarding');
