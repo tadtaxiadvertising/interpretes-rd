@@ -842,13 +842,13 @@ describe('admin activation actions (transactional state machine)', () => {
   const reservedInterpreter = { id: 42, status: 'Inactivo', externalId: 'recruitment-candidate-7', emailCorporativo: 'ana@example.com', documentosCompleto: false, userProfile: null, hiredRecruitmentApplication: null };
 
   it.each([
-    [],
-    [{ ...candidateProfile, role: 'admin' }],
-    [{ ...candidateProfile, role: 'interpreter' }],
-    [{ ...candidateProfile, onboardingComplete: true }],
-    [{ ...candidateProfile, interpreterId: 99 }],
-    [candidateProfile, { ...candidateProfile, id: 'another' }],
-  ])('blocks incompatible candidate profiles before operational writes (%j)', async profiles => {
+    { profiles: [] },
+    { profiles: [{ ...candidateProfile, role: 'admin' }] },
+    { profiles: [{ ...candidateProfile, role: 'interpreter' }] },
+    { profiles: [{ ...candidateProfile, onboardingComplete: true }] },
+    { profiles: [{ ...candidateProfile, interpreterId: 99 }] },
+    { profiles: [candidateProfile, { ...candidateProfile, id: 'another' }] },
+  ])('blocks incompatible candidate profiles before operational writes (%j)', async ({ profiles }) => {
     const tx = activationTx(readyApplication);
     tx.userProfile.findMany.mockResolvedValue(profiles);
     mockPrisma.$transaction.mockImplementation(async (cb: any) => cb(tx));
