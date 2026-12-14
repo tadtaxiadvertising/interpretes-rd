@@ -1,39 +1,16 @@
 'use server';
 
 import prisma from '@/lib/prisma';
-import type { Prisma } from '@prisma/client';
 import type { ActionResult } from '@/lib/types';
 import { revalidateInterpreterProfileRecords } from '@/lib/cache/revalidate-interpreter';
 import { validateAction } from '@/lib/auth/actions';
 import { z } from 'zod';
 import { headers } from 'next/headers';
 import { hasCurrentLegalAcceptance, recordCurrentLegalAcceptance } from '@/app/actions/legal-agreements';
-import { currentApprovedIdentityId, findOwnedApplicationId, hasApprovedIdentityDocument, readVerifiedDocumentBytes } from '@/lib/recruitment/documents';
-import { documentEvidenceMode, matchingDocumentDigest, DOCUMENT_EVIDENCE_SELECT, documentEvidenceWhere } from '@/lib/recruitment/document-scan-evidence';
+import { approvedIdentityEvidence, currentApprovedIdentityId, findOwnedApplicationId, hasApprovedIdentityDocument, readVerifiedDocumentBytes } from '@/lib/recruitment/documents';
+import { documentEvidenceMode } from '@/lib/recruitment/document-scan-evidence';
 
 const db = prisma;
-
-/** Read only metadata scoped to the already authorized application and its
- * approved identity. This helper never contacts Storage.
- */
-async function approvedIdentityEvidence(
-  applicationId: string,
-  documentId: string,
-  client: Pick<Prisma.TransactionClient, 'recruitmentDocument' | 'recruitmentEvent'> = db,
-) {
-  const document = await client.recruitmentDocument.findFirst({
-    where: { id: documentId, applicationId, type: 'IDENTITY', status: 'APPROVED' },
-    select: { id: true, type: true, storagePath: true, size: true, mimeType: true },
-  });
-  if (!document) return null;
-  const events = await client.recruitmentEvent.findMany({
-    where: documentEvidenceWhere(applicationId, documentId),
-    select: DOCUMENT_EVIDENCE_SELECT,
-    take: 2,
-  });
-  const digest = matchingDocumentDigest(document, events);
-  return digest ? { ...document, digest } : null;
-}
 
 const CEDULA_REGEX = /^\d{3}-\d{7}-\d{1}$/;
 
