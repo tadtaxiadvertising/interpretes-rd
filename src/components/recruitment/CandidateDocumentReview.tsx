@@ -102,7 +102,7 @@ export function CandidateDocumentReview({ candidateId }: { candidateId: number }
               />
               <button
                 type="button"
-                disabled={isBusy || superseded || document.status === 'APPROVED'}
+                disabled={isBusy || document.status === 'REJECTED' || document.status === 'APPROVED'}
                 onClick={() => review(document.id, 'APPROVED')}
                 className="inline-flex min-h-10 items-center gap-2 rounded-lg bg-emerald-600 px-3 py-2 text-sm font-semibold text-white disabled:opacity-50"
               >

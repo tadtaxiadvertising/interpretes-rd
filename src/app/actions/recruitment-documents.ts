@@ -264,6 +264,9 @@ export async function reviewRecruitmentDocumentAction(input: {
     if (document.status === 'REJECTED' && document.rejectionReason === SUPERSEDED_REASON) {
       return { success: false, error: 'Este archivo fue reemplazado. Revisa el documento vigente.', code: 'BAD_REQUEST' };
     }
+    if (document.status === 'REJECTED' && input.decision === 'APPROVED') {
+      return { success: false, error: 'Solicita una nueva carga para revisar un documento rechazado.', code: 'BAD_REQUEST' };
+    }
     if (document.status === input.decision) {
       return { success: true, data: { id: document.id, status: document.status } };
     }

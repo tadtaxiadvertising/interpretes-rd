@@ -146,6 +146,13 @@ describe('recruitment document actions', () => {
     expect(m.eventCreate).not.toHaveBeenCalled();
   });
 
+  it('requires a new upload rather than reapproving a previously rejected file', async () => {
+    m.validateAction.mockResolvedValue({ user: adminActor, profile: adminActor });
+    m.documentFindUnique.mockResolvedValueOnce({ id: 'doc-1', applicationId: 'app-1', type: 'IDENTITY', status: 'REJECTED', rejectionReason: 'Synthetic unreadable document', application: { status: 'APPLIED' } });
+    expect(await reviewRecruitmentDocumentAction({ documentId: 'doc-1', decision: 'APPROVED' })).toMatchObject({ success: false });
+    expect(m.documentUpdateMany).not.toHaveBeenCalled();
+  });
+
   it('does not emit approval when a concurrent review or replacement changes the row', async () => {
     m.validateAction.mockResolvedValue({ user: adminActor, profile: adminActor });
     m.documentUpdateMany.mockResolvedValueOnce({ count: 0 });
