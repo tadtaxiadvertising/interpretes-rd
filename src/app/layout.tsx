@@ -6,6 +6,8 @@ import VersionGuard from "@/components/VersionGuard";
 import { themeBootstrapScript } from "@/lib/theme-bootstrap";
 
 export const metadata: Metadata = {
+  metadataBase: new URL("https://interpretes.rd.ibusiness.com.do"),
+  robots: { index: false, follow: false },
   title: "Intérpretes RD | Plataforma de gestión y oportunidades",
   description:
     "Conoce Intérpretes RD: una plataforma para postulación de candidatos, seguimiento profesional y gestión operativa de intérpretes.",
