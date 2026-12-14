@@ -46,6 +46,10 @@ function postRequest(body: unknown) {
 
 type TxMock = {
   candidateCreate: ReturnType<typeof vi.fn>;
+  candidateFindFirst: ReturnType<typeof vi.fn>;
+  profileFindMany: ReturnType<typeof vi.fn>;
+  rbacFindFirst: ReturnType<typeof vi.fn>;
+  interpreterFindFirst: ReturnType<typeof vi.fn>;
   applicationCreate: ReturnType<typeof vi.fn>;
   eventCreate: ReturnType<typeof vi.fn>;
 };
@@ -53,12 +57,19 @@ type TxMock = {
 function installTx(candidateResult: unknown = null): TxMock {
   const tx: TxMock = {
     candidateCreate: vi.fn().mockResolvedValue(candidateResult),
+    candidateFindFirst: vi.fn().mockResolvedValue(null),
+    profileFindMany: vi.fn().mockResolvedValue([]),
+    rbacFindFirst: vi.fn().mockResolvedValue(null),
+    interpreterFindFirst: vi.fn().mockResolvedValue(null),
     applicationCreate: vi.fn().mockResolvedValue({ id: 900 }),
     eventCreate: vi.fn().mockResolvedValue({}),
   };
   (prisma.$transaction as any).mockImplementation(async (cb: any) =>
     cb({
-      recruitmentCandidate: { create: tx.candidateCreate },
+      recruitmentCandidate: { create: tx.candidateCreate, findFirst: tx.candidateFindFirst },
+      userProfile: { findMany: tx.profileFindMany },
+      rbacUser: { findFirst: tx.rbacFindFirst },
+      interpreter: { findFirst: tx.interpreterFindFirst },
       recruitmentApplication: { create: tx.applicationCreate },
       recruitmentEvent: { create: tx.eventCreate },
     })
@@ -69,6 +80,7 @@ function installTx(candidateResult: unknown = null): TxMock {
 describe('/api/v1/recruitment', () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    vi.mocked(prisma.$transaction).mockReset();
     (guardApiAuth as any).mockResolvedValue(null);
     (resolveApiActor as any).mockResolvedValue(adminActor);
   });
@@ -134,6 +146,55 @@ describe('/api/v1/recruitment', () => {
           }),
         })
       );
+    });
+
+    it('normalizes email and checks historical case variants before creation', async () => {
+      const tx = installTx({ id: 41, email: 'jane@example.com' });
+      const res = await POST(postRequest({ ...validBody, email: 'Jane@Example.com' }));
+      expect(res.status).toBe(201);
+      expect(prisma.$transaction).toHaveBeenCalledWith(expect.any(Function), { isolationLevel: 'Serializable' });
+      expect(tx.candidateFindFirst).toHaveBeenCalledExactlyOnceWith({
+        where: { email: { equals: 'jane@example.com', mode: 'insensitive' } }, select: { id: true },
+      });
+      expect(tx.candidateCreate).toHaveBeenCalledWith(expect.objectContaining({ data: expect.objectContaining({ email: 'jane@example.com' }) }));
+    });
+
+    it.each(['profile', 'rbac', 'interpreter', 'ambiguous', 'duplicate'])('blocks %s collisions without candidate, application or event writes', async kind => {
+      const tx = installTx();
+      const profile = { id: 'p1', email: 'jane@example.com', role: 'candidate', interpreterId: null, onboardingComplete: false };
+      if (kind === 'profile') tx.profileFindMany.mockResolvedValue([{ ...profile, role: 'interpreter', interpreterId: 42 }]);
+      if (kind === 'rbac') tx.rbacFindFirst.mockResolvedValue({ id: 'r1' });
+      if (kind === 'interpreter') tx.interpreterFindFirst.mockResolvedValue({ id: 42 });
+      if (kind === 'ambiguous') tx.profileFindMany.mockResolvedValue([profile, { ...profile, id: 'p2' }]);
+      if (kind === 'duplicate') tx.candidateFindFirst.mockResolvedValue({ id: 7 });
+      const res = await POST(postRequest(validBody));
+      expect(res.status).toBe(409);
+      expect(res.headers.get('Cache-Control')).toBe('private, no-store');
+      expect(tx.candidateCreate).not.toHaveBeenCalled();
+      expect(tx.applicationCreate).not.toHaveBeenCalled();
+      expect(tx.eventCreate).not.toHaveBeenCalled();
+    });
+
+    it('accepts an existing compatible candidate profile without mutating it', async () => {
+      const tx = installTx({ id: 41, email: 'jane@example.com' });
+      tx.profileFindMany.mockResolvedValue([{ id: 'p1', email: 'jane@example.com', role: 'candidate', interpreterId: null, onboardingComplete: false }]);
+      expect((await POST(postRequest(validBody))).status).toBe(201);
+      expect(tx.candidateCreate).toHaveBeenCalledOnce();
+    });
+
+    it.each([{ actor: null, status: 401 }, { actor: { ...adminActor, role: 'interpreter' }, status: 403 }])(
+      'denies missing or inconsistent audit identity before any transaction', async ({ actor, status }) => {
+        vi.mocked(resolveApiActor).mockResolvedValueOnce(actor as never);
+        expect((await POST(postRequest(validBody))).status).toBe(status);
+        expect(prisma.$transaction).not.toHaveBeenCalled();
+      },
+    );
+
+    it('returns a private conflict response when serialization fails', async () => {
+      vi.mocked(prisma.$transaction).mockRejectedValueOnce({ code: 'P2034' });
+      const res = await POST(postRequest(validBody));
+      expect(res.status).toBe(409);
+      expect(res.headers.get('Cache-Control')).toBe('private, no-store');
     });
 
     it('rejects an invalid payload with 400 and creates nothing', async () => {
