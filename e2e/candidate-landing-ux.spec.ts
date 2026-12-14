@@ -1,6 +1,21 @@
 import { expect, test, type Page } from '@playwright/test';
 
 async function expectNoHorizontalOverflow(page: Page) {
+  await expect.poll(async () => {
+    const result = await page.evaluate(() => {
+      const width = document.documentElement.clientWidth;
+      const overflow = document.documentElement.scrollWidth - width;
+      const offenders = Array.from(document.querySelectorAll('body *'))
+        .filter(el => {
+          const rect = el.getBoundingClientRect();
+          return rect.width > 0 && rect.right > width + 1;
+        })
+        .slice(0, 12)
+        .map(el => ({ tag: el.tagName, id: el.id, className: el.getAttribute('class'), right: Math.round(el.getBoundingClientRect().right) }));
+      return { overflow, offenders };
+    });
+    return result.overflow > 1 ? result : { overflow: result.overflow, offenders: [] };
+  }).toEqual({ overflow: expect.any(Number), offenders: [] });
   await expect.poll(() => page.evaluate(() =>
     document.documentElement.scrollWidth - document.documentElement.clientWidth
   )).toBeLessThanOrEqual(1);
