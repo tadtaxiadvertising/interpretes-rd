@@ -29,7 +29,8 @@ export function createRecoveryLeaseSession(
       else current = undefined;
       return result.status;
     } catch (error) {
-      if (current === attempt) current = undefined;
+      if (current !== attempt || attempt.controller.signal.aborted) return 'cancelled';
+      current = undefined;
       throw error;
     }
   }
