@@ -91,4 +91,26 @@ test.describe('Public candidate landing (read-only)', () => {
     await expect(card).toHaveCSS('transform', 'none');
     await expect(card).toBeVisible();
   });
+
+  test('form labels, browser autofill and current stage are accessible', async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.goto('/postular');
+    const form = page.getByRole('region', { name: 'Formulario de postulación' });
+    await expect(form.getByText('Etapa 1 de 4', { exact: true })).toBeVisible();
+    await expect(form.getByRole('listitem').filter({ hasText: 'Postulación' })).toHaveAttribute('aria-current', 'step');
+    for (const [name, autocomplete] of [
+      ['Nombre completo', 'name'], ['Correo electrónico', 'email'], ['Teléfono', 'tel'],
+    ] as const) {
+      const field = form.getByRole('textbox', { name, exact: true });
+      await expect(field).toHaveAttribute('autocomplete', autocomplete);
+      await expect(field).toHaveAttribute('required', '');
+      await expect(form.locator('label').filter({ has: field })).toBeVisible();
+    }
+    await expect(form.getByRole('textbox', { name: 'Enlace al currículum' })).not.toHaveAttribute('required', '');
+    await expect(form.getByRole('link', { name: 'Inicia sesión para continuar tu proceso.' })).toHaveAttribute('href', '/login?next=%2Fcandidate');
+    await form.getByRole('button', { name: 'Enviar Postulación' }).click();
+    await expect(form.getByRole('alert')).toContainText('El nombre completo es obligatorio.');
+    await expectNoHorizontalOverflow(page);
+  });
+
 });
