@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import type { ApplicantData } from '@/lib/validators/recruitment';
 
@@ -41,6 +42,8 @@ vi.mock('@/lib/prisma', () => ({
     $transaction: vi.fn(),
     recruitmentCandidate: { findUnique: m.candidateFindUnique },
     recruitmentApplication: { findUnique: m.applicationFindUnique },
+    recruitmentDocument: { findFirst: vi.fn() },
+    recruitmentEvent: { findMany: vi.fn() },
     roleplaySession: { findFirst: m.sessionFindFirst },
     userProfile: {
       findUnique: vi.fn(),
@@ -51,6 +54,12 @@ vi.mock('@/lib/prisma', () => ({
   },
 }));
 
+vi.mock('@/lib/recruitment/documents', async (importOriginal) => ({
+  ...await importOriginal<typeof import('@/lib/recruitment/documents')>(),
+  readVerifiedDocumentBytes: vi.fn(),
+}));
+
+import { readVerifiedDocumentBytes } from '@/lib/recruitment/documents';
 import prisma from '@/lib/prisma';
 import {
   submitApplicationAction,
@@ -578,6 +587,10 @@ describe('acknowledgeInductionAction (step 2 -> 3, server-validated)', () => {
 describe('admin activation actions (transactional state machine)', () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    vi.stubEnv('RECRUITMENT_DOCUMENT_SCAN_MODE', 'disabled');
+    vi.mocked(readVerifiedDocumentBytes).mockReset();
+    mockPrisma.recruitmentDocument.findFirst.mockReset().mockResolvedValue(null);
+    mockPrisma.recruitmentEvent.findMany.mockReset().mockResolvedValue([]);
     m.actor = {
       userId: 'admin-1',
       email: 'admin@example.com',
@@ -586,6 +599,14 @@ describe('admin activation actions (transactional state machine)', () => {
       profileId: 'p-admin',
     };
   });
+
+  afterEach(() => vi.unstubAllEnvs());
+
+  const identity = { id: 'doc-1', type: 'IDENTITY', status: 'APPROVED', createdAt: new Date('2026-01-01T00:00:02Z'), storagePath: 'app-1/identity/synthetic.pdf', size: 4, mimeType: 'application/pdf' };
+  const bytes = new Uint8Array([1, 2, 3, 4]);
+  const digest = createHash('sha256').update(bytes).digest('hex');
+  const evidenceEvent = (sha256 = digest) => ({ actorType: 'candidate', fromStatus: 'APPLIED', toStatus: 'APPLIED', createdAt: new Date('2026-01-01T00:00:02Z'), metadata: { documentId: identity.id, documentType: identity.type, scanEvidence: { version: 1, verdict: 'clean', engine: 'clamd', sha256, objectKeySha256: createHash('sha256').update(identity.storagePath, 'utf8').digest('hex'), checkedAt: '2026-01-01T00:00:01.000Z', size: identity.size, mimeType: identity.mimeType } } });
+  const readyApplication = { id: 'app-1', status: 'READY_FOR_ACTIVATION', version: 5, hiredInterpreterId: null };
 
   function activationTx(application: Record<string, any>, overrides: Record<string, any> = {}) {
     return {
@@ -611,7 +632,8 @@ describe('admin activation actions (transactional state machine)', () => {
         updateMany: vi.fn().mockResolvedValue({ count: 1 }),
         update: vi.fn().mockResolvedValue({ id: application.id }),
       },
-      recruitmentEvent: { create: vi.fn().mockResolvedValue({ id: 'evt-1' }) },
+      recruitmentDocument: { findFirst: vi.fn().mockResolvedValueOnce(identity).mockResolvedValueOnce(null).mockResolvedValue(identity) },
+      recruitmentEvent: { create: vi.fn().mockResolvedValue({ id: 'evt-1' }), findMany: vi.fn().mockResolvedValue([evidenceEvent()]) },
       systemConfig: { findUnique: vi.fn().mockResolvedValue({ value: '0.5' }) },
       interpreter: {
         findFirst: vi.fn().mockResolvedValue(null),
@@ -675,6 +697,78 @@ describe('admin activation actions (transactional state machine)', () => {
 
     expect(result.success).toBe(false);
     expect(result.code).toBe('UNAUTHORIZED');
+  });
+
+  it('denies a non-admin actor even when authorization adapter returns an actor', async () => {
+    m.actor = { ...m.actor, role: 'candidate' };
+    expect(await hireCandidate(7)).toMatchObject({ success: false, code: 'UNAUTHORIZED' });
+    expect(mockPrisma.$transaction).not.toHaveBeenCalled();
+  });
+
+  it.each(['missing', 'pending', 'rejected', 'ambiguous'])('blocks hiring with %s identity in compatibility mode', async scenario => {
+    const tx = activationTx(readyApplication);
+    tx.recruitmentDocument.findFirst.mockReset()
+      .mockResolvedValueOnce(scenario === 'missing' ? null : { ...identity, status: scenario === 'pending' ? 'UPLOADED' : scenario === 'rejected' ? 'REJECTED' : 'APPROVED' })
+      .mockResolvedValueOnce(scenario === 'ambiguous' ? { id: 'other' } : null);
+    mockPrisma.$transaction.mockImplementation(async (cb: any) => cb(tx));
+    expect(await hireCandidate(7)).toMatchObject({ success: false, code: 'BAD_REQUEST' });
+    expect(tx.interpreter.create).not.toHaveBeenCalled();
+    expect(tx.userProfile.updateMany).not.toHaveBeenCalled();
+    expect(tx.recruitmentApplication.updateMany).not.toHaveBeenCalled();
+    expect(readVerifiedDocumentBytes).not.toHaveBeenCalled();
+  });
+
+  function prepareRequired() {
+    vi.stubEnv('RECRUITMENT_DOCUMENT_SCAN_MODE', 'required');
+    mockPrisma.recruitmentApplication.findUnique.mockResolvedValue(readyApplication);
+    mockPrisma.recruitmentDocument.findFirst.mockResolvedValueOnce(identity).mockResolvedValueOnce(null).mockResolvedValueOnce(identity);
+    mockPrisma.recruitmentEvent.findMany.mockResolvedValue([evidenceEvent()]);
+    vi.mocked(readVerifiedDocumentBytes).mockResolvedValue(bytes.buffer);
+  }
+
+  it.each(['missing-evidence', 'altered-bytes'])('blocks hiring before the transaction on %s', async scenario => {
+    prepareRequired();
+    if (scenario === 'missing-evidence') mockPrisma.recruitmentEvent.findMany.mockResolvedValue([]);
+    else vi.mocked(readVerifiedDocumentBytes).mockResolvedValue(null);
+    expect(await hireCandidate(7)).toMatchObject({ success: false, code: 'BAD_REQUEST' });
+    expect(mockPrisma.$transaction).not.toHaveBeenCalled();
+  });
+
+  it('revalidates evidence inside the transaction after checking bytes', async () => {
+    prepareRequired();
+    const tx = activationTx(readyApplication);
+    mockPrisma.$transaction.mockImplementation(async (cb: any) => {
+      expect(readVerifiedDocumentBytes).toHaveBeenCalledExactlyOnceWith(identity.storagePath, identity.size, digest);
+      return cb(tx);
+    });
+    expect(await hireCandidate(7)).toEqual({ success: true });
+    expect(mockPrisma.$transaction).toHaveBeenCalledWith(expect.any(Function), { isolationLevel: 'Serializable' });
+    expect(tx.recruitmentEvent.findMany).toHaveBeenCalledWith(expect.objectContaining({ where: { applicationId: 'app-1', eventType: 'DOCUMENT_UPLOADED', metadata: { path: ['documentId'], equals: identity.id } }, take: 2 }));
+    expect(tx.interpreter.create).toHaveBeenCalledOnce();
+  });
+
+  it('blocks hiring if the evidence changes before the write', async () => {
+    prepareRequired();
+    const tx = activationTx(readyApplication);
+    tx.recruitmentEvent.findMany.mockResolvedValue([evidenceEvent('a'.repeat(64))]);
+    mockPrisma.$transaction.mockImplementation(async (cb: any) => cb(tx));
+    expect(await hireCandidate(7)).toMatchObject({ success: false, code: 'CONFLICT' });
+    expect(tx.interpreter.create).not.toHaveBeenCalled();
+    expect(tx.userProfile.updateMany).not.toHaveBeenCalled();
+  });
+
+  it('blocks invalid security configuration but preserves already-hired retries without writes', async () => {
+    vi.stubEnv('RECRUITMENT_DOCUMENT_SCAN_MODE', 'typo');
+    const pending = activationTx(readyApplication);
+    mockPrisma.$transaction.mockImplementation(async (cb: any) => cb(pending));
+    expect(await hireCandidate(7)).toMatchObject({ success: false, code: 'SERVICE_UNAVAILABLE' });
+    expect(pending.interpreter.create).not.toHaveBeenCalled();
+    const hired = activationTx({ ...readyApplication, status: 'HIRED', hiredInterpreterId: 42 });
+    mockPrisma.$transaction.mockImplementation(async (cb: any) => cb(hired));
+    expect(await hireCandidate(7)).toEqual({ success: true });
+    expect(hired.recruitmentDocument.findFirst).not.toHaveBeenCalled();
+    expect(hired.interpreter.create).not.toHaveBeenCalled();
+    expect(hired.userProfile.updateMany).not.toHaveBeenCalled();
   });
 
   it('hireCandidate creates the interpreter, then advances READY_FOR_ACTIVATION -> HIRED with audit metadata', async () => {

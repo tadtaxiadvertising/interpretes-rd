@@ -25,6 +25,8 @@ import {
 import type { RecruitmentApplicationStatus } from '@/lib/prisma-types';
 import { inviteCandidateAuthUser } from '@/lib/supabase/auth-users';
 import { safeServerErrorCategory } from '@/lib/security/safe-server-error';
+import { approvedIdentityEvidence, currentApprovedIdentityId, readVerifiedDocumentBytes } from '@/lib/recruitment/documents';
+import { documentEvidenceMode } from '@/lib/recruitment/document-scan-evidence';
 import { deleteCandidateWithoutRoleplayHistory } from '@/lib/recruitment/delete-candidate-without-roleplay-history';
 
 const db = prisma;
@@ -750,11 +752,29 @@ export async function markApplicationReadyAction(candidateId: number): Promise<A
 export async function hireCandidate(id: number): Promise<ActionResult> {
   const auth = await validateAction('admin');
   if ('error' in auth) return { success: false, error: auth.error, code: auth.code };
+  if (auth.user.role !== 'admin') return { success: false, error: 'Access denied: insufficient permissions', code: 'UNAUTHORIZED' };
   if (!Number.isSafeInteger(id) || id < 1) {
     return { success: false, error: 'Invalid candidate id', code: 'BAD_REQUEST' };
   }
 
   try {
+    const mode = documentEvidenceMode();
+    // Required mode verifies bytes before entering the write transaction.
+    // Already-hired retries remain read-only and do not need another scan.
+    let verified: { applicationId: string; evidence: NonNullable<Awaited<ReturnType<typeof approvedIdentityEvidence>>> } | null = null;
+    if (mode === 'required') {
+      const application = await db.recruitmentApplication.findUnique({
+        where: { candidateId: id }, select: { id: true, status: true },
+      });
+      if (application && (application.status === 'READY_FOR_ACTIVATION' || application.status === 'HIRING')) {
+        const identityId = await currentApprovedIdentityId(application.id);
+        const evidence = identityId ? await approvedIdentityEvidence(application.id, identityId) : null;
+        if (!evidence || !(await readVerifiedDocumentBytes(evidence.storagePath, evidence.size, evidence.digest))) {
+          return { success: false, error: 'No se pudo verificar la seguridad de la identificación vigente. Revisa el expediente.', code: 'BAD_REQUEST' };
+        }
+        verified = { applicationId: application.id, evidence };
+      }
+    }
     const result = await db.$transaction(async (tx) => {
       const candidate = await tx.recruitmentCandidate.findUnique({
         where: { id },
@@ -774,6 +794,24 @@ export async function hireCandidate(id: number): Promise<ActionResult> {
           error: 'Complete recruitment checks and mark the application ready for activation before hiring.',
           code: 'CONFLICT' as const,
         };
+      }
+
+      if (mode === 'invalid') {
+        return { ok: false as const, error: 'La revisión de seguridad no está disponible.', code: 'SERVICE_UNAVAILABLE' as const };
+      }
+      const identityId = await currentApprovedIdentityId(application.id, tx);
+      if (!identityId) {
+        return { ok: false as const, error: 'La identificación vigente debe estar aprobada antes de contratar.', code: 'BAD_REQUEST' as const };
+      }
+      if (mode === 'required') {
+        if (!verified || verified.applicationId !== application.id || verified.evidence.id !== identityId) {
+          return { ok: false as const, error: 'La identificación cambió durante la contratación. Revisa el expediente.', code: 'CONFLICT' as const };
+        }
+        const current = await approvedIdentityEvidence(application.id, identityId, tx);
+        if (!current || current.digest !== verified.evidence.digest || current.storagePath !== verified.evidence.storagePath ||
+            current.size !== verified.evidence.size || current.mimeType !== verified.evidence.mimeType) {
+          return { ok: false as const, error: 'La evidencia de identificación cambió durante la contratación.', code: 'CONFLICT' as const };
+        }
       }
 
       const rateConfig = await tx.systemConfig.findUnique({
@@ -886,7 +924,7 @@ export async function hireCandidate(id: number): Promise<ActionResult> {
         data: { fechaInicio: new Date() },
       });
       return { ok: true as const, interpreterId: interpreter.id };
-    });
+    }, { isolationLevel: 'Serializable' });
 
     if (!result.ok) {
       return { success: false, error: result.error, code: result.code };
@@ -899,7 +937,10 @@ export async function hireCandidate(id: number): Promise<ActionResult> {
     if (error instanceof TransactionAborted) {
       return error.result;
     }
-    console.error('Error in hireCandidate action:', error);
+    if (typeof error === 'object' && error !== null && 'code' in error && error.code === 'P2034') {
+      return { success: false, error: 'El expediente cambió durante la contratación. Actualiza la página e inténtalo de nuevo.', code: 'CONFLICT' };
+    }
+    console.error('Error in hireCandidate action:', safeServerErrorCategory(error));
     return {
       success: false,
       error: 'No se pudo completar la contratación. Revisa la configuración y los registros del servidor.',

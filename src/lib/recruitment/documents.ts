@@ -4,6 +4,7 @@ import type { CurrentActor } from '@/lib/auth/current-actor';
 import prisma from '@/lib/prisma';
 import { createAbortableAdminStorage, supabaseAdmin } from '@/lib/supabase/admin';
 import type { RecruitmentDocumentType } from '@/lib/prisma-types';
+import { matchingDocumentDigest, DOCUMENT_EVIDENCE_SELECT, documentEvidenceWhere } from './document-scan-evidence';
 
 export const RECRUITMENT_DOCUMENT_BUCKET = 'recruitment-documents';
 export const RECRUITMENT_DOCUMENT_MAX_BYTES = 10 * 1024 * 1024;
@@ -161,6 +162,28 @@ export async function currentApprovedIdentityId(
 
 export async function hasApprovedIdentityDocument(applicationId: string): Promise<boolean> {
   return (await currentApprovedIdentityId(applicationId)) !== null;
+}
+
+/** Read only metadata scoped to the already authorized application and its
+ * approved identity. This helper never contacts Storage.
+ */
+export async function approvedIdentityEvidence(
+  applicationId: string,
+  documentId: string,
+  client: Pick<Prisma.TransactionClient, 'recruitmentDocument' | 'recruitmentEvent'> = prisma,
+) {
+  const document = await client.recruitmentDocument.findFirst({
+    where: { id: documentId, applicationId, type: 'IDENTITY', status: 'APPROVED' },
+    select: { id: true, type: true, storagePath: true, size: true, mimeType: true },
+  });
+  if (!document) return null;
+  const events = await client.recruitmentEvent.findMany({
+    where: documentEvidenceWhere(applicationId, documentId),
+    select: DOCUMENT_EVIDENCE_SELECT,
+    take: 2,
+  });
+  const digest = matchingDocumentDigest(document, events);
+  return digest ? { ...document, digest } : null;
 }
 
 /** Fail closed if the bucket is absent, public, or its privacy cannot be verified.
