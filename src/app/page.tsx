@@ -1,3 +1,4 @@
+import type { Metadata } from "next";
 import Link from "next/link";
 import Image from "next/image";
 import { ThemeSwitcher } from "@/components/ThemeSwitcher";
@@ -6,6 +7,22 @@ import { ArrowRight, CheckCircle2, ClipboardCheck, Globe2, Headphones, ShieldChe
 import { redirect } from "next/navigation";
 import { resolveCurrentIdentity, resolveDestination } from "@/lib/identity/resolve-user";
 import { getLandingStats } from "@/lib/stats/landing-stats";
+
+export const metadata: Metadata = {
+  title: "Intérprete remoto en República Dominicana | Intérpretes RD",
+  description: "Conoce oportunidades de interpretación remota por teléfono (OPI) y video (VRI). Consulta los requisitos y postúlate en línea desde República Dominicana.",
+  alternates: { canonical: "/" },
+  robots: { index: true, follow: true },
+  openGraph: {
+    type: "website",
+    locale: "es_DO",
+    siteName: "Intérpretes RD",
+    title: "Tu inglés puede abrirte nuevas oportunidades | Intérpretes RD",
+    description: "Conoce el proceso de selección para interpretación remota y postúlate en línea.",
+    url: "/",
+    images: [{ url: "/interpretes-rd-logo.webp", alt: "Intérpretes RD" }],
+  },
+};
 
 export const dynamic = "force-dynamic";
 
