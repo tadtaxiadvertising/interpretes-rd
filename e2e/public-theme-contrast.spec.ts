@@ -89,3 +89,55 @@ test('mobile recruitment application stays readable in both modes, without submi
   );
   expect(overflow, 'Application page should not overflow horizontally on mobile').toBe(false);
 });
+
+
+test('public hero and active theme control retain contrast against their blue surfaces', async ({ page }) => {
+  await page.goto('/');
+  for (const name of ['Modo claro', 'Modo oscuro']) {
+    const toggle = page.getByRole('button', { name });
+    await toggle.click();
+    await expect(toggle).toHaveAttribute('aria-pressed', 'true');
+    await expect.poll(() => contrastRatio(toggle)).toBeGreaterThanOrEqual(4.5);
+    const hero = page.locator('div[class~="shadow-[#1764bf]/30"]');
+    await expect(hero).toBeVisible();
+    await expect.poll(() => contrastRatio(hero)).toBeGreaterThanOrEqual(4.5);
+  }
+});
+
+test('curriculum instructions retain readable heading contrast in both themes', async ({ page }) => {
+  await page.goto('/postular');
+  const title = page.getByText('Currículum como archivo', { exact: true });
+  for (const name of ['Modo claro', 'Modo oscuro']) {
+    await page.getByRole('button', { name }).click();
+    await expect(title).toBeVisible();
+    await expect(page.locator('html')).toHaveAttribute('data-theme', name === 'Modo claro' ? 'light' : 'dark');
+    const result = await title.evaluate(node => {
+      // Tailwind v4 utilities may compute to OKLCH rather than rgb().
+      // Convert the actual CSS colors to sRGB via the browser, not a numeric regex.
+      const canvas = document.createElement('canvas');
+      canvas.width = canvas.height = 1;
+      const ctx = canvas.getContext('2d', { colorSpace: 'srgb', willReadFrequently: true });
+      if (!ctx) throw new Error('Canvas color conversion unavailable');
+      const luminance = (color: string) => {
+        if (!CSS.supports('color', color)) throw new Error('Unsupported CSS color: ' + color);
+        ctx.clearRect(0, 0, 1, 1);
+        ctx.fillStyle = color;
+        ctx.fillRect(0, 0, 1, 1);
+        const pixel = ctx.getImageData(0, 0, 1, 1).data;
+        if (pixel[3] !== 255) throw new Error('Expected opaque contrast surface: ' + color);
+        const channels = Array.from(pixel.slice(0, 3), value => {
+          const x = value / 255;
+          return x <= 0.04045 ? x / 12.92 : ((x + 0.055) / 1.055) ** 2.4;
+        });
+        return channels[0] * 0.2126 + channels[1] * 0.7152 + channels[2] * 0.0722;
+      };
+      const foreground = getComputedStyle(node).color;
+      const background = getComputedStyle(node.parentElement!).backgroundColor;
+      const a = luminance(foreground);
+      const b = luminance(background);
+      return { foreground, background, ratio: (Math.max(a,b) + 0.05) / (Math.min(a,b) + 0.05) };
+    });
+    console.log('[public-contrast]', name, JSON.stringify(result));
+    expect(result.ratio, name).toBeGreaterThanOrEqual(4.5);
+  }
+});

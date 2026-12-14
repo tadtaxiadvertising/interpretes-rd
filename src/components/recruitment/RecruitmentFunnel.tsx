@@ -299,7 +299,7 @@ export default function RecruitmentFunnel() {
           <div className="flex flex-col items-center justify-center rounded-xl border-2 border-dashed border-slate-300 bg-slate-50 px-5 py-6 text-center text-slate-600">
             <UploadCloud className="w-8 h-8 mb-2" />
             <span className="text-sm">Revisa tus datos antes de enviar la postulación.</span>
-            <p className="mt-2 text-sm font-semibold text-slate-800">Currículum como archivo</p>
+            <p className="mt-2 text-sm font-semibold text-slate-900">Currículum como archivo</p>
             <p className="mt-1 max-w-md text-xs leading-5">Después de guardar tu postulación y activar tu cuenta, podrás adjuntar tu CV en PDF, DOC o DOCX (hasta 10 MB). No necesitas publicar un enlace a tu documento.</p>
             <p className="mt-2 max-w-md text-xs leading-5">También podrás adjuntar ambas caras de tu cédula en un único PDF privado (hasta 10 MB) para revisión de identidad.</p>
           </div>

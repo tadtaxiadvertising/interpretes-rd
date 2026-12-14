@@ -273,6 +273,7 @@ html[data-theme="light"] .theme-public {
 }
 html[data-theme="light"] .theme-public > header { background-color: rgba(255,255,255,.95); border-color: var(--border); }
 html[data-theme="light"] .theme-public .text-white { color: #13233b; }
+html[data-theme="light"] .theme-public button[aria-pressed="true"][class~="bg-[#083b83]"] { color: #ffffff; }
 html[data-theme="light"] .theme-public [class*="bg-[#0b1928"],
 html[data-theme="light"] .theme-public [class*="bg-[#0d1b2b"],
 html[data-theme="light"] .theme-public [class*="bg-[#07111f"] {
