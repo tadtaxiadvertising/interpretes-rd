@@ -1,0 +1,36 @@
+name: Isolated observed online PostgreSQL
+on:
+  pull_request:
+    paths:
+      - 'docs/operations/staged-sql/interpreter-observed-online.sql'
+      - 'scripts/ci/verify-observed-online-postgres.sh'
+      - '.github/workflows/observed-online-postgres.yml'
+      - 'prisma/schema.prisma'
+  push:
+    branches: [main]
+permissions:
+  contents: read
+jobs:
+  observed-online:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_DB: observed_online_test
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: isolated-online-fixture-only
+        options: >-
+          --health-cmd "pg_isready -U postgres -d observed_online_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Verify staged presence persistence
+        env:
+          POSTGRES_CONTAINER: ${{ job.services.postgres.id }}
+        run: bash scripts/ci/verify-observed-online-postgres.sh
