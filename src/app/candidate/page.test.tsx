@@ -70,6 +70,7 @@ describe('candidate roleplay entry', () => {
 
       expect(markup).toContain('data-testid="candidate-roleplay-action"');
       expect(markup).toContain('Continuar Roleplay');
+      expect(markup).toContain('Sube tu cédula');
       expect(markup).not.toContain('href="/roleplays/sess-5"');
     },
   );

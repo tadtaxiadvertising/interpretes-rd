@@ -18,7 +18,7 @@ const STATUS_LABELS: Record<string, string> = {
 
 const TYPE_LABELS: Record<string, string> = {
   CV: 'Currículum',
-  IDENTITY: 'Identificación',
+  IDENTITY: 'Identificación (verificar frente y reverso de la cédula cuando corresponda)',
 };
 
 export function CandidateDocumentReview({ candidateId }: { candidateId: number }) {
@@ -72,6 +72,7 @@ export function CandidateDocumentReview({ candidateId }: { candidateId: number }
       {error && <p role="alert" className="flex items-center gap-2 rounded-xl border border-red-500/20 bg-red-500/10 p-3 text-sm text-[var(--theme-danger)]"><AlertCircle size={15} />{error}</p>}
       {documents.map((document) => {
         const isBusy = busyId === document.id;
+        const superseded = document.status === 'REJECTED' && document.rejectionReason === 'Reemplazado por una carga más reciente';
         return (
           <div key={document.id} className="rounded-xl border border-[var(--border)] bg-[var(--theme-surface-muted)] p-4">
             <div className="flex flex-wrap items-center justify-between gap-2">
@@ -101,7 +102,7 @@ export function CandidateDocumentReview({ candidateId }: { candidateId: number }
               />
               <button
                 type="button"
-                disabled={isBusy || document.status === 'APPROVED'}
+                disabled={isBusy || document.status === 'REJECTED' || document.status === 'APPROVED'}
                 onClick={() => review(document.id, 'APPROVED')}
                 className="inline-flex min-h-10 items-center gap-2 rounded-lg bg-emerald-600 px-3 py-2 text-sm font-semibold text-white disabled:opacity-50"
               >
@@ -110,7 +111,7 @@ export function CandidateDocumentReview({ candidateId }: { candidateId: number }
               </button>
               <button
                 type="button"
-                disabled={isBusy || !reasons[document.id]?.trim()}
+                disabled={isBusy || superseded || !reasons[document.id]?.trim()}
                 onClick={() => review(document.id, 'REJECTED')}
                 className="inline-flex min-h-10 items-center gap-2 rounded-lg border border-red-500/40 px-3 py-2 text-sm font-semibold text-[var(--theme-danger)] disabled:opacity-50"
               >

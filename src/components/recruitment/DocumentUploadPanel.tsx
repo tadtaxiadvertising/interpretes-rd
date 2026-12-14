@@ -21,9 +21,10 @@ type Props = {
   title: string;
   description: string;
   onApprovedChange?: (approved: boolean) => void;
+  pdfOnly?: boolean;
 };
 
-export function DocumentUploadPanel({ type, title, description, onApprovedChange }: Props) {
+export function DocumentUploadPanel({ type, title, description, onApprovedChange, pdfOnly = false }: Props) {
   const [documents, setDocuments] = useState<RecruitmentDocumentView[]>([]);
   const [isUploading, setIsUploading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -48,6 +49,10 @@ export function DocumentUploadPanel({ type, title, description, onApprovedChange
     const input = form.elements.namedItem('file') as HTMLInputElement | null;
     if (!input?.files?.[0]) {
       setError('Selecciona un archivo antes de continuar.');
+      return;
+    }
+    if (pdfOnly && input.files[0].type !== 'application/pdf') {
+      setError('Adjunta ambas caras de tu cédula en un solo archivo PDF.');
       return;
     }
     setIsUploading(true);
@@ -106,7 +111,7 @@ export function DocumentUploadPanel({ type, title, description, onApprovedChange
           type="file"
           name="file"
           aria-label={title}
-          accept={type === 'IDENTITY' ? '.pdf,.jpg,.jpeg,.png,application/pdf,image/jpeg,image/png' : '.pdf,.doc,.docx,application/pdf,application/msword,application/vnd.openxmlformats-officedocument.wordprocessingml.document'}
+          accept={pdfOnly ? '.pdf,application/pdf' : type === 'IDENTITY' ? '.pdf,.jpg,.jpeg,.png,application/pdf,image/jpeg,image/png' : '.pdf,.doc,.docx,application/pdf,application/msword,application/vnd.openxmlformats-officedocument.wordprocessingml.document'}
           className="block w-full text-sm text-[var(--text-secondary)] file:mr-3 file:rounded-lg file:border-0 file:bg-blue-600 file:px-4 file:py-2 file:text-sm file:font-semibold file:text-white hover:file:bg-blue-500"
         />
         <button

@@ -74,9 +74,11 @@ describe('Registration completion and next actions', () => {
     await screen.findByRole('heading', { name: 'Conoce más sobre Intérpretes RD' });
     if (canUploadCv) {
       expect(screen.getByLabelText('Sube tu currículum').getAttribute('data-document-type')).toBe('CV');
+      expect(screen.getByLabelText('Sube tu cédula').getAttribute('data-document-type')).toBe('IDENTITY');
       expect(screen.queryByRole('link', { name: 'Ir a la carga privada del CV' })).toBeNull();
     } else {
       expect(screen.queryByLabelText('Sube tu currículum')).toBeNull();
+      expect(screen.queryByLabelText('Sube tu cédula')).toBeNull();
       expect(screen.getByRole('link', { name: 'Ir a la carga privada del CV' }).getAttribute('href')).toBe('/candidate');
     }
     expect(screen.getByRole('button', { name: 'Continuar al Roleplay' })).toBeTruthy();
