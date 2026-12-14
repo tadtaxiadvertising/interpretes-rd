@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const m = vi.hoisted(() => ({
   validateAction: vi.fn(),
@@ -10,6 +10,7 @@ const m = vi.hoisted(() => ({
   documentFindFirst: vi.fn(),
   documentFindMany: vi.fn(),
   eventCreate: vi.fn(),
+  eventFindMany: vi.fn(),
   tx: null as unknown,
   getBucket: vi.fn(),
   upload: vi.fn(),
@@ -30,7 +31,7 @@ vi.mock('@/lib/prisma', () => ({
       findFirst: m.documentFindFirst,
       findMany: m.documentFindMany,
     },
-    recruitmentEvent: { create: m.eventCreate },
+    recruitmentEvent: { create: m.eventCreate, findMany: m.eventFindMany },
     $transaction: vi.fn(async (cb: (client: unknown) => unknown) => cb(m.tx)),
   },
 }));
@@ -64,6 +65,8 @@ function pdfForm(type: string) {
 describe('recruitment document actions', () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    vi.stubEnv('RECRUITMENT_DOCUMENT_SCAN_MODE', 'disabled');
+    m.eventFindMany.mockResolvedValue([]);
     m.scan.mockResolvedValue('not-required');
     m.getBucket.mockResolvedValue({ data: { id: 'recruitment-documents', public: false }, error: null });
     m.upload.mockResolvedValue({ error: null });
@@ -80,9 +83,92 @@ describe('recruitment document actions', () => {
     m.tx = {
       recruitmentApplication: { findUnique: m.applicationFindUnique },
       recruitmentDocument: { updateMany: m.documentUpdateMany, create: m.documentCreate, update: vi.fn() },
-      recruitmentEvent: { create: m.eventCreate },
+      recruitmentEvent: { create: m.eventCreate, findMany: m.eventFindMany },
     };
     (prisma.$transaction as any).mockImplementation(async (cb: (client: unknown) => unknown) => cb(m.tx));
+  });
+
+  afterEach(() => vi.unstubAllEnvs());
+
+  const binding = {
+    id: 'doc-evidence', applicationId: 'app-1', type: 'IDENTITY',
+    status: 'UPLOADED', rejectionReason: null, size: 100,
+    mimeType: 'application/pdf', storagePath: 'app-1/identity/synthetic.pdf',
+    createdAt: new Date('2026-01-01T00:00:02Z'), reviewedAt: null,
+    application: { status: 'APPLIED' },
+  };
+  function evidence(overrides: Record<string, unknown> = {}) {
+    return {
+      actorType: 'candidate', fromStatus: 'APPLIED', toStatus: 'APPLIED',
+      createdAt: new Date('2026-01-01T00:00:02Z'),
+      metadata: {
+        documentId: binding.id, documentType: binding.type,
+        scanEvidence: {
+          version: 1, verdict: 'clean', engine: 'clamd', sha256: 'a'.repeat(64),
+          objectKeySha256: createHash('sha256').update(binding.storagePath, 'utf8').digest('hex'),
+          checkedAt: '2026-01-01T00:00:01.000Z', size: binding.size, mimeType: binding.mimeType,
+          ...overrides,
+        },
+      },
+    };
+  }
+
+  it.each([
+    ['absent', []],
+    ['not scanned', [evidence({ verdict: 'not-scanned' })]],
+    ['wrong path', [evidence({ objectKeySha256: 'b'.repeat(64) })]],
+    ['wrong size', [evidence({ size: 101 })]],
+    ['wrong MIME', [evidence({ mimeType: 'image/png' })]],
+    ['malformed digest', [evidence({ sha256: 'bad' })]],
+    ['unsupported version', [evidence({ version: 2 })]],
+    ['ambiguous', [evidence(), evidence()]],
+    ['future check', [evidence({ checkedAt: '2099-01-01T00:00:00.000Z' })]],
+  ])('withholds links and new approval for %s evidence in required mode', async (_label, events) => {
+    vi.stubEnv('RECRUITMENT_DOCUMENT_SCAN_MODE', 'required');
+    m.validateAction.mockResolvedValue({ user: adminActor, profile: adminActor });
+    m.documentFindMany.mockResolvedValueOnce([binding]);
+    m.documentFindUnique.mockResolvedValueOnce(binding);
+    m.eventFindMany.mockResolvedValue(events);
+    expect(await listCandidateDocumentsAction(7)).toMatchObject({
+      success: true, data: { documents: [{ id: binding.id, downloadUrl: null, securityReview: 'blocked' }] },
+    });
+    expect(await reviewRecruitmentDocumentAction({ documentId: binding.id, decision: 'APPROVED' })).toMatchObject({ success: false, code: 'BAD_REQUEST' });
+    expect(m.signedUrl).not.toHaveBeenCalled();
+    expect(m.documentUpdateMany).not.toHaveBeenCalled();
+    expect(m.eventCreate).not.toHaveBeenCalled();
+  });
+
+  it('requires a matching application-scoped event, keeps hashes private and preserves metadata guard on approval', async () => {
+    vi.stubEnv('RECRUITMENT_DOCUMENT_SCAN_MODE', 'required');
+    m.validateAction.mockResolvedValue({ user: adminActor, profile: adminActor });
+    m.documentFindMany.mockResolvedValueOnce([binding]);
+    m.documentFindUnique.mockResolvedValueOnce(binding);
+    m.eventFindMany.mockResolvedValue([evidence()]);
+    m.documentUpdateMany.mockResolvedValueOnce({ count: 1 });
+    const list = await listCandidateDocumentsAction(7);
+    expect(list).toMatchObject({ success: true, data: { documents: [{ id: binding.id, securityReview: 'evidence-recorded', downloadUrl: 'https://signed.example/doc' }] } });
+    expect(JSON.stringify(list)).not.toContain('sha256');
+    expect(JSON.stringify(list)).not.toContain(binding.storagePath);
+    expect(await reviewRecruitmentDocumentAction({ documentId: binding.id, decision: 'APPROVED' })).toMatchObject({ success: true });
+    expect(m.eventFindMany).toHaveBeenLastCalledWith(expect.objectContaining({
+      where: { applicationId: binding.applicationId, eventType: 'DOCUMENT_UPLOADED', metadata: { path: ['documentId'], equals: binding.id } },
+      take: 2,
+    }));
+    expect(m.documentUpdateMany).toHaveBeenCalledWith(expect.objectContaining({ where: expect.objectContaining({
+      storagePath: binding.storagePath, mimeType: binding.mimeType, size: binding.size,
+    }) }));
+  });
+
+  it('fails closed on invalid configuration and truncated history', async () => {
+    m.validateAction.mockResolvedValue({ user: candidateActor, profile: candidateActor });
+    m.documentFindMany.mockResolvedValue([binding]);
+    vi.stubEnv('RECRUITMENT_DOCUMENT_SCAN_MODE', 'typo');
+    expect(await listMyRecruitmentDocumentsAction('IDENTITY')).toMatchObject({ success: true, data: { documents: [{ downloadUrl: null, securityReview: 'blocked' }] } });
+    expect(m.eventFindMany).not.toHaveBeenCalled();
+    vi.stubEnv('RECRUITMENT_DOCUMENT_SCAN_MODE', 'required');
+    m.eventFindMany.mockResolvedValueOnce(Array.from({ length: 501 }, () => evidence()));
+    expect(await listMyRecruitmentDocumentsAction('IDENTITY')).toMatchObject({ success: true, data: { documents: [{ downloadUrl: null, securityReview: 'blocked' }] } });
+    expect(m.signedUrl).not.toHaveBeenCalled();
   });
 
   it('lets a candidate upload a CV and supersedes the previous file', async () => {
@@ -273,6 +359,7 @@ describe('recruitment document actions', () => {
       where: { applicationId: 'app-1', type: 'CV' }, take: 1,
     }));
     expect(m.signedUrl).toHaveBeenCalledTimes(1);
+    expect(m.eventFindMany).not.toHaveBeenCalled();
   });
 
   it('rejects unsupported filters and admin calls to the self-service document list', async () => {

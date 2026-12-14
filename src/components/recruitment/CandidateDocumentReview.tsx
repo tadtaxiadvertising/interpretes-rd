@@ -102,6 +102,8 @@ function CandidateDocumentReviewContent({ candidateId }: { candidateId: number }
             <p className="mt-1 text-xs text-[var(--text-secondary)]">
               {new Date(document.createdAt).toLocaleString('es-DO', { timeZone: 'America/Santo_Domingo' })} · {(document.size / 1024).toFixed(0)} KB
             </p>
+            {document.securityReview === 'blocked' && <p className="mt-2 text-sm text-[var(--theme-warning)]">Evidencia de seguridad no disponible o inválida. Solicita una nueva carga.</p>}
+            {document.securityReview === 'evidence-recorded' && <p className="mt-2 text-xs text-[var(--text-secondary)]">Evidencia de análisis registrada. No certifica la integridad posterior del archivo.</p>}
             {document.downloadUrl && (
               <a href={document.downloadUrl} target="_blank" rel="noopener noreferrer" className="mt-2 inline-block text-sm font-semibold text-blue-400 underline underline-offset-2">
                 Abrir documento
@@ -120,7 +122,7 @@ function CandidateDocumentReviewContent({ candidateId }: { candidateId: number }
               />
               <button
                 type="button"
-                disabled={isBusy || document.status === 'REJECTED' || document.status === 'APPROVED'}
+                disabled={isBusy || document.securityReview === 'blocked' || document.status === 'REJECTED' || document.status === 'APPROVED'}
                 onClick={() => review(document.id, 'APPROVED')}
                 className="inline-flex min-h-10 items-center gap-2 rounded-lg bg-emerald-600 px-3 py-2 text-sm font-semibold text-white disabled:opacity-50"
               >
