@@ -171,3 +171,28 @@ test('session recovery lease never enables synchronous writes without lock suppo
   expect(await page.evaluate(()=>window.commitLeasedRecovery(null,'unprotected'))).toEqual({status:'released'});
   expect(await page.evaluate(k=>localStorage.getItem(k),key)).toBeNull();
 });
+
+
+test('cancelling an active recovery lease invalidates writes and frees the lock for another tab', async ({page,context})=>{
+  await page.goto('/recovery.html');
+  await page.waitForFunction(()=>typeof window.cancelRecoveryLease==='function');
+  const other=await context.newPage();
+  try {
+    await other.goto('/recovery.html');
+    await other.waitForFunction(()=>typeof window.beginRecoveryLease==='function');
+    expect(await page.evaluate(()=>window.beginRecoveryLease())).toBe('acquired');
+    expect(await page.evaluate(()=>window.commitLeasedRecovery(null,'preserved'))).toEqual({status:'saved'});
+    expect(await other.evaluate(()=>window.beginRecoveryLease())).toBe('busy');
+    expect(await page.evaluate(()=>{
+      window.cancelRecoveryLease();
+      return window.commitLeasedRecovery('preserved',null);
+    })).toEqual({status:'released'});
+    await page.evaluate(()=>window.releaseRecoveryLease());
+    expect(await other.evaluate(()=>window.beginRecoveryLease())).toBe('acquired');
+    expect(await other.evaluate(()=>window.commitLeasedRecovery('preserved','next'))).toEqual({status:'saved'});
+    expect(await page.evaluate(k=>localStorage.getItem(k),key)).toBe('next');
+  } finally {
+    await page.evaluate(()=>window.releaseRecoveryLease());
+    await other.close();
+  }
+});
