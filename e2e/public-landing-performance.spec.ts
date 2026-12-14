@@ -70,10 +70,11 @@ for (const path of ['/', '/postular']) {
     console.log('[public-lab]', path, JSON.stringify(report));
     await testInfo.attach('public-performance.json', { body: JSON.stringify({ path, ...report }, null, 2), contentType: 'application/json' });
 
-    // Initial conservative regression ceilings, not measured production targets.
+    // Calibrated against PR #1725: 168241 bytes JS, 27906 bytes CSS, 834 bytes images.
+    // Headroom permits modest changes; image budget reserves space for future local photography.
     expect(report.scriptBytes).toBeGreaterThan(0);
-    expect(report.scriptBytes).toBeLessThanOrEqual(3 * 1024 * 1024);
-    expect(report.cssBytes).toBeLessThanOrEqual(512 * 1024);
+    expect(report.scriptBytes).toBeLessThanOrEqual(256 * 1024);
+    expect(report.cssBytes).toBeLessThanOrEqual(64 * 1024);
     expect(report.imageBytes).toBeLessThanOrEqual(256 * 1024);
     expect(report.externalResourceCount).toBe(0);
     if (report.cls != null) expect(report.cls).toBeLessThanOrEqual(0.1);
