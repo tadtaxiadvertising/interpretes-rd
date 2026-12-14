@@ -10,9 +10,9 @@ const highlights = [
 export function CandidateHighlights() {
   return (
     <section aria-label="Trayectoria y pagos" className="rounded-3xl border border-white/10 bg-[#0b1928] p-5 sm:p-8">
-      <div className="grid gap-5 sm:grid-cols-3 sm:divide-x sm:divide-white/10">
+      <div className="grid grid-cols-1 gap-5 sm:grid-cols-3 sm:divide-x sm:divide-white/10">
         {highlights.map(({ icon: Icon, value, label, detail }) => (
-          <div key={label} className="candidate-scroll-reveal flex flex-col gap-2 px-2 sm:px-5">
+          <div key={label} className="candidate-scroll-reveal flex min-w-0 flex-col gap-2 px-2 sm:px-5">
             <Icon aria-hidden="true" size={22} className="text-[var(--theme-public-accent)]" />
             <p className="text-3xl font-extrabold tracking-tight text-white sm:text-4xl">{value}</p>
             <p className="font-semibold text-slate-200">{label}</p>
