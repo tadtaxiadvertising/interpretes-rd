@@ -102,6 +102,15 @@ jobs:
       - name: Run isolated browser E2E
         run: npm run test:e2e
 
+      - name: Preserve public visual evidence
+        if: ${{ always() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: public-landing-visual-evidence
+          path: test-results/**/public-visual-*.png
+          if-no-files-found: warn
+          retention-days: 7
+
       # Run the *actual* Express production image with one healthy and one
       # intentionally unreachable local PostgreSQL endpoint. No remote URLs.
       - name: Smoke Express readiness against local PostgreSQL
