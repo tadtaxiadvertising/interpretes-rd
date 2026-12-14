@@ -78,6 +78,23 @@ describe('experimental recovery session lifecycle', () => {
     await session.stop();
   });
 
+  it('does not report an obsolete acquisition failure as a new project error', async () => {
+    let reject!: (error: Error) => void;
+    const first = new Promise<RecoveryLeaseResult>((_, fail) => { reject = fail; });
+    const next = fakeLease();
+    const acquire = vi.fn<() => Promise<RecoveryLeaseResult>>()
+      .mockReturnValueOnce(first)
+      .mockResolvedValueOnce({ status: 'acquired', lease: next });
+    const session = createRecoveryLeaseSession(acquire);
+    const starting = session.begin();
+    await session.stop();
+    expect(await session.begin()).toBe('acquired');
+    reject(new Error('obsolete operation'));
+    expect(await starting).toBe('cancelled');
+    expect(session.commit(null, 'current')).toEqual({ status: 'saved' });
+    await session.stop();
+  });
+
   it('clears a failed acquisition and permits a later explicit attempt', async () => {
     const lease = fakeLease();
     const acquire = vi.fn<() => Promise<RecoveryLeaseResult>>()
