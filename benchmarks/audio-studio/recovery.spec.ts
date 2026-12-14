@@ -117,3 +117,57 @@ test('exclusive recovery prototype never falls back to an unprotected mutation',
   expect(await page.evaluate(()=>window.commitExclusiveRecovery(null,'unsupported-write',null))).toEqual({status:'unsupported'});
   expect(await page.evaluate(k=>localStorage.getItem(k),key)).toBeNull();
 });
+
+
+test('session recovery lease preserves synchronous writes and invalidates a released handle', async ({page,context})=>{
+  await page.goto('/recovery.html');
+  await page.waitForFunction(()=>typeof window.beginRecoveryLease==='function');
+  const other=await context.newPage();
+  try {
+    await other.goto('/recovery.html');
+    await other.waitForFunction(()=>typeof window.beginRecoveryLease==='function');
+    expect(await page.evaluate(()=>window.beginRecoveryLease())).toBe('acquired');
+    expect(await page.evaluate(()=>window.commitLeasedRecovery(null,'editor-draft'))).toEqual({status:'saved'});
+    expect(await other.evaluate(()=>window.beginRecoveryLease())).toBe('busy');
+    expect(await other.evaluate(()=>window.commitExclusiveRecovery('editor-draft',null))).toEqual({status:'busy'});
+    expect(await page.evaluate(()=>window.commitLeasedRecovery('editor-draft','latest-draft'))).toEqual({status:'saved'});
+    expect(await page.evaluate(()=>window.commitLeasedRecovery('editor-draft',null))).toEqual({status:'changed',current:'latest-draft'});
+    await page.evaluate(()=>window.releaseRecoveryLease());
+    await page.evaluate(()=>window.releaseRecoveryLease());
+    expect(await other.evaluate(()=>window.beginRecoveryLease())).toBe('acquired');
+    expect(await page.evaluate(()=>window.commitLeasedRecovery('latest-draft',null))).toEqual({status:'released'});
+    expect(await other.evaluate(()=>window.commitLeasedRecovery('latest-draft','next-draft'))).toEqual({status:'saved'});
+    expect(await page.evaluate(k=>localStorage.getItem(k),key)).toBe('next-draft');
+  } finally {
+    await page.evaluate(()=>window.releaseRecoveryLease());
+    await other.close();
+  }
+});
+
+test('session recovery lease is released by closing the owning tab', async ({page,context})=>{
+  await page.goto('/recovery.html');
+  await page.waitForFunction(()=>typeof window.beginRecoveryLease==='function');
+  const owner=await context.newPage();
+  try {
+    await owner.goto('/recovery.html');
+    await owner.waitForFunction(()=>typeof window.beginRecoveryLease==='function');
+    expect(await owner.evaluate(()=>window.beginRecoveryLease())).toBe('acquired');
+    expect(await owner.evaluate(()=>window.commitLeasedRecovery(null,'before-close'))).toEqual({status:'saved'});
+    expect(await page.evaluate(()=>window.beginRecoveryLease())).toBe('busy');
+  } finally { await owner.close(); }
+  await expect.poll(()=>page.evaluate(async()=>{
+    const state=await navigator.locks.query();
+    return state.held?.some(lock=>lock.name===window.recoveryLockName)??false;
+  })).toBe(false);
+  expect(await page.evaluate(()=>window.beginRecoveryLease())).toBe('acquired');
+  expect(await page.evaluate(()=>window.commitLeasedRecovery('before-close','after-close'))).toEqual({status:'saved'});
+  await page.evaluate(()=>window.releaseRecoveryLease());
+});
+
+test('session recovery lease never enables synchronous writes without lock support', async ({page})=>{
+  await page.goto('/recovery.html');
+  await page.waitForFunction(()=>typeof window.beginRecoveryLease==='function');
+  expect(await page.evaluate(()=>window.beginRecoveryLease(true))).toBe('unsupported');
+  expect(await page.evaluate(()=>window.commitLeasedRecovery(null,'unprotected'))).toEqual({status:'released'});
+  expect(await page.evaluate(k=>localStorage.getItem(k),key)).toBeNull();
+});
