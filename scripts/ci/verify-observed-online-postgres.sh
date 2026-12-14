@@ -92,4 +92,9 @@ wait "$second"
 db -c "BEGIN; SELECT public.record_interpreter_online_observation(3,'2026-10-01 04:02:00+00'); ROLLBACK;" >/dev/null
 [[ "$(db -c 'SELECT observed_ms FROM public.interpreter_online_month WHERE interpreter_id=3')" == 60000 ]]
 [[ "$(db -c "SELECT last_observed_at='2026-10-01 04:01:00+00' FROM public.interpreter_online_cursor WHERE interpreter_id=3")" == t ]]
+# Rehearse a restricted execution model, then prove the fixture rolled back.
+db < "$root/scripts/ci/verify-observed-online-roles.sql"
+[[ "$(db -c "SELECT count(*) FROM pg_roles WHERE rolname IN ('fixture_presence_writer','fixture_presence_runtime')")" == 0 ]]
+[[ "$(db -c "SELECT prosecdef FROM pg_proc WHERE oid='public.record_interpreter_online_observation(integer,timestamptz)'::regprocedure")" == f ]]
+[[ "$(db -c 'SELECT observed_ms FROM public.interpreter_online_month WHERE interpreter_id=3')" == 60000 ]]
 echo 'Isolated presence persistence checks passed'
