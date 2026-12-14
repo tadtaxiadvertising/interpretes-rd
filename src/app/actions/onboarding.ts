@@ -7,7 +7,7 @@ import { validateAction } from '@/lib/auth/actions';
 import { z } from 'zod';
 import { headers } from 'next/headers';
 import { hasCurrentLegalAcceptance, recordCurrentLegalAcceptance } from '@/app/actions/legal-agreements';
-import { findOwnedApplicationId, hasApprovedIdentityDocument } from '@/lib/recruitment/documents';
+import { currentApprovedIdentityId, findOwnedApplicationId, hasApprovedIdentityDocument } from '@/lib/recruitment/documents';
 
 const db = prisma;
 
@@ -320,10 +320,10 @@ export async function completeOnboarding(): Promise<ActionResult> {
     // Identity confirmation is a hiring requirement: an uploaded ID is not
     // enough. An administrator must approve the exact document on file.
     const applicationId = await findOwnedApplicationId(actor);
-    const identityApproved = applicationId
-      ? await hasApprovedIdentityDocument(applicationId)
-      : false;
-    if (!identityApproved) {
+    const approvedIdentityId = applicationId
+      ? await currentApprovedIdentityId(applicationId)
+      : null;
+    if (!applicationId || !approvedIdentityId) {
       return {
         success: false,
         error: 'La identificación debe estar aprobada por el administrador antes de finalizar el onboarding.',
@@ -331,50 +331,49 @@ export async function completeOnboarding(): Promise<ActionResult> {
       };
     }
 
-    if (isAuthJsUser) {
-      if (actor.interpreterId) {
-        await db.interpreter.update({
-          where: { id: actor.interpreterId },
-          data: {
-            documentosCompleto: true,
-            metodoPago: 'Transferencia Bancaria',
-            status: 'Activo'
-          },
-          select: { id: true }
+    if (isAuthJsUser && !actor.interpreterId) {
+      return { success: false, error: 'No interpreter profile linked to this RBAC user', code: 'NOT_FOUND' };
+    }
+
+    // Re-read the exact approval in the same serializable transaction as the
+    // activation write. No Storage or scanner I/O inside this transaction.
+    const completed = await db.$transaction(async (tx) => {
+      if (await currentApprovedIdentityId(applicationId, tx) !== approvedIdentityId) return false;
+      if (isAuthJsUser) {
+        await tx.interpreter.update({
+          where: { id: actor.interpreterId! },
+          data: { documentosCompleto: true, metodoPago: 'Transferencia Bancaria', status: 'Activo' },
+          select: { id: true },
         });
         changedInterpreterId = actor.interpreterId;
       } else {
-        return { success: false, error: 'No interpreter profile linked to this RBAC user', code: 'NOT_FOUND' };
-      }
-    } else {
-      // ── Execute in Transaction for Supabase User ──────────────────────────
-      // Update BOTH canonical (user_profiles.onboardingComplete) and legacy (interpreters.documentosCompleto)
-      await db.$transaction(async (tx) => {
         const profile = await tx.userProfile.update({
           where: { id: actor.userId },
           data: { onboardingComplete: true },
-          select: { interpreterId: true }
+          select: { interpreterId: true },
         });
-
         if (profile?.interpreterId) {
           changedInterpreterId = profile.interpreterId;
           await tx.interpreter.update({
             where: { id: profile.interpreterId },
-            data: {
-              documentosCompleto: true,
-              metodoPago: 'Transferencia Bancaria',
-              status: 'Activo'
-            },
-            select: { id: true }
+            data: { documentosCompleto: true, metodoPago: 'Transferencia Bancaria', status: 'Activo' },
+            select: { id: true },
           });
         }
-      });
+      }
+      return true;
+    }, { isolationLevel: 'Serializable' });
+    if (!completed) {
+      return { success: false, error: 'La identificación cambió durante la finalización. Revisa el documento vigente.', code: 'CONFLICT' };
     }
 
     revalidateInterpreterProfileRecords(changedInterpreterId);
     return { success: true };
   } catch (error) {
-    console.error('[ONBOARDING] completeOnboarding error:', error);
+    if (typeof error === 'object' && error !== null && 'code' in error && error.code === 'P2034') {
+      return { success: false, error: 'El expediente cambió durante la finalización. Actualiza la página e inténtalo de nuevo.', code: 'CONFLICT' };
+    }
+    console.error('[ONBOARDING] completeOnboarding error:', error instanceof Error ? 'Error' : 'UnknownError');
     return { success: false, error: 'Error inesperado al finalizar el onboarding', code: 'INTERNAL_ERROR' };
   }
 }

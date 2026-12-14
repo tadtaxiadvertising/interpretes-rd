@@ -233,9 +233,39 @@ describe('Onboarding Actions', () => {
       expect(prisma.$transaction).not.toHaveBeenCalled();
     });
 
+    it('blocks activation if the approval changed after the first check', async () => {
+      (validateAction as any).mockResolvedValue(mockAuthResult);
+      (prisma.userProfile.findUnique as any).mockResolvedValue({
+        onboardingComplete: false, bankName: 'Banco Popular', bankAccount: '1234567890',
+        bankAccountType: 'Ahorro', bankCedula: '001-1234567-8',
+      });
+      const approved = { id: 'document-1', status: 'APPROVED', createdAt: new Date('2026-01-01T00:00:00Z') };
+      (prisma.recruitmentDocument.findFirst as any).mockResolvedValueOnce(approved).mockResolvedValueOnce(null);
+      const update = vi.fn();
+      (prisma.$transaction as any).mockImplementationOnce(async (cb: any) => cb({
+        recruitmentDocument: { findFirst: vi.fn().mockResolvedValueOnce({ ...approved, id: 'new-document', status: 'UPLOADED' }) },
+        userProfile: { update }, interpreter: { update },
+      }));
+      expect(await completeOnboarding()).toMatchObject({ success: false, code: 'CONFLICT' });
+      expect(update).not.toHaveBeenCalled();
+      expect(revalidateInterpreterProfileRecords).not.toHaveBeenCalled();
+    });
+
+    it('rejects a serializable conflict without reporting activation success', async () => {
+      (validateAction as any).mockResolvedValue(mockAuthResult);
+      (prisma.userProfile.findUnique as any).mockResolvedValue({
+        onboardingComplete: false, bankName: 'Banco Popular', bankAccount: '1234567890',
+        bankAccountType: 'Ahorro', bankCedula: '001-1234567-8',
+      });
+      (prisma.recruitmentDocument.findFirst as any).mockResolvedValueOnce({ id: 'document-1', status: 'APPROVED', createdAt: new Date() }).mockResolvedValueOnce(null);
+      (prisma.$transaction as any).mockRejectedValueOnce({ code: 'P2034' });
+      expect(await completeOnboarding()).toMatchObject({ success: false, code: 'CONFLICT' });
+      expect(revalidateInterpreterProfileRecords).not.toHaveBeenCalled();
+    });
+
     it('completes onboarding for Supabase user in transaction', async () => {
       (validateAction as any).mockResolvedValue(mockAuthResult);
-      (prisma.recruitmentDocument.findFirst as any).mockResolvedValue({ id: 'document-1' });
+      (prisma.recruitmentDocument.findFirst as any).mockResolvedValueOnce({ id: 'document-1', status: 'APPROVED', createdAt: new Date('2026-01-01T00:00:00Z') }).mockResolvedValueOnce(null);
       (prisma.userProfile.findUnique as any).mockResolvedValue({
         onboardingComplete: false,
         termsAcceptedAt: new Date(),
@@ -246,6 +276,7 @@ describe('Onboarding Actions', () => {
       });
       (prisma.$transaction as any).mockImplementation(async (cb: any) => {
         const tx = {
+          recruitmentDocument: { findFirst: vi.fn().mockResolvedValueOnce({ id: 'document-1', status: 'APPROVED', createdAt: new Date('2026-01-01T00:00:00Z') }).mockResolvedValueOnce(null) },
           userProfile: { update: vi.fn().mockResolvedValue({ interpreterId: 42 }) },
           interpreter: { update: vi.fn().mockResolvedValue({ id: 42 }) },
         };
@@ -255,14 +286,14 @@ describe('Onboarding Actions', () => {
       const result = await completeOnboarding();
 
       expect(result.success).toBe(true);
-      expect(prisma.$transaction).toHaveBeenCalled();
+      expect(prisma.$transaction).toHaveBeenCalledWith(expect.any(Function), { isolationLevel: 'Serializable' });
     });
   });
 
   describe('getOnboardingStatus', () => {
     it('returns canonical state for Supabase user', async () => {
       (validateAction as any).mockResolvedValue(mockAuthResult);
-      (prisma.recruitmentDocument.findFirst as any).mockResolvedValue({ id: 'document-1' });
+      (prisma.recruitmentDocument.findFirst as any).mockResolvedValueOnce({ id: 'document-1', status: 'APPROVED', createdAt: new Date('2026-01-01T00:00:00Z') }).mockResolvedValueOnce(null);
       (prisma.userProfile.findUnique as any).mockResolvedValue({
         termsAcceptedAt: new Date(),
         bankName: 'Banco Popular',
