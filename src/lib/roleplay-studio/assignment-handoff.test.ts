@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { stageStudioHandoff, peekStudioHandoff, clearStudioHandoff, stageLocalWavHandoff, peekLocalWavHandoff, peekStudioHandoffTopic, attachStudioRecoveryLease, claimStudioRecoveryLease, captureStudioRecoveryDiscard, captureStudioRecoveryClaim } from './assignment-handoff';
+import { stageStudioHandoff, peekStudioHandoff, clearStudioHandoff, stageLocalWavHandoff, peekLocalWavHandoff, peekStudioHandoffTopic, attachStudioRecoveryLease, claimStudioRecoveryLease, captureStudioRecoveryDiscard, captureStudioRecoveryClaim, captureStudioHandoffConsumption } from './assignment-handoff';
 const file = () => new File(['x'.repeat(22)], 'roleplay-studio.zip', { type: 'application/zip' });
 afterEach(() => { clearStudioHandoff(); vi.useRealTimers(); });
 describe('ephemeral Studio handoff', () => {
@@ -169,5 +169,51 @@ describe('ephemeral Studio handoff', () => {
     expect(peekStudioHandoff('temporary')).toBeNull();
     expect(() => stageStudioHandoff('invalid/token', file())).toThrow();
     expect(() => stageStudioHandoff('valid', new File(['x'], 'roleplay-studio.zip'))).toThrow();
+  });
+});
+
+
+describe('exact verified handoff consumption',()=>{
+  it('does not consume a replacement using the same token, even with identical bytes',()=>{
+    const first=file(), second=file();
+    stageStudioHandoff('same',first);
+    const accept=captureStudioHandoffConsumption('same',[first],'zip')!;
+    clearStudioHandoff('same');
+    stageStudioHandoff('same',second);
+    expect(accept()).toBeNull();
+    expect(peekStudioHandoff('same')).toBe(second);
+    expect(captureStudioHandoffConsumption('same',[first],'zip')).toBeNull();
+    const next=captureStudioHandoffConsumption('same',[second],'zip')!;
+    expect(next()).toEqual({lease:null,topic:null});
+    expect(next()).toBeNull();
+  });
+
+  it('transfers the exact protected lease once without releasing it',()=>{
+    const prepared=file();
+    const lease={commit:vi.fn(()=>({status:'saved' as const})),release:vi.fn(async()=>{})};
+    stageStudioHandoff('protected',prepared,{topic:'medical',subtopic:'pharmacy'});
+    expect(attachStudioRecoveryLease('protected',lease)).toBe(true);
+    const accept=captureStudioHandoffConsumption('protected',[prepared],'zip')!;
+    const discard=captureStudioRecoveryDiscard('protected')!;
+    expect(accept()).toEqual({lease,topic:{topic:'medical',subtopic:'pharmacy'}});
+    expect(accept()).toBeNull();
+    expect(discard()).toBe(false);
+    expect(peekStudioHandoff('protected')).toBeNull();
+    window.dispatchEvent(new Event('pagehide'));
+    expect(lease.release).not.toHaveBeenCalled();
+  });
+
+  it('rejects an altered topic or expired ordinary package without accepting stale metadata',()=>{
+    vi.useFakeTimers();
+    const prepared=file();
+    stageStudioHandoff('topic',prepared,{topic:'medical',subtopic:'pharmacy'});
+    const accept=captureStudioHandoffConsumption('topic',[prepared],'zip')!;
+    stageStudioHandoff('topic',prepared,{topic:'finance',subtopic:'banking'});
+    expect(accept()).toBeNull();
+    expect(peekStudioHandoff('topic')).toBe(prepared);
+    const next=captureStudioHandoffConsumption('topic',[prepared],'zip')!;
+    vi.setSystemTime(Date.now()+300001);
+    expect(next()).toBeNull();
+    expect(peekStudioHandoff('topic')).toBeNull();
   });
 });
