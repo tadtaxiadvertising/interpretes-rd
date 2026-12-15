@@ -1142,3 +1142,52 @@ test('privacy removal without original audio requires fresh consent and preserve
     expect(await page.evaluate(key=>localStorage.getItem(key),legacyKey)).toBe('legacy-preserved');
   }finally{await other.close();}
 });
+
+
+test('version reload is vetoed during exclusive acquisition before and after the pending render',async({page,context})=>{
+  await context.route('**/*',route=>{
+    const url=new URL(route.request().url());
+    return url.origin==='http://127.0.0.1:4178'&&!url.pathname.startsWith('/api/')?route.continue():route.abort();
+  });
+  await page.addInitScript(()=>sessionStorage.setItem('studio-guided-view','full'));
+  await page.setViewportSize({width:390,height:844});
+  await page.goto('/editor.html?exclusive=candidate');
+  await page.locator('#studio-audio').setInputFiles({name:'synthetic.wav',mimeType:'audio/wav',buffer:wav()});
+  await expect.poll(()=>page.locator('audio[controls]').first().evaluate(el=>(el as HTMLAudioElement).duration)).toBe(10);
+  await page.locator('#studio-transcript').setInputFiles({name:'synthetic.srt',mimeType:'application/x-subrip',buffer:srt});
+  await expect(page.getByRole('group',{name:/Perfil de intervención /})).toHaveCount(3);
+  // Delay the actual browser lock request. The synchronous probe runs
+  // inside the request itself, before React can commit the pending state.
+  await page.evaluate(()=>{
+    const manager=navigator.locks;
+    const original=manager.request.bind(manager);
+    const reload=()=>window.dispatchEvent(new Event('app:before-version-reload',{cancelable:true}));
+    Object.defineProperty(manager,'request',{configurable:true,value:(...args:Parameters<LockManager['request']>)=>{
+      if(args[0]!==window.editorRecoveryLockName)return original(...args);
+      document.documentElement.dataset.immediateReloadAllowed=String(reload());
+      return new Promise<void>(resolve=>{
+        document.addEventListener('test:release-recovery-request',()=>resolve(),{once:true});
+        document.documentElement.dataset.heldRecoveryRequest='1';
+      }).then(()=>original(...args));
+    }});
+  });
+  const start=page.getByRole('button',{name:'Activar guardado local',exact:true});
+  await start.click();
+  await expect(page.locator('html')).toHaveAttribute('data-held-recovery-request','1');
+  await expect(page.locator('html')).toHaveAttribute('data-immediate-reload-allowed','false');
+  await expect(start).toBeDisabled();
+  expect(await page.evaluate(()=>window.dispatchEvent(new Event('app:before-version-reload',{cancelable:true})))).toBe(false);
+  expect(await page.evaluate(()=>localStorage.getItem(window.editorRecoveryStorageKey))).toBeNull();
+  await page.evaluate(()=>document.dispatchEvent(new Event('test:release-recovery-request')));
+  await expect(page.getByRole('status',{name:'Estado del respaldo local'})).toContainText('Respaldo local actualizado');
+  expect(await page.evaluate(()=>window.dispatchEvent(new Event('app:before-version-reload',{cancelable:true})))).toBe(true);
+  const saved=await page.evaluate(()=>localStorage.getItem(window.editorRecoveryStorageKey));
+  expect(saved).toBeTruthy();
+  expect(JSON.parse(saved!).draft.segments).toHaveLength(3);
+  await page.getByRole('button',{name:'Pausar guardado local',exact:true}).click();
+  await expect.poll(()=>page.evaluate(async()=>{
+    const locks=await navigator.locks.query();
+    return locks.held?.some(lock=>lock.name===window.editorRecoveryLockName)??false;
+  })).toBe(false);
+  expect(await page.evaluate(()=>window.dispatchEvent(new Event('app:before-version-reload',{cancelable:true})))).toBe(true);
+});
