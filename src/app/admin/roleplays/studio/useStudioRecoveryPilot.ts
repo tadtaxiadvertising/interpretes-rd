@@ -16,7 +16,8 @@ export function useStudioRecoveryPilot(options: Parameters<typeof useStudioLocal
   // A provider change cannot switch a live writer to another namespace.
   const [mode] = useState(() => requestedMode);
   const exclusive = Boolean(mode);
-  const recoveryStorageKey = mode === 'candidate' ? STUDIO_RECOVERY_CANDIDATE_KEY : STUDIO_RECOVERY_KEY;
+  const recoveryStorageKey: typeof STUDIO_RECOVERY_KEY | typeof STUDIO_RECOVERY_CANDIDATE_KEY =
+    mode === 'candidate' ? STUDIO_RECOVERY_CANDIDATE_KEY : STUDIO_RECOVERY_KEY;
   const [session] = useState(() => mode === 'candidate' ? createRecoveryCandidateSession() : createRecoveryLeaseSession());
   const [pending, setPending] = useState(false);
   const [notice, setNotice] = useState('');
