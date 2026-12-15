@@ -378,3 +378,38 @@ test('leased document lifecycle refuses resume after another tab updates a cache
     expect(await page.evaluate(k=>localStorage.getItem(k),key)).toBe(competing);
   } finally { await other.close(); }
 });
+
+
+test('lease-bound production receipts persist while owned and reject a later acquisition', async ({page,context})=>{
+  await page.goto('/recovery.html?exclusive=1');
+  await page.getByRole('button',{name:'Activar respaldo'}).click();
+  await expect(page.getByRole('status',{name:'Respaldo'})).toContainText('Respaldo local actualizado');
+  await page.getByRole('textbox',{name:'Título'}).fill('Proyecto de asignación');
+  await page.getByRole('button',{name:'Pausar respaldo'}).click();
+  await expect(page.getByRole('status',{name:'Respaldo'})).toContainText('respaldo actualizado');
+  await expect.poll(()=>page.evaluate(async()=>{
+    const state=await navigator.locks.query();
+    return state.held?.some(lock=>lock.name===window.recoveryLockName)??false;
+  })).toBe(false);
+  const other=await context.newPage();
+  try {
+    await other.goto('/recovery.html');
+    await other.waitForFunction(()=>Boolean(window.recoverySession));
+    expect(await page.evaluate(()=>window.recoverySession.begin())).toBe('acquired');
+    expect(await page.evaluate(()=>window.trackLeasedProduction('receipt-first','d3'.repeat(32)))).toBe(true);
+    expect(await other.evaluate(()=>window.recoverySession.begin())).toBe('busy');
+    expect(await page.evaluate(()=>window.advanceLeasedProduction('receipt-first','unconfirmed'))).toBe('saved');
+    expect(await page.evaluate(()=>window.advanceLeasedProduction('receipt-first','created'))).toBe('saved');
+    const confirmed=await page.evaluate(k=>localStorage.getItem(k),key);
+    expect(confirmed).toContain('Proyecto de asignación');
+    expect(confirmed).toContain('"status":"created"');
+    expect(await page.evaluate(()=>window.trackLeasedProduction('receipt-stale','d4'.repeat(32)))).toBe(true);
+    await page.evaluate(()=>window.recoverySession.stop());
+    expect(await page.evaluate(()=>window.recoverySession.begin())).toBe('acquired');
+    expect(await page.evaluate(()=>window.advanceLeasedProduction('receipt-stale','created'))).toBe('backup-changed');
+    expect(await other.evaluate(k=>localStorage.getItem(k),key)).toBe(confirmed);
+  } finally {
+    await page.evaluate(()=>window.recoverySession.stop());
+    await other.close();
+  }
+});

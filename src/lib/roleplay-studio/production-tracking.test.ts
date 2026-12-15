@@ -109,6 +109,44 @@ describe('advisory same-tab production tracking',()=>{
     expect(storage.get(STUDIO_RECOVERY_KEY)).toBe(raw);
     expect(setItem).not.toHaveBeenCalled();
   });
+  it('persists durable receipts exclusively through the supplied writer', () => {
+    const hash='ab'.repeat(32), key='d1'.repeat(32);
+    const raw=createStudioRecovery(300,hash,120,[{...turn,id:'a'}],new Set(),undefined,0);
+    let stored=raw;
+    const setItem=vi.fn();
+    vi.stubGlobal('localStorage',{getItem:()=>stored,setItem});
+    const commit=vi.fn((expected: string | null, replacement: string | null)=>{
+      expect(expected).toBe(stored);
+      stored=replacement!;
+      return {status:'saved' as const};
+    });
+    trackProductionTransfer('leased-receipt',key,raw,commit);
+    advanceProductionTransfer('leased-receipt','verified');
+    expect(commit).not.toHaveBeenCalled();
+    expect(advanceProductionTransfer('leased-receipt','unconfirmed')).toBe('saved');
+    expect(advanceProductionTransfer('leased-receipt','created')).toBe('saved');
+    expect(openStudioRecovery(stored,300,hash,120).production).toEqual([{key,status:'created'}]);
+    expect(commit).toHaveBeenCalledTimes(2);
+    expect(setItem).not.toHaveBeenCalled();
+  });
+
+  it('never falls back or re-arms a released writer for the same transfer', () => {
+    const hash='ab'.repeat(32), key='d2'.repeat(32);
+    const raw=createStudioRecovery(300,hash,120,[{...turn,id:'a'}],new Set(),undefined,0);
+    const setItem=vi.fn();
+    vi.stubGlobal('localStorage',{getItem:()=>raw,setItem});
+    const expired=vi.fn(()=>({status:'released' as const}));
+    const replacement=vi.fn(()=>({status:'saved' as const}));
+    trackProductionTransfer('released-receipt',key,raw,expired);
+    expect(advanceProductionTransfer('released-receipt','unconfirmed')).toBe('backup-changed');
+    trackProductionTransfer('released-receipt',key,raw,replacement);
+    expect(advanceProductionTransfer('released-receipt','created')).toBe('backup-changed');
+    expect(productionStatus(key)).toBe('created');
+    expect(expired).toHaveBeenCalledTimes(1);
+    expect(replacement).not.toHaveBeenCalled();
+    expect(setItem).not.toHaveBeenCalled();
+  });
+
   it('retains durable receipts across the expanded editorial capacity', () => {
     const receipts = Array.from({ length: STUDIO_MAX_EDITOR_SEGMENTS }, (_, index) => ({
       key: (index + 10000).toString(16).padStart(64, '0'),

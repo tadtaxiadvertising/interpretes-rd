@@ -15,6 +15,26 @@ function deferred<T>() {
 }
 
 describe('experimental recovery session lifecycle', () => {
+  it('scopes a captured writer to the exact acquisition, not a later session', async () => {
+    const old = fakeLease(), next = fakeLease();
+    const acquire = vi.fn<() => Promise<RecoveryLeaseResult>>()
+      .mockResolvedValueOnce({ status: 'acquired', lease: old })
+      .mockResolvedValueOnce({ status: 'acquired', lease: next });
+    const session = createRecoveryLeaseSession(acquire);
+    expect(session.captureCommit()).toBeNull();
+    expect(await session.begin()).toBe('acquired');
+    const writer = session.captureCommit()!;
+    expect(writer(null, 'original')).toEqual({status:'saved'});
+    await session.stop();
+    expect(writer('original', null)).toEqual({status:'released'});
+    expect(await session.begin()).toBe('acquired');
+    expect(writer('original', null)).toEqual({status:'released'});
+    expect(next.commit).not.toHaveBeenCalled();
+    expect(session.captureCommit()?.('original','next')).toEqual({status:'saved'});
+    expect(next.commit).toHaveBeenCalledExactlyOnceWith('original','next');
+    await session.stop();
+  });
+
   it('rejects repeated acquisition and writes while pending', async () => {
     const pending = deferred<RecoveryLeaseResult>();
     const lease = fakeLease();
