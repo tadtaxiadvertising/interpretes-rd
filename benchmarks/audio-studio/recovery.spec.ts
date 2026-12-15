@@ -609,3 +609,38 @@ test('a conventional writer changing a protected assignment backup revokes recei
     await other.evaluate(()=>window.recoverySession.stop());
   } finally { await other.close(); }
 });
+
+
+test('explicit isolated recovery import is independent of later conventional writes and deletion', async ({page,context})=>{
+  await page.goto('/recovery.html');
+  await page.waitForFunction(()=>typeof window.seedMigrationFixture==='function');
+  const original=await page.evaluate(()=>window.seedMigrationFixture());
+  const draft=JSON.parse(original).draft;
+  const source={size:draft.sourceSizeBytes,fingerprint:draft.sourceSampleSha256,duration:draft.sourceDurationSeconds};
+  const other=await context.newPage();
+  try {
+    await other.goto('/recovery.html');
+    await other.waitForFunction(()=>typeof window.importLegacyRecoveryCandidate==='function');
+    const attempts=await Promise.all([
+      page.evaluate(({original,source})=>window.importLegacyRecoveryCandidate(original,source),{original,source}),
+      other.evaluate(({original,source})=>window.importLegacyRecoveryCandidate(original,source),{original,source}),
+    ]);
+    expect(attempts.filter(result=>result.status==='copied')).toHaveLength(1);
+    expect(attempts.some(result=>result.status==='busy'||result.status==='occupied')).toBe(true);
+    const isolated=await page.evaluate(()=>localStorage.getItem(window.migrationCandidateKey));
+    expect(isolated).toBeTruthy();
+    expect(await page.evaluate(k=>localStorage.getItem(k),key)).toBe(original);
+    const changed=await other.evaluate(original=>{
+      const parsed=JSON.parse(original);
+      parsed.draft.segments[0].title='Edición desde versión anterior';
+      const next=JSON.stringify(parsed);
+      if(window.commitLegacyRecovery(original,next).status!=='saved')throw new Error('Legacy write failed');
+      return next;
+    },original);
+    expect(await page.evaluate(()=>localStorage.getItem(window.migrationCandidateKey))).toBe(isolated);
+    expect(await other.evaluate(({changed,source})=>window.importLegacyRecoveryCandidate(changed,source),{changed,source})).toEqual({status:'occupied'});
+    expect(await other.evaluate(changed=>window.commitLegacyRecovery(changed,null),changed)).toEqual({status:'saved'});
+    expect(await page.evaluate(k=>localStorage.getItem(k),key)).toBeNull();
+    expect(await page.evaluate(()=>localStorage.getItem(window.migrationCandidateKey))).toBe(isolated);
+  } finally { await other.close(); }
+});
