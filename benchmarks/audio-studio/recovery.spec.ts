@@ -574,3 +574,38 @@ test('a protected transfer expiring during verification cannot be accepted or cr
     await other.evaluate(()=>window.recoverySession.stop());
   } finally { await other.close(); }
 });
+
+
+test('a conventional writer changing a protected assignment backup revokes receipt persistence and releases the lock', async ({page,context})=>{
+  await page.goto('/recovery.html');
+  await page.waitForFunction(()=>typeof window.mountLeasedAssignment==='function');
+  await page.evaluate(()=>window.mountLeasedAssignment());
+  const navigation=page.getByRole('navigation',{name:'Etapas de asignación'});
+  await expect(navigation.getByText('Transferencia de Audio Studio verificada. Revisa los escenarios antes de crear.')).toBeVisible();
+  expect(await page.evaluate(()=>window.advanceLeasedProduction('synthetic-owned-form','unconfirmed'))).toBe('saved');
+  const original=await page.evaluate(k=>localStorage.getItem(k),key);
+  expect(original).toContain('"status":"unconfirmed"');
+  const other=await context.newPage();
+  try {
+    await other.goto('/recovery.html');
+    await other.waitForFunction(()=>Boolean(window.recoverySession));
+    expect(await other.evaluate(()=>window.recoverySession.begin())).toBe('busy');
+    const updated=await other.evaluate(({key,original})=>{
+      const draft=JSON.parse(original!);
+      draft.draft.segments[0].title='Edición convencional posterior';
+      const next=JSON.stringify(draft);
+      if(window.commitLegacyRecovery(original,next).status!=='saved')throw new Error('Conventional write failed');
+      return localStorage.getItem(key);
+    },{key,original});
+    expect(updated).toContain('Edición convencional posterior');
+    await expect(page.getByText('No se pudo actualizar el respaldo local del intento de producción.',{exact:false})).toBeVisible();
+    await expect.poll(()=>other.evaluate(async()=>{
+      const state=await navigator.locks.query();
+      return state.held?.some(lock=>lock.name===window.recoveryLockName)??false;
+    })).toBe(false);
+    expect(await other.evaluate(()=>window.recoverySession.begin())).toBe('acquired');
+    expect(await page.evaluate(()=>window.advanceLeasedProduction('synthetic-owned-form','created'))).toBe('backup-changed');
+    expect(await other.evaluate(k=>localStorage.getItem(k),key)).toBe(updated);
+    await other.evaluate(()=>window.recoverySession.stop());
+  } finally { await other.close(); }
+});
