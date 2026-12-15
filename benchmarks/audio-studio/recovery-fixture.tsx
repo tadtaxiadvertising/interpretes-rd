@@ -63,19 +63,50 @@ const initial: StudioIntervention[] = [
   {id:'b',title:'Hispanohablante',start:3,end:5,scriptPrompt:'',responseLimit:60,speakerRole:'patient',language:'es'},
 ];
 const token='synthetic-transfer';
+// Opt-in only for the synthetic benchmark. Never used by the real editor.
+const exclusiveAutosave = new URLSearchParams(window.location.search).get('exclusive') === '1';
+const autosaveSession = createRecoveryLeaseSession();
+function leasedCommit(expected: string | null, replacement: string | null) {
+  const result = autosaveSession.commit(expected, replacement);
+  if (result.status === 'released') throw new Error('La reserva de respaldo ya no está activa.');
+  return result;
+}
+function releaseAutosave() { void autosaveSession.stop().catch(console.error); }
 function Fixture() {
   const [turns,setTurns]=useState(initial);
   const [confirmed,setConfirmed]=useState<ReadonlySet<string>>(new Set());
   const [report,setReport]=useState('');
   const [busy,setBusy]=useState(false);
+  const [leasePending,setLeasePending]=useState(false);
+  const [leaseNotice,setLeaseNotice]=useState('');
+  const leaseRequest=useRef(false);
   const activeAudioFile=useRef<File|null>(source), editorRevision=useRef(0),editorialMetadataRevision=useRef(0),player=useRef<HTMLMediaElement|null>(null);
   const recovery=useStudioLocalRecovery({audio:source,duration:10,segments:turns,
     excludedTurns:[],confirmedIds:confirmed,workspaceTurnId:'a',activeProductionKeys:null,
     activeAudioFile,editorRevision,editorialMetadataRevision,player,disabled:busy,hasActiveEditorWork:false,
+    ...(exclusiveAutosave ? {commitSnapshot:leasedCommit,afterPageHide:releaseAutosave} : {}),
     onRestore:saved=>{
       const restored=saved.segments.map((turn,index)=>({...turn,id:initial[index].id}));
       setTurns(restored);setConfirmed(new Set(restored.filter((_,index)=>saved.confirmed.has(index)).map(turn=>turn.id)));
     }});
+  async function withLease(operation: () => boolean | undefined | Promise<boolean | undefined>) {
+    if (!exclusiveAutosave) { await operation(); return; }
+    if (leaseRequest.current) return;
+    leaseRequest.current=true;
+    setLeasePending(true);setLeaseNotice('');
+    try {
+      const status=await autosaveSession.begin();
+      if(status!=='acquired') { setLeaseNotice('Reserva no disponible: '+status); return; }
+      if(!await operation()) await autosaveSession.stop();
+    } catch(cause) {
+      await autosaveSession.stop().catch(console.error);
+      setLeaseNotice('No se pudo activar la reserva: '+String(cause));
+    } finally { leaseRequest.current=false;setLeasePending(false); }
+  }
+  async function pause() {
+    recovery.pauseRecovery();
+    if(exclusiveAutosave) await autosaveSession.stop().catch(console.error);
+  }
   async function prepare() {
     setBusy(true);setReport('');
     const controller=new AbortController();
@@ -107,10 +138,11 @@ function Fixture() {
     <button onClick={()=>{editorialMetadataRevision.current++;setConfirmed(new Set(turns.map(t=>t.id)));}}>Confirmar cortes sintéticos</button>
     <p role="status" aria-label="Confirmaciones">{confirmed.size}/{turns.length}</p>
     <p role="status" aria-label="Respaldo">{recovery.recoveryStatus}</p>
-    {!recovery.recoveryEnabled&&!recovery.recoveryAvailable&&<button disabled={busy||recovery.recoveryVerifying} onClick={()=>void recovery.startRecovery(false)}>Activar respaldo</button>}
-    {!recovery.recoveryEnabled&&recovery.recoveryAvailable&&<button disabled={busy||recovery.recoveryVerifying} onClick={()=>void recovery.startRecovery(true)}>Recuperar respaldo</button>}
-    {recovery.recoveryEnabled&&<><button onClick={recovery.pauseRecovery}>Pausar respaldo</button><button onClick={()=>recovery.flushRecovery.current?.()}>Actualizar respaldo</button></>}
-    {recovery.canResumeRecovery&&<button disabled={busy||recovery.recoveryVerifying} onClick={recovery.resumeRecovery}>Reanudar respaldo</button>}
+    {exclusiveAutosave&&<p role="status" aria-label="Reserva experimental">{leaseNotice}</p>}
+    {!recovery.recoveryEnabled&&!recovery.recoveryAvailable&&<button disabled={busy||leasePending||recovery.recoveryVerifying} onClick={()=>void withLease(()=>recovery.startRecovery(false))}>Activar respaldo</button>}
+    {!recovery.recoveryEnabled&&recovery.recoveryAvailable&&<button disabled={busy||leasePending||recovery.recoveryVerifying} onClick={()=>void withLease(()=>recovery.startRecovery(true))}>Recuperar respaldo</button>}
+    {recovery.recoveryEnabled&&<><button onClick={()=>void pause()}>Pausar respaldo</button><button onClick={()=>recovery.flushRecovery.current?.()}>Actualizar respaldo</button></>}
+    {recovery.canResumeRecovery&&<button disabled={busy||leasePending||recovery.recoveryVerifying} onClick={()=>void withLease(recovery.resumeRecovery)}>Reanudar respaldo</button>}
     <button disabled={busy||confirmed.size!==turns.length} onClick={()=>void prepare()}>Preparar y verificar WAV</button>
     <output aria-label="Informe">{report}</output>
     <span hidden>{STUDIO_RECOVERY_KEY}</span>

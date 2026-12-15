@@ -25,6 +25,9 @@ type Options = {
   disabled: boolean;
   hasActiveEditorWork: boolean;
   onRestore: (saved: RestoredStudioRecovery) => void;
+  // Isolated experiment only. Production callers keep the existing writer.
+  commitSnapshot?: typeof commitRecoverySnapshot;
+  afterPageHide?: () => void;
 };
 
 /** Owns only the opt-in local backup lifecycle. Applying restored editor
@@ -32,6 +35,7 @@ type Options = {
 export function useStudioLocalRecovery({
   audio,duration,segments,excludedTurns,confirmedIds,workspaceTurnId,editorialTopic,activeProductionKeys,
   activeAudioFile,editorRevision,editorialMetadataRevision,player,disabled,hasActiveEditorWork,onRestore,
+  commitSnapshot = commitRecoverySnapshot, afterPageHide,
 }: Options) {
   const [recoveryEnabled, setRecoveryEnabled] = useState(false);
   const [recoveryAvailable, setRecoveryAvailable] = useState(false);
@@ -111,6 +115,7 @@ export function useStudioLocalRecovery({
       setRecoveryFingerprint({ file: source, hash });
       setRecoveryEnabled(true);
       setRecoveryStatus(restore ? 'Respaldo recuperado.' : 'Guardado local activado.');
+      return true;
     } catch (cause) {
       if (operation === recoveryOperation.current) setRecoveryStatus(cause instanceof Error ? cause.message : 'No fue posible verificar el respaldo.');
     } finally {
@@ -140,6 +145,7 @@ export function useStudioLocalRecovery({
       }
       setRecoveryEnabled(true);
       setRecoveryStatus('Guardado local reanudado. Se conservan las ediciones actuales.');
+      return true;
     } catch {
       setRecoveryStatus('No se pudo reanudar el guardado local. Conserva tu proyecto JSON antes de salir.');
     }
@@ -167,7 +173,7 @@ export function useStudioLocalRecovery({
       setRecoveryVerifying(false);
       setRecoveryEnabled(false);
       setRecoveryFingerprint(null);
-      const result = commitRecoverySnapshot(raw, null);
+      const result = commitSnapshot(raw, null);
       if (result.status === 'changed') {
         recoveryExpected.current = null;
         recoveryReceipts.current = [];
@@ -205,7 +211,7 @@ export function useStudioLocalRecovery({
           confirmedIds, workspaceTurnId, player.current?.currentTime ?? 0, excludedTurns.map(entry => entry.turn), receipts, editorialTopic);
         // Serializing a large draft can take time. Check again immediately
         // before committing, without retrying over another tab's changes.
-        const result = commitRecoverySnapshot(recoveryExpected.current, raw);
+        const result = commitSnapshot(recoveryExpected.current, raw);
         if (result.status === 'changed') {
           stopIfBackupChanged(result.current);
           return;
@@ -234,16 +240,20 @@ export function useStudioLocalRecovery({
       }
     };
     document.addEventListener('visibilitychange', flush);
-    window.addEventListener('pagehide', write);
+    const onPageHide = () => {
+      try { write(); }
+      finally { afterPageHide?.(); }
+    };
+    window.addEventListener('pagehide', onPageHide);
     window.addEventListener('storage', onStorage);
     return () => {
       if (flushRecovery.current === write) flushRecovery.current = null;
       window.clearTimeout(timer);
       document.removeEventListener('visibilitychange', flush);
-      window.removeEventListener('pagehide', write);
+      window.removeEventListener('pagehide', onPageHide);
       window.removeEventListener('storage', onStorage);
     };
-  }, [recoveryEnabled, recoveryFingerprint, audio, duration, segments, confirmedIds, workspaceTurnId, excludedTurns, editorialTopic, activeProductionKeys, activeAudioFile, player]);
+  }, [recoveryEnabled, recoveryFingerprint, audio, duration, segments, confirmedIds, workspaceTurnId, excludedTurns, editorialTopic, activeProductionKeys, activeAudioFile, player, commitSnapshot, afterPageHide]);
 
   return {
     recoveryEnabled,recoveryAvailable,recoveryStatus,resetRecoveryForSource,
