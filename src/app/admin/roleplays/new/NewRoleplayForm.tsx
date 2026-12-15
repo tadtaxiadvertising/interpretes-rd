@@ -13,13 +13,12 @@ import { ROLEPLAY_MAX_SCENARIOS, ROLEPLAY_RESPONSE_MAX_DURATION_SEC } from '@/li
 import { prepareRoleplayManifestImport } from '@/lib/roleplay-manifest-import';
 import { inspectRoleplayAdminAudioDraft } from '@/lib/roleplay/browser-audio-preflight';
 import { extractStudioZip } from '@/lib/roleplay-studio/zip';
-import { advanceProductionTransfer, productionStatusForTransfer, protectedProductionBackupMatches } from '@/lib/roleplay-studio/production-tracking';
+import { advanceProductionTransfer, productionStatusForTransfer, protectedProductionBackupMatches, productionRecoveryStorageKey } from '@/lib/roleplay-studio/production-tracking';
 import { confirmRoleplayCreationRetry } from '@/lib/roleplay/creation-retry-guard';
 import { formatCreationRecoveryReference, isConfirmedRoleplaySessionId, parseCreationRecoveryReference, recoverSingleRoleplayCreation, type SingleCreationRecovery } from '@/lib/roleplay/creation-receipt-browser';
 import { peekStudioHandoff, peekLocalWavHandoff, clearStudioHandoff, peekStudioHandoffTopic, captureStudioRecoveryClaim, captureStudioRecoveryDiscard, type StudioTopicSelection } from '@/lib/roleplay-studio/assignment-handoff';
 import PublishedRoleplayTopic from './PublishedRoleplayTopic';
 import type { RecoveryLease } from '@/lib/roleplay-studio/recovery-storage-exclusive';
-import { STUDIO_RECOVERY_KEY } from '@/lib/roleplay-studio/recovery';
 import { ROLEPLAY_TOPICS } from '@/lib/roleplay-library-topics';
 import { extractExternalStudioZip } from '@/lib/roleplay-studio/external-zip';
 import DirectReservationObservationSummary from '@/components/admin/DirectReservationObservationSummary';
@@ -230,7 +229,7 @@ export default function NewRoleplayForm({ interpreters, candidates, initialCandi
     };
     const onStorage = (event: StorageEvent) => {
       const owned = ownedRecovery.current;
-      if (!owned || (event.key !== null && event.key !== STUDIO_RECOVERY_KEY)) return;
+      if (!owned || (event.key !== null && event.key !== productionRecoveryStorageKey(owned.token))) return;
       // Read the current snapshot, not a possibly queued older event.
       if (protectedProductionBackupMatches(owned.token)) return;
       releaseOwnedRecovery();
