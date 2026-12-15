@@ -544,3 +544,33 @@ test('editing a verified assignment releases its reservation without crediting t
     await other.evaluate(()=>window.recoverySession.stop());
   } finally { await other.close(); }
 });
+
+
+test('a protected transfer expiring during verification cannot be accepted or credited', async ({page,context})=>{
+  await page.goto('/recovery.html');
+  await page.waitForFunction(()=>typeof window.mountLeasedAssignment==='function');
+  await page.evaluate(()=>window.mountLeasedAssignment(false,true));
+  await page.waitForFunction(()=>typeof window.finishLeasedVerification==='function');
+  const backup=await page.evaluate(k=>localStorage.getItem(k),key);
+  expect(backup).toContain('Cliente');
+  const now=await page.evaluate(()=>Date.now());
+  await page.clock.setFixedTime(now+300001);
+  await page.evaluate(()=>window.finishLeasedVerification?.());
+  await expect(page.getByText('La reserva exclusiva caducó o fue sustituida durante la verificación.',{exact:false})).toBeVisible();
+  await expect(page.getByRole('region',{name:'Recuperación de transferencia de Audio Studio'})).toBeVisible();
+  await expect(page.getByText('Paquete de Audio Studio verificado.',{exact:false})).toHaveCount(0);
+  await expect(page.getByRole('region',{name:'Resumen de asignación'})).toContainText('0 de 1');
+  const other=await context.newPage();
+  try {
+    await other.goto('/recovery.html');
+    await other.waitForFunction(()=>Boolean(window.recoverySession));
+    await expect.poll(()=>other.evaluate(async()=>{
+      const state=await navigator.locks.query();
+      return state.held?.some(lock=>lock.name===window.recoveryLockName)??false;
+    })).toBe(false);
+    expect(await other.evaluate(()=>window.recoverySession.begin())).toBe('acquired');
+    expect(await page.evaluate(()=>window.advanceLeasedProduction('synthetic-owned-form','created'))).toBe('backup-changed');
+    expect(await other.evaluate(k=>localStorage.getItem(k),key)).toBe(backup);
+    await other.evaluate(()=>window.recoverySession.stop());
+  } finally { await other.close(); }
+});
