@@ -3249,7 +3249,7 @@ export default function RoleplayStudioPage() {
           </div>
           {recoveryStatus && <p role="status" aria-label="Estado del respaldo local" className="text-xs text-[var(--text-secondary)]">{recoveryStatus}</p>}
           {recoveryStorageKey === STUDIO_RECOVERY_CANDIDATE_KEY && <StudioRecoveryMigrationPanel audio={audio} duration={duration}
-            disabled={recoveryBlocked || recoveryVerifying || recoveryEnabled} onCopied={refreshRecoveryAvailability}/>}
+            disabled={recoveryBlocked || recoveryVerifying || recoveryEnabled} candidateAvailable={recoveryAvailable} onCopied={refreshRecoveryAvailability}/>}
         </div>
         {/* Keep the provider panel available before a source is selected. */}
         <HappyScribeLibraryPanel key={happyScribeFilterEpoch}
