@@ -1,12 +1,13 @@
 import { useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import '@/app/globals.css';
+import NewRoleplayForm from '@/app/admin/roleplays/new/NewRoleplayForm';
 import { useStudioLocalRecovery } from '@/app/admin/roleplays/studio/useStudioLocalRecovery';
 import type { StudioIntervention } from '@/app/admin/roleplays/studio/StudioInterventionCard';
 import { planLocalWavParts, prepareLocalWavAssignment } from '@/lib/roleplay-studio/local-wav-assignment';
-import { stageLocalWavHandoff, peekLocalWavHandoff, clearStudioHandoff } from '@/lib/roleplay-studio/assignment-handoff';
+import { stageLocalWavHandoff, peekLocalWavHandoff, clearStudioHandoff, attachStudioRecoveryLease } from '@/lib/roleplay-studio/assignment-handoff';
 import { prepareRoleplayManifestImport } from '@/lib/roleplay-manifest-import';
-import { STUDIO_RECOVERY_KEY } from '@/lib/roleplay-studio/recovery';
+import { STUDIO_RECOVERY_KEY, createStudioRecovery } from '@/lib/roleplay-studio/recovery';
 import { createRecoveryLeaseSession } from '@/lib/roleplay-studio/recovery-lease-session';
 import { advanceProductionTransfer, trackProductionTransfer } from '@/lib/roleplay-studio/production-tracking';
 import { acquireRecoveryLease, commitRecoverySnapshotExclusive, STUDIO_RECOVERY_LOCK, type RecoveryLease } from '@/lib/roleplay-studio/recovery-storage-exclusive';
@@ -20,6 +21,8 @@ declare global {
     advanceLeasedProduction: typeof advanceProductionTransfer;
     handoffLeasedProduction: (token: string, key: string) => boolean;
     releaseLeasedRecipient: () => Promise<void>;
+    mountLeasedAssignment: () => Promise<void>;
+    leaveLeasedAssignment: () => void;
     beginRecoveryLease: (unsupported?: boolean) => Promise<'acquired' | 'busy' | 'unsupported' | 'cancelled'>;
     cancelRecoveryLease: () => void;
     commitLeasedRecovery: RecoveryLease['commit'];
@@ -219,4 +222,30 @@ function Fixture() {
     <span hidden>{STUDIO_RECOVERY_KEY}</span>
   </main>;
 }
-createRoot(document.getElementById('root')!).render(<Fixture/>);
+const root=createRoot(document.getElementById('root')!);
+root.render(<Fixture/>);
+// Synthetic media and actual receiving component; no production API call.
+window.mountLeasedAssignment=async()=>{
+  const assignmentToken='synthetic-owned-form';
+  const hash='ab'.repeat(32), productionKey='d7'.repeat(32);
+  const raw=createStudioRecovery(originalSource.size,hash,10,initial,new Set(),undefined,0);
+  const parts=await planLocalWavParts(originalSource,initial,new AbortController().signal);
+  const files=await prepareLocalWavAssignment(originalSource,parts[0].turns,new AbortController().signal);
+  if(await recoverySession.begin()!=='acquired') throw new Error('Cannot acquire fixture lock');
+  let lease: RecoveryLease | null=null;
+  try {
+    if(recoverySession.commit(null,raw).status!=='saved') throw new Error('Unexpected existing fixture backup');
+    stageLocalWavHandoff(assignmentToken,files);
+    lease=recoverySession.handoff();
+    if(!lease||!attachStudioRecoveryLease(assignmentToken,lease)) throw new Error('Cannot attach fixture lease');
+    trackProductionTransfer(assignmentToken,productionKey,raw,lease.commit);
+    root.render(<NewRoleplayForm studioTransfer={assignmentToken} preferGuidedStudioTransfer
+      interpreters={[{id:101,name:'Intérprete de prueba',status:'Activo'}]} candidates={[]}/>);
+  } catch(error) {
+    clearStudioHandoff(assignmentToken);
+    await lease?.release();
+    await recoverySession.stop();
+    throw error;
+  }
+};
+window.leaveLeasedAssignment=()=>root.render(<Fixture/>);
