@@ -62,6 +62,32 @@ export function useStudioLocalRecovery({
     };
   }, []);
 
+  // Experimental lease lifecycle: a cached document can return without
+  // remounting. Flush while ownership is valid, then invalidate synchronously
+  // even if the React state update is deferred. Resume requires explicit
+  // acquisition by the caller. Also cancel pending verification on exit.
+  useEffect(() => {
+    if (!afterPageHide) return;
+    const suspend = () => {
+      const writer = flushRecovery.current;
+      const verifying = recoveryVerification.current !== null;
+      try {
+        const saved = writer?.();
+        if (saved) setRecoveryStatus('Guardado pausado al salir; se conserva el respaldo actualizado. Reanúdalo antes de continuar.');
+        else if (verifying) setRecoveryStatus('Verificación cancelada al salir. Inténtalo de nuevo.');
+      } finally {
+        recoveryOperation.current += 1;
+        recoveryVerification.current = null;
+        flushRecovery.current = null;
+        setRecoveryVerifying(false);
+        setRecoveryEnabled(false);
+        afterPageHide();
+      }
+    };
+    window.addEventListener('pagehide', suspend);
+    return () => window.removeEventListener('pagehide', suspend);
+  }, [afterPageHide]);
+
   // A competing editor operation invalidates the consent snapshot even if
   // it finishes before the pending fingerprint. Never apply that old restore.
   useLayoutEffect(() => {
@@ -245,17 +271,15 @@ export function useStudioLocalRecovery({
       }
     };
     document.addEventListener('visibilitychange', flush);
-    const onPageHide = () => {
-      try { write(); }
-      finally { afterPageHide?.(); }
-    };
-    window.addEventListener('pagehide', onPageHide);
+    // The leased lifecycle above owns the ordered flush and release.
+    // Keep the original pagehide writer for all existing callers.
+    if (!afterPageHide) window.addEventListener('pagehide', write);
     window.addEventListener('storage', onStorage);
     return () => {
       if (flushRecovery.current === write) flushRecovery.current = null;
       window.clearTimeout(timer);
       document.removeEventListener('visibilitychange', flush);
-      window.removeEventListener('pagehide', onPageHide);
+      if (!afterPageHide) window.removeEventListener('pagehide', write);
       window.removeEventListener('storage', onStorage);
     };
   }, [recoveryEnabled, recoveryFingerprint, audio, duration, segments, confirmedIds, workspaceTurnId, excludedTurns, editorialTopic, activeProductionKeys, activeAudioFile, player, commitSnapshot, afterPageHide]);

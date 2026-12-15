@@ -72,7 +72,11 @@ function leasedCommit(expected: string | null, replacement: string | null) {
   if (result.status === 'released') throw new Error('La reserva de respaldo ya no está activa.');
   return result;
 }
-function releaseAutosave() { void autosaveSession.stop().catch(console.error); }
+let autosavePageEpoch = 0;
+function releaseAutosave() {
+  autosavePageEpoch++;
+  void autosaveSession.stop().catch(console.error);
+}
 function Fixture() {
   const [source,setSource]=useState(originalSource);
   const [turns,setTurns]=useState(initial);
@@ -95,11 +99,14 @@ function Fixture() {
     if (!exclusiveAutosave) { await operation(); return; }
     if (leaseRequest.current) return;
     leaseRequest.current=true;
+    const epoch=autosavePageEpoch;
     setLeasePending(true);setLeaseNotice('');
     try {
       const status=await autosaveSession.begin();
+      if(epoch!==autosavePageEpoch) { await autosaveSession.stop(); return; }
       if(status!=='acquired') { setLeaseNotice('Reserva no disponible: '+status); return; }
-      if(!await operation()) await autosaveSession.stop();
+      const keep=await operation();
+      if(!keep||epoch!==autosavePageEpoch) await autosaveSession.stop();
     } catch(cause) {
       await autosaveSession.stop().catch(console.error);
       setLeaseNotice('No se pudo activar la reserva: '+String(cause));
