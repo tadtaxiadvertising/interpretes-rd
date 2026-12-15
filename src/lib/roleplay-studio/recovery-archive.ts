@@ -45,3 +45,21 @@ export async function removeReviewedRecoveryCandidate(
     return commitRecoverySlot(STUDIO_RECOVERY_CANDIDATE_KEY,reviewed,null).status==='saved'?'saved':'changed';
   });
 }
+
+
+/** Explicit privacy-only removal. Unlike normal archive-backed removal, this
+ * permits incompatible or damaged data and does not require the original audio.
+ * The caller must obtain separate irreversible-loss consent for these bytes.
+ * No raw data is exported, interpreted, or logged. Never mutate V1. */
+export async function removeRecoveryCandidateForPrivacy(
+  reviewed: string,
+  stillCurrent: () => boolean,
+  locks: LockManager | null = typeof navigator !== 'undefined' ? navigator.locks ?? null : null,
+): Promise<Result> {
+  if(!locks)return 'unsupported';
+  return locks.request(STUDIO_RECOVERY_CANDIDATE_LOCK,{mode:'exclusive',ifAvailable:true},(lock):Result=>{
+    if(!lock)return 'busy';
+    if(!stillCurrent())return 'cancelled';
+    return commitRecoverySlot(STUDIO_RECOVERY_CANDIDATE_KEY,reviewed,null).status==='saved'?'saved':'changed';
+  });
+}

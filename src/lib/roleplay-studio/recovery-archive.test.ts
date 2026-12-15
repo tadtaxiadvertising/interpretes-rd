@@ -2,7 +2,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createStudioRecovery, STUDIO_RECOVERY_KEY } from './recovery';
 import { STUDIO_RECOVERY_CANDIDATE_KEY, STUDIO_RECOVERY_CANDIDATE_LOCK } from './recovery-migration-candidate';
-import { removeReviewedRecoveryCandidate, restoreRecoveryArchive } from './recovery-archive';
+import { removeReviewedRecoveryCandidate, removeRecoveryCandidateForPrivacy, restoreRecoveryArchive } from './recovery-archive';
 const source={size:300,fingerprint:'ab'.repeat(32),duration:10};
 const turn={id:'a',title:'Consulta',start:0,end:1,scriptPrompt:'Interpreta',responseLimit:120,speakerRole:'doctor' as const,language:'en' as const};
 const raw=createStudioRecovery(source.size,source.fingerprint,source.duration,[turn],new Set(['a']),'a',0,[],[{key:'fa'.repeat(32),status:'created'}]);
@@ -39,5 +39,25 @@ describe('portable isolated recovery archive',()=>{
     expect(await removeReviewedRecoveryCandidate(raw,source,raw,()=>false,locks().manager)).toBe('cancelled');
     expect(await restoreRecoveryArchive(raw,{...source,fingerprint:'cd'.repeat(32)},()=>true,locks().manager)).toBe('invalid');
     expect(localStorage.getItem(STUDIO_RECOVERY_CANDIDATE_KEY)).toBe(raw);
+  });
+});
+
+describe('exceptional privacy removal',()=>{
+  it('removes malformed or empty data without parsing it or requiring audio, preserving V1',async()=>{
+    localStorage.setItem(STUDIO_RECOVERY_KEY,'legacy');
+    for(const raw of ['{damaged','']){
+      localStorage.setItem(STUDIO_RECOVERY_CANDIDATE_KEY,raw);
+      expect(await removeRecoveryCandidateForPrivacy(raw,()=>true,locks().manager)).toBe('saved');
+      expect(localStorage.getItem(STUDIO_RECOVERY_CANDIDATE_KEY)).toBeNull();
+      expect(localStorage.getItem(STUDIO_RECOVERY_KEY)).toBe('legacy');
+    }
+  });
+  it('rejects a replaced snapshot, stale consent, contention and unsupported locks',async()=>{
+    localStorage.setItem(STUDIO_RECOVERY_CANDIDATE_KEY,other);
+    expect(await removeRecoveryCandidateForPrivacy(raw,()=>true,locks().manager)).toBe('changed');
+    expect(await removeRecoveryCandidateForPrivacy(other,()=>false,locks().manager)).toBe('cancelled');
+    expect(await removeRecoveryCandidateForPrivacy(other,()=>true,locks(false).manager)).toBe('busy');
+    expect(await removeRecoveryCandidateForPrivacy(other,()=>true,null)).toBe('unsupported');
+    expect(localStorage.getItem(STUDIO_RECOVERY_CANDIDATE_KEY)).toBe(other);
   });
 });
