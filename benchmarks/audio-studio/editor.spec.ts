@@ -1092,3 +1092,53 @@ test('explicit candidate migration reviews the original recording and restores o
     expect(await page.evaluate(key=>localStorage.getItem(key),legacyKey)).toBe(original);
   }finally{await legacy.close();}
 });
+
+
+test('privacy removal without original audio requires fresh consent and preserves V1',async({page,context})=>{
+  const legacyKey='interpretes-rd:audio-studio:recovery:v1';
+  const candidateKey='interpretes-rd:audio-studio:recovery:isolated-v2';
+  await context.route('**/*',route=>{
+    const url=new URL(route.request().url());
+    return url.origin==='http://127.0.0.1:4178'&&!url.pathname.startsWith('/api/')?route.continue():route.abort();
+  });
+  await page.addInitScript(({legacyKey,candidateKey})=>{
+    localStorage.setItem(legacyKey,'legacy-preserved');
+    localStorage.setItem(candidateKey,'{damaged');
+  },{legacyKey,candidateKey});
+  await page.setViewportSize({width:390,height:844});
+  await page.goto('/editor.html?exclusive=candidate');
+  const panel=page.getByRole('region',{name:'Archivo de recuperación protegido'});
+  const status=panel.getByRole('status',{name:'Estado del archivo de recuperación'});
+  await expect(panel.getByRole('button',{name:'Revisar respaldo protegido'})).toBeDisabled();
+  await panel.getByText('Eliminación excepcional por privacidad',{exact:true}).click();
+  const review=panel.getByRole('button',{name:'Revisar eliminación por privacidad'});
+  const consent=panel.getByRole('checkbox',{name:'Entiendo que puedo perder definitivamente el respaldo V2 sin una copia recuperable.'});
+  const remove=panel.getByRole('button',{name:'Eliminar V2 sin copia verificada'});
+  await review.click();
+  await expect(remove).toBeDisabled();
+  await consent.check();
+  page.once('dialog',dialog=>dialog.dismiss());
+  await remove.click();
+  expect(await page.evaluate(key=>localStorage.getItem(key),candidateKey)).toBe('{damaged');
+  const other=await context.newPage();
+  try{
+    await other.goto('/recovery.html');
+    await other.evaluate(key=>localStorage.setItem(key,'{new-damaged'),candidateKey);
+    await expect(remove).toHaveCount(0);
+    await review.click();
+    await expect(consent).not.toBeChecked();
+    await consent.check();
+    await other.waitForFunction(()=>Boolean(window.candidateSession));
+    expect(await other.evaluate(()=>window.candidateSession.begin())).toBe('acquired');
+    page.once('dialog',dialog=>dialog.accept());
+    await remove.click();
+    await expect(status).toContainText('Otra pestaña utiliza');
+    expect(await page.evaluate(key=>localStorage.getItem(key),candidateKey)).toBe('{new-damaged');
+    await other.evaluate(()=>window.candidateSession.stop());
+    page.once('dialog',dialog=>dialog.accept());
+    await remove.click();
+    await expect(status).toContainText('Respaldo protegido eliminado por privacidad.');
+    expect(await page.evaluate(key=>localStorage.getItem(key),candidateKey)).toBeNull();
+    expect(await page.evaluate(key=>localStorage.getItem(key),legacyKey)).toBe('legacy-preserved');
+  }finally{await other.close();}
+});
