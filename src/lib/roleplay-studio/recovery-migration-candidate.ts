@@ -5,11 +5,23 @@ import { STUDIO_RECOVERY_KEY, createStudioRecovery, openStudioRecovery } from '.
 export const STUDIO_RECOVERY_CANDIDATE_KEY = 'interpretes-rd:audio-studio:recovery:isolated-v2';
 export const STUDIO_RECOVERY_CANDIDATE_LOCK = STUDIO_RECOVERY_CANDIDATE_KEY + ':exclusive';
 
-type SourceIdentity = { size: number; fingerprint: string; duration: number };
+export type SourceIdentity = { size: number; fingerprint: string; duration: number };
 type MigrationResult =
   | { status: 'copied' }
   | { status: 'occupied' | 'legacy-changed' | 'invalid' | 'busy' | 'unsupported' };
 type StorageAccess = Pick<Storage, 'getItem' | 'setItem'>;
+
+/** Rebuild portable recovery data from validated fields only. */
+export function normalizeRecoveryCandidate(raw: string, source: SourceIdentity): string {
+  const restored = openStudioRecovery(raw, source.size, source.fingerprint, source.duration);
+  // Rebuild from allowlisted validated fields; never duplicate unknown
+  // properties from a legacy envelope into a second storage namespace.
+  const turns = restored.segments.map((turn, index) => ({ ...turn, id: String(index) }));
+  const confirmed = new Set([...restored.confirmed].map(String));
+  return createStudioRecovery(source.size, source.fingerprint, source.duration,
+    turns, confirmed, turns[restored.active]?.id, restored.playhead,
+    restored.excluded, restored.production, restored.editorialTopic ?? undefined);
+}
 
 /**
  * Explicit import prototype. The caller must obtain consent for the exact
@@ -26,14 +38,7 @@ export async function importLegacyRecoveryCandidate(
   if (!locks) return { status: 'unsupported' };
   let candidate: string;
   try {
-    const restored = openStudioRecovery(reviewedLegacy, source.size, source.fingerprint, source.duration);
-    // Rebuild from allowlisted validated fields; never duplicate unknown
-    // properties from a legacy envelope into a second storage namespace.
-    const turns = restored.segments.map((turn, index) => ({ ...turn, id: String(index) }));
-    const confirmed = new Set([...restored.confirmed].map(String));
-    candidate = createStudioRecovery(source.size, source.fingerprint, source.duration,
-      turns, confirmed, turns[restored.active]?.id, restored.playhead,
-      restored.excluded, restored.production, restored.editorialTopic ?? undefined);
+    candidate = normalizeRecoveryCandidate(reviewedLegacy, source);
   } catch {
     return { status: 'invalid' };
   }

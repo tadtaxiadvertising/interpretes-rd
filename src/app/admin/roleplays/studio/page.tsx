@@ -25,6 +25,7 @@ import { restoreExcludedIssue, STUDIO_MAX_EXCLUDED_TURNS } from '@/lib/roleplay-
 import type { RestoredStudioRecovery } from './useStudioLocalRecovery';
 import { useStudioRecoveryPilot } from './useStudioRecoveryPilot';
 import StudioRecoveryMigrationPanel from './StudioRecoveryMigrationPanel';
+import StudioRecoveryArchivePanel from './StudioRecoveryArchivePanel';
 import { STUDIO_RECOVERY_CANDIDATE_KEY } from '@/lib/roleplay-studio/recovery-migration-candidate';
 import { studioReviewIssue, nextUnconfirmedTurn, inspectStudioReview, studioTurnFieldValidity, type StudioReviewCode, adjacentPendingTurn, studioTurnsOverlap } from '@/lib/roleplay-studio/quick-review';
 import { sourceSpeakerGroup, propagateSpeakerProfile, summarizeSourceSpeakerGroups, inspectSpeakerProfilePropagation } from '@/lib/roleplay-studio/speaker-groups';
@@ -3244,12 +3245,14 @@ export default function RoleplayStudioPage() {
               onClick={() => void startRecovery(true)} className="theme-action-primary rounded-lg px-3 py-2 text-xs font-semibold">Recuperar respaldo local</button>}
             {recoveryEnabled && <button type="button" onClick={pauseRecovery}
               className="theme-action-secondary rounded-lg px-3 py-2 text-xs font-semibold">Pausar guardado local</button>}
-            {(recoveryAvailable || recoveryEnabled) && <button type="button" onClick={clearRecovery}
+            {recoveryStorageKey !== STUDIO_RECOVERY_CANDIDATE_KEY && (recoveryAvailable || recoveryEnabled) && <button type="button" onClick={clearRecovery}
               className="rounded-lg border border-[var(--border)] px-3 py-2 text-xs text-[var(--theme-danger)]">Eliminar respaldo local</button>}
           </div>
           {recoveryStatus && <p role="status" aria-label="Estado del respaldo local" className="text-xs text-[var(--text-secondary)]">{recoveryStatus}</p>}
           {recoveryStorageKey === STUDIO_RECOVERY_CANDIDATE_KEY && <StudioRecoveryMigrationPanel audio={audio} duration={duration}
             disabled={recoveryBlocked || recoveryVerifying || recoveryEnabled} candidateAvailable={recoveryAvailable} onCopied={refreshRecoveryAvailability}/>}
+          {recoveryStorageKey === STUDIO_RECOVERY_CANDIDATE_KEY && <StudioRecoveryArchivePanel audio={audio} duration={duration}
+            disabled={recoveryBlocked || recoveryVerifying || recoveryEnabled} candidateAvailable={recoveryAvailable} onChanged={refreshRecoveryAvailability} download={downloadStudioBlob}/>}
         </div>
         {/* Keep the provider panel available before a source is selected. */}
         <HappyScribeLibraryPanel key={happyScribeFilterEpoch}
