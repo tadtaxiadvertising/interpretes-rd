@@ -4,6 +4,8 @@ import RoleplayStudioPage from '@/app/admin/roleplays/studio/page';
 import { StudioRecoveryPilotContext } from '@/app/admin/roleplays/studio/useStudioRecoveryPilot';
 import { advanceProductionTransfer } from '@/lib/roleplay-studio/production-tracking';
 import { STUDIO_RECOVERY_LOCK } from '@/lib/roleplay-studio/recovery-storage-exclusive';
+import { STUDIO_RECOVERY_CANDIDATE_LOCK, STUDIO_RECOVERY_CANDIDATE_KEY } from '@/lib/roleplay-studio/recovery-migration-candidate';
+import { STUDIO_RECOVERY_KEY } from '@/lib/roleplay-studio/recovery';
 import NewRoleplayForm from '@/app/admin/roleplays/new/NewRoleplayForm';
 import { peekLocalWavHandoff } from '@/lib/roleplay-studio/assignment-handoff';
 import { prepareRoleplayManifestImport } from '@/lib/roleplay-manifest-import';
@@ -14,6 +16,7 @@ declare global {
     advanceEditorProduction: typeof advanceProductionTransfer;
     leaveEditorAssignment: () => void;
     editorRecoveryLockName: string;
+    editorRecoveryStorageKey: string;
     inspectEditorTransfer: (token:string)=>Promise<{count:number;languages:(string|undefined)[];sizes:number[];privateTextInManifest:boolean}|null>;
   }
 }
@@ -28,10 +31,12 @@ window.inspectEditorTransfer=async token=>{
     privateTextInManifest:(await files[0].text()).includes('PRIVATE_FIXTURE')};
 };
 const root=createRoot(document.getElementById('root')!);
-const exclusive = new URLSearchParams(window.location.search).get('exclusive') === '1';
+const mode = new URLSearchParams(window.location.search).get('exclusive');
+const exclusive = mode === 'candidate' ? 'candidate' as const : mode === '1';
 const editor = <StudioRecoveryPilotContext.Provider value={exclusive}><RoleplayStudioPage/></StudioRecoveryPilotContext.Provider>;
 window.advanceEditorProduction = advanceProductionTransfer;
-window.editorRecoveryLockName = STUDIO_RECOVERY_LOCK;
+window.editorRecoveryLockName = exclusive === 'candidate' ? STUDIO_RECOVERY_CANDIDATE_LOCK : STUDIO_RECOVERY_LOCK;
+window.editorRecoveryStorageKey = exclusive === 'candidate' ? STUDIO_RECOVERY_CANDIDATE_KEY : STUDIO_RECOVERY_KEY;
 window.leaveEditorAssignment = () => root.render(<main>Asignación cerrada</main>);
 // Optional geometry fixture reproduces the scroll viewport and fixed mobile
 // menu of DashboardShell without importing its auth/presence actions.
