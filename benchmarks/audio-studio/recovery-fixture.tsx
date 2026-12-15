@@ -8,6 +8,7 @@ import { stageLocalWavHandoff, peekLocalWavHandoff, clearStudioHandoff } from '@
 import { prepareRoleplayManifestImport } from '@/lib/roleplay-manifest-import';
 import { STUDIO_RECOVERY_KEY } from '@/lib/roleplay-studio/recovery';
 import { createRecoveryLeaseSession } from '@/lib/roleplay-studio/recovery-lease-session';
+import { advanceProductionTransfer, trackProductionTransfer } from '@/lib/roleplay-studio/production-tracking';
 import { acquireRecoveryLease, commitRecoverySnapshotExclusive, STUDIO_RECOVERY_LOCK, type RecoveryLease } from '@/lib/roleplay-studio/recovery-storage-exclusive';
 
 declare global {
@@ -15,6 +16,8 @@ declare global {
     commitExclusiveRecovery: typeof commitRecoverySnapshotExclusive;
     recoveryLockName: string;
     recoverySession: ReturnType<typeof createRecoveryLeaseSession>;
+    trackLeasedProduction: (token: string, key: string) => boolean;
+    advanceLeasedProduction: typeof advanceProductionTransfer;
     beginRecoveryLease: (unsupported?: boolean) => Promise<'acquired' | 'busy' | 'unsupported' | 'cancelled'>;
     cancelRecoveryLease: () => void;
     commitLeasedRecovery: RecoveryLease['commit'];
@@ -27,6 +30,15 @@ window.commitExclusiveRecovery = commitRecoverySnapshotExclusive;
 window.recoveryLockName = STUDIO_RECOVERY_LOCK;
 const recoverySession = createRecoveryLeaseSession();
 window.recoverySession = recoverySession;
+// Isolated receipt handoff probe; no real assignment or network operation.
+window.trackLeasedProduction = (token, key) => {
+  const commit = recoverySession.captureCommit();
+  const raw = localStorage.getItem(STUDIO_RECOVERY_KEY);
+  if (!commit || raw === null || !/^[a-f0-9]{64}$/.test(key)) return false;
+  trackProductionTransfer(token, key, raw, commit);
+  return true;
+};
+window.advanceLeasedProduction = advanceProductionTransfer;
 // Only the isolated experiment: the editor's real lifecycle is unchanged.
 window.addEventListener('pagehide', () => { void recoverySession.stop().catch(console.error); });
 let lease: RecoveryLease | undefined;
