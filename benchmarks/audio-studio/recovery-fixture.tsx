@@ -18,6 +18,8 @@ declare global {
     recoverySession: ReturnType<typeof createRecoveryLeaseSession>;
     trackLeasedProduction: (token: string, key: string) => boolean;
     advanceLeasedProduction: typeof advanceProductionTransfer;
+    handoffLeasedProduction: (token: string, key: string) => boolean;
+    releaseLeasedRecipient: () => Promise<void>;
     beginRecoveryLease: (unsupported?: boolean) => Promise<'acquired' | 'busy' | 'unsupported' | 'cancelled'>;
     cancelRecoveryLease: () => void;
     commitLeasedRecovery: RecoveryLease['commit'];
@@ -39,6 +41,28 @@ window.trackLeasedProduction = (token, key) => {
   return true;
 };
 window.advanceLeasedProduction = advanceProductionTransfer;
+let recipient: RecoveryLease | null = null;
+window.handoffLeasedProduction = (token, key) => {
+  const raw = localStorage.getItem(STUDIO_RECOVERY_KEY);
+  if (recipient || raw === null || !/^[a-f0-9]{64}$/.test(key)) return false;
+  const handle = recoverySession.handoff();
+  if (!handle) return false;
+  recipient = handle;
+  try {
+    trackProductionTransfer(token, key, raw, handle.commit);
+    return true;
+  } catch (error) {
+    recipient = null;
+    void handle.release().catch(console.error);
+    throw error;
+  }
+};
+window.releaseLeasedRecipient = async () => {
+  const handle = recipient;
+  recipient = null;
+  await handle?.release();
+};
+window.addEventListener('pagehide', () => { void window.releaseLeasedRecipient().catch(console.error); });
 // Only the isolated experiment: the editor's real lifecycle is unchanged.
 window.addEventListener('pagehide', () => { void recoverySession.stop().catch(console.error); });
 let lease: RecoveryLease | undefined;
