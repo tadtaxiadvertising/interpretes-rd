@@ -7,12 +7,14 @@ import { planLocalWavParts, prepareLocalWavAssignment } from '@/lib/roleplay-stu
 import { stageLocalWavHandoff, peekLocalWavHandoff, clearStudioHandoff } from '@/lib/roleplay-studio/assignment-handoff';
 import { prepareRoleplayManifestImport } from '@/lib/roleplay-manifest-import';
 import { STUDIO_RECOVERY_KEY } from '@/lib/roleplay-studio/recovery';
+import { createRecoveryLeaseSession } from '@/lib/roleplay-studio/recovery-lease-session';
 import { acquireRecoveryLease, commitRecoverySnapshotExclusive, STUDIO_RECOVERY_LOCK, type RecoveryLease } from '@/lib/roleplay-studio/recovery-storage-exclusive';
 
 declare global {
   interface Window {
     commitExclusiveRecovery: typeof commitRecoverySnapshotExclusive;
     recoveryLockName: string;
+    recoverySession: ReturnType<typeof createRecoveryLeaseSession>;
     beginRecoveryLease: (unsupported?: boolean) => Promise<'acquired' | 'busy' | 'unsupported' | 'cancelled'>;
     cancelRecoveryLease: () => void;
     commitLeasedRecovery: RecoveryLease['commit'];
@@ -23,6 +25,10 @@ declare global {
 // synchronous writer. The tests must not enable that writer concurrently.
 window.commitExclusiveRecovery = commitRecoverySnapshotExclusive;
 window.recoveryLockName = STUDIO_RECOVERY_LOCK;
+const recoverySession = createRecoveryLeaseSession();
+window.recoverySession = recoverySession;
+// Only the isolated experiment: the editor's real lifecycle is unchanged.
+window.addEventListener('pagehide', () => { void recoverySession.stop().catch(console.error); });
 let lease: RecoveryLease | undefined;
 let leaseController: AbortController | undefined;
 window.beginRecoveryLease = async (unsupported = false) => {

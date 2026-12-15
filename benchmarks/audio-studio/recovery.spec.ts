@@ -196,3 +196,31 @@ test('cancelling an active recovery lease invalidates writes and frees the lock 
     await other.close();
   }
 });
+
+
+test('experimental recovery session preserves final synchronous save and releases on navigation', async ({page,context})=>{
+  await page.goto('/recovery.html');
+  await page.waitForFunction(()=>Boolean(window.recoverySession));
+  const other=await context.newPage();
+  try {
+    await other.goto('/recovery.html');
+    await other.waitForFunction(()=>Boolean(window.recoverySession));
+    expect(await page.evaluate(()=>window.recoverySession.begin())).toBe('acquired');
+    expect(await page.evaluate(()=>window.recoverySession.commit(null,'initial'))).toEqual({status:'saved'});
+    expect(await other.evaluate(()=>window.recoverySession.begin())).toBe('busy');
+    expect(await page.evaluate(()=>window.recoverySession.commit('initial','final'))).toEqual({status:'saved'});
+    await page.goto('/recovery.html?navigation=next');
+    await page.waitForFunction(()=>Boolean(window.recoverySession));
+    expect(await page.evaluate(()=>window.recoverySession.commit('final',null))).toEqual({status:'released'});
+    await expect.poll(()=>other.evaluate(async()=>{
+      const state=await navigator.locks.query();
+      return state.held?.some(lock=>lock.name===window.recoveryLockName)??false;
+    })).toBe(false);
+    expect(await other.evaluate(()=>window.recoverySession.begin())).toBe('acquired');
+    expect(await other.evaluate(k=>localStorage.getItem(k),key)).toBe('final');
+    expect(await other.evaluate(()=>window.recoverySession.commit('final','next'))).toEqual({status:'saved'});
+  } finally {
+    await page.evaluate(()=>window.recoverySession.stop());
+    await other.close();
+  }
+});
