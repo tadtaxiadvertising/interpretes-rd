@@ -122,6 +122,8 @@ export function useStudioRecoveryPilot(options: Parameters<typeof useStudioLocal
     recoveryStatus: notice || recovery.recoveryStatus,
     recoveryVerifying: pending || recovery.recoveryVerifying,
     exclusiveRecovery: exclusive, recoveryStorageKey,
+    // Synchronous guard: a reload can be requested before pending renders.
+    recoveryLeasePending: inFlight,
     takeRecoveryLease, preserveBeforeSourceChange,
   };
 }
