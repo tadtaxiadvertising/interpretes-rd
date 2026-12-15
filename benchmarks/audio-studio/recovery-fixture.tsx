@@ -9,6 +9,7 @@ import { stageLocalWavHandoff, peekLocalWavHandoff, clearStudioHandoff, attachSt
 import { prepareRoleplayManifestImport } from '@/lib/roleplay-manifest-import';
 import { STUDIO_RECOVERY_KEY, createStudioRecovery } from '@/lib/roleplay-studio/recovery';
 import { commitRecoverySnapshot } from '@/lib/roleplay-studio/recovery-storage';
+import { importLegacyRecoveryCandidate, STUDIO_RECOVERY_CANDIDATE_KEY, STUDIO_RECOVERY_CANDIDATE_LOCK } from '@/lib/roleplay-studio/recovery-migration-candidate';
 import { createRecoveryLeaseSession } from '@/lib/roleplay-studio/recovery-lease-session';
 import { advanceProductionTransfer, trackProductionTransfer } from '@/lib/roleplay-studio/production-tracking';
 import { acquireRecoveryLease, commitRecoverySnapshotExclusive, STUDIO_RECOVERY_LOCK, type RecoveryLease } from '@/lib/roleplay-studio/recovery-storage-exclusive';
@@ -17,6 +18,10 @@ declare global {
   interface Window {
     commitExclusiveRecovery: typeof commitRecoverySnapshotExclusive;
     commitLegacyRecovery: typeof commitRecoverySnapshot;
+    importLegacyRecoveryCandidate: typeof importLegacyRecoveryCandidate;
+    migrationCandidateKey: string;
+    migrationCandidateLock: string;
+    seedMigrationFixture: () => string;
     recoveryLockName: string;
     recoverySession: ReturnType<typeof createRecoveryLeaseSession>;
     trackLeasedProduction: (token: string, key: string) => boolean;
@@ -36,6 +41,9 @@ declare global {
 // synchronous writer. The tests must not enable that writer concurrently.
 window.commitExclusiveRecovery = commitRecoverySnapshotExclusive;
 window.commitLegacyRecovery = commitRecoverySnapshot;
+window.importLegacyRecoveryCandidate = importLegacyRecoveryCandidate;
+window.migrationCandidateKey = STUDIO_RECOVERY_CANDIDATE_KEY;
+window.migrationCandidateLock = STUDIO_RECOVERY_CANDIDATE_LOCK;
 window.recoveryLockName = STUDIO_RECOVERY_LOCK;
 const recoverySession = createRecoveryLeaseSession();
 window.recoverySession = recoverySession;
@@ -226,6 +234,11 @@ function Fixture() {
     <span hidden>{STUDIO_RECOVERY_KEY}</span>
   </main>;
 }
+window.seedMigrationFixture=()=>{
+  const raw=createStudioRecovery(originalSource.size,'ab'.repeat(32),10,initial,new Set(),undefined,0);
+  if(commitRecoverySnapshot(null,raw).status!=='saved') throw new Error('Existing legacy fixture');
+  return raw;
+};
 const root=createRoot(document.getElementById('root')!);
 root.render(<Fixture/>);
 // Synthetic media and actual receiving component; no production API call.
