@@ -16,8 +16,9 @@ import { extractStudioZip } from '@/lib/roleplay-studio/zip';
 import { advanceProductionTransfer, productionStatusForTransfer } from '@/lib/roleplay-studio/production-tracking';
 import { confirmRoleplayCreationRetry } from '@/lib/roleplay/creation-retry-guard';
 import { formatCreationRecoveryReference, isConfirmedRoleplaySessionId, parseCreationRecoveryReference, recoverSingleRoleplayCreation, type SingleCreationRecovery } from '@/lib/roleplay/creation-receipt-browser';
-import { peekStudioHandoff, peekLocalWavHandoff, clearStudioHandoff, peekStudioHandoffTopic, type StudioTopicSelection } from '@/lib/roleplay-studio/assignment-handoff';
+import { peekStudioHandoff, peekLocalWavHandoff, clearStudioHandoff, peekStudioHandoffTopic, claimStudioRecoveryLease, type StudioTopicSelection } from '@/lib/roleplay-studio/assignment-handoff';
 import PublishedRoleplayTopic from './PublishedRoleplayTopic';
+import type { RecoveryLease } from '@/lib/roleplay-studio/recovery-storage-exclusive';
 import { ROLEPLAY_TOPICS } from '@/lib/roleplay-library-topics';
 import { extractExternalStudioZip } from '@/lib/roleplay-studio/external-zip';
 import DirectReservationObservationSummary from '@/components/admin/DirectReservationObservationSummary';
@@ -186,6 +187,35 @@ export default function NewRoleplayForm({ interpreters, candidates, initialCandi
   const [transferredTopic, setTransferredTopic] = useState<StudioTopicSelection | null>(null);
   const trackedImportRevision = useRef<number | null>(null);
   const [productionBackupWarning, setProductionBackupWarning] = useState(false);
+  // Only an explicitly attached experimental lease can be claimed here.
+  // Normal transfers and manual imports retain their existing behavior.
+  const ownedRecovery = useRef<{token: string; lease: RecoveryLease} | null>(null);
+  const releaseOwnedRecovery = useCallback(() => {
+    const owned = ownedRecovery.current;
+    ownedRecovery.current = null;
+    if (owned) void owned.lease.release().catch(console.error);
+  }, []);
+  const claimVerifiedRecovery = (token: string) => {
+    const lease = claimStudioRecoveryLease(token);
+    if (!lease) return;
+    releaseOwnedRecovery();
+    ownedRecovery.current = { token, lease };
+  };
+  useEffect(() => {
+    const onPageHide = () => {
+      if (!ownedRecovery.current) return;
+      releaseOwnedRecovery();
+      setProductionBackupWarning(true);
+    };
+    window.addEventListener('pagehide', onPageHide);
+    return () => {
+      window.removeEventListener('pagehide', onPageHide);
+      releaseOwnedRecovery();
+    };
+  }, [studioTransfer, releaseOwnedRecovery]);
+  useEffect(() => {
+    if (success || recoveredSessionId) releaseOwnedRecovery();
+  }, [success, recoveredSessionId, releaseOwnedRecovery]);
   const recordProductionAttempt = (token: string | null, status: 'unconfirmed' | 'created') => {
     if (token && advanceProductionTransfer(token, status) === 'backup-changed') setProductionBackupWarning(true);
   };
@@ -506,7 +536,7 @@ export default function NewRoleplayForm({ interpreters, candidates, initialCandi
             (current.sourceEndSec ?? null) === (incoming.sourceEndSec ?? null);
         });
       if (identicalPackage) {
-        if (transferToken) { rememberPriorStudioProduction(transferToken); setTransferredTopic(incomingTopic); clearStudioHandoff(transferToken); setImportedTransfer(transferToken); trackedImportRevision.current = revision; advanceProductionTransfer(transferToken, 'verified'); }
+        if (transferToken) { rememberPriorStudioProduction(transferToken); setTransferredTopic(incomingTopic); claimVerifiedRecovery(transferToken); clearStudioHandoff(transferToken); setImportedTransfer(transferToken); trackedImportRevision.current = revision; advanceProductionTransfer(transferToken, 'verified'); }
         if (!transferToken && studioTransfer && unavailableTransfer === studioTransfer) setManualRecoveryTransfer(studioTransfer);
         setImportNotice('Este paquete ya está importado y no tiene cambios. Conservamos los escenarios existentes.');
         return;
@@ -540,6 +570,7 @@ export default function NewRoleplayForm({ interpreters, candidates, initialCandi
       setTransferredTopic(incomingTopic);
       if (transferToken) {
         rememberPriorStudioProduction(transferToken);
+        claimVerifiedRecovery(transferToken);
         clearStudioHandoff(transferToken);
         setImportedTransfer(transferToken);
         trackedImportRevision.current = revision;
