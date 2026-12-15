@@ -188,6 +188,17 @@ export function useStudioLocalRecovery({
       : 'Guardado pausado: los últimos cambios pueden no estar respaldados. Conserva el proyecto antes de salir.');
   };
 
+  // The caller has already flushed the exact snapshot and transferred the
+  // lease. Do not write again or release the recipient's ownership.
+  const suspendRecoveryForTransfer = () => {
+    recoveryOperation.current += 1;
+    recoveryVerification.current = null;
+    flushRecovery.current = null;
+    setRecoveryVerifying(false);
+    setRecoveryEnabled(false);
+    setRecoveryStatus('Respaldo transferido a asignación; guardado local pausado.');
+  };
+
   const clearRecovery = (): 'retained' | 'stopped' => {
     let stopped = false;
     try {
@@ -287,6 +298,6 @@ export function useStudioLocalRecovery({
   return {
     recoveryEnabled,recoveryAvailable,recoveryStatus,resetRecoveryForSource,
     startRecovery,pauseRecovery,clearRecovery,flushRecovery,canResumeRecovery,resumeRecovery,
-    recoveryVerification,recoveryVerifying,
+    recoveryVerification,recoveryVerifying,suspendRecoveryForTransfer,
   };
 }
