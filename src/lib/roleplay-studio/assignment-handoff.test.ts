@@ -1,9 +1,39 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { stageStudioHandoff, peekStudioHandoff, clearStudioHandoff, stageLocalWavHandoff, peekLocalWavHandoff, peekStudioHandoffTopic, attachStudioRecoveryLease, claimStudioRecoveryLease, captureStudioRecoveryDiscard } from './assignment-handoff';
+import { stageStudioHandoff, peekStudioHandoff, clearStudioHandoff, stageLocalWavHandoff, peekLocalWavHandoff, peekStudioHandoffTopic, attachStudioRecoveryLease, claimStudioRecoveryLease, captureStudioRecoveryDiscard, captureStudioRecoveryClaim } from './assignment-handoff';
 const file = () => new File(['x'.repeat(22)], 'roleplay-studio.zip', { type: 'application/zip' });
 afterEach(() => { clearStudioHandoff(); vi.useRealTimers(); });
 describe('ephemeral Studio handoff', () => {
+  it('rejects a captured claim after expiry, even before its timer runs', () => {
+    vi.useFakeTimers();
+    const lease={commit:vi.fn(()=>({status:'saved' as const})),release:vi.fn(async()=>{})};
+    stageStudioHandoff('expires',file());
+    expect(attachStudioRecoveryLease('expires',lease)).toBe(true);
+    const claim=captureStudioRecoveryClaim('expires')!;
+    vi.setSystemTime(Date.now()+300001);
+    expect(claim()).toBeNull();
+    expect(lease.release).toHaveBeenCalledTimes(1);
+    expect(peekStudioHandoff('expires')).toBeNull();
+  });
+
+  it('rejects stale claims without touching a replacement with the same token', () => {
+    const first={commit:vi.fn(()=>({status:'saved' as const})),release:vi.fn(async()=>{})};
+    const second={commit:vi.fn(()=>({status:'saved' as const})),release:vi.fn(async()=>{})};
+    stageStudioHandoff('same',file());
+    expect(attachStudioRecoveryLease('same',first)).toBe(true);
+    const claim=captureStudioRecoveryClaim('same')!;
+    clearStudioHandoff('same');
+    stageStudioHandoff('same',file());
+    expect(attachStudioRecoveryLease('same',second)).toBe(true);
+    expect(claim()).toBeNull();
+    expect(second.release).not.toHaveBeenCalled();
+    const next=captureStudioRecoveryClaim('same')!;
+    expect(next()).toBe(second);
+    expect(next()).toBeNull();
+    clearStudioHandoff('same');
+    expect(second.release).not.toHaveBeenCalled();
+  });
+
   it('discards an exact unclaimed reservation once without touching a later staging', () => {
     const first={commit:vi.fn(()=>({status:'saved' as const})),release:vi.fn(async()=>{})};
     const second={commit:vi.fn(()=>({status:'saved' as const})),release:vi.fn(async()=>{})};

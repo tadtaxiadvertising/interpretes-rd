@@ -16,7 +16,7 @@ import { extractStudioZip } from '@/lib/roleplay-studio/zip';
 import { advanceProductionTransfer, productionStatusForTransfer } from '@/lib/roleplay-studio/production-tracking';
 import { confirmRoleplayCreationRetry } from '@/lib/roleplay/creation-retry-guard';
 import { formatCreationRecoveryReference, isConfirmedRoleplaySessionId, parseCreationRecoveryReference, recoverSingleRoleplayCreation, type SingleCreationRecovery } from '@/lib/roleplay/creation-receipt-browser';
-import { peekStudioHandoff, peekLocalWavHandoff, clearStudioHandoff, peekStudioHandoffTopic, claimStudioRecoveryLease, captureStudioRecoveryDiscard, type StudioTopicSelection } from '@/lib/roleplay-studio/assignment-handoff';
+import { peekStudioHandoff, peekLocalWavHandoff, clearStudioHandoff, peekStudioHandoffTopic, captureStudioRecoveryClaim, captureStudioRecoveryDiscard, type StudioTopicSelection } from '@/lib/roleplay-studio/assignment-handoff';
 import PublishedRoleplayTopic from './PublishedRoleplayTopic';
 import type { RecoveryLease } from '@/lib/roleplay-studio/recovery-storage-exclusive';
 import { ROLEPLAY_TOPICS } from '@/lib/roleplay-library-topics';
@@ -204,9 +204,13 @@ export default function NewRoleplayForm({ interpreters, candidates, initialCandi
     releaseOwnedRecovery();
     setDetachedRecovery(true);
   }, [releaseOwnedRecovery]);
-  const claimVerifiedRecovery = (token: string) => {
-    const lease = claimStudioRecoveryLease(token);
-    if (!lease) return;
+  const claimVerifiedRecovery = (token: string, claim: (() => RecoveryLease | null) | null) => {
+    if (!claim) return;
+    const lease = claim();
+    if (!lease) {
+      setUnavailableTransfer(token);
+      throw new Error('La reserva exclusiva caducó o fue sustituida durante la verificación. Vuelve a Audio Studio para preparar el paquete.');
+    }
     releaseOwnedRecovery();
     ownedRecovery.current = { token, lease };
     setDetachedRecovery(false);
@@ -511,6 +515,7 @@ export default function NewRoleplayForm({ interpreters, candidates, initialCandi
     detachOwnedRecovery();
     const abandoned = discardPendingRecovery();
     if (abandoned) setUnavailableTransfer(abandoned);
+    const claim = transferToken ? captureStudioRecoveryClaim(transferToken) : null;
     const discard = transferToken ? captureStudioRecoveryDiscard(transferToken) : null;
     if (transferToken && discard) pendingRecoveryDiscard.current = {token: transferToken, discard};
     const incomingTopic = transferToken ? peekStudioHandoffTopic(transferToken) : null;
@@ -563,7 +568,7 @@ export default function NewRoleplayForm({ interpreters, candidates, initialCandi
             (current.sourceEndSec ?? null) === (incoming.sourceEndSec ?? null);
         });
       if (identicalPackage) {
-        if (transferToken) { rememberPriorStudioProduction(transferToken); setTransferredTopic(incomingTopic); claimVerifiedRecovery(transferToken); clearStudioHandoff(transferToken); setImportedTransfer(transferToken); trackedImportRevision.current = revision; advanceProductionTransfer(transferToken, 'verified'); }
+        if (transferToken) { claimVerifiedRecovery(transferToken, claim); rememberPriorStudioProduction(transferToken); setTransferredTopic(incomingTopic); clearStudioHandoff(transferToken); setImportedTransfer(transferToken); trackedImportRevision.current = revision; advanceProductionTransfer(transferToken, 'verified'); }
         if (!transferToken && studioTransfer && unavailableTransfer === studioTransfer) setManualRecoveryTransfer(studioTransfer);
         setImportNotice('Este paquete ya está importado y no tiene cambios. Conservamos los escenarios existentes.');
         return;
@@ -585,6 +590,9 @@ export default function NewRoleplayForm({ interpreters, candidates, initialCandi
         return;
       }
       if (revision !== importRevision.current) return;
+      // Claim the same reservation before accepting the verified draft. If
+      // it expired during hashing or confirmation, leave the old draft intact.
+      if (transferToken) claimVerifiedRecovery(transferToken, claim);
       const next = prepared.map((scenario) => {
         const baseAudioPreview = URL.createObjectURL(scenario.baseAudioFile);
         previewUrls.current.add(baseAudioPreview);
@@ -597,7 +605,6 @@ export default function NewRoleplayForm({ interpreters, candidates, initialCandi
       setTransferredTopic(incomingTopic);
       if (transferToken) {
         rememberPriorStudioProduction(transferToken);
-        claimVerifiedRecovery(transferToken);
         clearStudioHandoff(transferToken);
         setImportedTransfer(transferToken);
         trackedImportRevision.current = revision;
@@ -610,6 +617,7 @@ export default function NewRoleplayForm({ interpreters, candidates, initialCandi
       }
     } catch (cause) {
       if (revision === importRevision.current) {
+        if (claim && ownedRecovery.current?.token === transferToken) releaseOwnedRecovery();
         setError(cause instanceof Error ? cause.message : 'No se pudo importar el manifiesto.');
       }
     } finally {
