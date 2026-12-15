@@ -413,3 +413,41 @@ test('lease-bound production receipts persist while owned and reject a later acq
     await other.close();
   }
 });
+
+
+test('lease handoff revokes editor access while recipient persists receipts under the same lock', async ({page,context})=>{
+  await page.goto('/recovery.html?exclusive=1');
+  await page.getByRole('button',{name:'Activar respaldo'}).click();
+  await expect(page.getByRole('status',{name:'Respaldo'})).toContainText('Respaldo local actualizado');
+  await page.getByRole('textbox',{name:'Título'}).fill('Proyecto transferido');
+  await page.getByRole('button',{name:'Pausar respaldo'}).click();
+  await expect(page.getByRole('status',{name:'Respaldo'})).toContainText('respaldo actualizado');
+  await expect.poll(()=>page.evaluate(async()=>{
+    const state=await navigator.locks.query();
+    return state.held?.some(lock=>lock.name===window.recoveryLockName)??false;
+  })).toBe(false);
+  const other=await context.newPage();
+  try {
+    await other.goto('/recovery.html');
+    await other.waitForFunction(()=>Boolean(window.recoverySession));
+    expect(await page.evaluate(()=>window.recoverySession.begin())).toBe('acquired');
+    expect(await page.evaluate(()=>window.handoffLeasedProduction('handoff-receipt','d5'.repeat(32)))).toBe(true);
+    expect(await page.evaluate(()=>window.handoffLeasedProduction('duplicate-handoff','d6'.repeat(32)))).toBe(false);
+    expect(await page.evaluate(()=>window.recoverySession.commit(null,'stale editor'))).toEqual({status:'released'});
+    await page.evaluate(()=>window.recoverySession.stop());
+    expect(await other.evaluate(()=>window.recoverySession.begin())).toBe('busy');
+    expect(await page.evaluate(()=>window.advanceLeasedProduction('handoff-receipt','unconfirmed'))).toBe('saved');
+    expect(await page.evaluate(()=>window.advanceLeasedProduction('handoff-receipt','created'))).toBe('saved');
+    const confirmed=await page.evaluate(k=>localStorage.getItem(k),key);
+    expect(confirmed).toContain('Proyecto transferido');
+    expect(confirmed).toContain('"status":"created"');
+    await page.evaluate(()=>window.releaseLeasedRecipient());
+    expect(await other.evaluate(()=>window.recoverySession.begin())).toBe('acquired');
+    expect(await other.evaluate(k=>localStorage.getItem(k),key)).toBe(confirmed);
+    await other.evaluate(()=>window.recoverySession.stop());
+  } finally {
+    await page.evaluate(()=>window.releaseLeasedRecipient());
+    await page.evaluate(()=>window.recoverySession.stop());
+    await other.close();
+  }
+});
