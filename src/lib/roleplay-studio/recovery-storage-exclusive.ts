@@ -44,6 +44,17 @@ export async function acquireRecoveryLease(
   locks: LockManager | null = typeof navigator !== 'undefined' ? navigator.locks ?? null : null,
   signal?: AbortSignal,
 ): Promise<RecoveryLeaseResult> {
+  return acquireRecoverySlotLease(STUDIO_RECOVERY_LOCK, commitRecoverySnapshot, locks, signal);
+}
+
+/** Internal primitive: keep the lock and its synchronous writer paired for
+ * the entire acquisition. The caller supplies a fixed namespace adapter. */
+export async function acquireRecoverySlotLease(
+  lockName: string,
+  commit: typeof commitRecoverySnapshot,
+  locks: LockManager | null,
+  signal?: AbortSignal,
+): Promise<RecoveryLeaseResult> {
   if (signal?.aborted) return { status: 'cancelled' };
   if (!locks) return { status: 'unsupported' };
   return new Promise<RecoveryLeaseResult>((resolve, reject) => {
@@ -69,7 +80,7 @@ export async function acquireRecoveryLease(
       return;
     }
     try {
-      const request = locks.request(STUDIO_RECOVERY_LOCK, { mode: 'exclusive', ifAvailable: true }, lock => {
+      const request = locks.request(lockName, { mode: 'exclusive', ifAvailable: true }, lock => {
         if (cancelled) return;
         if (!lock) {
           cleanup();
@@ -83,7 +94,7 @@ export async function acquireRecoveryLease(
             status: 'acquired',
             lease: {
               commit: (expected, replacement) => active
-                ? commitRecoverySnapshot(expected, replacement)
+                ? commit(expected, replacement)
                 : { status: 'released' },
               release: async () => {
                 revoke();

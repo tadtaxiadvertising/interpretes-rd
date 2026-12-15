@@ -644,3 +644,41 @@ test('explicit isolated recovery import is independent of later conventional wri
     expect(await page.evaluate(()=>localStorage.getItem(window.migrationCandidateKey))).toBe(isolated);
   } finally { await other.close(); }
 });
+
+
+test('isolated session and migration contend for the same lock without mutating legacy recovery', async ({page,context})=>{
+  await page.goto('/recovery.html');
+  await page.waitForFunction(()=>Boolean(window.candidateSession));
+  const original=await page.evaluate(()=>window.seedMigrationFixture());
+  const draft=JSON.parse(original).draft;
+  const source={size:draft.sourceSizeBytes,fingerprint:draft.sourceSampleSha256,duration:draft.sourceDurationSeconds};
+  const other=await context.newPage();
+  try {
+    await other.goto('/recovery.html');
+    await other.waitForFunction(()=>Boolean(window.candidateSession));
+    expect(await page.evaluate(()=>window.candidateSession.begin())).toBe('acquired');
+    expect(await other.evaluate(()=>window.candidateSession.begin())).toBe('busy');
+    expect(await other.evaluate(({original,source})=>window.importLegacyRecoveryCandidate(original,source),{original,source})).toEqual({status:'busy'});
+    await page.evaluate(()=>window.candidateSession.stop());
+    expect(await other.evaluate(({original,source})=>window.importLegacyRecoveryCandidate(original,source),{original,source})).toEqual({status:'copied'});
+    const isolated=await page.evaluate(()=>window.readRecoveryCandidate());
+    expect(isolated).toBeTruthy();
+    expect(await page.evaluate(()=>window.candidateSession.begin())).toBe('acquired');
+    const changed=await page.evaluate(isolated=>{
+      const next=JSON.parse(isolated!);
+      next.draft.segments[0].title='Edición aislada';
+      const raw=JSON.stringify(next);
+      if(window.candidateSession.commit(isolated,raw).status!=='saved')throw new Error('Candidate write failed');
+      return raw;
+    },isolated);
+    expect(await other.evaluate(()=>window.candidateSession.begin())).toBe('busy');
+    expect(await other.evaluate(()=>window.readRecoveryCandidate())).toBe(changed);
+    expect(await other.evaluate(original=>window.commitLegacyRecovery(original,null),original)).toEqual({status:'saved'});
+    expect(await page.evaluate(()=>window.readRecoveryCandidate())).toBe(changed);
+    await page.evaluate(()=>window.candidateSession.stop());
+    expect(await other.evaluate(()=>window.candidateSession.begin())).toBe('acquired');
+    expect(await other.evaluate(changed=>window.candidateSession.commit(changed,null),changed)).toEqual({status:'saved'});
+    expect(await page.evaluate(()=>window.readRecoveryCandidate())).toBeNull();
+    await other.evaluate(()=>window.candidateSession.stop());
+  } finally {await page.evaluate(()=>window.candidateSession.stop());await other.close();}
+});

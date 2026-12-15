@@ -14,9 +14,19 @@ export function commitRecoverySnapshot(
   replacement: string | null,
   storage: RecoveryStorage = localStorage,
 ): RecoveryMutationResult {
-  const current = storage.getItem(STUDIO_RECOVERY_KEY);
+  return commitRecoverySlot(STUDIO_RECOVERY_KEY, expected, replacement, storage);
+}
+
+/** Internal compare/write primitive, never a cross-tab atomic CAS. */
+export function commitRecoverySlot(
+  key: string,
+  expected: string | null,
+  replacement: string | null,
+  storage: RecoveryStorage = localStorage,
+): RecoveryMutationResult {
+  const current = storage.getItem(key);
   if (current !== expected) return { status: 'changed', current };
-  if (replacement === null) storage.removeItem(STUDIO_RECOVERY_KEY);
-  else storage.setItem(STUDIO_RECOVERY_KEY, replacement);
+  if (replacement === null) storage.removeItem(key);
+  else storage.setItem(key, replacement);
   return { status: 'saved' };
 }
