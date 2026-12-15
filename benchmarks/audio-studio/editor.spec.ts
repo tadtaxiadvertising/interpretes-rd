@@ -1191,3 +1191,49 @@ test('version reload is vetoed during exclusive acquisition before and after the
   })).toBe(false);
   expect(await page.evaluate(()=>window.dispatchEvent(new Event('app:before-version-reload',{cancelable:true})))).toBe(true);
 });
+
+
+test('version reload preserves the last valid candidate backup when storage is full',async({page,context})=>{
+  await context.route('**/*',route=>{
+    const url=new URL(route.request().url());
+    return url.origin==='http://127.0.0.1:4178'&&!url.pathname.startsWith('/api/')?route.continue():route.abort();
+  });
+  await page.addInitScript(()=>sessionStorage.setItem('studio-guided-view','full'));
+  await page.setViewportSize({width:390,height:844});
+  await page.goto('/editor.html?exclusive=candidate');
+  await page.locator('#studio-audio').setInputFiles({name:'synthetic.wav',mimeType:'audio/wav',buffer:wav()});
+  await expect.poll(()=>page.locator('audio[controls]').first().evaluate(el=>(el as HTMLAudioElement).duration)).toBe(10);
+  const status=page.getByRole('status',{name:'Estado del respaldo local'});
+  await page.getByRole('button',{name:'Activar guardado local',exact:true}).click();
+  await expect(status).toContainText('Respaldo local actualizado');
+  const previous=await page.evaluate(()=>{
+    const key=window.editorRecoveryStorageKey;
+    const original=Storage.prototype.setItem;
+    document.documentElement.dataset.failRecoveryWrite='1';
+    Storage.prototype.setItem=function(storageKey,value){
+      if(storageKey===key&&document.documentElement.dataset.failRecoveryWrite==='1'){
+        throw new DOMException('Synthetic quota failure','QuotaExceededError');
+      }
+      original.call(this,storageKey,value);
+    };
+    return localStorage.getItem(key);
+  });
+  expect(previous).toBeTruthy();
+  await page.locator('#studio-transcript').setInputFiles({name:'synthetic.srt',mimeType:'application/x-subrip',buffer:srt});
+  await expect(page.getByRole('group',{name:/Perfil de intervención /})).toHaveCount(3);
+  await expect(status).toContainText('Cambios sin respaldar');
+  expect(await page.evaluate(()=>window.dispatchEvent(new Event('app:before-version-reload',{cancelable:true})))).toBe(false);
+  expect(await page.evaluate(()=>localStorage.getItem(window.editorRecoveryStorageKey))).toBe(previous);
+  await expect(page.getByRole('group',{name:/Perfil de intervención /})).toHaveCount(3);
+  expect(await page.evaluate(async()=>{
+    const locks=await navigator.locks.query();
+    return locks.held?.some(lock=>lock.name===window.editorRecoveryLockName)??false;
+  })).toBe(true);
+  await page.evaluate(()=>{delete document.documentElement.dataset.failRecoveryWrite;});
+  expect(await page.evaluate(()=>window.dispatchEvent(new Event('app:before-version-reload',{cancelable:true})))).toBe(true);
+  await expect(status).toContainText('Respaldo local actualizado');
+  const saved=await page.evaluate(()=>localStorage.getItem(window.editorRecoveryStorageKey));
+  expect(saved).toBeTruthy();
+  expect(saved).not.toBe(previous);
+  expect(JSON.parse(saved!).draft.segments).toHaveLength(3);
+});
