@@ -260,3 +260,61 @@ test('leased autosave preserves the real hook draft across pause and competing t
     await expect(other.getByRole('status',{name:'Respaldo'})).toContainText('Respaldo local actualizado');
   } finally { await other.close(); }
 });
+
+
+test('leased recovery deletion respects ownership and explicit confirmation', async ({page,context})=>{
+  await page.goto('/recovery.html?exclusive=1');
+  await page.getByRole('button',{name:'Activar respaldo'}).click();
+  await expect(page.getByRole('status',{name:'Respaldo'})).toContainText('Respaldo local actualizado');
+  const other=await context.newPage();
+  try {
+    await other.goto('/recovery.html?exclusive=1');
+    await other.getByRole('button',{name:'Eliminar respaldo experimental'}).click();
+    await expect(other.getByRole('status',{name:'Reserva experimental'})).toHaveText('Reserva no disponible: busy');
+    const raw=await page.evaluate(k=>localStorage.getItem(k),key);
+    page.once('dialog',dialog=>dialog.dismiss());
+    await page.getByRole('button',{name:'Eliminar respaldo experimental'}).click();
+    expect(await page.evaluate(k=>localStorage.getItem(k),key)).toBe(raw);
+    await expect(page.getByRole('button',{name:'Pausar respaldo'})).toBeVisible();
+    await other.getByRole('button',{name:'Eliminar respaldo experimental'}).click();
+    await expect(other.getByRole('status',{name:'Reserva experimental'})).toHaveText('Reserva no disponible: busy');
+    page.once('dialog',dialog=>dialog.accept());
+    await page.getByRole('button',{name:'Eliminar respaldo experimental'}).click();
+    await expect(page.getByRole('status',{name:'Respaldo'})).toHaveText('Respaldo local eliminado.');
+    await expect(page.getByRole('textbox',{name:'Título'})).toHaveValue('Cliente');
+    await expect.poll(()=>other.evaluate(async()=>{
+      const state=await navigator.locks.query();
+      return state.held?.some(lock=>lock.name===window.recoveryLockName)??false;
+    })).toBe(false);
+    expect(await other.evaluate(k=>localStorage.getItem(k),key)).toBeNull();
+    await other.getByRole('button',{name:'Activar respaldo'}).click();
+    await expect(other.getByRole('status',{name:'Respaldo'})).toContainText('Respaldo local actualizado');
+  } finally { await other.close(); }
+});
+
+test('leased source change preserves the previous recording backup and releases ownership', async ({page,context})=>{
+  await page.goto('/recovery.html?exclusive=1');
+  await page.getByRole('button',{name:'Activar respaldo'}).click();
+  await expect(page.getByRole('status',{name:'Respaldo'})).toContainText('Respaldo local actualizado');
+  await page.getByRole('textbox',{name:'Título'}).fill('Última edición anterior');
+  await page.getByRole('button',{name:'Cambiar grabación sintética'}).click();
+  await expect(page.getByRole('status',{name:'Reserva experimental'})).toHaveText('Grabación cambiada; respaldo anterior conservado.');
+  const previous=await page.evaluate(k=>localStorage.getItem(k),key);
+  expect(previous).toContain('Última edición anterior');
+  await expect(page.getByRole('textbox',{name:'Título'})).toHaveValue('Cliente');
+  await page.getByRole('button',{name:'Recuperar respaldo'}).click();
+  await expect(page.getByRole('status',{name:'Respaldo'})).toContainText('otra grabación');
+  await expect(page.getByRole('button',{name:'Recuperar respaldo'})).toBeEnabled();
+  await expect.poll(()=>page.evaluate(async()=>{
+    const state=await navigator.locks.query();
+    return state.held?.some(lock=>lock.name===window.recoveryLockName)??false;
+  })).toBe(false);
+  expect(await page.evaluate(k=>localStorage.getItem(k),key)).toBe(previous);
+  const other=await context.newPage();
+  try {
+    await other.goto('/recovery.html?exclusive=1');
+    await other.getByRole('button',{name:'Recuperar respaldo'}).click();
+    await expect(other.getByRole('textbox',{name:'Título'})).toHaveValue('Última edición anterior');
+    await expect(other.getByRole('status',{name:'Respaldo'})).toContainText('Respaldo local actualizado');
+  } finally { await other.close(); }
+});

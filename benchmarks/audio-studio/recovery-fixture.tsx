@@ -46,7 +46,7 @@ window.releaseRecoveryLease = async () => { await lease?.release(); };
 
 
 // Deterministic mono PCM16, 8 kHz, 10 seconds. No uploaded or real speech.
-function syntheticWav() {
+function syntheticWav(offset = 0) {
   const data = new ArrayBuffer(44 + 160000), v = new DataView(data);
   for (const [offset, word] of [[0,'RIFF'],[8,'WAVE'],[12,'fmt '],[36,'data']] as const)
     for (let i=0;i<4;i++) v.setUint8(offset+i,word.charCodeAt(i));
@@ -54,10 +54,11 @@ function syntheticWav() {
   v.setUint16(20,1,true); v.setUint16(22,1,true); v.setUint32(24,8000,true);
   v.setUint32(28,16000,true); v.setUint16(32,2,true); v.setUint16(34,16,true);
   v.setUint32(40,160000,true);
-  for(let i=0;i<80000;i++) v.setInt16(44+i*2,(i%200)-100,true);
+  for(let i=0;i<80000;i++) v.setInt16(44+i*2,(i%200)-100+offset,true);
   return new File([data],'synthetic.wav',{type:'audio/wav'});
 }
-const source=syntheticWav();
+const originalSource=syntheticWav();
+const alternateSource=syntheticWav(1);
 const initial: StudioIntervention[] = [
   {id:'a',title:'Cliente',start:0,end:2,scriptPrompt:'',responseLimit:60,speakerRole:'doctor',language:'en'},
   {id:'b',title:'Hispanohablante',start:3,end:5,scriptPrompt:'',responseLimit:60,speakerRole:'patient',language:'es'},
@@ -73,6 +74,7 @@ function leasedCommit(expected: string | null, replacement: string | null) {
 }
 function releaseAutosave() { void autosaveSession.stop().catch(console.error); }
 function Fixture() {
+  const [source,setSource]=useState(originalSource);
   const [turns,setTurns]=useState(initial);
   const [confirmed,setConfirmed]=useState<ReadonlySet<string>>(new Set());
   const [report,setReport]=useState('');
@@ -106,6 +108,28 @@ function Fixture() {
   async function pause() {
     recovery.pauseRecovery();
     if(exclusiveAutosave) await autosaveSession.stop().catch(console.error);
+  }
+  async function clearProtected() {
+    if (leaseRequest.current) return;
+    if (recovery.recoveryEnabled) {
+      if (recovery.clearRecovery()==='stopped') await autosaveSession.stop().catch(console.error);
+    } else {
+      await withLease(() => { recovery.clearRecovery(); return false; });
+    }
+  }
+  async function changeSource() {
+    if (leaseRequest.current || busy || recovery.recoveryVerifying) return;
+    if (recovery.recoveryEnabled && !recovery.flushRecovery.current?.()) {
+      setLeaseNotice('Cambio detenido: no se pudo guardar el proyecto.');
+      return;
+    }
+    recovery.resetRecoveryForSource();
+    const next=source===originalSource?alternateSource:originalSource;
+    activeAudioFile.current=next;
+    editorRevision.current++;
+    setSource(next);setTurns(initial);setConfirmed(new Set());
+    await autosaveSession.stop().catch(console.error);
+    setLeaseNotice('Grabación cambiada; respaldo anterior conservado.');
   }
   async function prepare() {
     setBusy(true);setReport('');
@@ -143,6 +167,10 @@ function Fixture() {
     {!recovery.recoveryEnabled&&recovery.recoveryAvailable&&<button disabled={busy||leasePending||recovery.recoveryVerifying} onClick={()=>void withLease(()=>recovery.startRecovery(true))}>Recuperar respaldo</button>}
     {recovery.recoveryEnabled&&<><button onClick={()=>void pause()}>Pausar respaldo</button><button onClick={()=>recovery.flushRecovery.current?.()}>Actualizar respaldo</button></>}
     {recovery.canResumeRecovery&&<button disabled={busy||leasePending||recovery.recoveryVerifying} onClick={()=>void withLease(recovery.resumeRecovery)}>Reanudar respaldo</button>}
+    {exclusiveAutosave&&<>
+      <button disabled={busy||leasePending||recovery.recoveryVerifying||(!recovery.recoveryAvailable&&!recovery.recoveryEnabled)} onClick={()=>void clearProtected()}>Eliminar respaldo experimental</button>
+      <button disabled={busy||leasePending||recovery.recoveryVerifying} onClick={()=>void changeSource()}>Cambiar grabación sintética</button>
+    </>}
     <button disabled={busy||confirmed.size!==turns.length} onClick={()=>void prepare()}>Preparar y verificar WAV</button>
     <output aria-label="Informe">{report}</output>
     <span hidden>{STUDIO_RECOVERY_KEY}</span>

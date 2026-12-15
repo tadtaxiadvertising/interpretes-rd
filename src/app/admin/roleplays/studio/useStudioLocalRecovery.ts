@@ -162,12 +162,14 @@ export function useStudioLocalRecovery({
       : 'Guardado pausado: los últimos cambios pueden no estar respaldados. Conserva el proyecto antes de salir.');
   };
 
-  const clearRecovery = () => {
+  const clearRecovery = (): 'retained' | 'stopped' => {
+    let stopped = false;
     try {
       const raw = localStorage.getItem(STUDIO_RECOVERY_KEY);
-      if (!window.confirm('¿Eliminar el respaldo local de este navegador? El proyecto abierto no se modificará.')) return;
+      if (!window.confirm('¿Eliminar el respaldo local de este navegador? El proyecto abierto no se modificará.')) return 'retained';
       // A different tab may have written a newer backup during confirmation.
       // Do not delete a snapshot that the operator did not agree to remove.
+      stopped = true;
       recoveryOperation.current += 1;
       recoveryVerification.current = null;
       setRecoveryVerifying(false);
@@ -179,13 +181,16 @@ export function useStudioLocalRecovery({
         recoveryReceipts.current = [];
         setRecoveryAvailable(result.current !== null);
         setRecoveryStatus('No se eliminó el respaldo: cambió en otra pestaña. Revisa el respaldo antes de volver a intentarlo.');
-        return;
+        return 'stopped';
       }
       recoveryExpected.current = null;
       recoveryReceipts.current = [];
       setRecoveryAvailable(false);
       setRecoveryStatus('Respaldo local eliminado.');
     } catch { setRecoveryStatus('No se pudo eliminar el respaldo local.'); }
+    // Let an optional lease owner distinguish a declined confirmation from
+    // an operation that invalidated the writer, even on storage failure.
+    return stopped ? 'stopped' : 'retained';
   };
 
   useEffect(() => {
