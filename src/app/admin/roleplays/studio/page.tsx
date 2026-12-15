@@ -2919,7 +2919,7 @@ export default function RoleplayStudioPage() {
   const {
     recoveryEnabled, recoveryAvailable, recoveryStatus, resetRecoveryForSource,
     startRecovery, pauseRecovery, clearRecovery, flushRecovery, canResumeRecovery, resumeRecovery,
-    recoveryVerification, recoveryVerifying, exclusiveRecovery, takeRecoveryLease, preserveBeforeSourceChange, recoveryStorageKey, refreshRecoveryAvailability,
+    recoveryVerification, recoveryVerifying, recoveryLeasePending, exclusiveRecovery, takeRecoveryLease, preserveBeforeSourceChange, recoveryStorageKey, refreshRecoveryAvailability,
   } = useStudioRecoveryPilot({
     audio, duration, segments, excludedTurns, confirmedIds, workspaceTurnId, editorialTopic, activeProductionKeys,
     activeAudioFile, editorRevision: subtitleImportRevision, editorialMetadataRevision, player,
@@ -2941,6 +2941,7 @@ export default function RoleplayStudioPage() {
     const beforeVersionReload = (event: Event) => {
       if (busy || draftBusy || activeDraftOperation.current === draftOperationRevision.current || analyzingSilences ||
           readingSubtitleRevision.current === subtitleImportRevision.current || recoveryVerification.current !== null ||
+          (exclusiveRecovery && (recoveryLeasePending.current || recoveryVerifying)) ||
           happyScribeImporting || happyScribeMediaImporting || waitingCombinedMetadata) {
         event.preventDefault();
         return;
@@ -2952,7 +2953,7 @@ export default function RoleplayStudioPage() {
     window.addEventListener('app:before-version-reload', beforeVersionReload);
     return () => window.removeEventListener('app:before-version-reload', beforeVersionReload);
   }, [busy, draftBusy, analyzingSilences, happyScribeImporting, happyScribeMediaImporting,
-    waitingCombinedMetadata, recoveryEnabled, flushRecovery, recoveryVerification]);
+    waitingCombinedMetadata, recoveryEnabled, flushRecovery, recoveryVerification, exclusiveRecovery, recoveryLeasePending, recoveryVerifying]);
 
   useEffect(() => {
     if (!hasActiveEditorWork && !recoveryEnabled) return;
