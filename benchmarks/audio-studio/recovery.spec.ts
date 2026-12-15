@@ -224,3 +224,39 @@ test('experimental recovery session preserves final synchronous save and release
     await other.close();
   }
 });
+
+
+test('leased autosave preserves the real hook draft across pause and competing tabs', async ({page,context})=>{
+  await page.goto('/recovery.html?exclusive=1');
+  const status=page.getByRole('status',{name:'Respaldo'});
+  await page.getByRole('button',{name:'Activar respaldo'}).click();
+  await expect(status).toContainText('Respaldo local actualizado');
+  const other=await context.newPage();
+  try {
+    await other.goto('/recovery.html?exclusive=1');
+    await other.getByRole('button',{name:'Recuperar respaldo'}).click();
+    await expect(other.getByRole('status',{name:'Reserva experimental'})).toHaveText('Reserva no disponible: busy');
+    await page.getByRole('textbox',{name:'Título'}).fill('Edición protegida');
+    await page.getByRole('button',{name:'Pausar respaldo'}).click();
+    await expect(status).toContainText('respaldo actualizado');
+    await expect.poll(()=>other.evaluate(async()=>{
+      const state=await navigator.locks.query();
+      return state.held?.some(lock=>lock.name===window.recoveryLockName)??false;
+    })).toBe(false);
+    await other.getByRole('button',{name:'Recuperar respaldo'}).click();
+    await expect(other.getByRole('textbox',{name:'Título'})).toHaveValue('Edición protegida');
+    await expect(other.getByRole('status',{name:'Respaldo'})).toContainText('Respaldo local actualizado');
+    await page.getByRole('button',{name:'Reanudar respaldo'}).click();
+    await expect(page.getByRole('status',{name:'Reserva experimental'})).toHaveText('Reserva no disponible: busy');
+    await other.getByRole('textbox',{name:'Título'}).fill('Último cambio protegido');
+    await other.reload();
+    await expect(other.getByRole('button',{name:'Recuperar respaldo'})).toBeVisible();
+    await expect.poll(()=>other.evaluate(async()=>{
+      const state=await navigator.locks.query();
+      return state.held?.some(lock=>lock.name===window.recoveryLockName)??false;
+    })).toBe(false);
+    await other.getByRole('button',{name:'Recuperar respaldo'}).click();
+    await expect(other.getByRole('textbox',{name:'Título'})).toHaveValue('Último cambio protegido');
+    await expect(other.getByRole('status',{name:'Respaldo'})).toContainText('Respaldo local actualizado');
+  } finally { await other.close(); }
+});
