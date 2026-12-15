@@ -665,10 +665,16 @@ export default function NewRoleplayForm({ interpreters, candidates, initialCandi
   studioTransferAction.current = importStudioTransfer;
   useEffect(() => {
     if (!studioTransfer || librarySource) return;
-    // StrictMode replays mount effects synchronously. Start the transfer
-    // only after that cycle, so its first cleanup cannot discard a lease
-    // which the second setup still needs. Real unmounts cancel this start;
-    // imports already running retain the existing revision/discard cleanup.
+    // Preserve the immediate import and missing-package guidance for
+    // conventional transfers. Only a pending exclusive reservation needs
+    // protection from the first StrictMode cleanup.
+    if (!captureStudioRecoveryDiscard(studioTransfer)) {
+      studioTransferAction.current();
+      return;
+    }
+    // StrictMode replays mount effects synchronously. Start protected
+    // verification only after that cycle, so its first cleanup cannot
+    // discard the lease. Real unmounts cancel this scheduled start.
     let active = true;
     queueMicrotask(() => {
       if (active) studioTransferAction.current();
