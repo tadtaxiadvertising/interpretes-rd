@@ -71,6 +71,20 @@ export function trackProductionTransfer(token: string, key: string, expectedBack
   if (!records.has(key)) record(key,'transferred');
 }
 
+// Only the lease-bound path uses this check. A conventional writer can
+// bypass Web Locks; once a conflict is observed, never re-arm the receipt
+// writer, even if the previous bytes subsequently reappear.
+export function protectedProductionBackupMatches(token: string): boolean {
+  if (transfer?.token !== token || !transfer.commitSnapshot || transfer.backupUnavailable) return false;
+  if (transfer.expectedBackup === undefined) return true; // receipt already finalized
+  try {
+    if (localStorage.getItem(STUDIO_RECOVERY_KEY) === transfer.expectedBackup) return true;
+  } catch { /* storage unavailable: fail closed */ }
+  transfer.expectedBackup = undefined;
+  transfer.backupUnavailable = true;
+  return false;
+}
+
 export function advanceProductionTransfer(token: string, status: Exclude<ProductionStatus,'transferred'>) {
   if (transfer?.token !== token) return;
   const key = transfer.key;

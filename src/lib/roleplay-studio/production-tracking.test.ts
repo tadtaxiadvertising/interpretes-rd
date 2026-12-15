@@ -1,7 +1,7 @@
 // @vitest-environment node
 import { beforeAll, afterAll, describe, expect, it, vi } from 'vitest';
 import { webcrypto } from 'node:crypto';
-import { studioProductionKey, productionStatus, trackProductionTransfer, advanceProductionTransfer, restoreProductionReceipts, productionReceipts } from './production-tracking';
+import { studioProductionKey, productionStatus, trackProductionTransfer, advanceProductionTransfer, restoreProductionReceipts, productionReceipts, protectedProductionBackupMatches } from './production-tracking';
 import { STUDIO_MAX_EDITOR_SEGMENTS } from './draft';
 import { STUDIO_RECOVERY_KEY, createStudioRecovery, openStudioRecovery } from './recovery';
 
@@ -145,6 +145,40 @@ describe('advisory same-tab production tracking',()=>{
     expect(expired).toHaveBeenCalledTimes(1);
     expect(replacement).not.toHaveBeenCalled();
     expect(setItem).not.toHaveBeenCalled();
+  });
+
+  it('invalidates an observed protected backup conflict permanently, even if the original bytes return', () => {
+    const hash='ab'.repeat(32), key='d8'.repeat(32);
+    const raw=createStudioRecovery(300,hash,120,[{...turn,id:'a'}],new Set(),undefined,0);
+    let stored: string | null=raw;
+    const commit=vi.fn(()=>({status:'saved' as const}));
+    vi.stubGlobal('localStorage',{getItem:()=>stored});
+    trackProductionTransfer('observed-conflict',key,raw,commit);
+    expect(protectedProductionBackupMatches('unrelated')).toBe(false);
+    expect(protectedProductionBackupMatches('observed-conflict')).toBe(true);
+    stored=null;
+    expect(protectedProductionBackupMatches('observed-conflict')).toBe(false);
+    stored=raw;
+    expect(protectedProductionBackupMatches('observed-conflict')).toBe(false);
+    expect(advanceProductionTransfer('observed-conflict','created')).toBe('backup-changed');
+    expect(productionStatus(key)).toBe('created');
+    expect(commit).not.toHaveBeenCalled();
+  });
+
+  it('checks the latest protected receipt snapshot rather than the initial one', () => {
+    const hash='ab'.repeat(32), key='d9'.repeat(32);
+    let stored=createStudioRecovery(300,hash,120,[{...turn,id:'a'}],new Set(),undefined,0);
+    const commit=vi.fn((expected:string|null,replacement:string|null)=>{
+      expect(expected).toBe(stored);
+      stored=replacement!;
+      return {status:'saved' as const};
+    });
+    vi.stubGlobal('localStorage',{getItem:()=>stored});
+    trackProductionTransfer('latest-protected',key,stored,commit);
+    expect(advanceProductionTransfer('latest-protected','unconfirmed')).toBe('saved');
+    expect(protectedProductionBackupMatches('latest-protected')).toBe(true);
+    expect(advanceProductionTransfer('latest-protected','created')).toBe('saved');
+    expect(protectedProductionBackupMatches('latest-protected')).toBe(true);
   });
 
   it('retains durable receipts across the expanded editorial capacity', () => {

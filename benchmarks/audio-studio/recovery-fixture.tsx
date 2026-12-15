@@ -8,6 +8,7 @@ import { planLocalWavParts, prepareLocalWavAssignment } from '@/lib/roleplay-stu
 import { stageLocalWavHandoff, peekLocalWavHandoff, clearStudioHandoff, attachStudioRecoveryLease } from '@/lib/roleplay-studio/assignment-handoff';
 import { prepareRoleplayManifestImport } from '@/lib/roleplay-manifest-import';
 import { STUDIO_RECOVERY_KEY, createStudioRecovery } from '@/lib/roleplay-studio/recovery';
+import { commitRecoverySnapshot } from '@/lib/roleplay-studio/recovery-storage';
 import { createRecoveryLeaseSession } from '@/lib/roleplay-studio/recovery-lease-session';
 import { advanceProductionTransfer, trackProductionTransfer } from '@/lib/roleplay-studio/production-tracking';
 import { acquireRecoveryLease, commitRecoverySnapshotExclusive, STUDIO_RECOVERY_LOCK, type RecoveryLease } from '@/lib/roleplay-studio/recovery-storage-exclusive';
@@ -15,6 +16,7 @@ import { acquireRecoveryLease, commitRecoverySnapshotExclusive, STUDIO_RECOVERY_
 declare global {
   interface Window {
     commitExclusiveRecovery: typeof commitRecoverySnapshotExclusive;
+    commitLegacyRecovery: typeof commitRecoverySnapshot;
     recoveryLockName: string;
     recoverySession: ReturnType<typeof createRecoveryLeaseSession>;
     trackLeasedProduction: (token: string, key: string) => boolean;
@@ -33,6 +35,7 @@ declare global {
 // Isolated browser experiment only; the actual editor still uses its
 // synchronous writer. The tests must not enable that writer concurrently.
 window.commitExclusiveRecovery = commitRecoverySnapshotExclusive;
+window.commitLegacyRecovery = commitRecoverySnapshot;
 window.recoveryLockName = STUDIO_RECOVERY_LOCK;
 const recoverySession = createRecoveryLeaseSession();
 window.recoverySession = recoverySession;
