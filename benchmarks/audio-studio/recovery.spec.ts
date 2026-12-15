@@ -458,6 +458,11 @@ for (const exit of ['unmount','pagehide'] as const) {
     await page.goto('/recovery.html');
     await page.waitForFunction(()=>typeof window.mountLeasedAssignment==='function');
     await page.evaluate(()=>window.mountLeasedAssignment());
+    const navigation=page.getByRole('navigation',{name:'Etapas de asignación'});
+    await expect(navigation.getByText('Transferencia de Audio Studio verificada. Revisa los escenarios antes de crear.',{exact:true})).toBeVisible();
+    await expect(page.locator('#roleplay-assignment-package')).toBeHidden();
+    await navigation.getByRole('button',{name:'Vista completa de asignación'}).click();
+    await expect(page.locator('#roleplay-assignment-package')).toBeVisible();
     await expect(page.getByText('Paquete de Audio Studio verificado. Selecciona el destinatario y revisa los escenarios antes de crear.',{exact:true})).toBeVisible();
     const other=await context.newPage();
     try {
