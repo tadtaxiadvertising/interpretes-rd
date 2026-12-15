@@ -30,6 +30,15 @@ export function useStudioRecoveryPilot(options: Parameters<typeof useStudioLocal
     ...options,
     ...(exclusive ? {commitSnapshot, afterPageHide: release} : {}),
   });
+  // A provider import may complete from an earlier render. Consult the
+  // current writer rather than the recoveryEnabled value at request start.
+  const activeRecovery = useRef(recovery.recoveryEnabled);
+  activeRecovery.current = recovery.recoveryEnabled;
+  const flush = recovery.flushRecovery;
+  const preserveBeforeSourceChange = useCallback(() => {
+    if (!exclusive || !activeRecovery.current) return true;
+    return Boolean(flush.current?.());
+  }, [exclusive, flush]);
   useEffect(() => {
     if (exclusive) return release;
   }, [exclusive, release]);
@@ -105,6 +114,6 @@ export function useStudioRecoveryPilot(options: Parameters<typeof useStudioLocal
     recoveryStatus: notice || recovery.recoveryStatus,
     recoveryVerifying: pending || recovery.recoveryVerifying,
     exclusiveRecovery: exclusive,
-    takeRecoveryLease,
+    takeRecoveryLease, preserveBeforeSourceChange,
   };
 }
