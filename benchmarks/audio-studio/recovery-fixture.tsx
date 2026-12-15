@@ -21,7 +21,7 @@ declare global {
     advanceLeasedProduction: typeof advanceProductionTransfer;
     handoffLeasedProduction: (token: string, key: string) => boolean;
     releaseLeasedRecipient: () => Promise<void>;
-    mountLeasedAssignment: () => Promise<void>;
+    mountLeasedAssignment: (damaged?: boolean) => Promise<void>;
     leaveLeasedAssignment: () => void;
     beginRecoveryLease: (unsupported?: boolean) => Promise<'acquired' | 'busy' | 'unsupported' | 'cancelled'>;
     cancelRecoveryLease: () => void;
@@ -225,12 +225,17 @@ function Fixture() {
 const root=createRoot(document.getElementById('root')!);
 root.render(<Fixture/>);
 // Synthetic media and actual receiving component; no production API call.
-window.mountLeasedAssignment=async()=>{
+window.mountLeasedAssignment=async(damaged=false)=>{
   const assignmentToken='synthetic-owned-form';
   const hash='ab'.repeat(32), productionKey='d7'.repeat(32);
   const raw=createStudioRecovery(originalSource.size,hash,10,initial,new Set(),undefined,0);
   const parts=await planLocalWavParts(originalSource,initial,new AbortController().signal);
   const files=await prepareLocalWavAssignment(originalSource,parts[0].turns,new AbortController().signal);
+  if(damaged){
+    const bytes=await files[1].arrayBuffer();
+    new Uint8Array(bytes)[44]^=1;
+    files[1]=new File([bytes],files[1].name,{type:'audio/wav'});
+  }
   if(await recoverySession.begin()!=='acquired') throw new Error('Cannot acquire fixture lock');
   let lease: RecoveryLease | null=null;
   try {
