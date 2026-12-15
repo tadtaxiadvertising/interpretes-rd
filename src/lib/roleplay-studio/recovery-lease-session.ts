@@ -48,5 +48,16 @@ export function createRecoveryLeaseSession(
     await attempt.lease?.release();
   }
 
-  return { begin, commit, stop };
+  // Bind a receipt writer to this exact acquisition, not to whatever
+  // project happens to own the session later. Never fall back to storage.
+  function captureCommit(): RecoveryLease['commit'] | null {
+    const attempt = current;
+    const lease = attempt?.lease;
+    if (!attempt || !lease) return null;
+    return (expected, replacement) => current === attempt
+      ? lease.commit(expected, replacement)
+      : { status: 'released' };
+  }
+
+  return { begin, commit, stop, captureCommit };
 }
