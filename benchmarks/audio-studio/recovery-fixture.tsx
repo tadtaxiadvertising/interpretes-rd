@@ -21,7 +21,8 @@ declare global {
     advanceLeasedProduction: typeof advanceProductionTransfer;
     handoffLeasedProduction: (token: string, key: string) => boolean;
     releaseLeasedRecipient: () => Promise<void>;
-    mountLeasedAssignment: (damaged?: boolean) => Promise<void>;
+    mountLeasedAssignment: (damaged?: boolean, holdVerification?: boolean) => Promise<void>;
+    finishLeasedVerification?: () => void;
     leaveLeasedAssignment: () => void;
     beginRecoveryLease: (unsupported?: boolean) => Promise<'acquired' | 'busy' | 'unsupported' | 'cancelled'>;
     cancelRecoveryLease: () => void;
@@ -225,7 +226,7 @@ function Fixture() {
 const root=createRoot(document.getElementById('root')!);
 root.render(<Fixture/>);
 // Synthetic media and actual receiving component; no production API call.
-window.mountLeasedAssignment=async(damaged=false)=>{
+window.mountLeasedAssignment=async(damaged=false,holdVerification=false)=>{
   const assignmentToken='synthetic-owned-form';
   const hash='ab'.repeat(32), productionKey='d7'.repeat(32);
   const raw=createStudioRecovery(originalSource.size,hash,10,initial,new Set(),undefined,0);
@@ -244,6 +245,15 @@ window.mountLeasedAssignment=async(damaged=false)=>{
     lease=recoverySession.handoff();
     if(!lease||!attachStudioRecoveryLease(assignmentToken,lease)) throw new Error('Cannot attach fixture lease');
     trackProductionTransfer(assignmentToken,productionKey,raw,lease.commit);
+    if(holdVerification){
+      // Pause only the first digest in the receiving form, not preparation.
+      const originalDigest=crypto.subtle.digest;
+      crypto.subtle.digest=async function(algorithm,data){
+        crypto.subtle.digest=originalDigest;
+        await new Promise<void>(resolve=>{window.finishLeasedVerification=resolve;});
+        return originalDigest.call(this,algorithm,data);
+      };
+    }
     root.render(<NewRoleplayForm studioTransfer={assignmentToken} preferGuidedStudioTransfer
       interpreters={[{id:101,name:'Intérprete de prueba',status:'Activo'}]} candidates={[]}/>);
   } catch(error) {
