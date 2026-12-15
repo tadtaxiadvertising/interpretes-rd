@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { STUDIO_RECOVERY_KEY, createStudioRecovery, openStudioRecovery, mergeProductionReceipts, type RecoveryProductionReceipt } from '@/lib/roleplay-studio/recovery';
 import { commitRecoverySnapshot } from '@/lib/roleplay-studio/recovery-storage';
 import { fingerprintLocalMedia } from '@/lib/roleplay-studio/long-media';
@@ -50,19 +50,19 @@ export function useStudioLocalRecovery({
   const recoveryReceipts = useRef<RecoveryProductionReceipt[]>([]);
   const flushRecovery = useRef<(() => string | undefined) | null>(null);
 
+  const refreshRecoveryAvailability = useCallback(() => {
+    try { setRecoveryAvailable(localStorage.getItem(recoveryStorageKey) !== null); }
+    catch { setRecoveryStatus('El navegador no permite guardar respaldos locales.'); }
+  }, [recoveryStorageKey]);
   useEffect(() => {
-    const refresh = () => {
-      try { setRecoveryAvailable(localStorage.getItem(recoveryStorageKey) !== null); }
-      catch { setRecoveryStatus('El navegador no permite guardar respaldos locales.'); }
-    };
-    refresh();
-    window.addEventListener('storage', refresh);
+    refreshRecoveryAvailability();
+    window.addEventListener('storage', refreshRecoveryAvailability);
     return () => {
       recoveryOperation.current += 1;
       recoveryVerification.current = null;
-      window.removeEventListener('storage', refresh);
+      window.removeEventListener('storage', refreshRecoveryAvailability);
     };
-  }, [recoveryStorageKey]);
+  }, [refreshRecoveryAvailability]);
 
   // Experimental lease lifecycle: a cached document can return without
   // remounting. Flush while ownership is valid, then invalidate synchronously
@@ -300,6 +300,6 @@ export function useStudioLocalRecovery({
   return {
     recoveryEnabled,recoveryAvailable,recoveryStatus,resetRecoveryForSource,
     startRecovery,pauseRecovery,clearRecovery,flushRecovery,canResumeRecovery,resumeRecovery,
-    recoveryVerification,recoveryVerifying,suspendRecoveryForTransfer,
+    recoveryVerification,recoveryVerifying,suspendRecoveryForTransfer,refreshRecoveryAvailability,
   };
 }
