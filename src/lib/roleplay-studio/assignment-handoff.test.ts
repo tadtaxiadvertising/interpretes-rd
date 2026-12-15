@@ -1,9 +1,46 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { stageStudioHandoff, peekStudioHandoff, clearStudioHandoff, stageLocalWavHandoff, peekLocalWavHandoff, peekStudioHandoffTopic } from './assignment-handoff';
+import { stageStudioHandoff, peekStudioHandoff, clearStudioHandoff, stageLocalWavHandoff, peekLocalWavHandoff, peekStudioHandoffTopic, attachStudioRecoveryLease, claimStudioRecoveryLease } from './assignment-handoff';
 const file = () => new File(['x'.repeat(22)], 'roleplay-studio.zip', { type: 'application/zip' });
 afterEach(() => { clearStudioHandoff(); vi.useRealTimers(); });
 describe('ephemeral Studio handoff', () => {
+  it('releases an unclaimed lease at expiry or replacement', () => {
+    vi.useFakeTimers();
+    const lease = {commit: vi.fn(() => ({status:'saved' as const})), release: vi.fn(async () => {})};
+    stageStudioHandoff('leased', file());
+    expect(attachStudioRecoveryLease('other',lease)).toBe(false);
+    expect(attachStudioRecoveryLease('leased',lease)).toBe(true);
+    expect(attachStudioRecoveryLease('leased',lease)).toBe(false);
+    vi.advanceTimersByTime(300001);
+    expect(lease.release).toHaveBeenCalledTimes(1);
+    expect(claimStudioRecoveryLease('leased')).toBeNull();
+    stageStudioHandoff('replace',file());
+    expect(attachStudioRecoveryLease('replace',lease)).toBe(true);
+    stageStudioHandoff('new',file());
+    expect(lease.release).toHaveBeenCalledTimes(2);
+  });
+
+  it('claims only the exact token once and does not release it on package consumption', () => {
+    const lease = {commit: vi.fn(() => ({status:'saved' as const})), release: vi.fn(async () => {})};
+    stageStudioHandoff('leased',file());
+    expect(attachStudioRecoveryLease('leased',lease)).toBe(true);
+    expect(claimStudioRecoveryLease('wrong')).toBeNull();
+    expect(claimStudioRecoveryLease('leased')).toBe(lease);
+    expect(claimStudioRecoveryLease('leased')).toBeNull();
+    clearStudioHandoff('leased');
+    window.dispatchEvent(new Event('pagehide'));
+    expect(lease.release).not.toHaveBeenCalled();
+  });
+
+  it('releases an unclaimed lease when the document is leaving', () => {
+    const lease = {commit: vi.fn(() => ({status:'saved' as const})), release: vi.fn(async () => {})};
+    stageStudioHandoff('leased',file());
+    expect(attachStudioRecoveryLease('leased',lease)).toBe(true);
+    window.dispatchEvent(new Event('pagehide'));
+    expect(lease.release).toHaveBeenCalledTimes(1);
+    expect(peekStudioHandoff('leased')).toBeNull();
+  });
+
   it('matches only the supplied token, clears on consumption, and replaces older transfers', () => {
     const a = file(), b = file();
     stageStudioHandoff('first', a);
