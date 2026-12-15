@@ -16,7 +16,7 @@ import { extractStudioZip } from '@/lib/roleplay-studio/zip';
 import { advanceProductionTransfer, productionStatusForTransfer } from '@/lib/roleplay-studio/production-tracking';
 import { confirmRoleplayCreationRetry } from '@/lib/roleplay/creation-retry-guard';
 import { formatCreationRecoveryReference, isConfirmedRoleplaySessionId, parseCreationRecoveryReference, recoverSingleRoleplayCreation, type SingleCreationRecovery } from '@/lib/roleplay/creation-receipt-browser';
-import { peekStudioHandoff, peekLocalWavHandoff, clearStudioHandoff, peekStudioHandoffTopic, claimStudioRecoveryLease, type StudioTopicSelection } from '@/lib/roleplay-studio/assignment-handoff';
+import { peekStudioHandoff, peekLocalWavHandoff, clearStudioHandoff, peekStudioHandoffTopic, claimStudioRecoveryLease, captureStudioRecoveryDiscard, type StudioTopicSelection } from '@/lib/roleplay-studio/assignment-handoff';
 import PublishedRoleplayTopic from './PublishedRoleplayTopic';
 import type { RecoveryLease } from '@/lib/roleplay-studio/recovery-storage-exclusive';
 import { ROLEPLAY_TOPICS } from '@/lib/roleplay-library-topics';
@@ -232,6 +232,12 @@ export default function NewRoleplayForm({ interpreters, candidates, initialCandi
   // can edit a draft while a ZIP/SHA-256 validation is still awaiting.
   const importRevision = useRef(0);
   const importPending = useRef(false);
+  const pendingRecoveryDiscard = useRef<{token: string; discard: () => boolean} | null>(null);
+  const discardPendingRecovery = useCallback(() => {
+    const pending = pendingRecoveryDiscard.current;
+    pendingRecoveryDiscard.current = null;
+    return pending?.discard() ? pending.token : null;
+  }, []);
   // Object URLs are browser resources. Track every preview created by this
   // editor, including previews awaiting React state commits. Releasing only
   // on replace/remove leaks them when navigating away from the form.
@@ -258,10 +264,11 @@ export default function NewRoleplayForm({ interpreters, candidates, initialCandi
       // Cancel async ZIP/SHA-256 work from committing after unmount.
       importRevision.current += 1;
       importPending.current = false;
+      discardPendingRecovery();
       for (const url of ownedPreviewUrls) URL.revokeObjectURL(url);
       ownedPreviewUrls.clear();
     };
-  }, []);
+  }, [discardPendingRecovery]);
 
   const invalidatePendingImport = useCallback(() => {
     setImportNotice(null);
@@ -273,16 +280,20 @@ export default function NewRoleplayForm({ interpreters, candidates, initialCandi
     importRevision.current += 1;
     if (!importPending.current) return;
     importPending.current = false;
+    const abandoned = discardPendingRecovery();
+    if (abandoned) setUnavailableTransfer(abandoned);
     setIsImporting(false);
     setError('Importación descartada: modificaste el borrador antes de terminar la verificación.');
-  }, []);
+  }, [discardPendingRecovery]);
   const stopImportVerification = () => {
     if (!importPending.current) return;
     importRevision.current += 1;
     importPending.current = false;
+    const abandoned = discardPendingRecovery();
+    if (abandoned) setUnavailableTransfer(abandoned);
     setIsImporting(false);
     setImportNotice(null);
-    setError('Verificación interrumpida. El borrador se conserva. Puedes volver a cargar el paquete si sigue disponible.');
+    setError(abandoned ? 'Verificación interrumpida. El borrador se conserva y la reserva se liberó. Vuelve a Audio Studio para preparar el paquete.' : 'Verificación interrumpida. El borrador se conserva. Puedes volver a cargar el paquete si sigue disponible.');
   };
   const [eligibility, setEligibility] = useState<{ activeCount: number; eligibleCount: number; skippedCount: number } | null>(null);
   const [eligibilityLoading, setEligibilityLoading] = useState(false);
@@ -486,6 +497,10 @@ export default function NewRoleplayForm({ interpreters, candidates, initialCandi
     if (selected.length === 0) return;
     if (createPending.current || directAttempt.current) return;
     const revision = ++importRevision.current;
+    const abandoned = discardPendingRecovery();
+    if (abandoned) setUnavailableTransfer(abandoned);
+    const discard = transferToken ? captureStudioRecoveryDiscard(transferToken) : null;
+    if (transferToken && discard) pendingRecoveryDiscard.current = {token: transferToken, discard};
     const incomingTopic = transferToken ? peekStudioHandoffTopic(transferToken) : null;
     importPending.current = true;
     setIsImporting(true);
@@ -587,6 +602,8 @@ export default function NewRoleplayForm({ interpreters, candidates, initialCandi
       }
     } finally {
       if (revision === importRevision.current) {
+        const abandoned = discardPendingRecovery();
+        if (abandoned) setUnavailableTransfer(abandoned);
         importPending.current = false;
         setIsImporting(false);
       }
