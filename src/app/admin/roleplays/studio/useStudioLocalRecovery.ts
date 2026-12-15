@@ -27,6 +27,8 @@ type Options = {
   onRestore: (saved: RestoredStudioRecovery) => void;
   // Isolated experiment only. Production callers keep the existing writer.
   commitSnapshot?: typeof commitRecoverySnapshot;
+  // Fixed for the lifetime of the mounted editor; never switch slots in place.
+  recoveryStorageKey?: string;
   afterPageHide?: () => void;
 };
 
@@ -35,7 +37,7 @@ type Options = {
 export function useStudioLocalRecovery({
   audio,duration,segments,excludedTurns,confirmedIds,workspaceTurnId,editorialTopic,activeProductionKeys,
   activeAudioFile,editorRevision,editorialMetadataRevision,player,disabled,hasActiveEditorWork,onRestore,
-  commitSnapshot = commitRecoverySnapshot, afterPageHide,
+  commitSnapshot = commitRecoverySnapshot, afterPageHide, recoveryStorageKey = STUDIO_RECOVERY_KEY,
 }: Options) {
   const [recoveryEnabled, setRecoveryEnabled] = useState(false);
   const [recoveryAvailable, setRecoveryAvailable] = useState(false);
@@ -50,7 +52,7 @@ export function useStudioLocalRecovery({
 
   useEffect(() => {
     const refresh = () => {
-      try { setRecoveryAvailable(localStorage.getItem(STUDIO_RECOVERY_KEY) !== null); }
+      try { setRecoveryAvailable(localStorage.getItem(recoveryStorageKey) !== null); }
       catch { setRecoveryStatus('El navegador no permite guardar respaldos locales.'); }
     };
     refresh();
@@ -60,7 +62,7 @@ export function useStudioLocalRecovery({
       recoveryVerification.current = null;
       window.removeEventListener('storage', refresh);
     };
-  }, []);
+  }, [recoveryStorageKey]);
 
   // Experimental lease lifecycle: a cached document can return without
   // remounting. Flush while ownership is valid, then invalidate synchronously
@@ -116,7 +118,7 @@ export function useStudioLocalRecovery({
     const metadataRevision = editorialMetadataRevision.current;
     const operation = ++recoveryOperation.current;
     try {
-      const raw = localStorage.getItem(STUDIO_RECOVERY_KEY);
+      const raw = localStorage.getItem(recoveryStorageKey);
       if (restore && !raw) throw new Error('No hay respaldo local disponible.');
       if (!restore && raw) throw new Error('Ya existe un respaldo. Recupéralo o elimínalo explícitamente antes de activar otro.');
       if (restore && hasActiveEditorWork && !window.confirm('Recuperar el respaldo reemplazará el trabajo actual. ¿Continuar?')) return;
@@ -129,7 +131,7 @@ export function useStudioLocalRecovery({
         setRecoveryStatus('El proyecto cambió durante la verificación. Inténtalo de nuevo.');
         return;
       }
-      if (localStorage.getItem(STUDIO_RECOVERY_KEY) !== raw) throw new Error('El respaldo cambió en otra pestaña. Inténtalo de nuevo.');
+      if (localStorage.getItem(recoveryStorageKey) !== raw) throw new Error('El respaldo cambió en otra pestaña. Inténtalo de nuevo.');
       if (restore && raw) {
         const saved = openStudioRecovery(raw, source.size, hash, duration);
         onRestore(saved);
@@ -162,10 +164,10 @@ export function useStudioLocalRecovery({
     if (disabled || recoveryVerification.current !== null || !canResumeRecovery || !audio || !duration || activeAudioFile.current !== audio) return;
     recoveryOperation.current += 1;
     try {
-      if (localStorage.getItem(STUDIO_RECOVERY_KEY) !== recoveryExpected.current) {
+      if (localStorage.getItem(recoveryStorageKey) !== recoveryExpected.current) {
         setRecoveryFingerprint(null);
         recoveryExpected.current = null;
-        setRecoveryAvailable(localStorage.getItem(STUDIO_RECOVERY_KEY) !== null);
+        setRecoveryAvailable(localStorage.getItem(recoveryStorageKey) !== null);
         setRecoveryStatus('No se reanudó el guardado: el respaldo cambió. Conserva tu proyecto actual antes de recuperar otro.');
         return;
       }
@@ -202,7 +204,7 @@ export function useStudioLocalRecovery({
   const clearRecovery = (): 'retained' | 'stopped' => {
     let stopped = false;
     try {
-      const raw = localStorage.getItem(STUDIO_RECOVERY_KEY);
+      const raw = localStorage.getItem(recoveryStorageKey);
       if (!window.confirm('¿Eliminar el respaldo local de este navegador? El proyecto abierto no se modificará.')) return 'retained';
       // A different tab may have written a newer backup during confirmation.
       // Do not delete a snapshot that the operator did not agree to remove.
@@ -233,7 +235,7 @@ export function useStudioLocalRecovery({
   useEffect(() => {
     if (!recoveryEnabled || !audio || recoveryFingerprint?.file !== audio || !duration) return;
     const operation = recoveryOperation.current;
-    const stopIfBackupChanged = (latest = localStorage.getItem(STUDIO_RECOVERY_KEY)) => {
+    const stopIfBackupChanged = (latest = localStorage.getItem(recoveryStorageKey)) => {
       if (latest === recoveryExpected.current) return false;
       recoveryOperation.current += 1;
       setRecoveryEnabled(false);
@@ -272,7 +274,7 @@ export function useStudioLocalRecovery({
     const flush = () => { if (document.visibilityState === 'hidden') write(); };
     const onStorage = (event: StorageEvent) => {
       if (operation !== recoveryOperation.current || activeAudioFile.current !== audio) return;
-      if (event.key !== null && event.key !== STUDIO_RECOVERY_KEY) return;
+      if (event.key !== null && event.key !== recoveryStorageKey) return;
       try {
         if (event.storageArea !== localStorage) return;
         // Re-read the current snapshot: queued events may describe older writes.
@@ -293,7 +295,7 @@ export function useStudioLocalRecovery({
       if (!afterPageHide) window.removeEventListener('pagehide', write);
       window.removeEventListener('storage', onStorage);
     };
-  }, [recoveryEnabled, recoveryFingerprint, audio, duration, segments, confirmedIds, workspaceTurnId, excludedTurns, editorialTopic, activeProductionKeys, activeAudioFile, player, commitSnapshot, afterPageHide]);
+  }, [recoveryEnabled, recoveryFingerprint, audio, duration, segments, confirmedIds, workspaceTurnId, excludedTurns, editorialTopic, activeProductionKeys, activeAudioFile, player, commitSnapshot, afterPageHide, recoveryStorageKey]);
 
   return {
     recoveryEnabled,recoveryAvailable,recoveryStatus,resetRecoveryForSource,
