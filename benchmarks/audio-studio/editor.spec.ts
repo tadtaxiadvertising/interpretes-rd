@@ -1029,6 +1029,28 @@ test('explicit candidate migration reviews the original recording and restores o
     expect(candidate).toBeTruthy();
     expect(JSON.parse(candidate!).draft.segments).toEqual(JSON.parse(original!).draft.segments);
     expect(await page.evaluate(key=>localStorage.getItem(key),legacyKey)).toBe(original);
+    const compare=panel.getByRole('button',{name:'Comparar ambos respaldos'});
+    const comparison=panel.getByRole('region',{name:'Comparación de respaldos'});
+    await compare.click();
+    await expect(comparison).toContainText('Contenido editorial y recibos equivalentes');
+    // An older build can edit V1 without altering V2. Equal counts must not
+    // hide different editorial content, nor should the last comparison linger.
+    const changed=await legacy.evaluate(({key,original})=>{
+      const parsed=JSON.parse(original!);
+      parsed.draft.segments[0].title='Edición sintética divergente';
+      const next=JSON.stringify(parsed);
+      localStorage.setItem(key,next);
+      return next;
+    },{key:legacyKey,original});
+    await expect(comparison).toHaveCount(0);
+    await compare.click();
+    await expect(comparison).toContainText('Se detectaron diferencias de proyecto o producción');
+    await expect(comparison).toContainText('Edición: diferente');
+    await expect(comparison).not.toContainText('Edición sintética divergente');
+    expect(await page.evaluate(key=>localStorage.getItem(key),candidateKey)).toBe(candidate);
+    expect(await page.evaluate(key=>localStorage.getItem(key),legacyKey)).toBe(changed);
+    await legacy.evaluate(({key,original})=>localStorage.setItem(key,original!),{key:legacyKey,original});
+    await expect(comparison).toHaveCount(0);
     const restore=page.getByRole('button',{name:'Recuperar respaldo local',exact:true});
     await expect(restore).toBeEnabled();
     await restore.click();
