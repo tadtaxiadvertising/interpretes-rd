@@ -572,6 +572,13 @@ export default function RoleplayStudioPage() {
       setError('No se pudo preparar la nueva grabación en el navegador. Se conservó el proyecto actual.');
       return;
     }
+    // The original file and writer must still be active for the final
+    // snapshot. A failed protected save must not reset the open project.
+    if (!preserveBeforeSourceChange()) {
+      URL.revokeObjectURL(nextUrl);
+      setError('No se cambió la grabación: no se pudo actualizar el respaldo exclusivo. Conserva tu proyecto y vuelve a intentarlo.');
+      return;
+    }
     clearCombinedImport();
     // Stop the upstream transfer when an operator accepts a different source.
     // Otherwise a stale HappyScribe MP3 can waste up to 250 MiB of bandwidth.
@@ -2909,7 +2916,7 @@ export default function RoleplayStudioPage() {
   const {
     recoveryEnabled, recoveryAvailable, recoveryStatus, resetRecoveryForSource,
     startRecovery, pauseRecovery, clearRecovery, flushRecovery, canResumeRecovery, resumeRecovery,
-    recoveryVerification, recoveryVerifying, exclusiveRecovery, takeRecoveryLease,
+    recoveryVerification, recoveryVerifying, exclusiveRecovery, takeRecoveryLease, preserveBeforeSourceChange,
   } = useStudioRecoveryPilot({
     audio, duration, segments, excludedTurns, confirmedIds, workspaceTurnId, editorialTopic, activeProductionKeys,
     activeAudioFile, editorRevision: subtitleImportRevision, editorialMetadataRevision, player,
