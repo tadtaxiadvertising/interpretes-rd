@@ -489,3 +489,27 @@ for (const exit of ['unmount','pagehide'] as const) {
     } finally { await other.close(); }
   });
 }
+
+
+test('a damaged protected import releases the unclaimed reservation without changing the backup', async ({page,context})=>{
+  await page.goto('/recovery.html');
+  await page.waitForFunction(()=>typeof window.mountLeasedAssignment==='function');
+  await page.evaluate(()=>window.mountLeasedAssignment(true));
+  await expect(page.getByText(/SHA-256 no coincide/)).toBeVisible();
+  await expect(page.getByRole('region',{name:'Recuperación de transferencia de Audio Studio'})).toBeVisible();
+  const backup=await page.evaluate(k=>localStorage.getItem(k),key);
+  expect(backup).toContain('Cliente');
+  const other=await context.newPage();
+  try {
+    await other.goto('/recovery.html');
+    await other.waitForFunction(()=>Boolean(window.recoverySession));
+    await expect.poll(()=>other.evaluate(async()=>{
+      const state=await navigator.locks.query();
+      return state.held?.some(lock=>lock.name===window.recoveryLockName)??false;
+    })).toBe(false);
+    expect(await other.evaluate(()=>window.recoverySession.begin())).toBe('acquired');
+    expect(await page.evaluate(()=>window.advanceLeasedProduction('synthetic-owned-form','created'))).toBe('backup-changed');
+    expect(await other.evaluate(k=>localStorage.getItem(k),key)).toBe(backup);
+    await other.evaluate(()=>window.recoverySession.stop());
+  } finally { await other.close(); }
+});
