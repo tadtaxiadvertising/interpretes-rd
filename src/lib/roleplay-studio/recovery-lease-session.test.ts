@@ -15,6 +15,61 @@ function deferred<T>() {
 }
 
 describe('experimental recovery session lifecycle', () => {
+  it('transfers ownership without releasing the browser lock and revokes old writers', async () => {
+    const lease = fakeLease();
+    const acquire = vi.fn(async (): Promise<RecoveryLeaseResult> => ({ status: 'acquired', lease }));
+    const session = createRecoveryLeaseSession(acquire);
+    expect(session.handoff()).toBeNull();
+    expect(await session.begin()).toBe('acquired');
+    const editor = session.captureCommit()!;
+    const recipient = session.handoff()!;
+    expect(recipient).not.toBeNull();
+    expect(session.handoff()).toBeNull();
+    expect(session.captureCommit()).toBeNull();
+    expect(editor(null, 'old')).toEqual({ status: 'released' });
+    expect(session.commit(null, 'old')).toEqual({ status: 'released' });
+    await session.stop();
+    expect(lease.release).not.toHaveBeenCalled();
+    expect(await session.begin()).toBe('busy');
+    expect(recipient.commit(null, 'receipt')).toEqual({ status: 'saved' });
+    expect(lease.commit).toHaveBeenCalledExactlyOnceWith(null, 'receipt');
+    expect(acquire).toHaveBeenCalledTimes(1);
+    await recipient.release();
+    await recipient.release();
+    expect(lease.release).toHaveBeenCalledTimes(1);
+    expect(recipient.commit('receipt', null)).toEqual({ status: 'released' });
+  });
+
+  it('does not allow a previous recipient to release or write into a new acquisition', async () => {
+    const old = fakeLease(), next = fakeLease();
+    const acquire = vi.fn<() => Promise<RecoveryLeaseResult>>()
+      .mockResolvedValueOnce({ status: 'acquired', lease: old })
+      .mockResolvedValueOnce({ status: 'acquired', lease: next });
+    const session = createRecoveryLeaseSession(acquire);
+    expect(await session.begin()).toBe('acquired');
+    const recipient = session.handoff()!;
+    await recipient.release();
+    expect(await session.begin()).toBe('acquired');
+    await recipient.release();
+    expect(recipient.commit(null, 'stale')).toEqual({ status: 'released' });
+    expect(next.release).not.toHaveBeenCalled();
+    expect(next.commit).not.toHaveBeenCalled();
+    expect(session.commit(null, 'new')).toEqual({ status: 'saved' });
+    await session.stop();
+  });
+
+  it('refuses to transfer an acquisition that has not completed', async () => {
+    const pending = deferred<RecoveryLeaseResult>();
+    const lease = fakeLease();
+    const session = createRecoveryLeaseSession(() => pending.promise);
+    const starting = session.begin();
+    expect(session.handoff()).toBeNull();
+    await session.stop();
+    pending.resolve({ status: 'acquired', lease });
+    expect(await starting).toBe('cancelled');
+    expect(lease.release).toHaveBeenCalledTimes(1);
+  });
+
   it('scopes a captured writer to the exact acquisition, not a later session', async () => {
     const old = fakeLease(), next = fakeLease();
     const acquire = vi.fn<() => Promise<RecoveryLeaseResult>>()
