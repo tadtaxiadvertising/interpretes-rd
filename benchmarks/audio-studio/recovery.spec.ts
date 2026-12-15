@@ -303,8 +303,12 @@ test('leased source change preserves the previous recording backup and releases 
   expect(previous).toContain('Última edición anterior');
   await expect(page.getByRole('textbox',{name:'Título'})).toHaveValue('Cliente');
   await page.getByRole('button',{name:'Recuperar respaldo'}).click();
-  await expect(page.getByRole('status',{name:'Respaldo'})).not.toHaveText('');
+  await expect(page.getByRole('status',{name:'Respaldo'})).toContainText('otra grabación');
   await expect(page.getByRole('button',{name:'Recuperar respaldo'})).toBeEnabled();
+  await expect.poll(()=>page.evaluate(async()=>{
+    const state=await navigator.locks.query();
+    return state.held?.some(lock=>lock.name===window.recoveryLockName)??false;
+  })).toBe(false);
   expect(await page.evaluate(k=>localStorage.getItem(k),key)).toBe(previous);
   const other=await context.newPage();
   try {
