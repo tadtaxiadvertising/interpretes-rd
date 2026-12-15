@@ -48,6 +48,19 @@ export function captureStudioRecoveryDiscard(token: string): (() => boolean) | n
   };
 }
 
+// Capture before asynchronous validation. A matching token alone is not
+// proof that the same package and reservation survived that validation.
+export function captureStudioRecoveryClaim(token: string): (() => RecoveryLease | null) | null {
+  if (pending && pending.expiresAt <= Date.now()) clearStudioHandoff();
+  const entry = pending;
+  const lease = entry?.recoveryLease;
+  if (!entry || entry.token !== token || !lease) return null;
+  return () => {
+    if (pending !== entry || entry.recoveryLease !== lease) return null;
+    return claimStudioRecoveryLease(token);
+  };
+}
+
 export function claimStudioRecoveryLease(token: string): RecoveryLease | null {
   if (pending && pending.expiresAt <= Date.now()) clearStudioHandoff();
   if (!pending || pending.token !== token || !pending.recoveryLease) return null;
