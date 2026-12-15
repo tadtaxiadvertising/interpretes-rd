@@ -34,6 +34,20 @@ export function attachStudioRecoveryLease(token: string, lease: RecoveryLease): 
   window.addEventListener('pagehide', discardPendingLease);
   return true;
 }
+// Capture the exact pending reservation, not just its token: a late
+// cancellation must never discard a newer staging of that same token.
+export function captureStudioRecoveryDiscard(token: string): (() => boolean) | null {
+  if (pending && pending.expiresAt <= Date.now()) clearStudioHandoff();
+  const entry = pending;
+  const lease = entry?.recoveryLease;
+  if (!entry || entry.token !== token || !lease) return null;
+  return () => {
+    if (pending !== entry || entry.recoveryLease !== lease) return false;
+    clearStudioHandoff(token);
+    return true;
+  };
+}
+
 export function claimStudioRecoveryLease(token: string): RecoveryLease | null {
   if (pending && pending.expiresAt <= Date.now()) clearStudioHandoff();
   if (!pending || pending.token !== token || !pending.recoveryLease) return null;
