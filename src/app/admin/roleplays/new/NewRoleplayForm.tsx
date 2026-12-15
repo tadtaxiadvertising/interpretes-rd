@@ -664,7 +664,16 @@ export default function NewRoleplayForm({ interpreters, candidates, initialCandi
   const studioTransferAction = useRef(importStudioTransfer);
   studioTransferAction.current = importStudioTransfer;
   useEffect(() => {
-    if (studioTransfer && !librarySource) studioTransferAction.current();
+    if (!studioTransfer || librarySource) return;
+    // StrictMode replays mount effects synchronously. Start the transfer
+    // only after that cycle, so its first cleanup cannot discard a lease
+    // which the second setup still needs. Real unmounts cancel this start;
+    // imports already running retain the existing revision/discard cleanup.
+    let active = true;
+    queueMicrotask(() => {
+      if (active) studioTransferAction.current();
+    });
+    return () => { active = false; };
   }, [studioTransfer, librarySource]);
 
   const validateForm = () => {
