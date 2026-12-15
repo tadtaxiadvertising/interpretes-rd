@@ -21,6 +21,7 @@ test.describe('complete isolated editor',()=>{
     {width:320,mode:'normal'},
     {width:390,mode:'normal'},
     {width:390,mode:'exclusive'},
+    {width:390,mode:'exclusive-replacement'},
     {width:390,mode:'expired'},
     {width:390,mode:'reload'},
     {width:390,mode:'keyed'},
@@ -61,13 +62,27 @@ test.describe('complete isolated editor',()=>{
       await page.setViewportSize({width,height:844});
       // Preserve the independent full-layout regression journeys.
       await page.addInitScript(()=>sessionStorage.setItem('studio-guided-view','full'));
-      await page.goto(mode==='exclusive'?'/editor.html?exclusive=1':'/editor.html');
+      const exclusiveMode=mode==='exclusive'||mode==='exclusive-replacement';
+      await page.goto(exclusiveMode?'/editor.html?exclusive=1':'/editor.html');
       await page.locator('#studio-audio').setInputFiles({name:'synthetic.wav',mimeType:'audio/wav',buffer:wav()});
       await expect(page.locator('#studio-transcript')).toBeVisible();
       await expect.poll(()=>page.locator('audio[controls]').first().evaluate(el=>(el as HTMLAudioElement).duration)).toBe(10);
-      if(mode==='exclusive') {
+      let previousBackup: string | null=null;
+      if(exclusiveMode) {
         await page.getByRole('button',{name:'Activar guardado local',exact:true}).tap();
         await expect(page.getByRole('status',{name:'Estado del respaldo local'})).toContainText('Respaldo local actualizado');
+        if(mode==='exclusive-replacement') {
+          previousBackup=await page.evaluate(()=>localStorage.getItem('interpretes-rd:audio-studio:recovery:v1'));
+          expect(previousBackup).not.toBeNull();
+          await page.evaluate(()=>{
+            const setItem=Storage.prototype.setItem;
+            document.documentElement.dataset.failRecoveryWrite='1';
+            Storage.prototype.setItem=function(key,value){
+              if(key==='interpretes-rd:audio-studio:recovery:v1'&&document.documentElement.dataset.failRecoveryWrite==='1') throw new DOMException('Synthetic quota failure','QuotaExceededError');
+              setItem.call(this,key,value);
+            };
+          });
+        }
       }
       await page.locator('#studio-transcript').setInputFiles({name:'synthetic.srt',mimeType:'application/x-subrip',buffer:srt});
       await expect(page.getByRole('group',{name:/Perfil de intervención /})).toHaveCount(3);
@@ -101,6 +116,44 @@ test.describe('complete isolated editor',()=>{
       await expect(page.getByRole('status',{name:'Confirmaciones editoriales'})).toContainText('2/2');
       await expect(page.getByRole('button',{name:'Papelera editorial (1)'})).toBeVisible();
       await page.getByRole('button',{name:'Revisión completa · Ir a finalizar'}).tap();
+      if(mode==='exclusive-replacement'){
+        const alternate=wav();
+        alternate.writeInt16LE(1000,44);
+        const replacement={name:'replacement.wav',mimeType:'audio/wav',buffer:alternate};
+        const originalUrl=await page.locator('audio[controls]').first().getAttribute('src');
+        expect(originalUrl).toBeTruthy();
+        const source=page.locator('#studio-audio');
+        page.once('dialog',dialog=>dialog.dismiss());
+        await source.setInputFiles(replacement);
+        await expect(page.getByRole('status',{name:'Confirmaciones editoriales'})).toContainText('2/2');
+        expect(await page.evaluate(()=>localStorage.getItem('interpretes-rd:audio-studio:recovery:v1'))).toBe(previousBackup);
+        page.once('dialog',dialog=>dialog.accept());
+        await source.setInputFiles(replacement);
+        await expect(page.getByText('No se cambió la grabación: no se pudo actualizar el respaldo exclusivo. Conserva tu proyecto y vuelve a intentarlo.',{exact:true})).toBeVisible();
+        await expect(page.getByRole('status',{name:'Confirmaciones editoriales'})).toContainText('2/2');
+        expect(await page.locator('audio[controls]').first().getAttribute('src')).toBe(originalUrl);
+        expect(await page.evaluate(()=>localStorage.getItem('interpretes-rd:audio-studio:recovery:v1'))).toBe(previousBackup);
+        expect(await page.evaluate(async()=>{
+          const state=await navigator.locks.query();
+          return state.held?.some(lock=>lock.name===window.editorRecoveryLockName)??false;
+        })).toBe(true);
+        await page.evaluate(()=>{delete document.documentElement.dataset.failRecoveryWrite;});
+        page.once('dialog',dialog=>dialog.accept());
+        await source.setInputFiles(replacement);
+        await expect.poll(()=>page.locator('audio[controls]').first().getAttribute('src')).not.toBe(originalUrl);
+        await expect.poll(()=>page.evaluate(()=>{
+          const raw=localStorage.getItem('interpretes-rd:audio-studio:recovery:v1');
+          if(!raw)return null;
+          const backup=JSON.parse(raw);
+          return {confirmed:backup.confirmed,segments:backup.draft.segments.length,excluded:backup.excluded?.segments.length};
+        })).toEqual({confirmed:[0,1],segments:2,excluded:1});
+        await expect.poll(()=>page.evaluate(async()=>{
+          const state=await navigator.locks.query();
+          return state.held?.some(lock=>lock.name===window.editorRecoveryLockName)??false;
+        })).toBe(false);
+        expect(requests).toHaveLength(0);
+        return;
+      }
       await expect(page.getByRole('button',{name:'Preparar WAV local para asignación'})).toBeEnabled();
       await page.getByRole('button',{name:'Preparar WAV local para asignación'}).tap();
       const link=page.getByRole('link',{name:'Continuar a asignación'});
