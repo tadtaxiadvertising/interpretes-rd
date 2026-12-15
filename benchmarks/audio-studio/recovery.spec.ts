@@ -513,3 +513,34 @@ test('a damaged protected import releases the unclaimed reservation without chan
     await other.evaluate(()=>window.recoverySession.stop());
   } finally { await other.close(); }
 });
+
+
+test('editing a verified assignment releases its reservation without crediting the changed draft', async ({page,context})=>{
+  await page.goto('/recovery.html');
+  await page.waitForFunction(()=>typeof window.mountLeasedAssignment==='function');
+  await page.evaluate(()=>window.mountLeasedAssignment());
+  const navigation=page.getByRole('navigation',{name:'Etapas de asignación'});
+  await expect(navigation.getByText('Transferencia de Audio Studio verificada. Revisa los escenarios antes de crear.')).toBeVisible();
+  await navigation.getByRole('button',{name:'Vista completa de asignación'}).click();
+  await page.getByLabel('Buscar intérprete').fill('interprete de prueba');
+  await page.getByRole('button',{name:'Seleccionar a Intérprete de prueba'}).click();
+  const backup=await page.evaluate(k=>localStorage.getItem(k),key);
+  expect(backup).toContain('Cliente');
+  const other=await context.newPage();
+  try {
+    await other.goto('/recovery.html');
+    await other.waitForFunction(()=>Boolean(window.recoverySession));
+    expect(await other.evaluate(()=>window.recoverySession.begin())).toBe('busy');
+    await page.getByRole('button',{name:'Añadir escenario',exact:true}).click();
+    await expect(page.getByText('El borrador ya no corresponde al paquete verificado.',{exact:false})).toBeVisible();
+    await expect(page.getByRole('heading',{name:/^Escenarios \(3\//})).toBeVisible();
+    await expect.poll(()=>other.evaluate(async()=>{
+      const state=await navigator.locks.query();
+      return state.held?.some(lock=>lock.name===window.recoveryLockName)??false;
+    })).toBe(false);
+    expect(await other.evaluate(()=>window.recoverySession.begin())).toBe('acquired');
+    expect(await page.evaluate(()=>window.advanceLeasedProduction('synthetic-owned-form','created'))).toBe('backup-changed');
+    expect(await other.evaluate(k=>localStorage.getItem(k),key)).toBe(backup);
+    await other.evaluate(()=>window.recoverySession.stop());
+  } finally { await other.close(); }
+});
