@@ -20,6 +20,7 @@ test.describe('complete isolated editor',()=>{
   const journeys=[
     {width:320,mode:'normal'},
     {width:390,mode:'normal'},
+    {width:390,mode:'exclusive'},
     {width:390,mode:'expired'},
     {width:390,mode:'reload'},
     {width:390,mode:'keyed'},
@@ -60,10 +61,14 @@ test.describe('complete isolated editor',()=>{
       await page.setViewportSize({width,height:844});
       // Preserve the independent full-layout regression journeys.
       await page.addInitScript(()=>sessionStorage.setItem('studio-guided-view','full'));
-      await page.goto('/editor.html');
+      await page.goto(mode==='exclusive'?'/editor.html?exclusive=1':'/editor.html');
       await page.locator('#studio-audio').setInputFiles({name:'synthetic.wav',mimeType:'audio/wav',buffer:wav()});
       await expect(page.locator('#studio-transcript')).toBeVisible();
       await expect.poll(()=>page.locator('audio[controls]').first().evaluate(el=>(el as HTMLAudioElement).duration)).toBe(10);
+      if(mode==='exclusive') {
+        await page.getByRole('button',{name:'Activar guardado local',exact:true}).tap();
+        await expect(page.getByRole('status',{name:'Estado del respaldo local'})).toContainText('Respaldo local actualizado');
+      }
       await page.locator('#studio-transcript').setInputFiles({name:'synthetic.srt',mimeType:'application/x-subrip',buffer:srt});
       await expect(page.getByRole('group',{name:/Perfil de intervención /})).toHaveCount(3);
       await page.getByRole('button',{name:'Modo enfoque',exact:true}).tap();
@@ -200,6 +205,29 @@ test.describe('complete isolated editor',()=>{
       await page.evaluate(({token,keyed})=>window.mountEditorAssignment(token,keyed),{token,keyed:keyedMode});
       const initialNavigation=page.getByRole('navigation',{name:'Etapas de asignación'});
       await expect(initialNavigation.getByText('Transferencia de Audio Studio verificada. Revisa los escenarios antes de crear.')).toBeVisible();
+      if(mode==='exclusive'){
+        const other=await context.newPage();
+        try {
+          await other.goto('/recovery.html');
+          await other.waitForFunction(()=>Boolean(window.recoverySession));
+          expect(await other.evaluate(()=>window.recoverySession.begin())).toBe('busy');
+          expect(await page.evaluate(t=>window.advanceEditorProduction(t,'unconfirmed'),token)).toBe('saved');
+          const backup=await page.evaluate(()=>localStorage.getItem('interpretes-rd:audio-studio:recovery:v1'));
+          expect(backup).toContain('"status":"unconfirmed"');
+          await page.evaluate(()=>window.leaveEditorAssignment());
+          await expect(page.getByText('Asignación cerrada',{exact:true})).toBeVisible();
+          await expect.poll(()=>other.evaluate(async()=>{
+            const state=await navigator.locks.query();
+            return state.held?.some(lock=>lock.name===window.recoveryLockName)??false;
+          })).toBe(false);
+          expect(await other.evaluate(()=>window.recoverySession.begin())).toBe('acquired');
+          expect(await page.evaluate(t=>window.advanceEditorProduction(t,'created'),token)).toBe('backup-changed');
+          expect(await other.evaluate(()=>localStorage.getItem('interpretes-rd:audio-studio:recovery:v1'))).toBe(backup);
+          await other.evaluate(()=>window.recoverySession.stop());
+          expect(requests).toHaveLength(0);
+        } finally { await other.close(); }
+        return;
+      }
       await expect(initialNavigation.getByRole('button',{name:/1\. Destinatario/})).toHaveAttribute('aria-current','step');
       await expect(page.locator('#roleplay-assignment-recipient')).toBeVisible();
       await expect(page.locator('#roleplay-assignment-package')).toBeHidden();
