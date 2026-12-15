@@ -2916,7 +2916,7 @@ export default function RoleplayStudioPage() {
   const {
     recoveryEnabled, recoveryAvailable, recoveryStatus, resetRecoveryForSource,
     startRecovery, pauseRecovery, clearRecovery, flushRecovery, canResumeRecovery, resumeRecovery,
-    recoveryVerification, recoveryVerifying, exclusiveRecovery, takeRecoveryLease, preserveBeforeSourceChange,
+    recoveryVerification, recoveryVerifying, exclusiveRecovery, takeRecoveryLease, preserveBeforeSourceChange, recoveryStorageKey,
   } = useStudioRecoveryPilot({
     audio, duration, segments, excludedTurns, confirmedIds, workspaceTurnId, editorialTopic, activeProductionKeys,
     activeAudioFile, editorRevision: subtitleImportRevision, editorialMetadataRevision, player,
@@ -4594,7 +4594,7 @@ export default function RoleplayStudioPage() {
                           if (!lease || !key || !backup || !attachStudioRecoveryLease(readyAssignment.token, lease)) {
                             throw new Error('No se pudo transferir la reserva exclusiva.');
                           }
-                          trackProductionTransfer(readyAssignment.token, key, backup, lease.commit);
+                          trackProductionTransfer(readyAssignment.token, key, backup, lease.commit, recoveryStorageKey);
                         } catch (cause) {
                           clearStudioHandoff(readyAssignment.token);
                           if (lease) void lease.release().catch(console.error);
