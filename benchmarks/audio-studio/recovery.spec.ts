@@ -682,3 +682,36 @@ test('isolated session and migration contend for the same lock without mutating 
     await other.evaluate(()=>window.candidateSession.stop());
   } finally {await page.evaluate(()=>window.candidateSession.stop());await other.close();}
 });
+
+
+test('StrictMode mount replay preserves a protected transfer until verification and releases it on browser navigation',async({page,context})=>{
+  await page.goto('/recovery.html');
+  await page.waitForFunction(()=>typeof window.mountLeasedAssignment==='function');
+  await page.evaluate(()=>window.mountLeasedAssignment(false,true,true));
+  await page.waitForFunction(()=>typeof window.finishLeasedVerification==='function');
+  const original=await page.evaluate(k=>localStorage.getItem(k),key);
+  expect(original).toContain('Cliente');
+  const other=await context.newPage();
+  try{
+    await other.goto('/recovery.html');
+    await other.waitForFunction(()=>Boolean(window.recoverySession));
+    expect(await other.evaluate(()=>window.recoverySession.begin())).toBe('busy');
+    await page.evaluate(()=>window.finishLeasedVerification?.());
+    const navigation=page.getByRole('navigation',{name:'Etapas de asignación'});
+    await expect(navigation.getByText('Transferencia de Audio Studio verificada. Revisa los escenarios antes de crear.',{exact:true})).toBeVisible();
+    expect(await other.evaluate(()=>window.recoverySession.begin())).toBe('busy');
+    expect(await page.evaluate(()=>window.advanceLeasedProduction('synthetic-owned-form','unconfirmed'))).toBe('saved');
+    const preserved=await page.evaluate(k=>localStorage.getItem(k),key);
+    expect(preserved).toContain('"status":"unconfirmed"');
+    // Real document navigation, not a synthetic pagehide or fixture unmount.
+    await page.goto('/recovery.html?returned=1');
+    await page.waitForFunction(()=>Boolean(window.recoverySession));
+    await expect.poll(()=>other.evaluate(async()=>{
+      const state=await navigator.locks.query();
+      return state.held?.some(lock=>lock.name===window.recoveryLockName)??false;
+    })).toBe(false);
+    expect(await other.evaluate(()=>window.recoverySession.begin())).toBe('acquired');
+    expect(await other.evaluate(k=>localStorage.getItem(k),key)).toBe(preserved);
+    await other.evaluate(()=>window.recoverySession.stop());
+  }finally{await other.close();}
+});

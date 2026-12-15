@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react';
+import { StrictMode, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import '@/app/globals.css';
 import NewRoleplayForm from '@/app/admin/roleplays/new/NewRoleplayForm';
@@ -31,7 +31,7 @@ declare global {
     advanceLeasedProduction: typeof advanceProductionTransfer;
     handoffLeasedProduction: (token: string, key: string) => boolean;
     releaseLeasedRecipient: () => Promise<void>;
-    mountLeasedAssignment: (damaged?: boolean, holdVerification?: boolean) => Promise<void>;
+    mountLeasedAssignment: (damaged?: boolean, holdVerification?: boolean, strict?: boolean) => Promise<void>;
     finishLeasedVerification?: () => void;
     leaveLeasedAssignment: () => void;
     beginRecoveryLease: (unsupported?: boolean) => Promise<'acquired' | 'busy' | 'unsupported' | 'cancelled'>;
@@ -248,7 +248,7 @@ window.seedMigrationFixture=()=>{
 const root=createRoot(document.getElementById('root')!);
 root.render(<Fixture/>);
 // Synthetic media and actual receiving component; no production API call.
-window.mountLeasedAssignment=async(damaged=false,holdVerification=false)=>{
+window.mountLeasedAssignment=async(damaged=false,holdVerification=false,strict=false)=>{
   const assignmentToken='synthetic-owned-form';
   const hash='ab'.repeat(32), productionKey='d7'.repeat(32);
   const raw=createStudioRecovery(originalSource.size,hash,10,initial,new Set(),undefined,0);
@@ -276,8 +276,9 @@ window.mountLeasedAssignment=async(damaged=false,holdVerification=false)=>{
         return originalDigest.call(this,algorithm,data);
       };
     }
-    root.render(<NewRoleplayForm studioTransfer={assignmentToken} preferGuidedStudioTransfer
-      interpreters={[{id:101,name:'Intérprete de prueba',status:'Activo'}]} candidates={[]}/>);
+    const assignment=<NewRoleplayForm studioTransfer={assignmentToken} preferGuidedStudioTransfer
+      interpreters={[{id:101,name:'Intérprete de prueba',status:'Activo'}]} candidates={[]}/>;
+    root.render(strict?<StrictMode>{assignment}</StrictMode>:assignment);
   } catch(error) {
     clearStudioHandoff(assignmentToken);
     await lease?.release();
