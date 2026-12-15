@@ -3,6 +3,7 @@ import { beforeAll, afterAll, describe, expect, it, vi } from 'vitest';
 import { webcrypto } from 'node:crypto';
 import { studioProductionKey, productionStatus, trackProductionTransfer, advanceProductionTransfer, restoreProductionReceipts, productionReceipts, protectedProductionBackupMatches } from './production-tracking';
 import { STUDIO_MAX_EDITOR_SEGMENTS } from './draft';
+import { STUDIO_RECOVERY_CANDIDATE_KEY } from './recovery-migration-candidate';
 import { STUDIO_RECOVERY_KEY, createStudioRecovery, openStudioRecovery } from './recovery';
 
 beforeAll(()=>vi.stubGlobal('crypto',webcrypto));
@@ -179,6 +180,29 @@ describe('advisory same-tab production tracking',()=>{
     expect(protectedProductionBackupMatches('latest-protected')).toBe(true);
     expect(advanceProductionTransfer('latest-protected','created')).toBe('saved');
     expect(protectedProductionBackupMatches('latest-protected')).toBe(true);
+  });
+
+  it('binds candidate receipts to V2 without reading or writing V1 or falling back', () => {
+    const hash='ab'.repeat(32), key='de'.repeat(32);
+    const raw=createStudioRecovery(300,hash,120,[{...turn,id:'a'}],new Set(),undefined,0);
+    let candidate=raw;
+    const getItem=vi.fn((slot:string)=>slot===STUDIO_RECOVERY_CANDIDATE_KEY?candidate:'legacy');
+    const setItem=vi.fn();
+    vi.stubGlobal('localStorage',{getItem,setItem});
+    const commit=vi.fn((expected:string|null,replacement:string|null)=>{
+      expect(expected).toBe(candidate);
+      candidate=replacement!;
+      return {status:'saved' as const};
+    });
+    expect(()=>trackProductionTransfer('candidate-no-writer',key,raw,undefined,STUDIO_RECOVERY_CANDIDATE_KEY)).toThrow(/escritor exclusivo/);
+    trackProductionTransfer('candidate-receipt',key,raw,commit,STUDIO_RECOVERY_CANDIDATE_KEY);
+    expect(()=>trackProductionTransfer('candidate-receipt',key,raw,commit)).toThrow(/referencia de producción/);
+    expect(protectedProductionBackupMatches('candidate-receipt')).toBe(true);
+    expect(advanceProductionTransfer('candidate-receipt','unconfirmed')).toBe('saved');
+    expect(advanceProductionTransfer('candidate-receipt','created')).toBe('saved');
+    expect(openStudioRecovery(candidate,300,hash,120).production).toEqual([{key,status:'created'}]);
+    expect(getItem.mock.calls.every(([slot])=>slot===STUDIO_RECOVERY_CANDIDATE_KEY)).toBe(true);
+    expect(setItem).not.toHaveBeenCalled();
   });
 
   it('retains durable receipts across the expanded editorial capacity', () => {

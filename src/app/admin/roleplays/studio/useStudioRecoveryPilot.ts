@@ -2,15 +2,23 @@
 
 import { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
 import { createRecoveryLeaseSession } from '@/lib/roleplay-studio/recovery-lease-session';
+import { createRecoveryCandidateSession } from '@/lib/roleplay-studio/recovery-candidate-session';
+import { STUDIO_RECOVERY_CANDIDATE_KEY } from '@/lib/roleplay-studio/recovery-migration-candidate';
+import { STUDIO_RECOVERY_KEY } from '@/lib/roleplay-studio/recovery';
 import { useStudioLocalRecovery } from './useStudioLocalRecovery';
 
 // Only the isolated browser fixture supplies this provider. No URL, storage
 // preference, or production configuration can activate the experimental mode.
-export const StudioRecoveryPilotContext = createContext(false);
+export const StudioRecoveryPilotContext = createContext<boolean | 'candidate'>(false);
 
 export function useStudioRecoveryPilot(options: Parameters<typeof useStudioLocalRecovery>[0]) {
-  const exclusive = useContext(StudioRecoveryPilotContext);
-  const [session] = useState(createRecoveryLeaseSession);
+  const requestedMode = useContext(StudioRecoveryPilotContext);
+  // A provider change cannot switch a live writer to another namespace.
+  const [mode] = useState(() => requestedMode);
+  const exclusive = Boolean(mode);
+  const recoveryStorageKey: typeof STUDIO_RECOVERY_KEY | typeof STUDIO_RECOVERY_CANDIDATE_KEY =
+    mode === 'candidate' ? STUDIO_RECOVERY_CANDIDATE_KEY : STUDIO_RECOVERY_KEY;
+  const [session] = useState(() => mode === 'candidate' ? createRecoveryCandidateSession() : createRecoveryLeaseSession());
   const [pending, setPending] = useState(false);
   const [notice, setNotice] = useState('');
   const inFlight = useRef(false);
@@ -28,7 +36,7 @@ export function useStudioRecoveryPilot(options: Parameters<typeof useStudioLocal
   }, [session]);
   const recovery = useStudioLocalRecovery({
     ...options,
-    ...(exclusive ? {commitSnapshot, afterPageHide: release} : {}),
+    ...(exclusive ? {commitSnapshot, afterPageHide: release, recoveryStorageKey} : {}),
   });
   // A provider import may complete from an earlier render. Consult the
   // current writer rather than the recoveryEnabled value at request start.
@@ -113,7 +121,7 @@ export function useStudioRecoveryPilot(options: Parameters<typeof useStudioLocal
     ...recovery, startRecovery, resumeRecovery, pauseRecovery, clearRecovery, resetRecoveryForSource,
     recoveryStatus: notice || recovery.recoveryStatus,
     recoveryVerifying: pending || recovery.recoveryVerifying,
-    exclusiveRecovery: exclusive,
+    exclusiveRecovery: exclusive, recoveryStorageKey,
     takeRecoveryLease, preserveBeforeSourceChange,
   };
 }

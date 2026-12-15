@@ -23,6 +23,7 @@ test.describe('complete isolated editor',()=>{
     {width:390,mode:'exclusive'},
     {width:390,mode:'exclusive-replacement'},
     {width:390,mode:'exclusive-keyed'},
+    {width:390,mode:'candidate-keyed'},
     {width:390,mode:'expired'},
     {width:390,mode:'reload'},
     {width:390,mode:'keyed'},
@@ -30,7 +31,9 @@ test.describe('complete isolated editor',()=>{
   ] as const;
   for(const {width,mode} of journeys){
     test(`classifies and transfers reviewed cuts at ${width}px (${mode})`,async({page,context},testInfo)=>{
-      const keyedMode=mode==='keyed'||mode==='keyed-reload'||mode==='exclusive-keyed';
+      const candidateMode=mode==='candidate-keyed';
+      const protectedKeyed=mode==='exclusive-keyed'||candidateMode;
+      const keyedMode=mode==='keyed'||mode==='keyed-reload'||protectedKeyed;
       const requests:string[]=[];
       const publicationKeys:string[]=[];
       const receiptKeys:string[]=[];
@@ -63,8 +66,9 @@ test.describe('complete isolated editor',()=>{
       await page.setViewportSize({width,height:844});
       // Preserve the independent full-layout regression journeys.
       await page.addInitScript(()=>sessionStorage.setItem('studio-guided-view','full'));
-      const exclusiveMode=mode==='exclusive'||mode==='exclusive-replacement'||mode==='exclusive-keyed';
-      await page.goto(exclusiveMode?'/editor.html?exclusive=1':'/editor.html');
+      const exclusiveMode=mode==='exclusive'||mode==='exclusive-replacement'||protectedKeyed;
+      await page.goto(candidateMode?'/editor.html?exclusive=candidate':exclusiveMode?'/editor.html?exclusive=1':'/editor.html');
+      if(candidateMode) await page.evaluate(()=>localStorage.setItem('interpretes-rd:audio-studio:recovery:v1','legacy-before'));
       await page.locator('#studio-audio').setInputFiles({name:'synthetic.wav',mimeType:'audio/wav',buffer:wav()});
       await expect(page.locator('#studio-transcript')).toBeVisible();
       await expect.poll(()=>page.locator('audio[controls]').first().evaluate(el=>(el as HTMLAudioElement).duration)).toBe(10);
@@ -356,7 +360,7 @@ test.describe('complete isolated editor',()=>{
       if(keyedMode){
         // All publication and receipt requests are intercepted locally above.
         const readProtectedReceipt=()=>page.evaluate(()=>{
-          const raw=localStorage.getItem('interpretes-rd:audio-studio:recovery:v1');
+          const raw=localStorage.getItem(window.editorRecoveryStorageKey);
           if(!raw)return null;
           const saved=JSON.parse(raw);
           return {confirmed:saved.confirmed,segments:saved.draft.segments.length,
@@ -366,7 +370,7 @@ test.describe('complete isolated editor',()=>{
           const state=await navigator.locks.query();
           return state.held?.some(lock=>lock.name===window.editorRecoveryLockName)??false;
         });
-        if(mode==='exclusive-keyed'){
+        if(protectedKeyed){
           expect(await holdsRecoveryLock()).toBe(true);
           expect(await readProtectedReceipt()).toEqual({confirmed:[0,1],segments:2,excluded:1,production:[]});
         }
@@ -378,10 +382,21 @@ test.describe('complete isolated editor',()=>{
         expect(publicationKeys).toHaveLength(1);
         expect(publicationKeys[0]).toMatch(/^[a-f0-9-]{36}$/);
         expect(reference).toBe('rp1:'+publicationKeys[0]+':2');
-        const pendingBackup=mode==='exclusive-keyed'?await readProtectedReceipt():null;
-        if(mode==='exclusive-keyed') {
+        const pendingBackup=protectedKeyed?await readProtectedReceipt():null;
+        if(protectedKeyed) {
           expect(pendingBackup).toEqual({confirmed:[0,1],segments:2,excluded:1,production:[{key:expect.stringMatching(/^[a-f0-9]{64}$/),status:'unconfirmed'}]});
           expect(await holdsRecoveryLock()).toBe(true);
+        }
+        if(candidateMode) {
+          const other=await context.newPage();
+          try {
+            await other.goto('/recovery.html');
+            await other.waitForFunction(()=>Boolean(window.candidateSession));
+            expect(await other.evaluate(()=>window.candidateSession.begin())).toBe('busy');
+            expect(await other.evaluate(()=>window.commitLegacyRecovery('legacy-before','legacy-after'))).toEqual({status:'saved'});
+            expect(await readProtectedReceipt()).toEqual(pendingBackup);
+            expect(await holdsRecoveryLock()).toBe(true);
+          } finally { await other.close(); }
         }
         const check=recovery.getByRole('button',{name:'Consultar resultado sin reenviar audios'});
         if(mode==='keyed-reload'){
@@ -412,7 +427,7 @@ test.describe('complete isolated editor',()=>{
         }else{
           await check.tap();
           await expect(recovery).toContainText('Esto no demuestra que la creación haya fallado.');
-          if(mode==='exclusive-keyed') {
+          if(protectedKeyed) {
             expect(await readProtectedReceipt()).toEqual(pendingBackup);
             expect(await holdsRecoveryLock()).toBe(true);
           }
@@ -422,7 +437,7 @@ test.describe('complete isolated editor',()=>{
         await expect(recovery).toContainText('El recibo requiere revisión.');
         await expect(recovery.getByLabel('Referencia del intento')).toHaveValue(reference);
         await expect(recovery.getByRole('link',{name:'Ver roleplay recuperado'})).toHaveCount(0);
-        if(mode==='exclusive-keyed') {
+        if(protectedKeyed) {
           expect(await readProtectedReceipt()).toEqual(pendingBackup);
           expect(await holdsRecoveryLock()).toBe(true);
         }
@@ -432,16 +447,17 @@ test.describe('complete isolated editor',()=>{
         await expect(page.getByRole('button',{name:'Crear roleplay',exact:true})).toBeDisabled();
         expect(publicationKeys).toHaveLength(1);
         expect(receiptKeys).toEqual([publicationKeys[0],publicationKeys[0],publicationKeys[0]]);
-        if(mode==='exclusive-keyed') {
+        if(protectedKeyed) {
           expect(await readProtectedReceipt()).toEqual({confirmed:[0,1],segments:2,excluded:1,production:[{key:pendingBackup!.production[0].key,status:'created'}]});
           await expect.poll(holdsRecoveryLock).toBe(false);
           const other=await context.newPage();
           try {
             await other.goto('/recovery.html');
             await other.waitForFunction(()=>Boolean(window.recoverySession));
-            expect(await other.evaluate(()=>window.recoverySession.begin())).toBe('acquired');
-            expect(await other.evaluate(()=>JSON.parse(localStorage.getItem('interpretes-rd:audio-studio:recovery:v1')!).production)).toEqual([{key:pendingBackup!.production[0].key,status:'created'}]);
-            await other.evaluate(()=>window.recoverySession.stop());
+            expect(await other.evaluate(candidate=> (candidate?window.candidateSession:window.recoverySession).begin(),candidateMode)).toBe('acquired');
+            expect(await other.evaluate(candidate=>JSON.parse(localStorage.getItem(candidate?window.migrationCandidateKey:'interpretes-rd:audio-studio:recovery:v1')!).production,candidateMode)).toEqual([{key:pendingBackup!.production[0].key,status:'created'}]);
+            if(candidateMode) expect(await other.evaluate(()=>localStorage.getItem('interpretes-rd:audio-studio:recovery:v1'))).toBe('legacy-after');
+            await other.evaluate(candidate=>(candidate?window.candidateSession:window.recoverySession).stop(),candidateMode);
           } finally { await other.close(); }
         }
         expect(requests).toHaveLength(0);
