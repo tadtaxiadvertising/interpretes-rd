@@ -451,3 +451,36 @@ test('lease handoff revokes editor access while recipient persists receipts unde
     await other.close();
   }
 });
+
+
+for (const exit of ['unmount','pagehide'] as const) {
+  test('verified assignment form owns and releases the transferred lease on '+exit, async ({page,context})=>{
+    await page.goto('/recovery.html');
+    await page.waitForFunction(()=>typeof window.mountLeasedAssignment==='function');
+    await page.evaluate(()=>window.mountLeasedAssignment());
+    await expect(page.getByText('Paquete de Audio Studio verificado. Selecciona el destinatario y revisa los escenarios antes de crear.',{exact:true})).toBeVisible();
+    const other=await context.newPage();
+    try {
+      await other.goto('/recovery.html');
+      await other.waitForFunction(()=>Boolean(window.recoverySession));
+      expect(await other.evaluate(()=>window.recoverySession.begin())).toBe('busy');
+      expect(await page.evaluate(()=>window.advanceLeasedProduction('synthetic-owned-form','unconfirmed'))).toBe('saved');
+      const preserved=await page.evaluate(k=>localStorage.getItem(k),key);
+      expect(preserved).toContain('"status":"unconfirmed"');
+      if(exit==='unmount'){
+        await page.evaluate(()=>window.leaveLeasedAssignment());
+        await expect(page.getByRole('heading',{name:'Prueba aislada de recuperación'})).toBeVisible();
+      } else {
+        await page.evaluate(()=>window.dispatchEvent(new PageTransitionEvent('pagehide',{persisted:true})));
+      }
+      await expect.poll(()=>other.evaluate(async()=>{
+        const state=await navigator.locks.query();
+        return state.held?.some(lock=>lock.name===window.recoveryLockName)??false;
+      })).toBe(false);
+      expect(await other.evaluate(()=>window.recoverySession.begin())).toBe('acquired');
+      expect(await page.evaluate(()=>window.advanceLeasedProduction('synthetic-owned-form','created'))).toBe('backup-changed');
+      expect(await other.evaluate(k=>localStorage.getItem(k),key)).toBe(preserved);
+      await other.evaluate(()=>window.recoverySession.stop());
+    } finally { await other.close(); }
+  });
+}
