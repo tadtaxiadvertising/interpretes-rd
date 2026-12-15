@@ -2,12 +2,13 @@ import { fingerprintLocalMedia } from './long-media';
 import { STUDIO_MAX_EDITOR_SEGMENTS, type StudioDraftSegment } from './draft';
 import { STUDIO_RECOVERY_KEY, updateRecoveryProduction, type RecoveryProductionReceipt } from './recovery';
 import { commitRecoverySnapshot } from './recovery-storage';
+import type { RecoveryLease } from './recovery-storage-exclusive';
 
 export type ProductionStatus = 'transferred' | 'verified' | 'unconfirmed' | 'created';
 const MAX_RECORDS = STUDIO_MAX_EDITOR_SEGMENTS;
 const fingerprints = new WeakMap<File, Promise<string>>();
 const records = new Map<string, ProductionStatus>();
-let transfer: { token: string; key: string; expectedBackup?: string; backupUnavailable?: boolean } | null = null;
+let transfer: { token: string; key: string; expectedBackup?: string; backupUnavailable?: boolean; commitSnapshot?: RecoveryLease['commit'] } | null = null;
 
 /** Advisory identity only: sampled source fingerprint plus ordered editorial fields.
  * Never used as authentication, integrity verification or server idempotency. */
@@ -56,7 +57,7 @@ export function productionReceipts(keys: Iterable<string>): RecoveryProductionRe
   return result.slice(-MAX_RECORDS);
 }
 
-export function trackProductionTransfer(token: string, key: string, expectedBackup?: string) {
+export function trackProductionTransfer(token: string, key: string, expectedBackup?: string, commitSnapshot?: RecoveryLease['commit']) {
   if (!/^[a-f0-9]{64}$/.test(key)) return;
   if (transfer?.token === token) {
     // Repeated navigation must not re-arm an invalidated backup or change
@@ -64,7 +65,7 @@ export function trackProductionTransfer(token: string, key: string, expectedBack
     if (transfer.key !== key) throw new Error('La referencia de producción ya corresponde a otro paquete.');
     return;
   }
-  transfer = {token,key,expectedBackup};
+  transfer = {token,key,expectedBackup,commitSnapshot};
   // Do not erase a previous confirmed or uncertain creation merely because
   // someone opens another assignment form for the same package.
   if (!records.has(key)) record(key,'transferred');
@@ -85,7 +86,10 @@ export function advanceProductionTransfer(token: string, status: Exclude<Product
   try {
     if (localStorage.getItem(STUDIO_RECOVERY_KEY) !== transfer.expectedBackup) throw new Error('Backup changed');
     const updated = updateRecoveryProduction(transfer.expectedBackup,{key,status:durableStatus});
-    if (commitRecoverySnapshot(transfer.expectedBackup, updated).status === 'changed') throw new Error('Backup changed');
+    // Experimental callers may supply an exact lease-bound writer. A
+    // released lease must never fall back to an unprotected mutation.
+    const commit = transfer.commitSnapshot ?? commitRecoverySnapshot;
+    if (commit(transfer.expectedBackup, updated).status !== 'saved') throw new Error('Backup changed or lease released');
     transfer.expectedBackup = status === 'created' ? undefined : updated;
     return 'saved' as const;
   } catch {
