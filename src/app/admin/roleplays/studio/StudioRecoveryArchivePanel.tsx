@@ -4,7 +4,7 @@ import { useEffect, useRef, useState } from 'react';
 import { fingerprintLocalMedia } from '@/lib/roleplay-studio/long-media';
 import { openStudioRecovery } from '@/lib/roleplay-studio/recovery';
 import { normalizeRecoveryCandidate, STUDIO_RECOVERY_CANDIDATE_KEY, type SourceIdentity } from '@/lib/roleplay-studio/recovery-migration-candidate';
-import { removeReviewedRecoveryCandidate, restoreRecoveryArchive, STUDIO_RECOVERY_ARCHIVE_MAX_BYTES } from '@/lib/roleplay-studio/recovery-archive';
+import { removeReviewedRecoveryCandidate, removeRecoveryCandidateForPrivacy, restoreRecoveryArchive, STUDIO_RECOVERY_ARCHIVE_MAX_BYTES } from '@/lib/roleplay-studio/recovery-archive';
 
 type Props = {
   audio: File|null;
@@ -30,17 +30,19 @@ export default function StudioRecoveryArchivePanel({audio,duration,disabled,cand
   const [archive,setArchive]=useState<Review|null>(null);
   const [busy,setBusy]=useState(false);
   const [status,setStatus]=useState('');
+  const [privacyReview,setPrivacyReview]=useState<string|null>(null);
+  const [privacyConsent,setPrivacyConsent]=useState(false);
   const epoch=useRef(0);
   const inFlight=useRef(false);
   const mounted=useRef(false);
   const latest=useRef({audio,duration,disabled});
   latest.current={audio,duration,disabled};
   useEffect(()=>{
-    epoch.current+=1;setReview(null);setArchive(null);
+    epoch.current+=1;setReview(null);setArchive(null);setPrivacyReview(null);setPrivacyConsent(false);
   },[audio,duration,disabled,candidateAvailable]);
   useEffect(()=>{
     mounted.current=true;
-    const invalidate=()=>{epoch.current+=1;setReview(null);setArchive(null);};
+    const invalidate=()=>{epoch.current+=1;setReview(null);setArchive(null);setPrivacyReview(null);setPrivacyConsent(false);};
     const changed=(event:StorageEvent)=>{
       if(event.key===null||event.key===STUDIO_RECOVERY_CANDIDATE_KEY)invalidate();
     };
@@ -114,6 +116,30 @@ export default function StudioRecoveryArchivePanel({audio,duration,disabled,cand
       if(result==='saved'||result==='occupied'){setArchive(null);onChanged();}
     });
   }
+  function reviewPrivacyRemoval(){
+    if(disabled||inFlight.current)return;
+    try{
+      const raw=localStorage.getItem(STUDIO_RECOVERY_CANDIDATE_KEY);
+      setPrivacyReview(raw);setPrivacyConsent(false);
+      if(raw===null){setStatus('No hay respaldo protegido que eliminar.');onChanged();}
+      else setStatus('Revisión de privacidad iniciada. No se ha eliminado nada.');
+    }catch{setStatus('No se pudo consultar el almacenamiento protegido.');}
+  }
+  async function removeForPrivacy(){
+    if(privacyReview===null||!privacyConsent||disabled||inFlight.current)return;
+    const reviewed=privacyReview;
+    const revision=epoch.current;
+    if(!window.confirm('¿Eliminar V2 sin verificar una copia recuperable? Esta pérdida puede ser irreversible. V1, archivos externos y sesiones publicadas no se eliminarán.'))return;
+    const stillCurrent=()=>mounted.current&&epoch.current===revision&&!latest.current.disabled;
+    inFlight.current=true;setBusy(true);
+    try{
+      const result=await removeRecoveryCandidateForPrivacy(reviewed,stillCurrent);
+      if(!stillCurrent())return;
+      setStatus(result==='saved'?'Respaldo protegido eliminado por privacidad. V1 permanece intacto.':messages[result]);
+      if(result==='saved'||result==='changed'){setPrivacyReview(null);setPrivacyConsent(false);onChanged();}
+    }catch{if(stillCurrent())setStatus('No se pudo eliminar el respaldo protegido.');}
+    finally{inFlight.current=false;if(mounted.current)setBusy(false);}
+  }
   const blocked=disabled||busy||!audio||!duration;
   return <section aria-label="Archivo de recuperación protegido" className="space-y-2 rounded-lg border border-[var(--border)] p-3">
     <h3 className="text-sm font-semibold">Conservar y gestionar V2</h3>
@@ -132,6 +158,16 @@ export default function StudioRecoveryArchivePanel({audio,duration,disabled,cand
       <button type="button" disabled={blocked||review.normalized!==archive.normalized} onClick={remove} className="min-h-11 rounded-lg border border-[var(--border)] px-3 py-2 text-xs text-[var(--theme-danger)] disabled:opacity-50">Eliminar solo respaldo protegido V2</button></>}
       {!candidateAvailable&&<button type="button" disabled={blocked} onClick={restore} className="theme-action-primary min-h-11 rounded-lg px-3 py-2 text-xs font-semibold disabled:opacity-50">Importar archivo al respaldo protegido</button>}
     </div>}
+    {candidateAvailable&&<details className="space-y-2 rounded-lg border border-[var(--border)] p-2" onToggle={event=>{if(!event.currentTarget.open){epoch.current+=1;setPrivacyReview(null);setPrivacyConsent(false);}}}>
+      <summary className="cursor-pointer text-xs font-semibold text-[var(--text-secondary)]">Eliminación excepcional por privacidad</summary>
+      <p className="text-xs text-[var(--text-secondary)]">Úsala si no tienes la grabación original, el respaldo está dañado o necesitas eliminar los datos sin conservar una copia. No podrás recuperar V2 sin otro archivo válido. Esto no elimina V1, archivos descargados, datos del servidor ni sesiones publicadas.</p>
+      <button type="button" disabled={disabled||busy} onClick={reviewPrivacyRemoval} className="theme-action-secondary min-h-11 rounded-lg px-3 py-2 text-xs font-semibold disabled:opacity-50">Revisar eliminación por privacidad</button>
+      {privacyReview!==null&&!disabled&&<div className="space-y-2">
+        <label className="flex min-h-11 items-start gap-2 text-xs"><input type="checkbox" className="mt-1" disabled={busy} checked={privacyConsent} onChange={event=>setPrivacyConsent(event.currentTarget.checked)}/>Entiendo que puedo perder definitivamente el respaldo V2 sin una copia recuperable.</label>
+        <button type="button" disabled={!privacyConsent||busy} onClick={()=>void removeForPrivacy()} className="min-h-11 rounded-lg border border-[var(--border)] px-3 py-2 text-xs text-[var(--theme-danger)] disabled:opacity-50">Eliminar V2 sin copia verificada</button>
+        <button type="button" disabled={busy} onClick={()=>{setPrivacyReview(null);setPrivacyConsent(false);setStatus('Eliminación excepcional cancelada.');}} className="theme-action-secondary min-h-11 rounded-lg px-3 py-2 text-xs font-semibold">Cancelar eliminación excepcional</button>
+      </div>}
+    </details>}
     {status&&<p role="status" aria-label="Estado del archivo de recuperación" className="text-xs text-[var(--text-secondary)]">{status}</p>}
   </section>;
 }
