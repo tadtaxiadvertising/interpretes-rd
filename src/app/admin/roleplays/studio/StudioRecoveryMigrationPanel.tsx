@@ -9,6 +9,7 @@ type Props = {
   audio: File | null;
   duration: number;
   disabled: boolean;
+  candidateAvailable: boolean;
   onCopied: () => void;
 };
 type Review = {
@@ -18,7 +19,7 @@ type Review = {
 
 // Mounted only in the isolated candidate editor. No automatic import or
 // recovery, no display of raw backup content, no deletion of either slot.
-export default function StudioRecoveryMigrationPanel({audio,duration,disabled,onCopied}: Props) {
+export default function StudioRecoveryMigrationPanel({audio,duration,disabled,candidateAvailable,onCopied}: Props) {
   const [availability,setAvailability]=useState<{legacy:boolean;candidate:boolean}|null>(null);
   const [review,setReview]=useState<Review|null>(null);
   const [busy,setBusy]=useState(false);
@@ -33,9 +34,9 @@ export default function StudioRecoveryMigrationPanel({audio,duration,disabled,on
         candidate:localStorage.getItem(STUDIO_RECOVERY_CANDIDATE_KEY)!==null});
     } catch {setAvailability(null);}
   },[]);
+  useEffect(refresh,[refresh,candidateAvailable]);
   useEffect(()=>{
     mounted.current=true;
-    refresh();
     const changed=(event:StorageEvent)=>{
       if(event.key!==null && event.key!==STUDIO_RECOVERY_KEY && event.key!==STUDIO_RECOVERY_CANDIDATE_KEY)return;
       refresh();
