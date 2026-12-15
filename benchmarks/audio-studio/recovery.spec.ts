@@ -318,3 +318,63 @@ test('leased source change preserves the previous recording backup and releases 
     await expect(other.getByRole('status',{name:'Respaldo'})).toContainText('Respaldo local actualizado');
   } finally { await other.close(); }
 });
+
+
+test('leased document lifecycle pauses on simulated cached exit and explicitly resumes unchanged backup', async ({page,context})=>{
+  await page.goto('/recovery.html?exclusive=1');
+  await page.getByRole('button',{name:'Activar respaldo'}).click();
+  await expect(page.getByRole('status',{name:'Respaldo'})).toContainText('Respaldo local actualizado');
+  await page.getByRole('textbox',{name:'Título'}).fill('Guardado antes de salir');
+  await page.evaluate(()=>window.dispatchEvent(new PageTransitionEvent('pagehide',{persisted:true})));
+  await expect(page.getByRole('status',{name:'Respaldo'})).toContainText('Guardado pausado al salir');
+  await expect(page.getByRole('button',{name:'Reanudar respaldo'})).toBeVisible();
+  const before=await page.evaluate(k=>localStorage.getItem(k),key);
+  expect(before).toContain('Guardado antes de salir');
+  await page.evaluate(()=>window.dispatchEvent(new PageTransitionEvent('pageshow',{persisted:true})));
+  await page.getByRole('textbox',{name:'Título'}).fill('Edición al regresar');
+  const other=await context.newPage();
+  try {
+    await other.goto('/recovery.html?exclusive=1');
+    await expect.poll(()=>other.evaluate(async()=>{
+      const state=await navigator.locks.query();
+      return state.held?.some(lock=>lock.name===window.recoveryLockName)??false;
+    })).toBe(false);
+    expect(await other.evaluate(k=>localStorage.getItem(k),key)).toBe(before);
+    await page.getByRole('button',{name:'Reanudar respaldo'}).click();
+    await expect(page.getByRole('status',{name:'Respaldo'})).toContainText('Respaldo local actualizado');
+    expect(await other.evaluate(k=>localStorage.getItem(k),key)).toContain('Edición al regresar');
+  } finally { await other.close(); }
+});
+
+test('leased document lifecycle refuses resume after another tab updates a cached backup', async ({page,context})=>{
+  await page.goto('/recovery.html?exclusive=1');
+  await page.getByRole('button',{name:'Activar respaldo'}).click();
+  await expect(page.getByRole('status',{name:'Respaldo'})).toContainText('Respaldo local actualizado');
+  await page.evaluate(()=>window.dispatchEvent(new PageTransitionEvent('pagehide',{persisted:true})));
+  await expect(page.getByRole('button',{name:'Reanudar respaldo'})).toBeVisible();
+  const other=await context.newPage();
+  try {
+    await other.goto('/recovery.html?exclusive=1');
+    await expect.poll(()=>other.evaluate(async()=>{
+      const state=await navigator.locks.query();
+      return state.held?.some(lock=>lock.name===window.recoveryLockName)??false;
+    })).toBe(false);
+    await other.getByRole('button',{name:'Recuperar respaldo'}).click();
+    await expect(other.getByRole('status',{name:'Respaldo'})).toContainText('Respaldo local actualizado');
+    await other.getByRole('textbox',{name:'Título'}).fill('Respaldo de la otra pestaña');
+    await other.getByRole('button',{name:'Pausar respaldo'}).click();
+    await expect(other.getByRole('status',{name:'Respaldo'})).toContainText('respaldo actualizado');
+    await expect.poll(()=>other.evaluate(async()=>{
+      const state=await navigator.locks.query();
+      return state.held?.some(lock=>lock.name===window.recoveryLockName)??false;
+    })).toBe(false);
+    const competing=await other.evaluate(k=>localStorage.getItem(k),key);
+    expect(competing).toContain('Respaldo de la otra pestaña');
+    await page.evaluate(()=>window.dispatchEvent(new PageTransitionEvent('pageshow',{persisted:true})));
+    await page.getByRole('textbox',{name:'Título'}).fill('Edición sin sobrescribir');
+    await page.getByRole('button',{name:'Reanudar respaldo'}).click();
+    await expect(page.getByRole('status',{name:'Respaldo'})).toContainText('el respaldo cambió');
+    await expect(page.getByRole('textbox',{name:'Título'})).toHaveValue('Edición sin sobrescribir');
+    expect(await page.evaluate(k=>localStorage.getItem(k),key)).toBe(competing);
+  } finally { await other.close(); }
+});
