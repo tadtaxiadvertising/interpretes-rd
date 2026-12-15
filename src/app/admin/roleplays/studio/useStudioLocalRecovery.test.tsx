@@ -61,7 +61,16 @@ describe('isolated guarded recovery writer', () => {
     rerender({ segments: [{ ...turn, title: 'Stale writer' }] });
     act(() => { vi.advanceTimersByTime(650); });
     expect(read().segments[0].title).toBe('Final edit before exit');
-    expect(result.current.recoveryStatus).toContain('Cambios sin respaldar');
+    expect(result.current.recoveryEnabled).toBe(false);
+    expect(result.current.canResumeRecovery).toBe(true);
+    expect(result.current.recoveryStatus).toContain('Guardado pausado al salir');
+    expect(commitSnapshot).toHaveBeenCalledTimes(2);
+    act(() => { window.dispatchEvent(new Event('pageshow')); });
+    expect(result.current.recoveryEnabled).toBe(false);
+    active = true;
+    act(() => { result.current.resumeRecovery(); });
+    act(() => { vi.advanceTimersByTime(650); });
+    expect(read().segments[0].title).toBe('Stale writer');
   });
 
   it('still releases on pagehide if the protected writer fails', async () => {
@@ -76,6 +85,23 @@ describe('isolated guarded recovery writer', () => {
     expect(afterPageHide).toHaveBeenCalledTimes(1);
     expect(read().segments[0].title).toBe('Original');
     expect(result.current.recoveryStatus).toContain('Cambios sin respaldar');
+  });
+});
+
+describe('leased document lifecycle', () => {
+  it('cancels pending verification before releasing an unactivated reservation', async () => {
+    const afterPageHide = vi.fn();
+    const { result } = setup({ afterPageHide });
+    await act(async () => {
+      const pending = result.current.startRecovery(false);
+      window.dispatchEvent(new Event('pagehide'));
+      await pending;
+    });
+    expect(afterPageHide).toHaveBeenCalledTimes(1);
+    expect(result.current.recoveryEnabled).toBe(false);
+    expect(result.current.recoveryVerifying).toBe(false);
+    expect(result.current.recoveryStatus).toContain('Verificación cancelada');
+    expect(localStorage.getItem(STUDIO_RECOVERY_KEY)).toBeNull();
   });
 });
 
