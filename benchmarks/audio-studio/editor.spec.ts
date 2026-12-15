@@ -972,3 +972,68 @@ test.describe('guided prepared package validity feedback',()=>{
     });
   }
 });
+
+
+test('explicit candidate migration reviews the original recording and restores only after consent',async({page,context})=>{
+  const legacyKey='interpretes-rd:audio-studio:recovery:v1';
+  const candidateKey='interpretes-rd:audio-studio:recovery:isolated-v2';
+  await context.route('**/*',route=>{
+    const url=new URL(route.request().url());
+    return url.origin==='http://127.0.0.1:4178'&&!url.pathname.startsWith('/api/')?route.continue():route.abort();
+  });
+  await context.addInitScript(()=>sessionStorage.setItem('studio-guided-view','full'));
+  const legacy=await context.newPage();
+  try {
+    await legacy.setViewportSize({width:390,height:844});
+    await legacy.goto('/editor.html');
+    await expect(legacy.getByRole('region',{name:'Gestión experimental de respaldos'})).toHaveCount(0);
+    await legacy.locator('#studio-audio').setInputFiles({name:'synthetic.wav',mimeType:'audio/wav',buffer:wav()});
+    await expect.poll(()=>legacy.locator('audio[controls]').first().evaluate(el=>(el as HTMLAudioElement).duration)).toBe(10);
+    await legacy.locator('#studio-transcript').setInputFiles({name:'synthetic.srt',mimeType:'application/x-subrip',buffer:srt});
+    await expect(legacy.getByRole('group',{name:/Perfil de intervención /})).toHaveCount(3);
+    await legacy.getByRole('button',{name:'Activar guardado local',exact:true}).click();
+    await expect(legacy.getByRole('status',{name:'Estado del respaldo local'})).toContainText('Respaldo local actualizado');
+    await legacy.getByRole('button',{name:'Pausar guardado local',exact:true}).click();
+    const original=await legacy.evaluate(key=>localStorage.getItem(key),legacyKey);
+    expect(original).toBeTruthy();
+    expect(JSON.parse(original!).draft.segments).toHaveLength(3);
+    await page.setViewportSize({width:390,height:844});
+    await page.goto('/editor.html?exclusive=candidate');
+    const panel=page.getByRole('region',{name:'Gestión experimental de respaldos'});
+    const inspect=panel.getByRole('button',{name:'Revisar respaldo anterior'});
+    const summary=panel.getByRole('region',{name:'Resumen de respaldo anterior'});
+    const status=panel.getByRole('status',{name:'Estado de migración de respaldo'});
+    await expect(inspect).toBeDisabled();
+    const wrong=wav();
+    wrong.writeInt16LE(12345,44);
+    await page.locator('#studio-audio').setInputFiles({name:'different.wav',mimeType:'audio/wav',buffer:wrong});
+    await expect(inspect).toBeEnabled();
+    await inspect.click();
+    await expect(status).toContainText('No se pudo verificar');
+    await expect(summary).toHaveCount(0);
+    expect(await page.evaluate(key=>localStorage.getItem(key),candidateKey)).toBeNull();
+    await page.locator('#studio-audio').setInputFiles({name:'synthetic.wav',mimeType:'audio/wav',buffer:wav()});
+    await expect(inspect).toBeEnabled();
+    await inspect.click();
+    await expect(summary).toContainText('3 cortes');
+    await expect(summary).not.toContainText('PRIVATE_FIXTURE');
+    const copy=summary.getByRole('button',{name:'Copiar al respaldo protegido'});
+    page.once('dialog',dialog=>dialog.dismiss());
+    await copy.click();
+    expect(await page.evaluate(key=>localStorage.getItem(key),candidateKey)).toBeNull();
+    page.once('dialog',dialog=>dialog.accept());
+    await copy.click();
+    await expect(status).toContainText('Copia creada.');
+    await expect(page.getByRole('group',{name:/Perfil de intervención /})).toHaveCount(0);
+    const candidate=await page.evaluate(key=>localStorage.getItem(key),candidateKey);
+    expect(candidate).toBeTruthy();
+    expect(JSON.parse(candidate!).draft.segments).toEqual(JSON.parse(original!).draft.segments);
+    expect(await page.evaluate(key=>localStorage.getItem(key),legacyKey)).toBe(original);
+    const restore=page.getByRole('button',{name:'Recuperar respaldo local',exact:true});
+    await expect(restore).toBeEnabled();
+    await restore.click();
+    await expect(page.getByRole('status',{name:'Estado del respaldo local',includeHidden:true})).toContainText(/Respaldo recuperado|Respaldo local actualizado/);
+    await expect(page.getByRole('status',{name:'Confirmaciones editoriales'})).toContainText('0/3');
+    expect(await page.evaluate(key=>localStorage.getItem(key),legacyKey)).toBe(original);
+  }finally{await legacy.close();}
+});
