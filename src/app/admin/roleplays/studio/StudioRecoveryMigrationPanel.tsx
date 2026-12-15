@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { STUDIO_RECOVERY_KEY, openStudioRecovery } from '@/lib/roleplay-studio/recovery';
 import { fingerprintLocalMedia } from '@/lib/roleplay-studio/long-media';
+import { compareStudioRecoveryCopies } from '@/lib/roleplay-studio/recovery-comparison';
 import { importLegacyRecoveryCandidate, STUDIO_RECOVERY_CANDIDATE_KEY } from '@/lib/roleplay-studio/recovery-migration-candidate';
 
 type Props = {
@@ -23,6 +24,8 @@ export default function StudioRecoveryMigrationPanel({audio,duration,disabled,ca
   const [availability,setAvailability]=useState<{legacy:boolean;candidate:boolean}|null>(null);
   const [review,setReview]=useState<Review|null>(null);
   const [busy,setBusy]=useState(false);
+  const [comparison,setComparison]=useState<ReturnType<typeof compareStudioRecoveryCopies>|null>(null);
+  const comparisonEpoch=useRef(0);
   const [status,setStatus]=useState('');
   const inFlight=useRef(false);
   const mounted=useRef(false);
@@ -36,13 +39,21 @@ export default function StudioRecoveryMigrationPanel({audio,duration,disabled,ca
   },[]);
   useEffect(refresh,[refresh,candidateAvailable]);
   useEffect(()=>{
+    comparisonEpoch.current+=1;
+    setComparison(null);
+  },[audio,duration,disabled,candidateAvailable]);
+  useEffect(()=>{
     mounted.current=true;
     const changed=(event:StorageEvent)=>{
       if(event.key!==null && event.key!==STUDIO_RECOVERY_KEY && event.key!==STUDIO_RECOVERY_CANDIDATE_KEY)return;
+      comparisonEpoch.current+=1;
+      setComparison(null);
       refresh();
     };
+    const onPageHide=()=>{comparisonEpoch.current+=1;setComparison(null);};
+    window.addEventListener('pagehide',onPageHide);
     window.addEventListener('storage',changed);
-    return ()=>{mounted.current=false;window.removeEventListener('storage',changed);};
+    return ()=>{mounted.current=false;comparisonEpoch.current+=1;window.removeEventListener('storage',changed);window.removeEventListener('pagehide',onPageHide);};
   },[refresh]);
   const validReview=review && review.audio===audio && review.duration===duration ? review:null;
   const inspect=async()=>{
@@ -64,6 +75,28 @@ export default function StudioRecoveryMigrationPanel({audio,duration,disabled,ca
         excluded:saved.excluded.length,receipts:saved.production.length});
       setStatus('Grabación compatible. Revisa el resumen antes de copiar.');
     } catch {if(mounted.current)setStatus('No se pudo verificar el respaldo anterior con esta grabación. No se ha copiado nada.');}
+    finally {inFlight.current=false;if(mounted.current){setBusy(false);refresh();}}
+  };
+  const compare=async()=>{
+    if(!audio || !duration || disabled || inFlight.current)return;
+    const epoch=++comparisonEpoch.current;
+    inFlight.current=true;setBusy(true);setComparison(null);
+    setStatus('Verificando ambas copias con la grabación…');
+    try {
+      const legacy=localStorage.getItem(STUDIO_RECOVERY_KEY);
+      const candidate=localStorage.getItem(STUDIO_RECOVERY_CANDIDATE_KEY);
+      if(!legacy || !candidate)throw new Error('missing');
+      const fingerprint=await fingerprintLocalMedia(audio);
+      if(!mounted.current)return;
+      if(epoch!==comparisonEpoch.current || current.current.audio!==audio ||
+         current.current.duration!==duration || current.current.disabled ||
+         localStorage.getItem(STUDIO_RECOVERY_KEY)!==legacy ||
+         localStorage.getItem(STUDIO_RECOVERY_CANDIDATE_KEY)!==candidate){
+        setStatus('Las condiciones de comparación cambiaron. Comprueba las copias de nuevo.');return;
+      }
+      setComparison(compareStudioRecoveryCopies(legacy,candidate,{size:audio.size,fingerprint,duration}));
+      setStatus('Comparación completada. No se ha modificado ningún respaldo.');
+    } catch {if(mounted.current)setStatus('No se pudieron verificar ambas copias con esta grabación. No se puede determinar su equivalencia.');}
     finally {inFlight.current=false;if(mounted.current){setBusy(false);refresh();}}
   };
   const copy=async()=>{
@@ -102,6 +135,18 @@ export default function StudioRecoveryMigrationPanel({audio,duration,disabled,ca
         <button type="button" disabled={busy} onClick={()=>{setReview(null);setStatus('Revisión descartada. No se ha copiado nada.');}} className="theme-action-secondary min-h-11 rounded-lg px-3 py-2 text-xs font-semibold">Descartar revisión</button>
       </div>
     </div>}
+    {availability?.legacy && availability.candidate && <>
+      <p className="text-xs text-[var(--theme-warning)]">Existen dos copias independientes. No se puede determinar cuál es más reciente por su versión. Comprueba su contenido antes de recuperar o eliminar una.</p>
+      <button type="button" disabled={!audio||!duration||disabled||busy} onClick={()=>void compare()} className="theme-action-secondary min-h-11 rounded-lg px-3 py-2 text-xs font-semibold disabled:opacity-50">Comparar ambos respaldos</button>
+      {comparison && !disabled && <section aria-label="Comparación de respaldos" className="space-y-2 rounded-lg border border-[var(--border)] p-2">
+        <p className="text-sm font-semibold">{comparison.editorialDiffers||comparison.receiptsDiffer?'Se detectaron diferencias de proyecto o producción':'Contenido editorial y recibos equivalentes'}</p>
+        <div className="grid gap-2 sm:grid-cols-2">
+          {([['V1',comparison.legacy],['V2',comparison.candidate]] as const).map(([label,summary])=><div key={label} className="text-xs text-[var(--text-secondary)]"><strong>{label}:</strong> {summary.cuts} cortes · {summary.confirmed} confirmados · {summary.excluded} excluidos · {summary.receipts} recibos</div>)}
+        </div>
+        <p className="text-xs text-[var(--text-secondary)]">Edición: {comparison.editorialDiffers?'diferente':'equivalente'} · Recibos: {comparison.receiptsDiffer?'diferentes':'equivalentes'} · Posición de reproducción: {comparison.playbackDiffers?'diferente':'equivalente'}</p>
+        <p className="text-xs text-[var(--text-secondary)]">Resultado de la última revisión, no una prueba de antigüedad ni de publicación. No se combinarán las copias automáticamente.</p>
+      </section>}
+    </>}
     {availability?.candidate && <p className="text-xs text-[var(--text-secondary)]">El respaldo protegido existe. Usa las opciones de recuperación de esta etapa; no se sobrescribirá al revisar otra copia.</p>}
     {status && <p role="status" aria-label="Estado de migración de respaldo" className="text-xs text-[var(--text-secondary)]">{status}</p>}
   </section>;
