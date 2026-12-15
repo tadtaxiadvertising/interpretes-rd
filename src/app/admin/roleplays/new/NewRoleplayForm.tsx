@@ -190,16 +190,26 @@ export default function NewRoleplayForm({ interpreters, candidates, initialCandi
   // Only an explicitly attached experimental lease can be claimed here.
   // Normal transfers and manual imports retain their existing behavior.
   const ownedRecovery = useRef<{token: string; lease: RecoveryLease} | null>(null);
+  const [detachedRecovery, setDetachedRecovery] = useState(false);
   const releaseOwnedRecovery = useCallback(() => {
     const owned = ownedRecovery.current;
     ownedRecovery.current = null;
     if (owned) void owned.lease.release().catch(console.error);
   }, []);
+  // A changed editorial draft no longer represents the verified transfer.
+  // Stop holding its reservation; preserve the original backup and never
+  // credit the modified package to that production identity.
+  const detachOwnedRecovery = useCallback(() => {
+    if (!ownedRecovery.current) return;
+    releaseOwnedRecovery();
+    setDetachedRecovery(true);
+  }, [releaseOwnedRecovery]);
   const claimVerifiedRecovery = (token: string) => {
     const lease = claimStudioRecoveryLease(token);
     if (!lease) return;
     releaseOwnedRecovery();
     ownedRecovery.current = { token, lease };
+    setDetachedRecovery(false);
   };
   useEffect(() => {
     const onPageHide = () => {
@@ -278,13 +288,14 @@ export default function NewRoleplayForm({ interpreters, candidates, initialCandi
     // Increment on every draft edit, including one React processes after an
     // import has resolved but before its state update has committed.
     importRevision.current += 1;
+    detachOwnedRecovery();
     if (!importPending.current) return;
     importPending.current = false;
     const abandoned = discardPendingRecovery();
     if (abandoned) setUnavailableTransfer(abandoned);
     setIsImporting(false);
     setError('Importación descartada: modificaste el borrador antes de terminar la verificación.');
-  }, [discardPendingRecovery]);
+  }, [discardPendingRecovery, detachOwnedRecovery]);
   const stopImportVerification = () => {
     if (!importPending.current) return;
     importRevision.current += 1;
@@ -497,6 +508,7 @@ export default function NewRoleplayForm({ interpreters, candidates, initialCandi
     if (selected.length === 0) return;
     if (createPending.current || directAttempt.current) return;
     const revision = ++importRevision.current;
+    detachOwnedRecovery();
     const abandoned = discardPendingRecovery();
     if (abandoned) setUnavailableTransfer(abandoned);
     const discard = transferToken ? captureStudioRecoveryDiscard(transferToken) : null;
@@ -1036,6 +1048,7 @@ export default function NewRoleplayForm({ interpreters, candidates, initialCandi
         {editorialTopicsEnabled && success.sessionId && success.topic && <PublishedRoleplayTopic sessionId={success.sessionId} selection={success.topic}/>}
         {transferredTopic && (!editorialTopicsEnabled || !success.sessionId) && <p className="mb-4 text-sm text-[var(--text-secondary)]">La sesión está creada. La categoría no se guardó automáticamente; puedes clasificarla en la biblioteca cuando esté habilitada la edición temática.</p>}
         {productionBackupWarning && <p role="status" className="mb-4 text-sm text-[var(--theme-warning)]">La creación está confirmada, pero el respaldo local cambió o no se pudo actualizar. Consulta las sesiones existentes antes de repetirla.</p>}
+        {detachedRecovery && <p role="status" className="mb-4 text-sm text-[var(--theme-warning)]">La creación corresponde a un borrador modificado y no se registró en el respaldo original de Audio Studio. Consulta las sesiones existentes antes de repetirla.</p>}
         {importedTransfer && <section aria-label="Continuar proyecto de Audio Studio" className="mb-4 space-y-2 rounded-xl border border-[var(--border)] bg-[var(--theme-surface-muted)] p-4 text-left text-sm">
           <h3 className="font-semibold text-[var(--foreground)]">¿El proyecto tiene más partes?</h3>
           <p className="text-[var(--text-secondary)]">Vuelve al paso de recuperación, selecciona la misma grabación y recupera el respaldo local autorizado o abre el JSON maestro. Después revisa el seguimiento de producción y elige la siguiente parte pendiente.</p>
@@ -1073,6 +1086,7 @@ export default function NewRoleplayForm({ interpreters, candidates, initialCandi
   return (
     <div className="glass rounded-3xl border border-[var(--border)] p-4 sm:p-6 space-y-5">
       {productionBackupWarning && <p role="status" className="text-sm text-[var(--theme-warning)]">No se pudo actualizar el respaldo local del intento de producción. Conserva esta pestaña y consulta las sesiones existentes antes de repetir.</p>}
+      {detachedRecovery && <p role="status" className="text-sm text-[var(--theme-warning)]">El borrador ya no corresponde al paquete verificado. Se liberó la reserva del respaldo original; los cambios actuales y su publicación no actualizarán ese respaldo. Vuelve a Audio Studio para preparar otro paquete si necesitas conservar el seguimiento.</p>}
       {receiptRecoveryEnabled && keyedStatus === null && !directLocked && (
         <details className="rounded-xl border border-[var(--border)] bg-[var(--theme-surface-muted)] p-3">
           <summary className="cursor-pointer font-semibold text-sm text-[var(--foreground)]">Recuperar una creación anterior</summary>
