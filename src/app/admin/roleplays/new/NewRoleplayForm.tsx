@@ -13,12 +13,13 @@ import { ROLEPLAY_MAX_SCENARIOS, ROLEPLAY_RESPONSE_MAX_DURATION_SEC } from '@/li
 import { prepareRoleplayManifestImport } from '@/lib/roleplay-manifest-import';
 import { inspectRoleplayAdminAudioDraft } from '@/lib/roleplay/browser-audio-preflight';
 import { extractStudioZip } from '@/lib/roleplay-studio/zip';
-import { advanceProductionTransfer, productionStatusForTransfer } from '@/lib/roleplay-studio/production-tracking';
+import { advanceProductionTransfer, productionStatusForTransfer, protectedProductionBackupMatches } from '@/lib/roleplay-studio/production-tracking';
 import { confirmRoleplayCreationRetry } from '@/lib/roleplay/creation-retry-guard';
 import { formatCreationRecoveryReference, isConfirmedRoleplaySessionId, parseCreationRecoveryReference, recoverSingleRoleplayCreation, type SingleCreationRecovery } from '@/lib/roleplay/creation-receipt-browser';
 import { peekStudioHandoff, peekLocalWavHandoff, clearStudioHandoff, peekStudioHandoffTopic, captureStudioRecoveryClaim, captureStudioRecoveryDiscard, type StudioTopicSelection } from '@/lib/roleplay-studio/assignment-handoff';
 import PublishedRoleplayTopic from './PublishedRoleplayTopic';
 import type { RecoveryLease } from '@/lib/roleplay-studio/recovery-storage-exclusive';
+import { STUDIO_RECOVERY_KEY } from '@/lib/roleplay-studio/recovery';
 import { ROLEPLAY_TOPICS } from '@/lib/roleplay-library-topics';
 import { extractExternalStudioZip } from '@/lib/roleplay-studio/external-zip';
 import DirectReservationObservationSummary from '@/components/admin/DirectReservationObservationSummary';
@@ -213,6 +214,12 @@ export default function NewRoleplayForm({ interpreters, candidates, initialCandi
     }
     releaseOwnedRecovery();
     ownedRecovery.current = { token, lease };
+    if (!protectedProductionBackupMatches(token)) {
+      releaseOwnedRecovery();
+      setUnavailableTransfer(token);
+      setProductionBackupWarning(true);
+      throw new Error('El respaldo exclusivo cambió durante la transferencia. Vuelve a Audio Studio para preparar el paquete.');
+    }
     setDetachedRecovery(false);
   };
   useEffect(() => {
@@ -221,9 +228,19 @@ export default function NewRoleplayForm({ interpreters, candidates, initialCandi
       releaseOwnedRecovery();
       setProductionBackupWarning(true);
     };
+    const onStorage = (event: StorageEvent) => {
+      const owned = ownedRecovery.current;
+      if (!owned || (event.key !== null && event.key !== STUDIO_RECOVERY_KEY)) return;
+      // Read the current snapshot, not a possibly queued older event.
+      if (protectedProductionBackupMatches(owned.token)) return;
+      releaseOwnedRecovery();
+      setProductionBackupWarning(true);
+    };
     window.addEventListener('pagehide', onPageHide);
+    window.addEventListener('storage', onStorage);
     return () => {
       window.removeEventListener('pagehide', onPageHide);
+      window.removeEventListener('storage', onStorage);
       releaseOwnedRecovery();
     };
   }, [studioTransfer, releaseOwnedRecovery]);
@@ -231,7 +248,10 @@ export default function NewRoleplayForm({ interpreters, candidates, initialCandi
     if (success || recoveredSessionId) releaseOwnedRecovery();
   }, [success, recoveredSessionId, releaseOwnedRecovery]);
   const recordProductionAttempt = (token: string | null, status: 'unconfirmed' | 'created') => {
-    if (token && advanceProductionTransfer(token, status) === 'backup-changed') setProductionBackupWarning(true);
+    if (token && advanceProductionTransfer(token, status) === 'backup-changed') {
+      if (ownedRecovery.current?.token === token) releaseOwnedRecovery();
+      setProductionBackupWarning(true);
+    }
   };
   const [validationFocus, setValidationFocus] = useState<{
     scenarioId: string; field: 'title' | 'audio'; requestId: number;
