@@ -455,6 +455,32 @@ describe('submitApplicationAction (create-or-resume with ownership)', () => {
     expect(m.inviteCandidateAuthUser).not.toHaveBeenCalled();
   });
 
+  it('recovers after three consecutive serialization conflicts without granting ownership', async () => {
+    const tx = makeTx({
+      recruitmentCandidate: {
+        findUnique: vi.fn().mockResolvedValue(existingCandidate()),
+        update: vi.fn().mockResolvedValue({ id: 7 }),
+        create: vi.fn(),
+      },
+    });
+    mockPrisma.$transaction
+      .mockRejectedValueOnce({ code: 'P2034' })
+      .mockRejectedValueOnce({ code: 'P2034' })
+      .mockRejectedValueOnce({ code: 'P2034' })
+      .mockImplementation(async (cb: any) => cb(tx));
+
+    const result = await submitApplicationAction(validApplicant);
+    expect(result).toMatchObject({ success: true, alreadyApplied: true });
+    expect(result).not.toHaveProperty('candidateId');
+    expect(result).not.toHaveProperty('applicationId');
+    expect(mockPrisma.$transaction).toHaveBeenCalledTimes(4);
+    expect(tx.recruitmentCandidate.create).not.toHaveBeenCalled();
+    expect(m.cookieSet).not.toHaveBeenCalled();
+    expect(m.inviteCandidateAuthUser).not.toHaveBeenCalled();
+    expect(m.notifyRecruitmentAdmins).not.toHaveBeenCalled();
+    expect(m.notifyCandidateMilestone).not.toHaveBeenCalled();
+  });
+
   it('rechecks protected accounts after a serialization conflict', async () => {
     const tx = makeTx();
     tx.userProfile.findMany.mockResolvedValue([{ ...safeProfile, role: 'interpreter', interpreterId: 42 }]);
@@ -469,7 +495,7 @@ describe('submitApplicationAction (create-or-resume with ownership)', () => {
     expect(m.inviteCandidateAuthUser).not.toHaveBeenCalled();
   });
 
-  it.each([{ code: 'P2034', attempts: 3 }, { code: 'P2002', attempts: 3 }, { code: 'P2028', attempts: 1 }])(
+  it.each([{ code: 'P2034', attempts: 5 }, { code: 'P2002', attempts: 5 }, { code: 'P2028', attempts: 1 }])(
     'bounds retries for $code and never repeats external side effects', async ({ code, attempts }) => {
       mockPrisma.$transaction.mockRejectedValue({ code });
       expect(await submitApplicationAction(validApplicant)).toMatchObject({ success: false });
