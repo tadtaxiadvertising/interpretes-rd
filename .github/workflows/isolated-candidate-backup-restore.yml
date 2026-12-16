@@ -8,6 +8,7 @@ on:
       - 'scripts/ops/export-postgres-backup*.sh'
       - 'scripts/ops/export-storage-backup*.py'
       - 'scripts/ops/package-encrypted-backup*.sh'
+      - 'scripts/ops/verify-backup-key-custody.test.sh'
       - 'scripts/ci/verify-audio-outbox-backup-restore.sh'
       - 'scripts/ops/verify-storage-backup*.py'
       - 'scripts/ops/backup-roundtrip.test.py'
@@ -44,6 +45,10 @@ jobs:
           bash scripts/ops/package-encrypted-backup.test.sh
           bash scripts/ops/export-postgres-backup.test.sh
           python3 scripts/ops/export-storage-backup.test.py
+      - name: Rehearse synthetic key custody with separated keyrings
+        run: |
+          bash -n scripts/ops/verify-backup-key-custody.test.sh
+          bash scripts/ops/verify-backup-key-custody.test.sh
       - name: Check rehearsal shell syntax
         run: bash -n scripts/ci/verify-candidate-backup-restore.sh
       - name: Rehearse backup and restore in a private PostgreSQL cluster
