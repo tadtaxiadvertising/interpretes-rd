@@ -29,8 +29,9 @@ jobs:
           persist-credentials: false
       - name: Verify offline backup packaging and export failure handling
         run: |
-          bash -n scripts/ops/package-encrypted-backup.sh scripts/ops/package-encrypted-backup.test.sh
-          bash -n scripts/ops/export-postgres-backup.sh scripts/ops/export-postgres-backup.test.sh
+          for script in scripts/ops/{package-encrypted-backup,export-postgres-backup}{,.test}.sh; do
+            bash -n "$script"
+          done
           bash scripts/ops/package-encrypted-backup.test.sh
           bash scripts/ops/export-postgres-backup.test.sh
       - name: Check rehearsal shell syntax
