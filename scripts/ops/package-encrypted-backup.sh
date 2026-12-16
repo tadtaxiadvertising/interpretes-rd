@@ -1,14 +1,16 @@
 #!/usr/bin/env bash
 # Offline packaging only. Never connects to a database, Storage or a registry.
-# Usage: package-encrypted-backup.sh SOURCE_DIR DEST_DIR GPG_HOME RECIPIENT_FINGERPRINT
+# Usage: package-encrypted-backup.sh SOURCE_DIR DEST_DIR GPG_HOME RECIPIENT_FINGERPRINT MAX_PACKAGE_BYTES
 # SOURCE_DIR must contain database.dump and storage.tar, both completed exports.
 set -euo pipefail
 umask 077
 fail() { printf '%s\n' "Backup packaging failed: $1" >&2; exit 1; }
-[[ $# == 4 ]] || fail 'expected source, destination, GPG home and recipient fingerprint'
-source_dir=$1; dest_dir=$2; gpg_home=$3; fingerprint=$4
+[[ $# == 5 ]] || fail 'expected source, destination, GPG home, recipient fingerprint and byte budget'
+source_dir=$1; dest_dir=$2; gpg_home=$3; fingerprint=$4; max_bytes=$5
+# Match the copier's absolute maximum and reject noncanonical integers.
+[[ $max_bytes =~ ^[1-9][0-9]{0,9}$ ]] && (( max_bytes <= 8589934592 )) || fail 'invalid encrypted package byte budget'
 [[ $fingerprint =~ ^[0-9A-F]{40}$ ]] || fail 'expected canonical full OpenPGP fingerprint'
-for tool in gpg tar sha256sum mktemp stat realpath awk; do
+for tool in gpg tar sha256sum mktemp stat realpath awk prlimit timeout; do
   command -v "$tool" >/dev/null || fail 'required local utility unavailable'
 done
 for dir in "$source_dir" "$dest_dir" "$gpg_home"; do
@@ -63,10 +65,12 @@ trap 'exit 143' TERM
 # The input directory is a trusted, private, quiescent workspace; do not run
 # concurrently with an exporter or another process that can replace the files.
 if ! tar --format=pax -C "$source_dir" -cf - -- database.dump storage.tar 2>/dev/null |
-  gpg "${gpg_args[@]}" --trust-model always --recipient "$fingerprint" --cipher-algo AES256 --encrypt --output "$bundle/backup.tar.gpg" 2>/dev/null; then
+  prlimit --fsize="$max_bytes:$max_bytes" -- timeout --kill-after=10s 15m \
+    gpg "${gpg_args[@]}" --trust-model always --recipient "$fingerprint" --cipher-algo AES256 --encrypt --output "$bundle/backup.tar.gpg" 2>/dev/null; then
   fail 'archive or encryption failed'
 fi
-[[ -s $bundle/backup.tar.gpg ]] || fail 'encrypted output missing'
+[[ -f $bundle/backup.tar.gpg && ! -L $bundle/backup.tar.gpg && -s $bundle/backup.tar.gpg ]] || fail 'encrypted output missing or invalid'
+[[ $(stat -c '%s' -- "$bundle/backup.tar.gpg") -le $max_bytes ]] || fail 'encrypted output exceeds declared budget'
 (
   cd -- "$bundle"
   sha256sum -- backup.tar.gpg > SHA256SUMS

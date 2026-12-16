@@ -92,7 +92,7 @@ class BackupRoundtrip(unittest.TestCase):
                     public_gpg = ["gpg", "--no-options", "--homedir", str(public), "--batch", "--no-tty"]
                     run(public_gpg + ["--import"], run(gpg + ["--export", fingerprint]))
                     bundle = Path(run(["bash", str(HERE / "package-encrypted-backup.sh"),
-                                       str(source), str(dest), str(public), fingerprint]).decode().strip())
+                                       str(source), str(dest), str(public), fingerprint, "1048576"]).decode().strip())
                     self.assertEqual(bundle.parent, dest)
                     self.assertEqual((bundle / "COMPLETE").read_text(), "encrypted-backup-v1\n")
                     encrypted = bundle / "backup.tar.gpg"
