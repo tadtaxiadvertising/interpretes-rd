@@ -32,8 +32,8 @@ class BackupRoundtrip(unittest.TestCase):
         try:
             with tempfile.TemporaryDirectory(prefix="synthetic-backup-") as tmp:
                 root = Path(tmp)
-                source, dest, keys = (root / name for name in ("source", "dest", "keys"))
-                for directory in (source, dest, keys):
+                source, dest, keys, public = (root / name for name in ("source", "dest", "keys", "public"))
+                for directory in (source, dest, keys, public):
                     directory.mkdir(mode=0o700)
                 payloads = {("audio", "nested/clip.wav"): b"synthetic audio",
                             ("audio", "empty.bin"): b""}
@@ -77,8 +77,8 @@ class BackupRoundtrip(unittest.TestCase):
                             "storage.tar": archive.read_bytes()}
                 gpg = ["gpg", "--no-options", "--homedir", str(keys), "--batch", "--no-tty"]
 
-                def run(command):
-                    return subprocess.run(command, check=True, stdout=subprocess.PIPE,
+                def run(command, input_data=None):
+                    return subprocess.run(command, input=input_data, check=True, stdout=subprocess.PIPE,
                                           stderr=subprocess.PIPE, timeout=60).stdout
 
                 try:
@@ -87,8 +87,10 @@ class BackupRoundtrip(unittest.TestCase):
                     key_lines = run(gpg + ["--with-colons", "--list-keys"]).decode().splitlines()
                     fingerprint = next(line.split(":")[9] for line in key_lines
                                        if line.startswith("fpr:"))
+                    public_gpg = ["gpg", "--no-options", "--homedir", str(public), "--batch", "--no-tty"]
+                    run(public_gpg + ["--import"], run(gpg + ["--export", fingerprint]))
                     bundle = Path(run(["bash", str(HERE / "package-encrypted-backup.sh"),
-                                       str(source), str(dest), str(keys), fingerprint]).decode().strip())
+                                       str(source), str(dest), str(public), fingerprint]).decode().strip())
                     self.assertEqual(bundle.parent, dest)
                     self.assertEqual((bundle / "COMPLETE").read_text(), "encrypted-backup-v1\n")
                     encrypted = bundle / "backup.tar.gpg"
@@ -102,9 +104,10 @@ class BackupRoundtrip(unittest.TestCase):
                     self.assertEqual(database.read_bytes(), expected["database.dump"])
                     self.assertEqual(archive.read_bytes(), expected["storage.tar"])
                 finally:
-                    subprocess.run(["gpgconf", "--homedir", str(keys), "--kill", "gpg-agent"],
-                                   stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-                                   timeout=20, check=False)
+                    for home in (keys, public):
+                        subprocess.run(["gpgconf", "--homedir", str(home), "--kill", "gpg-agent"],
+                                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                                       timeout=20, check=False)
         finally:
             os.umask(old_umask)
 
