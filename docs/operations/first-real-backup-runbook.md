@@ -23,6 +23,14 @@ Registrar los doce controles aceptados por scripts/ops/review-first-backup-readi
 | resource_budget_and_abort_plan | Límites de tiempo, espacio, tráfico, carga y responsable de detener el proceso |
 | incident_freeze_and_external_deploy_containment | Estado comprobado de Auto Deploy externo, acceso de emergencia, congelación intacta |
 
+### Revisión de capacidad para copia en un destino montado
+
+En la estación autorizada, usar directorios existentes y privados, inicialmente vacíos para la exportación y el empaquetado. Obtener tamaños e inventario de fuentes autorizadas, incluyendo el objeto de mayor tamaño. El revisor no conecta a producción ni escribe archivos:
+
+    python3 scripts/ops/review-backup-resource-budget.py --export-dir "$EXPORT_DIR" --package-dir "$PACKAGE_DIR" --external-dir "$EXTERNAL_DIR" --database-bytes "$DATABASE_BYTES" --storage-bytes "$STORAGE_BYTES" --largest-object-bytes "$LARGEST_OBJECT_BYTES" --object-count "$OBJECT_COUNT"
+
+La estimación suma presupuestos por dispositivo: dump, TAR, objeto temporal de mayor tamaño, paquete cifrado y copia externa; exige 512 MiB e inodos de reserva por dispositivo. Bloquea el resultado favorable si faltan recursos o el destino externo comparte dispositivo con la exportación o empaquetado. El código 0 solo indica capacidad estimada suficiente en ese instante. No reserva disco, no limita el tamaño real del dump, no valida cuotas del proveedor, carga CPU/RAM, tráfico ni independencia física. Los datos de tamaño deben ser recientes y el operador debe aplicar límites durante la ejecución. Para Google Drive mediante API (sin destino montado validado), revisar cuota, límites y transferencia por separado; no sustituir el destino externo por un directorio local para obtener un resultado favorable.
+
 Usar referencias opacas EV-... a evidencia privada, no secretos ni URLs. Las fechas deben provenir de comprobaciones reales, no de una plantilla rellenada automáticamente. El revisor valida formato y vigencia de declaraciones, no autenticidad. No convertir un resultado DECLARATIONS_COMPLETE en autorización.
 
 ## 2. Secuencia manual, solo después de autorización separada
