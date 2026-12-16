@@ -384,7 +384,7 @@ export async function submitApplicationAction(data: ApplicantData) {
     // Each attempt re-runs the account guard and reads fresh state.
     // Keep notifications, cookies and provider calls outside the retry loop.
     const submitWithRetry = async (): Promise<SubmitOutcome> => {
-      const maxAttempts = 3;
+      const maxAttempts = 5;
       for (let attempt = 1; ; attempt++) {
         try {
           return await runSubmit();
@@ -392,6 +392,11 @@ export async function submitApplicationAction(data: ApplicantData) {
           const retryable = error && typeof error === 'object' && 'code' in error &&
             (error.code === 'P2002' || error.code === 'P2034');
           if (!retryable || attempt >= maxAttempts) throw error;
+          // Wait outside the rolled-back transaction so concurrent writers can
+          // commit before the next fresh snapshot. Exponential backoff + jitter
+          // avoids immediately repeating the same serialization conflict.
+          const delayMs = 50 * 2 ** (attempt - 1) + Math.floor(Math.random() * 50);
+          await new Promise<void>((resolve) => setTimeout(resolve, delayMs));
         }
       }
     };
