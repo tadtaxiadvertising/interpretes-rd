@@ -14,6 +14,7 @@ on:
       - 'scripts/ops/copy-encrypted-backup*.py'
       - 'scripts/ops/plan-backup-retention*.py'
       - 'scripts/ops/review-backup-catalog*.py'
+      - 'scripts/ops/rehearse-backup-pipeline*.py'
       - 'prisma/migrations/20261026_roleplay_candidate_active_session_unique/migration.sql'
       - 'scripts/ci/verify-offhost-release-gate.mjs'
       - 'scripts/ci/verify-offhost-release-gate.test.mjs'
@@ -61,6 +62,11 @@ jobs:
         run: python3 scripts/ops/plan-backup-retention.test.py
       - name: Reconcile synthetic backup catalog against mounted copies
         run: python3 scripts/ops/review-backup-catalog.test.py
+      - name: Verify synthetic rehearsal orchestration and failure handling
+        run: |
+          python3 scripts/ops/rehearse-backup-pipeline.test.py
+          lock_dir=$(mktemp -d)
+          python3 scripts/ops/rehearse-backup-pipeline.py --lock-dir "$lock_dir" --confirm CONFIRMAR_ENSAYO_SINTETICO
       - name: Check outbox restore shell syntax
         run: bash -n scripts/ci/verify-audio-outbox-backup-restore.sh
       - name: Rehearse outbox backup and restore with owners and ACLs
