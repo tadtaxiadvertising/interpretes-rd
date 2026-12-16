@@ -18,6 +18,7 @@ PROJECT = "a" * 20
 PAYLOAD = b"synthetic data"
 OBJ = {"bucket": "test", "name": "nested/hello #%.wav", "size": len(PAYLOAD)}
 HASH = hashlib.sha256(PAYLOAD).hexdigest()
+BUDGET = dict(max_archive_bytes=10240, max_object_bytes=1024, timeout_seconds=10)
 
 
 class Response(io.BytesIO):
@@ -98,7 +99,7 @@ class StorageTests(unittest.TestCase):
             output.write(PAYLOAD)
             return HASH
 
-        path = exporter.export(self.dest, PROJECT, self.parse([OBJ]), "", "", fetch=mock)
+        path = exporter.export(self.dest, PROJECT, self.parse([OBJ]), "", "", fetch=mock, **BUDGET)
         with tarfile.open(path) as archive:
             self.assertEqual(archive.getnames(), ["objects/00000000.bin", "manifest.json"])
             self.assertEqual(archive.extractfile("objects/00000000.bin").read(), PAYLOAD)
@@ -108,7 +109,7 @@ class StorageTests(unittest.TestCase):
             self.assertFalse(manifest["atomic_snapshot"])
         previous = path.read_bytes()
         with self.assertRaises(ValueError):
-            exporter.export(self.dest, PROJECT, [OBJ], "", "", fetch=mock)
+            exporter.export(self.dest, PROJECT, [OBJ], "", "", fetch=mock, **BUDGET)
         self.assertEqual(path.read_bytes(), previous)
         self.assertEqual(path.stat().st_mode & 0o777, 0o600)
 
@@ -118,7 +119,58 @@ class StorageTests(unittest.TestCase):
             raise ValueError("synthetic failure")
 
         with self.assertRaises(ValueError):
-            exporter.export(self.dest, PROJECT, [OBJ], "", "", fetch=broken)
+            exporter.export(self.dest, PROJECT, [OBJ], "", "", fetch=broken, **BUDGET)
+        self.assertEqual(list(self.dest.iterdir()), [])
+
+    def test_archive_budget_includes_tar_padding_before_fetch(self):
+        called = []
+        def mock(*args):
+            called.append(True)
+            self.fail("must not download before validating budget")
+        with self.assertRaises(ValueError):
+            exporter.export(self.dest, PROJECT, [OBJ], "", "", fetch=mock,
+                            **{**BUDGET, "max_archive_bytes": 10239})
+        self.assertEqual(called, [])
+        self.assertEqual(list(self.dest.iterdir()), [])
+        self.assertEqual(exporter.budget(PROJECT, [OBJ], **BUDGET), 10240)
+
+    def test_object_budget_rejects_before_fetch(self):
+        with self.assertRaises(ValueError):
+            exporter.export(self.dest, PROJECT, [OBJ], "", "",
+                            fetch=lambda *args: self.fail("unexpected fetch"),
+                            **{**BUDGET, "max_object_bytes": len(PAYLOAD)-1})
+        self.assertEqual(list(self.dest.iterdir()), [])
+
+    def test_writer_rejects_before_writing_excess(self):
+        stream = io.BytesIO()
+        writer = exporter.BoundedWriter(stream, 4, time.monotonic() + 10)
+        self.assertEqual(writer.write(b"1234"), 4)
+        with self.assertRaises(ValueError):
+            writer.write(b"5")
+        self.assertEqual(stream.getvalue(), b"1234")
+        with self.assertRaises(ValueError):
+            exporter.BoundedWriter(stream, 10, time.monotonic()-1).write(b"x")
+
+    def test_oversize_mock_and_wrong_hash_never_publish(self):
+        def oversized(project, obj, key, token, output, deadline):
+            output.write(PAYLOAD + b"x")
+            return HASH
+        def wrong_hash(project, obj, key, token, output, deadline):
+            output.write(PAYLOAD)
+            return "0" * 64
+        for fetch in (oversized, wrong_hash):
+            with self.assertRaises(ValueError):
+                exporter.export(self.dest, PROJECT, [{**OBJ, "sha256": HASH}], "", "",
+                                fetch=fetch, **BUDGET)
+            self.assertEqual(list(self.dest.iterdir()), [])
+
+    def test_invalid_budget_and_direct_inventory_validation(self):
+        for change in ({"timeout_seconds": 0}, {"timeout_seconds": 901},
+                       {"max_archive_bytes": True}, {"max_object_bytes": -1}):
+            with self.subTest(change=change), self.assertRaises(ValueError):
+                exporter.budget(PROJECT, [OBJ], **{**BUDGET, **change})
+        with self.assertRaises(ValueError):
+            exporter.export(self.dest, PROJECT, [OBJ, OBJ], "", "", **BUDGET)
         self.assertEqual(list(self.dest.iterdir()), [])
 
 
