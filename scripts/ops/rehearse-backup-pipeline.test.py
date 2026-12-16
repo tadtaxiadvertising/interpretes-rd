@@ -70,6 +70,65 @@ class RehearsalTests(unittest.TestCase):
             o.rehearse(self.root, runner=lambda _: self.fail("must not run"))
         self.assertEqual(target.read_text(), "unchanged")
 
+    def journals(self):
+        return sorted(self.root.glob("rehearsal-*.json"))
+
+    def test_journal_tracks_success_and_failure(self):
+        import json
+        result = o.rehearse(self.root, runner=lambda _: None)
+        path = self.root / ("rehearsal-" + result["run_id"] + ".json")
+        self.assertEqual(json.loads(path.read_text()), result)
+        self.assertEqual(path.stat().st_mode & 0o777, 0o600)
+        self.assertIn("finished_at", result)
+
+        def fail(command):
+            raise subprocess.CalledProcessError(1, command)
+        failed = o.rehearse(self.root, runner=fail)
+        other = self.root / ("rehearsal-" + failed["run_id"] + ".json")
+        self.assertEqual(json.loads(other.read_text()), failed)
+        self.assertEqual(failed["status"], "INCOMPLETE")
+        self.assertEqual(len(self.journals()), 2)
+        self.assertEqual(json.loads(path.read_text()), result)
+
+    def test_interrupted_run_is_preserved_and_not_resumed(self):
+        import json
+        def interrupt(command):
+            raise KeyboardInterrupt()
+        with self.assertRaises(KeyboardInterrupt):
+            o.rehearse(self.root, runner=interrupt)
+        path, = self.journals()
+        previous = path.read_bytes()
+        old = json.loads(previous)
+        self.assertEqual(old["status"], "RUNNING")
+        self.assertEqual(old["stages"][0]["status"], "RUNNING")
+        calls = []
+        new = o.rehearse(self.root, runner=calls.append)
+        self.assertEqual(new["previous_interrupted_runs"], [old["run_id"]])
+        self.assertEqual(calls, [command for _, command in o.STAGES])
+        self.assertEqual(path.read_bytes(), previous)
+        self.assertNotEqual(new["run_id"], old["run_id"])
+
+    def test_corrupt_journal_blocks_start(self):
+        path = self.root / "rehearsal-invalid.json"
+        path.write_text("{")
+        with self.assertRaises(ValueError):
+            o.rehearse(self.root, runner=lambda _: self.fail("must not run"))
+        self.assertEqual(path.read_text(), "{")
+
+    def test_symlink_journal_blocks_start(self):
+        target = self.root / "sentinel"
+        target.write_text("unchanged")
+        (self.root / "rehearsal-invalid.json").symlink_to(target)
+        with self.assertRaises(OSError):
+            o.rehearse(self.root, runner=lambda _: self.fail("must not run"))
+        self.assertEqual(target.read_text(), "unchanged")
+
+    def test_persistence_failure_prevents_stage_start(self):
+        with patch.object(o, "persist", side_effect=OSError("synthetic disk failure")):
+            with self.assertRaises(OSError):
+                o.rehearse(self.root, runner=lambda _: self.fail("must not run"))
+        self.assertEqual(self.journals(), [])
+
     def test_subprocess_does_not_inherit_credentials(self):
         with patch.dict(os.environ, {"PGPASSWORD": "synthetic", "SUPABASE_SERVICE_ROLE_KEY": "synthetic"}):
             with patch.object(o.subprocess, "run") as run:
