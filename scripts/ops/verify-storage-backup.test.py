@@ -37,9 +37,10 @@ class EvidenceTests(unittest.TestCase):
     def write_inventory(self, path, objects):
         path.write_text(json.dumps({'project': PROJECT, 'objects': objects}))
 
-    def make_archive(self, obj, payload=PAYLOAD, name='objects/00000000.bin', extra=False, manifest_hash=None):
+    def make_archive(self, obj, payload=PAYLOAD, name='objects/00000000.bin', extra=False, manifest_hash=None, record_overrides=None):
         record = {**obj, 'member': name, 'sha256': manifest_hash or hashlib.sha256(payload).hexdigest(),
                   'source_sha256_supplied': 'sha256' in obj}
+        record.update(record_overrides or {})
         manifest = {'schema': 1, 'project': PROJECT, 'objects': [record],
                     'scope': 'provided-inventory-only', 'atomic_snapshot': False}
         with tarfile.open(self.archive, 'w') as tar:
@@ -76,6 +77,17 @@ class EvidenceTests(unittest.TestCase):
 
     def test_bad_manifest(self):
         self.make_archive(OBJ, manifest_hash='0' * 64)
+        with self.assertRaises(ValueError): self.verify()
+
+    def test_manifest_types_are_strict(self):
+        for override in ({'size': float(len(PAYLOAD))}, {'source_sha256_supplied': 1}):
+            with self.subTest(override=override):
+                self.make_archive(OBJ, record_overrides=override)
+                with self.assertRaises(ValueError): self.verify()
+        obj = {k: x for k, x in OBJ.items() if k != 'sha256'}
+        self.write_inventory(self.before, [obj])
+        self.write_inventory(self.after, [obj])
+        self.make_archive(obj, record_overrides={'source_sha256_supplied': 0})
         with self.assertRaises(ValueError): self.verify()
 
     def test_bad_member_and_extra_member(self):
