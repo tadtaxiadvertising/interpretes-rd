@@ -19,6 +19,8 @@ MAX_OBJECTS = 10000
 MAX_OBJECT = 256 * 1024**2
 MAX_TOTAL = 2 * 1024**3
 MAX_INVENTORY = 8 * 1024**2
+MAX_ARCHIVE = MAX_TOTAL + 64 * 1024**2
+MAX_MANIFEST = 16 * 1024**2
 
 
 def require(condition):
@@ -106,33 +108,88 @@ def download(project, obj, key, token, output, deadline, connect=http.client.HTT
         conn.close()
 
 
-def export(dest, project, objects, key, token, fetch=download):
+def round_up(value, block):
+    return ((value + block - 1) // block) * block
+
+
+def manifest_bytes(project, records):
+    return json.dumps({"schema": 1, "project": project, "objects": records,
+                       "scope": "provided-inventory-only",
+                       "atomic_snapshot": False}, ensure_ascii=True).encode("ascii")
+
+
+def budget(project, objects, max_archive_bytes, max_object_bytes, timeout_seconds):
+    require(type(max_archive_bytes) is int and 0 < max_archive_bytes <= MAX_ARCHIVE
+            and type(max_object_bytes) is int and 0 <= max_object_bytes <= MAX_OBJECT
+            and type(timeout_seconds) is int and 1 <= timeout_seconds <= 900)
+    # Canonical member names fit standard TAR headers. The hash placeholder
+    # has exactly the same encoded length as a validated SHA-256 digest.
+    records = [{**obj, "sha256": "0" * 64, "member": f"objects/{i:08d}.bin",
+                "source_sha256_supplied": "sha256" in obj}
+               for i, obj in enumerate(objects)]
+    require(all(obj["size"] <= max_object_bytes for obj in objects))
+    manifest = manifest_bytes(project, records)
+    require(len(manifest) <= MAX_MANIFEST)
+    size = sum(512 + round_up(obj["size"], 512) for obj in objects)
+    size += 512 + round_up(len(manifest), 512) + 1024
+    expected = round_up(size, tarfile.RECORDSIZE)
+    require(expected <= max_archive_bytes)
+    return expected
+
+
+class BoundedWriter:
+    """Sequential writer for trusted local export code, not a sandbox."""
+    def __init__(self, stream, limit, deadline):
+        self.stream, self.limit, self.deadline = stream, limit, deadline
+
+    def write(self, data):
+        require(time.monotonic() < self.deadline
+                and self.stream.tell() + len(data) <= self.limit)
+        written = self.stream.write(data)
+        require(written == len(data))
+        return written
+
+    def tell(self):
+        return self.stream.tell()
+
+
+def export(dest, project, objects, key, token, *, max_archive_bytes,
+           max_object_bytes, timeout_seconds, fetch=download):
+    # Validate even when used directly rather than through the CLI.
+    objects = parse_inventory(json.dumps({"project": project, "objects": objects}), project)
+    expected_size = budget(project, objects, max_archive_bytes, max_object_bytes, timeout_seconds)
     dest = private(dest, directory=True)
     target = dest / "storage.tar"
     require(not os.path.lexists(target))
-    deadline = time.monotonic() + 900
+    deadline = time.monotonic() + timeout_seconds
     with tempfile.TemporaryDirectory(prefix=".storage-export-", dir=dest) as tmp:
         tmp = Path(tmp)
         archive = tmp / "storage.tar"
         records = []
-        with tarfile.open(archive, "w", format=tarfile.PAX_FORMAT) as tar:
+        with archive.open("wb") as raw, tarfile.open(
+                fileobj=BoundedWriter(raw, max_archive_bytes, deadline),
+                mode="w", format=tarfile.PAX_FORMAT) as tar:
             for index, obj in enumerate(objects):
                 member = f"objects/{index:08d}.bin"
+                require(time.monotonic() < deadline)
                 with tempfile.TemporaryFile(dir=tmp) as output:
-                    checksum = fetch(project, obj, key, token, output, deadline)
-                    require(output.tell() == obj["size"])
+                    checksum = fetch(project, obj, key, token,
+                                     BoundedWriter(output, obj["size"], deadline), deadline)
+                    require(output.tell() == obj["size"] and isinstance(checksum, str)
+                            and re.fullmatch(r"[a-f0-9]{64}", checksum)
+                            and ("sha256" not in obj or checksum == obj["sha256"]))
                     output.seek(0)
                     info = tarfile.TarInfo(member)
                     info.size, info.mode = obj["size"], 0o600
                     tar.addfile(info, output)
                 records.append({**obj, "sha256": checksum, "member": member,
                                 "source_sha256_supplied": "sha256" in obj})
-            manifest = json.dumps({"schema": 1, "project": project, "objects": records,
-                                   "scope": "provided-inventory-only",
-                                   "atomic_snapshot": False}, ensure_ascii=True).encode("ascii")
+            manifest = manifest_bytes(project, records)
+            require(len(manifest) <= MAX_MANIFEST)
             info = tarfile.TarInfo("manifest.json")
             info.size, info.mode = len(manifest), 0o600
             tar.addfile(info, io.BytesIO(manifest))
+        require(archive.stat().st_size == expected_size <= max_archive_bytes)
         # Re-read the archive, not just its directory listing.
         with tarfile.open(archive, "r:") as tar:
             require(tar.getnames() == [r["member"] for r in records] + ["manifest.json"])
@@ -141,6 +198,7 @@ def export(dest, project, objects, key, token, fetch=download):
                 with tar.extractfile(record["member"]) as stream:
                     digest = hashlib.sha256()
                     while chunk := stream.read(65536):
+                        require(time.monotonic() < deadline)
                         digest.update(chunk)
                 require(digest.hexdigest() == record["sha256"])
         require(time.monotonic() < deadline)
@@ -152,6 +210,8 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     for arg in ("dest", "project", "inventory", "publishable-key-file", "access-token-file", "confirm"):
         parser.add_argument("--" + arg, required=True)
+    for arg in ("max-archive-bytes", "max-object-bytes", "timeout-seconds"):
+        parser.add_argument("--" + arg, required=True, type=int)
     args = parser.parse_args()
     os.umask(0o077)
     try:
@@ -167,7 +227,9 @@ def main():
         claims = json.loads(base64.urlsafe_b64decode(payload + "=" * (-len(payload) % 4)),
                             object_pairs_hook=unique_keys)
         require(isinstance(claims, dict) and claims.get("role") == "authenticated")
-        export(args.dest, args.project, objects, key, token)
+        export(args.dest, args.project, objects, key, token,
+               max_archive_bytes=args.max_archive_bytes, max_object_bytes=args.max_object_bytes,
+               timeout_seconds=args.timeout_seconds)
         print("Inventory-scoped Storage archive created; no restore was attempted.")
     except Exception:
         # Never print object names, URLs, tokens or raw server errors.

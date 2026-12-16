@@ -45,7 +45,9 @@ Las variables indicadas son nombres simbólicos que el operador debe definir loc
    El archivo custom de pg_dump no constituye por sí solo una copia integral de Supabase. Revisar por separado roles globales, ACL, extensiones, Auth, configuración y secretos recuperables por canales seguros. La [documentación de Supabase](https://supabase.com/docs/guides/platform/backups) distingue exportación lógica y objetos Storage. Si se requiere una cobertura diferente, revisar el procedimiento soportado por el proveedor antes de continuar. No declarar éxito por un simple pg_restore --list.
 5. Descargar los objetos autorizados. Clave publicable y JWT de la cuenta de lectura en archivos privados; no compartirlos ni copiar el token a CI.
 
-       python3 scripts/ops/export-storage-backup.py --dest "$EXPORT_DIR" --project "$PROJECT" --inventory "$BEFORE" --publishable-key-file "$PUBLIC_KEY_FILE" --access-token-file "$ACCESS_TOKEN_FILE" --confirm CONFIRMAR_EXPORTACION_LECTURA
+       python3 scripts/ops/export-storage-backup.py --dest "$EXPORT_DIR" --project "$PROJECT" --inventory "$BEFORE" --publishable-key-file "$PUBLIC_KEY_FILE" --access-token-file "$ACCESS_TOKEN_FILE" --max-archive-bytes "$MAX_STORAGE_TAR_BYTES" --max-object-bytes "$MAX_STORAGE_OBJECT_BYTES" --timeout-seconds "$STORAGE_TIMEOUT_SECONDS" --confirm CONFIRMAR_EXPORTACION_LECTURA
+
+   Los tres límites son obligatorios: presupuesto TAR completo (hasta 2 GiB + 64 MiB), objeto temporal individual (hasta 256 MiB) y plazo cooperativo (1 a 900 s). Alinear los dos presupuestos de bytes con la revisión de capacidad. El exportador calcula cabeceras, manifiesto y relleno antes de descargar; rechaza escrituras que exceden el presupuesto. El plazo se comprueba entre operaciones; no es un límite duro de espera de DNS, red o disco. No sustituye cuota de disco, reserva de espacio ni supervisión externa.
 
    Capturar después un segundo inventario independiente y comprobar ambos:
 
