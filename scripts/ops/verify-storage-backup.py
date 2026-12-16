@@ -55,7 +55,8 @@ def identity(obj):
 
 
 def inventory(path, project):
-    doc = load_json(private_file(path, MAX_JSON).read_bytes())
+    with private_file(path, MAX_JSON).open('rb') as stream:
+        doc = load_json(stream.read(MAX_JSON + 1))
     check(isinstance(doc, dict) and set(doc) == {'project', 'objects'}
           and doc['project'] == project and isinstance(doc['objects'], list)
           and len(doc['objects']) <= MAX_OBJECTS)
@@ -101,6 +102,10 @@ def verify(archive, before, after, project):
         check(tar.next() is None)
     check(isinstance(manifest, dict) and type(manifest.get('schema')) is int
           and manifest.get('atomic_snapshot') is False
+          and isinstance(manifest.get('objects'), list)
+          and all(isinstance(record, dict) and type(record.get('size')) is int
+                  and type(record.get('source_sha256_supplied')) is bool
+                  for record in manifest['objects'])
           and manifest == {'schema': 1, 'project': project, 'objects': records,
                            'scope': 'provided-inventory-only', 'atomic_snapshot': False})
     return {'status': 'REVIEW_ONLY', 'objects': len(records),
