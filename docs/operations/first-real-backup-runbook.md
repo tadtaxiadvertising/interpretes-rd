@@ -56,7 +56,9 @@ Las variables indicadas son nombres simbólicos que el operador debe definir loc
    Una coincidencia de tamaños no demuestra identidad de contenido. Sin hashes independientes o una ventana consistente demostrada, etiquetar la copia con su limitación y no acreditar recuperación integral. No hay snapshot atómico entre PostgreSQL y Storage.
 6. Empaquetar con el fingerprint revisado y clave pública disponible localmente:
 
-       bash scripts/ops/package-encrypted-backup.sh "$EXPORT_DIR" "$PACKAGE_DIR" "$PUBLIC_GPG_HOME" "$RECIPIENT_FINGERPRINT"
+       bash scripts/ops/package-encrypted-backup.sh "$EXPORT_DIR" "$PACKAGE_DIR" "$PUBLIC_GPG_HOME" "$RECIPIENT_FINGERPRINT" "$MAX_PACKAGE_BYTES"
+
+   MAX_PACKAGE_BYTES es obligatorio (1 a 8589934592 bytes) y debe coincidir con el presupuesto aprobado, incluyendo sobrecarga de cifrado. El límite duro por archivo se aplica al proceso de cifrado mediante prlimit; timeout de 15 minutos para GnuPG, con escalado después de 10 segundos. No garantiza un plazo total para las comprobaciones, TAR, disco bloqueado o suma de archivos. No constituye una cuota ni reserva espacio. La interfaz anterior sin presupuesto se rechaza.
 
    Registrar el directorio de paquete devuelto y comprobar SHA256SUMS, COMPLETE y digest por un canal independiente de confianza. El cifrado no autentica por sí solo el origen. No almacenar el fingerprint privado ni la clave privada en el repositorio; el fingerprint público puede mantenerse en la evidencia privada.
 7. Verificar el montaje independiente y copiar el paquete cifrado, nunca las exportaciones en claro:
