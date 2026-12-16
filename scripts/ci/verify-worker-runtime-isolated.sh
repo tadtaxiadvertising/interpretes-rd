@@ -7,7 +7,9 @@ set -Eeuo pipefail
 docker_local() { docker --host unix:///var/run/docker.sock "$@"; }
 migration=prisma/migrations/20261108143000_roleplay_audio_job_queue/migration.sql
 [[ "$(sha256sum "$migration" | cut -d ' ' -f 1)" == bbcf521f0cb0dc1d399e9f19793b0c5e812ce06c6f69bfde510e8c89994e6e0a ]] || exit 78
-pg_image="$(docker_local image inspect --format '{{.Id}}' postgres:16)"
+# Match the exact digest pinned by the CI service; no registry fallback.
+pg_ref='public.ecr.aws/docker/library/postgres@sha256:a58e0deb74f7f4e9241cabc21dc18b9ba9d1e6d311fe099edbfd52fc8692c811'
+pg_image="$(docker_local image inspect --format '{{.Id}}' "$pg_ref")"
 worker_image="$(docker_local image inspect --format '{{.Id}}' roleplay-audio-worker:ci)"
 [[ "$pg_image" =~ ^sha256:[a-f0-9]{64}$ && "$worker_image" =~ ^sha256:[a-f0-9]{64}$ ]] || exit 78
 [[ "$(docker_local image inspect --format '{{len .Config.Volumes}}' "$worker_image")" == 0 ]]
