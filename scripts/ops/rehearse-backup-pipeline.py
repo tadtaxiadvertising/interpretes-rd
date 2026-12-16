@@ -9,6 +9,9 @@ from pathlib import Path
 import stat
 import subprocess
 import sys
+import tempfile
+import uuid
+from datetime import datetime, timezone
 
 HERE = Path(__file__).resolve().parent
 STAGES = (
@@ -22,6 +25,7 @@ STAGES = (
     ("catalog_reconciliation", (sys.executable, "review-backup-catalog.test.py")),
 )
 LOCK = ".synthetic-backup-rehearsal.lock"
+MAX_JOURNAL = 64 * 1024
 
 
 def require(condition):
@@ -57,21 +61,86 @@ def run_stage(command):
                    stderr=subprocess.DEVNULL, timeout=120, check=True)
 
 
+def utc_now():
+    return datetime.now(timezone.utc).isoformat(timespec="seconds")
+
+
+def persist(directory, filename, report):
+    # Publish a complete JSON document atomically in the private run directory.
+    data = (json.dumps(report, indent=2) + "\n").encode("utf-8")
+    require(len(data) <= MAX_JOURNAL)
+    fd, temporary = tempfile.mkstemp(prefix=".journal-", dir=directory)
+    try:
+        with os.fdopen(fd, "wb") as stream:
+            stream.write(data)
+            stream.flush()
+            os.fsync(stream.fileno())
+        os.replace(temporary, directory / filename)
+        parent = os.open(directory, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+        try:
+            os.fsync(parent)
+        finally:
+            os.close(parent)
+    finally:
+        if os.path.lexists(temporary):
+            os.unlink(temporary)
+
+
+def inspect_previous(directory):
+    # Caller holds the same exclusive lock. No auto-resume, rewrite or deletion.
+    interrupted = []
+    for path in sorted(directory.glob("rehearsal-*.json")):
+        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+        with os.fdopen(fd, "rb") as stream:
+            info = os.fstat(stream.fileno())
+            require(stat.S_ISREG(info.st_mode) and info.st_uid == os.geteuid()
+                    and not info.st_mode & 0o077 and info.st_nlink == 1
+                    and info.st_size <= MAX_JOURNAL)
+            data = stream.read(MAX_JOURNAL + 1)
+        require(len(data) <= MAX_JOURNAL)
+        report = json.loads(data)
+        require(isinstance(report, dict) and report.get("mode") == "SYNTHETIC_ONLY"
+                and path.name == "rehearsal-" + str(report.get("run_id")) + ".json"
+                and report.get("status") in ("RUNNING", "INCOMPLETE", "REHEARSAL_PASSED")
+                and all(report.get(key) is False for key in (
+                    "production_backup_created", "restore_verified",
+                    "deletion_authorized", "deployment_authorized")))
+        if report["status"] == "RUNNING":
+            interrupted.append(report["run_id"])
+    return interrupted
+
+
 def rehearse(lock_dir, runner=run_stage):
     stages = [{"name": name, "status": "NOT_RUN"} for name, _ in STAGES]
     result = {"mode": "SYNTHETIC_ONLY", "status": "INCOMPLETE", "stages": stages,
               "production_backup_created": False, "restore_verified": False,
               "deletion_authorized": False, "deployment_authorized": False}
     with exclusive_lock(lock_dir):
+        directory = Path(lock_dir).resolve(strict=True)
+        # A new attempt always starts from stage one; preserve old evidence.
+        result["previous_interrupted_runs"] = inspect_previous(directory)
+        result["run_id"] = uuid.uuid4().hex
+        result["started_at"] = utc_now()
+        result["status"] = "RUNNING"
+        filename = "rehearsal-" + result["run_id"] + ".json"
+        require(not os.path.lexists(directory / filename))
+        persist(directory, filename, result)
         for stage, (_, command) in zip(stages, STAGES):
             stage["status"] = "RUNNING"
+            persist(directory, filename, result)
             try:
                 runner(command)
             except Exception:
                 stage["status"] = "FAILED"
+                result["status"] = "INCOMPLETE"
+                result["finished_at"] = utc_now()
+                persist(directory, filename, result)
                 return result
             stage["status"] = "PASSED"
+            persist(directory, filename, result)
         result["status"] = "REHEARSAL_PASSED"
+        result["finished_at"] = utc_now()
+        persist(directory, filename, result)
     return result
 
 
