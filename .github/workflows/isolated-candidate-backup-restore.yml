@@ -52,14 +52,24 @@ jobs:
           bash scripts/ops/verify-backup-key-custody.test.sh
       - name: Check rehearsal shell syntax
         run: bash -n scripts/ci/verify-candidate-backup-restore.sh
+      - name: Pull verified PostgreSQL fixture from ECR Public
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          export DOCKER_CONFIG="$(mktemp -d)"
+          trap 'rm -rf -- "$DOCKER_CONFIG"' EXIT
+          image='public.ecr.aws/docker/library/postgres@sha256:a58e0deb74f7f4e9241cabc21dc18b9ba9d1e6d311fe099edbfd52fc8692c811'
+          timeout --kill-after=10s 180s docker pull --platform linux/amd64 "$image"
+          docker image inspect --format '{{range .RepoDigests}}{{println .}}{{end}}' "$image" | grep -Fx -- "$image"
       - name: Rehearse backup and restore in a private PostgreSQL cluster
         shell: bash
         run: |
-          docker run --rm --network none -i \
+          docker run --rm --pull=never --platform linux/amd64 --network none -i \
             --entrypoint bash \
             -e CI=true -e CI_ISOLATED_RESTORE=true \
             --mount "type=bind,source=$GITHUB_WORKSPACE/prisma/migrations/20261026_roleplay_candidate_active_session_unique/migration.sql,target=/migration.sql,readonly" \
-            postgres:16 -s < scripts/ci/verify-candidate-backup-restore.sh
+            public.ecr.aws/docker/library/postgres@sha256:a58e0deb74f7f4e9241cabc21dc18b9ba9d1e6d311fe099edbfd52fc8692c811 -s < scripts/ci/verify-candidate-backup-restore.sh
       - name: Verify Storage backup against independent synthetic inventories
         run: python3 scripts/ops/verify-storage-backup.test.py
       - name: Verify synthetic Storage export and encrypted package roundtrip
@@ -86,7 +96,7 @@ jobs:
       - name: Rehearse outbox backup and restore with owners and ACLs
         shell: bash
         run: |
-          docker run --rm --network none -i \
+          docker run --rm --pull=never --platform linux/amd64 --network none -i \
             --entrypoint bash \
             -e CI=true -e CI_OUTBOX_RESTORE=true \
-            postgres:16 -s < scripts/ci/verify-audio-outbox-backup-restore.sh
+            public.ecr.aws/docker/library/postgres@sha256:a58e0deb74f7f4e9241cabc21dc18b9ba9d1e6d311fe099edbfd52fc8692c811 -s < scripts/ci/verify-audio-outbox-backup-restore.sh
