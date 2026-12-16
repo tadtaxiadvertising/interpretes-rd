@@ -44,6 +44,16 @@ No incluir credenciales, tokens, inventarios ni llaves. Revisar con el reloj UTC
 
 El revisor usa las comprobaciones de capacidad existentes y solo genera stage_budget_arguments si la estimación es suficiente. Conservar privadamente plan_sha256, fecha de expiración y resultado; el digest corresponde al JSON canónico, no autentica al operador. Usar los argumentos de presupuesto generados para PostgreSQL, Storage, empaquetado y copia, y comprobar manualmente las rutas del mismo plan. No usar eval ni ejecutar fragmentos como comandos. Repetir revisión antes de autorizar y ante cambios de rutas, cifras, ventana o espacio disponible. execution_arguments_verified permanece false: esta herramienta no verifica los argumentos de invocaciones posteriores, no reserva recursos y no autoriza ni realiza exportaciones.
 
+## 1.2 Comparar argumentos antes de cada etapa
+
+Conservar el digest PLAN_SHA256 obtenido de la revisión independiente del plan. Antes de cada una de las cuatro operaciones, comparar el comando propuesto, como lista de argumentos separados (sin eval ni comandos concatenados). Ejemplo de PostgreSQL:
+
+       python3 scripts/ops/review-backup-stage-arguments.py --plan "$BACKUP_PLAN" --project "$PROJECT" --source-sha "$SOURCE_SHA" --expected-plan-sha "$PLAN_SHA256" --stage postgres -- bash scripts/ops/export-postgres-backup.sh "$EXPORT_DIR" "$SERVICE_FILE" "$PASS_FILE" "$SERVICE" "$MAX_DUMP_BYTES" CONFIRMAR_EXPORTACION_LECTURA
+
+Para las demás etapas usar storage, package o external_copy y el comando correspondiente de la sección 2, exactamente en el orden documentado. Usar rutas absolutas canónicas existentes para los archivos/directorios, sin enlaces; el paquete de origen de la copia debe ser un hijo directo del directorio de paquetes. Los archivos de conexión y lectura deben ser privados, regulares, no vacíos y sin enlaces duros. No pasar sus contenidos.
+
+Exigir PROPOSED_ARGUMENTS_MATCH; cualquier otro resultado detiene la preparación. Se comprueban digest, vigencia, capacidad actual (conservadoramente se vuelve a exigir el presupuesto completo, incluso si ya hay archivos generados), rutas, límites, proyecto Storage y sintaxis de los argumentos. No se verifican el contenido de credenciales, el servidor configurado en libpq, el fingerprint aprobado, el digest del paquete real ni el checkout efectivo. Esas comprobaciones siguen siendo independientes. Si falta capacidad no reducir presupuestos para forzar el resultado; detenerse y revisar. El comparador no ejecuta ni intercepta los comandos posteriores, no prueba que se hayan utilizado los mismos argumentos, y no autoriza una operación. Registrar el resultado privadamente, conservar autorización separada y repetir la comprobación si cambia cualquier argumento.
+
 ## 2. Secuencia manual, solo después de autorización separada
 
 Las variables indicadas son nombres simbólicos que el operador debe definir localmente; no utilizar valores ficticios contra producción. Revisar el código y los argumentos en el SHA aprobado. No ejecutar toda la secuencia como un script desatendido.
