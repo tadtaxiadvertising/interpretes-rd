@@ -4,6 +4,9 @@ import importlib.util
 import os
 from pathlib import Path
 import subprocess
+import signal
+import sys
+import time
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -131,14 +134,76 @@ class RehearsalTests(unittest.TestCase):
 
     def test_subprocess_does_not_inherit_credentials(self):
         with patch.dict(os.environ, {"PGPASSWORD": "synthetic", "SUPABASE_SERVICE_ROLE_KEY": "synthetic"}):
-            with patch.object(o.subprocess, "run") as run:
+            with patch.object(o, "run_group") as run:
                 o.run_stage(o.STAGES[0][1])
         args, kwargs = run.call_args
         self.assertEqual(args[0][1], str(o.HERE / "export-postgres-backup.test.sh"))
-        self.assertNotIn("PGPASSWORD", kwargs["env"])
-        self.assertNotIn("SUPABASE_SERVICE_ROLE_KEY", kwargs["env"])
-        self.assertTrue(kwargs["check"])
+        self.assertNotIn("PGPASSWORD", args[1])
+        self.assertNotIn("SUPABASE_SERVICE_ROLE_KEY", args[1])
         self.assertEqual(kwargs["timeout"], 120)
+
+    def test_real_group_success_and_nonzero_exit(self):
+        o.run_group([sys.executable, "-c", "pass"], {}, timeout=5)
+        with self.assertRaises(subprocess.CalledProcessError) as failure:
+            o.run_group([sys.executable, "-c", "raise SystemExit(7)"], {}, timeout=5)
+        self.assertEqual(failure.exception.returncode, 7)
+
+    def test_timeout_stops_inherited_process_group(self):
+        ready = self.root / "ready"
+        escaped = self.root / "unexpected"
+        grandchild = "import pathlib,time,sys; time.sleep(4); pathlib.Path(sys.argv[1]).touch()"
+        parent = (
+            "import pathlib,subprocess,sys,time; "
+            "subprocess.Popen([sys.executable,'-c',sys.argv[1],sys.argv[2]]); "
+            "pathlib.Path(sys.argv[3]).touch(); time.sleep(30)"
+        )
+        with self.assertRaises(subprocess.TimeoutExpired):
+            o.run_group([sys.executable, "-c", parent, grandchild, str(escaped), str(ready)],
+                        {}, timeout=2)
+        self.assertTrue(ready.exists(), "synthetic child was not launched")
+        time.sleep(4.2)
+        self.assertFalse(escaped.exists(), "descendant continued after timeout")
+
+    def test_normal_exit_cleans_remaining_group_members(self):
+        ready = self.root / "ready"
+        escaped = self.root / "unexpected"
+        grandchild = "import pathlib,time,sys; time.sleep(2); pathlib.Path(sys.argv[1]).touch()"
+        parent = (
+            "import pathlib,subprocess,sys; "
+            "subprocess.Popen([sys.executable,'-c',sys.argv[1],sys.argv[2]]); "
+            "pathlib.Path(sys.argv[3]).touch()"
+        )
+        o.run_group([sys.executable, "-c", parent, grandchild, str(escaped), str(ready)],
+                    {}, timeout=5)
+        self.assertTrue(ready.exists())
+        time.sleep(2.2)
+        self.assertFalse(escaped.exists())
+
+    def test_interrupt_cleans_group_before_reaping(self):
+        with patch.object(o.subprocess, "Popen") as spawn:
+            process = spawn.return_value
+            process.pid = 4321
+            with patch.object(o.os, "waitid", side_effect=KeyboardInterrupt), \
+                 patch.object(o.os, "killpg") as kill:
+                with self.assertRaises(KeyboardInterrupt):
+                    o.run_group(["synthetic"], {}, timeout=1)
+            kill.assert_called_once_with(4321, signal.SIGKILL)
+            process.wait.assert_called_once_with(timeout=5)
+            self.assertTrue(spawn.call_args.kwargs["start_new_session"])
+
+    def test_external_reaper_does_not_signal_unowned_group(self):
+        with patch.object(o.subprocess, "Popen") as spawn:
+            spawn.return_value.pid = 4321
+            with patch.object(o.os, "waitid", side_effect=ChildProcessError), \
+                 patch.object(o.os, "killpg") as kill:
+                with self.assertRaises(ChildProcessError):
+                    o.run_group(["synthetic"], {}, timeout=1)
+            kill.assert_not_called()
+            spawn.return_value.wait.assert_not_called()
+
+    def test_term_handler_interrupts(self):
+        with self.assertRaises(KeyboardInterrupt):
+            o.interrupted_by_signal(signal.SIGTERM, None)
 
 
 if __name__ == "__main__":
