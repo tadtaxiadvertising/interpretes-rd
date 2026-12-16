@@ -16,6 +16,7 @@ on:
       - 'scripts/ops/review-backup-catalog*.py'
       - 'scripts/ops/rehearse-backup-pipeline*.py'
       - 'scripts/ops/review-rehearsal-health*.py'
+      - 'scripts/ops/review-first-backup-readiness*.py'
       - 'prisma/migrations/20261026_roleplay_candidate_active_session_unique/migration.sql'
       - 'scripts/ci/verify-offhost-release-gate.mjs'
       - 'scripts/ci/verify-offhost-release-gate.test.mjs'
@@ -70,6 +71,8 @@ jobs:
           python3 scripts/ops/rehearse-backup-pipeline.py --lock-dir "$lock_dir" --confirm CONFIRMAR_ENSAYO_SINTETICO
           python3 scripts/ops/review-rehearsal-health.test.py
           python3 scripts/ops/review-rehearsal-health.py --lock-dir "$lock_dir" --as-of "$(date -u +%Y-%m-%dT%H:%M:%S)+00:00"
+      - name: Verify first backup readiness declarations remain review only
+        run: python3 scripts/ops/review-first-backup-readiness.test.py
       - name: Check outbox restore shell syntax
         run: bash -n scripts/ci/verify-audio-outbox-backup-restore.sh
       - name: Rehearse outbox backup and restore with owners and ACLs
