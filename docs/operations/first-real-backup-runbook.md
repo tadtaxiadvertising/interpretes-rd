@@ -1,0 +1,75 @@
+# Primer respaldo real — procedimiento controlado
+
+**Estado: REVIEW_ONLY / no autorizado.** Este procedimiento no descongela producción, no configura un proveedor, no habilita cron y no sustituye aprobación independiente. No ejecutar automáticamente. Las pruebas sintéticas y los hashes de archivos no acreditan recuperación real.
+
+## 1. Condiciones y evidencia
+
+Usar una estación Linux de confianza fuera del VPS, checkout limpio del SHA aprobado, almacenamiento local cifrado, umask 077 y directorios privados separados para exportación, inventarios, claves públicas, paquetes y evidencia. No guardar estos datos dentro del checkout, Actions, issues o chats. El operador mantiene los registros y credenciales en un repositorio privado separado. La clave privada de recuperación queda fuera de la estación de exportación, con custodio independiente y ensayo previo de recuperación.
+
+Registrar los doce controles aceptados por scripts/ops/review-first-backup-readiness.py:
+
+| Control | Evidencia mínima antes de solicitar autorización |
+|---|---|
+| operator_and_window | Operador responsable, revisión independiente y ventana de ejecución delimitada |
+| approved_project_and_data_scope | Identidad exacta del proyecto, esquemas, roles, extensiones, objetos y exclusiones aceptadas |
+| postgres_read_role_and_tls | Cliente compatible con versión del servidor, CA revisada, conexión TLS verify-full y permisos de lectura suficientes; comprobar cobertura y restricciones RLS |
+| storage_read_scope_and_inventory | Cuenta autenticada con SELECT autorizado, inventarios completos e independientes; no relajar políticas ni utilizar service_role |
+| consistent_export_window | Coordinación documentada de escrituras y operaciones de audio; no suspender servicios sin aprobación separada |
+| private_encrypted_workspace | Directorios 0700, archivos 0600, presupuesto de disco, acceso limitado y disposición segura de temporales |
+| independent_destination_and_access | Destino realmente independiente, montaje identificado, acceso recuperable, privacidad y presupuesto aprobados |
+| recovery_key_custody_and_trial | Fingerprint validado por canal independiente, clave privada separada, ensayo previo con material sintético |
+| synthetic_rehearsal | CI exitoso para SHA exacto y revisión de diario reciente del orquestador |
+| isolated_restore_target | Destino descartable sin acceso a producción, compatible con versiones, roles y extensiones |
+| resource_budget_and_abort_plan | Límites de tiempo, espacio, tráfico, carga y responsable de detener el proceso |
+| incident_freeze_and_external_deploy_containment | Estado comprobado de Auto Deploy externo, acceso de emergencia, congelación intacta |
+
+Usar referencias opacas EV-... a evidencia privada, no secretos ni URLs. Las fechas deben provenir de comprobaciones reales, no de una plantilla rellenada automáticamente. El revisor valida formato y vigencia de declaraciones, no autenticidad. No convertir un resultado DECLARATIONS_COMPLETE en autorización.
+
+## 2. Secuencia manual, solo después de autorización separada
+
+Las variables indicadas son nombres simbólicos que el operador debe definir localmente; no utilizar valores ficticios contra producción. Revisar el código y los argumentos en el SHA aprobado. No ejecutar toda la secuencia como un script desatendido.
+
+1. Ejecutar el ensayo sintético y el revisor de salud en el mismo directorio privado de control. Confirmar que las ocho etapas finalizaron. Verificar también los checks de main correspondientes al SHA. Una ejecución sintética reciente no prueba la existencia de un respaldo real.
+2. Revisar las declaraciones mediante:
+
+       python3 scripts/ops/review-first-backup-readiness.py --evidence "$EVIDENCE" --project "$PROJECT" --source-sha "$SOURCE_SHA" --as-of "$(date -u +%Y-%m-%dT%H:%M:%S)+00:00"
+
+   Detenerse ante bloqueo o evidencia no autenticada. Obtener autorización explícita del operador y revisión independiente para la ventana y el alcance reales.
+3. Capturar el inventario previo desde una fuente autorizada independiente. Debe contener proyecto, bucket, nombre, tamaño exacto y SHA-256 de origen cuando exista. Incluir objetos de todos los buckets dentro del alcance acordado, revisar versiones y metadatos necesarios. No usar el resultado de la descarga como inventario de origen.
+4. Exportar PostgreSQL con servicio libpq y archivo de contraseña privado revisados. No pasar contraseñas por argumentos, historial o variables heredadas. Verificar que el servicio apunta al proyecto autorizado. No modificar políticas ni aumentar permisos para superar errores.
+
+       bash scripts/ops/export-postgres-backup.sh "$EXPORT_DIR" "$SERVICE_FILE" "$PASS_FILE" "$SERVICE" CONFIRMAR_EXPORTACION_LECTURA
+
+   El archivo custom de pg_dump no constituye por sí solo una copia integral de Supabase. Revisar por separado roles globales, ACL, extensiones, Auth, configuración y secretos recuperables por canales seguros. La [documentación de Supabase](https://supabase.com/docs/guides/platform/backups) distingue exportación lógica y objetos Storage. Si se requiere una cobertura diferente, revisar el procedimiento soportado por el proveedor antes de continuar. No declarar éxito por un simple pg_restore --list.
+5. Descargar los objetos autorizados. Clave publicable y JWT de la cuenta de lectura en archivos privados; no compartirlos ni copiar el token a CI.
+
+       python3 scripts/ops/export-storage-backup.py --dest "$EXPORT_DIR" --project "$PROJECT" --inventory "$BEFORE" --publishable-key-file "$PUBLIC_KEY_FILE" --access-token-file "$ACCESS_TOKEN_FILE" --confirm CONFIRMAR_EXPORTACION_LECTURA
+
+   Capturar después un segundo inventario independiente y comprobar ambos:
+
+       python3 scripts/ops/verify-storage-backup.py --archive "$EXPORT_DIR/storage.tar" --before "$BEFORE" --after "$AFTER" --project "$PROJECT"
+
+   Una coincidencia de tamaños no demuestra identidad de contenido. Sin hashes independientes o una ventana consistente demostrada, etiquetar la copia con su limitación y no acreditar recuperación integral. No hay snapshot atómico entre PostgreSQL y Storage.
+6. Empaquetar con el fingerprint revisado y clave pública disponible localmente:
+
+       bash scripts/ops/package-encrypted-backup.sh "$EXPORT_DIR" "$PACKAGE_DIR" "$PUBLIC_GPG_HOME" "$RECIPIENT_FINGERPRINT"
+
+   Registrar el directorio de paquete devuelto y comprobar SHA256SUMS, COMPLETE y digest por un canal independiente de confianza. El cifrado no autentica por sí solo el origen. No almacenar el fingerprint privado ni la clave privada en el repositorio; el fingerprint público puede mantenerse en la evidencia privada.
+7. Verificar el montaje independiente y copiar el paquete cifrado, nunca las exportaciones en claro:
+
+       python3 scripts/ops/copy-encrypted-backup.py --source "$BUNDLE" --dest "$EXTERNAL_DIR" --expected-sha256 "$EXPECTED_DIGEST" --confirm CONFIRMAR_COPIA_CIFRADA_EXTERNA
+
+   Confirmar relectura, digest y marcador exacto. Un dispositivo diferente no garantiza independencia física. Ante fallo, preservar el directorio incompleto para revisión; no sobrescribir ni reintentar automáticamente.
+8. Registrar evidencia privada: identidad de proyecto y SHA, alcance, tiempos de inicio/fin, inventarios, límites, digest cifrado, destino, resultado de copia, operador/revisor y discrepancias. Catalogar como copy_verified únicamente si se comprobó la copia, no como restauración verificada. Los catálogos e inventarios contienen información privada y no deben publicarse. Mantener protegida esta primera copia; no autorizar vencimientos ni eliminación.
+
+## 3. Ensayo de recuperación independiente
+
+Recuperar la copia desde el destino externo en una estación aislada y comprobar el digest obtenido del registro independiente. El custodio utiliza la clave privada bajo su procedimiento; no exponerla al exportador. Revisar el contenido del TAR antes de procesarlo; no extraer archivos no confiables. Restaurar únicamente en un destino descartable expresamente aprobado y sin conectividad a producción. Usar herramientas compatibles con el servidor original y evaluar el soporte de esquemas administrados de Supabase antes de proceder.
+
+Comprobar datos, esquema, roles/ACL, restricciones, extensiones y referencias de aplicación según el alcance; restaurar objetos mediante API soportada en Storage aislado, no por escritura directa de storage.objects. Comparar inventarios, tamaños, hashes disponibles, acceso permitido y denegado, y relaciones con metadatos. Probar una muestra de los flujos críticos sin notificaciones reales ni credenciales productivas. Registrar tiempos de recuperación observados y divergencias. No declarar restauración completa hasta revisión independiente de estos resultados.
+
+## 4. Puntos de parada
+
+Detener el proceso ante permisos insuficientes, alcance incompleto, cambio de SHA o proyecto, inventarios divergentes, CA/TLS incorrectos, clave no recuperable, recursos insuficientes, destino no independiente, archivos corruptos, pérdida de acceso o evidencia ambigua. Preservar evidencias privadas, proteger temporales y escalar a operaciones. No eliminar respaldos, restaurar en producción, cambiar RLS, rotar credenciales sin procedimiento separado ni disparar webhooks de despliegue. Revisar [congelación de Easypanel](easypanel-incident-freeze.md).
+
+Este documento es una guía de revisión; no hay autorización ni ejecución implícitas.
