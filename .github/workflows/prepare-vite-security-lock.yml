@@ -1,0 +1,55 @@
+name: Prepare Vite security lock candidate (isolated)
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - '.github/workflows/prepare-vite-security-lock.yml'
+permissions:
+  contents: read
+jobs:
+  candidate:
+    if: github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'security/prepare-vite-837-lock-20261216'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Generate lockfile using npm, without lifecycle scripts
+        run: |
+          npm install --package-lock-only --ignore-scripts --no-audit --no-fund --save-dev --save-exact vite@8.3.7
+          node --input-type=module <<'NODE'
+          import assert from 'node:assert/strict';
+          import fs from 'node:fs';
+          const p = JSON.parse(fs.readFileSync('package.json', 'utf8'));
+          const lock = JSON.parse(fs.readFileSync('package-lock.json', 'utf8'));
+          assert.equal(p.devDependencies.vite, '8.3.7');
+          assert.equal(lock.packages[''].devDependencies.vite, '8.3.7');
+          assert.equal(lock.packages['node_modules/vite'].version, '8.3.7');
+          const versions = Object.entries(lock.packages).filter(([k]) => /(?:^|\/)node_modules\/rolldown$/.test(k));
+          assert.ok(versions.length);
+          for (const [, entry] of versions) {
+            const match = /^1\.2\.(\d+)$/.exec(entry.version);
+            assert.ok(match && Number(match[1]) >= 17, 'Rolldown must include the fix');
+          }
+          NODE
+          git diff --check
+          git diff --stat
+          mkdir -p "$RUNNER_TEMP/vite-lock-candidate"
+          cp package.json package-lock.json "$RUNNER_TEMP/vite-lock-candidate/"
+          git diff -- package.json package-lock.json > "$RUNNER_TEMP/vite-lock-candidate/candidate.patch"
+          test -s "$RUNNER_TEMP/vite-lock-candidate/candidate.patch"
+      - name: Evaluate full dependency audit with existing gate
+        run: |
+          npm audit --package-lock-only --json > "$RUNNER_TEMP/npm-audit-candidate.json" || true
+          node scripts/ci/evaluate-dependency-audit.mjs "$RUNNER_TEMP/npm-audit-candidate.json"
+      - name: Preserve candidate for independent review
+        uses: actions/upload-artifact@v4
+        with:
+          name: vite-security-lock-candidate
+          path: ${{ runner.temp }}/vite-lock-candidate/
+          if-no-files-found: error
+          retention-days: 3
