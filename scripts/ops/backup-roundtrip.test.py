@@ -54,7 +54,9 @@ class BackupRoundtrip(unittest.TestCase):
                     output.write(data)
                     return hashlib.sha256(data).hexdigest()
 
-                archive = exporter.export(source, PROJECT, objects, "", "", fetch=fetch)
+                archive = exporter.export(source, PROJECT, objects, "", "", fetch=fetch,
+                                          max_archive_bytes=10240, max_object_bytes=1024,
+                                          timeout_seconds=10)
                 self.assertEqual(requests, sorted(payloads))
                 evidence = verifier.verify(archive, before, after, PROJECT)
                 self.assertEqual(evidence["status"], "REVIEW_ONLY")
