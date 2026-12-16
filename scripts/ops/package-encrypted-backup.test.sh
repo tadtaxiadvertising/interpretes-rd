@@ -19,13 +19,13 @@ gpg --no-options --batch --export "$fpr" | gpg --no-options --homedir "$root/pub
 printf 'synthetic postgres export\n' > "$root/source/database.dump"
 tar -cf "$root/source/storage.tar" --files-from /dev/null
 package() {
-  bash "$script_dir/package-encrypted-backup.sh" "$root/source" "$root/dest" "$root/public" "$1"
+  bash "$script_dir/package-encrypted-backup.sh" "$root/source" "$root/dest" "$root/public" "$1" "${2:-1048576}"
 }
 expect_failure() {
-  if package "$1"; then echo 'Unexpected packaging success' >&2; exit 1; fi
+  if package "$@"; then echo 'Unexpected packaging success' >&2; exit 1; fi
 }
 # A secret-bearing exporter must fail before creating a package.
-if bash "$script_dir/package-encrypted-backup.sh" "$root/source" "$root/dest" "$root/gnupg" "$fpr"; then
+if bash "$script_dir/package-encrypted-backup.sh" "$root/source" "$root/dest" "$root/gnupg" "$fpr" 1048576; then
   echo 'Unexpected secret-bearing exporter success' >&2; exit 1
 fi
 [[ -z $(ls -A "$root/dest") ]]
@@ -39,7 +39,19 @@ expired_fpr=$(gpg --no-options --batch --with-colons --list-keys 'expired@exampl
 gpg --no-options --batch --export "$expired_fpr" | gpg --no-options --homedir "$root/public" --batch --import >/dev/null 2>&1
 expect_failure "$expired_fpr"
 [[ -z $(ls -A "$root/dest") ]]
+# A missing or invalid budget must fail, before creating any package.
+if bash "$script_dir/package-encrypted-backup.sh" "$root/source" "$root/dest" "$root/public" "$fpr"; then
+  echo 'Unexpected unbounded packaging success' >&2; exit 1
+fi
+for invalid in 0 01 -1 8589934593 99999999999999999999 abc; do
+  expect_failure "$fpr" "$invalid"
+done
+# Real GnuPG writes through the kernel limit; even the packet overhead
+# exceeds this budget. Failure must remove the unfinished bundle.
+expect_failure "$fpr" 128
+[[ -z $(ls -A "$root/dest") ]]
 bundle=$(package "$fpr")
+[[ $(stat -c '%s' "$bundle/backup.tar.gpg") -le 1048576 ]]
 (cd "$bundle"; sha256sum -c SHA256SUMS; test -f COMPLETE)
 gpg --no-options --batch --decrypt "$bundle/backup.tar.gpg" 2>/dev/null | tar -x -C "$root/decrypted"
 cmp "$root/source/database.dump" "$root/decrypted/database.dump"
@@ -54,4 +66,4 @@ printf x >> "$bundle/backup.tar.gpg"
 if (cd "$bundle"; sha256sum -c SHA256SUMS >/dev/null 2>&1); then
   echo 'Unexpected integrity success' >&2; exit 1
 fi
-printf '%s\n' 'PASS: public-only roundtrip, secret/sign-only/expired/invalid recipients, unsafe permissions, missing input, corruption detection'
+printf '%s\n' 'PASS: explicit byte budget, kernel size limit, public-only roundtrip, secret/sign-only/expired/invalid recipients, unsafe permissions, missing input, corruption detection'
