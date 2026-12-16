@@ -8,7 +8,9 @@ umask 077
 [[ "${GITHUB_SHA:-}" =~ ^[a-f0-9]{40}$ && "${CI_POSTGRES_SERVICE_ID:-}" =~ ^[a-f0-9]{64}$ ]] || exit 78
 docker_local() { docker --host unix:///var/run/docker.sock "$@"; }
 source_id="$CI_POSTGRES_SERVICE_ID"
-pg_image="$(docker_local image inspect --format '{{.Id}}' postgres:16)"
+# Match the exact digest pinned by the workflow, never a mutable local tag.
+pg_ref='public.ecr.aws/docker/library/postgres@sha256:a58e0deb74f7f4e9241cabc21dc18b9ba9d1e6d311fe099edbfd52fc8692c811'
+pg_image="$(docker_local image inspect --format '{{.Id}}' "$pg_ref")"
 api_image="$(docker_local image inspect --format '{{.Id}}' interpreters-api:ci)"
 worker_image="$(docker_local image inspect --format '{{.Id}}' roleplay-audio-worker:ci)"
 frontend_image="$(docker_local image inspect --format '{{.Id}}' interpreters-frontend:ci)"
