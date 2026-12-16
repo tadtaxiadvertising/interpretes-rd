@@ -6,6 +6,7 @@ on:
       - '.github/workflows/isolated-candidate-backup-restore.yml'
       - 'scripts/ci/verify-candidate-backup-restore.sh'
       - 'scripts/ops/export-postgres-backup*.sh'
+      - 'scripts/ops/export-storage-backup*.py'
       - 'scripts/ops/package-encrypted-backup*.sh'
       - 'scripts/ci/verify-audio-outbox-backup-restore.sh'
       - 'prisma/migrations/20261026_roleplay_candidate_active_session_unique/migration.sql'
@@ -34,6 +35,7 @@ jobs:
           done
           bash scripts/ops/package-encrypted-backup.test.sh
           bash scripts/ops/export-postgres-backup.test.sh
+          python3 scripts/ops/export-storage-backup.test.py
       - name: Check rehearsal shell syntax
         run: bash -n scripts/ci/verify-candidate-backup-restore.sh
       - name: Rehearse backup and restore in a private PostgreSQL cluster
