@@ -1,0 +1,49 @@
+# Temporary diagnostic only. Do not merge into main.
+name: Verify official ECR image digests (isolated diagnostic)
+on:
+  push:
+    branches: [diagnostic/ecr-official-image-digests-20261216]
+    paths:
+      - '.github/workflows/diagnose-ecr-official-images.yml'
+permissions:
+  contents: read
+concurrency:
+  group: ecr-official-image-diagnostic
+  cancel-in-progress: false
+jobs:
+  verify:
+    if: github.ref == 'refs/heads/diagnostic/ecr-official-image-digests-20261216'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Pull previously observed official image digests from ECR only
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          # Empty Docker client configuration, no registry login or credentials.
+          export DOCKER_CONFIG="$(mktemp -d)"
+          trap 'rm -rf -- "$DOCKER_CONFIG"' EXIT
+          verify() {
+            local name=$1 tag=$2 digest=$3 major=$4 executable=$5 ref version
+            ref="public.ecr.aws/docker/library/$name@sha256:$digest"
+            printf 'Checking %s:%s at %s\n' "$name" "$tag" "$ref"
+            timeout --kill-after=10s 180s docker pull --platform linux/amd64 "$ref"
+            docker image inspect --format '{{range .RepoDigests}}{{println .}}{{end}}' "$ref" | grep -Fx -- "$ref"
+            version=$(timeout --kill-after=5s 30s docker run --rm --pull=never --platform linux/amd64 \
+              --network none --read-only --cap-drop ALL --security-opt no-new-privileges \
+              --entrypoint "$executable" "$ref" --version)
+            if [[ $name == postgres ]]; then
+              [[ $version == "postgres (PostgreSQL) $major."* ]]
+            else
+              [[ $version == "v$major."* ]]
+            fi
+            printf 'PASS %s:%s %s\n' "$name" "$tag" "$version"
+          }
+          # Digests from successful previous runs; never fall back to mutable tags.
+          verify postgres 16 a58e0deb74f7f4e9241cabc21dc18b9ba9d1e6d311fe099edbfd52fc8692c811 16 postgres
+          verify postgres 17 2c8b5bd9fc09bfde001dd6a6f7cd19294a20be098d555b64c945a1de8a233a49 17 postgres
+          verify node 22-alpine 83d923b3c7447fd998cbada9d918d67f64efc7375a104f4ce681f0e8cd496400 22 node
+          verify node 22-bookworm-slim bb1bfa8eeb0ecbb463fc52f1b689d147b73f53cc57ab6cf0d22eb27504e27070 22 node
+          verify node 22 a9d1a8d55c021ed343f07bf360b214da01a663c00e1ea1ab925e64b296611a31 22 node
+          echo 'ECR_DIGEST_DIAGNOSTIC_PASSED; no deployment or full CI validation authorized.'
