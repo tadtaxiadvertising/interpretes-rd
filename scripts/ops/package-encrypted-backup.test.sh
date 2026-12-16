@@ -5,22 +5,40 @@ umask 077
 script_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)
 root=$(mktemp -d)
 cleanup() {
-  gpgconf --homedir "$root/gnupg" --kill gpg-agent >/dev/null 2>&1 || true
+  for home in "$root/gnupg" "$root/public"; do
+    gpgconf --homedir "$home" --kill gpg-agent >/dev/null 2>&1 || true
+  done
   rm -rf -- "$root"
 }
 trap cleanup EXIT
-mkdir -m 700 "$root/source" "$root/dest" "$root/gnupg" "$root/decrypted"
+mkdir -m 700 "$root/source" "$root/dest" "$root/gnupg" "$root/public" "$root/decrypted"
 export GNUPGHOME="$root/gnupg"
 gpg --no-options --batch --passphrase '' --quick-gen-key 'Synthetic Backup Test <test@example.invalid>' rsa2048 encr 1d >/dev/null 2>&1
 fpr=$(gpg --no-options --batch --with-colons --list-keys | awk -F: '$1=="fpr" && !seen {print $10; seen=1}')
+gpg --no-options --batch --export "$fpr" | gpg --no-options --homedir "$root/public" --batch --import >/dev/null 2>&1
 printf 'synthetic postgres export\n' > "$root/source/database.dump"
 tar -cf "$root/source/storage.tar" --files-from /dev/null
 package() {
-  bash "$script_dir/package-encrypted-backup.sh" "$root/source" "$root/dest" "$root/gnupg" "$1"
+  bash "$script_dir/package-encrypted-backup.sh" "$root/source" "$root/dest" "$root/public" "$1"
 }
 expect_failure() {
   if package "$1"; then echo 'Unexpected packaging success' >&2; exit 1; fi
 }
+# A secret-bearing exporter must fail before creating a package.
+if bash "$script_dir/package-encrypted-backup.sh" "$root/source" "$root/dest" "$root/gnupg" "$fpr"; then
+  echo 'Unexpected secret-bearing exporter success' >&2; exit 1
+fi
+[[ -z $(ls -A "$root/dest") ]]
+# A signing-only key and expired encryption key must fail.
+gpg --no-options --batch --passphrase '' --quick-gen-key 'Synthetic Signing <sign@example.invalid>' rsa2048 sign 1d >/dev/null 2>&1
+sign_fpr=$(gpg --no-options --batch --with-colons --list-keys 'sign@example.invalid' | awk -F: '$1=="fpr" && !seen++ {print $10}')
+gpg --no-options --batch --export "$sign_fpr" | gpg --no-options --homedir "$root/public" --batch --import >/dev/null 2>&1
+expect_failure "$sign_fpr"
+gpg --no-options --batch --faked-system-time 1600000000 --passphrase '' --quick-gen-key 'Synthetic Expired <expired@example.invalid>' rsa2048 encr 1d >/dev/null 2>&1
+expired_fpr=$(gpg --no-options --batch --with-colons --list-keys 'expired@example.invalid' | awk -F: '$1=="fpr" && !seen++ {print $10}')
+gpg --no-options --batch --export "$expired_fpr" | gpg --no-options --homedir "$root/public" --batch --import >/dev/null 2>&1
+expect_failure "$expired_fpr"
+[[ -z $(ls -A "$root/dest") ]]
 bundle=$(package "$fpr")
 (cd "$bundle"; sha256sum -c SHA256SUMS; test -f COMPLETE)
 gpg --no-options --batch --decrypt "$bundle/backup.tar.gpg" 2>/dev/null | tar -x -C "$root/decrypted"
@@ -36,4 +54,4 @@ printf x >> "$bundle/backup.tar.gpg"
 if (cd "$bundle"; sha256sum -c SHA256SUMS >/dev/null 2>&1); then
   echo 'Unexpected integrity success' >&2; exit 1
 fi
-printf '%s\n' 'PASS: roundtrip, invalid recipient, unsafe permissions, missing input, corruption detection'
+printf '%s\n' 'PASS: public-only roundtrip, secret/sign-only/expired/invalid recipients, unsafe permissions, missing input, corruption detection'
