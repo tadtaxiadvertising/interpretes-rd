@@ -10,7 +10,7 @@ import stat
 MIB = 1024**2
 GIB = 1024**3
 TOOLS = ("bash", "pg_dump", "pg_restore", "gpg", "tar", "sha256sum",
-         "timeout", "mktemp", "stat", "realpath", "awk")
+         "timeout", "mktemp", "stat", "realpath", "awk", "prlimit")
 MIN_RESERVE = 256 * MIB
 MIN_INODES = 32
 
