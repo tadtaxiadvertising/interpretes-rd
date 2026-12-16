@@ -9,6 +9,8 @@ on:
       - 'scripts/ops/package-encrypted-backup*.sh'
       - 'scripts/ci/verify-audio-outbox-backup-restore.sh'
       - 'scripts/ops/verify-storage-backup*.py'
+      - 'scripts/ops/export-storage-backup*.py'
+      - 'scripts/ops/backup-roundtrip.test.py'
       - 'prisma/migrations/20261026_roleplay_candidate_active_session_unique/migration.sql'
       - 'scripts/ci/verify-offhost-release-gate.mjs'
       - 'scripts/ci/verify-offhost-release-gate.test.mjs'
@@ -35,6 +37,7 @@ jobs:
           done
           bash scripts/ops/package-encrypted-backup.test.sh
           bash scripts/ops/export-postgres-backup.test.sh
+          python3 scripts/ops/export-storage-backup.test.py
       - name: Check rehearsal shell syntax
         run: bash -n scripts/ci/verify-candidate-backup-restore.sh
       - name: Rehearse backup and restore in a private PostgreSQL cluster
@@ -47,6 +50,8 @@ jobs:
             postgres:16 -s < scripts/ci/verify-candidate-backup-restore.sh
       - name: Verify Storage backup against independent synthetic inventories
         run: python3 scripts/ops/verify-storage-backup.test.py
+      - name: Verify synthetic Storage export and encrypted package roundtrip
+        run: python3 scripts/ops/backup-roundtrip.test.py
       - name: Check outbox restore shell syntax
         run: bash -n scripts/ci/verify-audio-outbox-backup-restore.sh
       - name: Rehearse outbox backup and restore with owners and ACLs
