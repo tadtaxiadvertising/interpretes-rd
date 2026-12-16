@@ -34,6 +34,12 @@ Las variables indicadas son nombres simbólicos que el operador debe definir loc
 
        python3 scripts/ops/review-first-backup-readiness.py --evidence "$EVIDENCE" --project "$PROJECT" --source-sha "$SOURCE_SHA" --as-of "$(date -u +%Y-%m-%dT%H:%M:%S)+00:00"
 
+   Antes de solicitar autorización, definir un único conjunto local de presupuestos de bytes: MAX_DUMP_BYTES, MAX_STORAGE_TAR_BYTES, MAX_STORAGE_OBJECT_BYTES, MAX_PACKAGE_BYTES y RESERVE_BYTES. Usar el mismo MAX_PACKAGE_BYTES para cifrado y copia externa. Revisar capacidad con los directorios reales, privados y ya existentes:
+
+       python3 scripts/ops/review-backup-capacity.py --workspace "$EXPORT_DIR" --package "$PACKAGE_DIR" --external "$EXTERNAL_DIR" --database-bytes "$MAX_DUMP_BYTES" --storage-bytes "$MAX_STORAGE_TAR_BYTES" --object-bytes "$MAX_STORAGE_OBJECT_BYTES" --package-bytes "$MAX_PACKAGE_BYTES" --reserve-bytes "$RESERVE_BYTES"
+
+   Conservar privadamente el resultado y comprobar declared_byte_budgets contra los argumentos de cada etapa. Exigir CAPACITY_ESTIMATE_SUFFICIENT, reserva mínima de 256 MiB por dispositivo, presupuesto de paquete mayor que la suma de los dos presupuestos de exportación y destino en dispositivo distinto. Revisar además capacidad para inventarios, llavero, evidencia, cuotas y otros consumos no incluidos; definir STORAGE_TIMEOUT_SECONDS entre 1 y 900 y el plazo global de la ventana. No hay reserva real ni vinculación automática entre la revisión y las ejecuciones: cualquier cambio de presupuesto o ruta exige una nueva revisión antes de continuar. No reutilizar cifras de una revisión anterior como espacio disponible actual.
+
    Detenerse ante bloqueo o evidencia no autenticada. Obtener autorización explícita del operador y revisión independiente para la ventana y el alcance reales.
 3. Capturar el inventario previo desde una fuente autorizada independiente. Debe contener proyecto, bucket, nombre, tamaño exacto y SHA-256 de origen cuando exista. Incluir objetos de todos los buckets dentro del alcance acordado, revisar versiones y metadatos necesarios. No usar el resultado de la descarga como inventario de origen.
 4. Exportar PostgreSQL con servicio libpq y archivo de contraseña privado revisados. No pasar contraseñas por argumentos, historial o variables heredadas. Verificar que el servicio apunta al proyecto autorizado. No modificar políticas ni aumentar permisos para superar errores.
@@ -63,9 +69,9 @@ Las variables indicadas son nombres simbólicos que el operador debe definir loc
    Registrar el directorio de paquete devuelto y comprobar SHA256SUMS, COMPLETE y digest por un canal independiente de confianza. El cifrado no autentica por sí solo el origen. No almacenar el fingerprint privado ni la clave privada en el repositorio; el fingerprint público puede mantenerse en la evidencia privada.
 7. Verificar el montaje independiente y copiar el paquete cifrado, nunca las exportaciones en claro:
 
-       python3 scripts/ops/copy-encrypted-backup.py --source "$BUNDLE" --dest "$EXTERNAL_DIR" --expected-sha256 "$EXPECTED_DIGEST" --confirm CONFIRMAR_COPIA_CIFRADA_EXTERNA
+       python3 scripts/ops/copy-encrypted-backup.py --source "$BUNDLE" --dest "$EXTERNAL_DIR" --expected-sha256 "$EXPECTED_DIGEST" --max-bytes "$MAX_PACKAGE_BYTES" --confirm CONFIRMAR_COPIA_CIFRADA_EXTERNA
 
-   Confirmar relectura, digest y marcador exacto. Un dispositivo diferente no garantiza independencia física. Ante fallo, preservar el directorio incompleto para revisión; no sobrescribir ni reintentar automáticamente.
+   El límite de bytes de la copia es obligatorio y coincide con MAX_PACKAGE_BYTES; el copiador rechaza un origen mayor antes de reservar destino y comprueba el límite durante lectura, escritura y relectura. Es un límite lógico del archivo cifrado, no una cuota total ni un plazo duro de I/O. La interfaz anterior sin presupuesto se rechaza. Confirmar relectura, digest y marcador exacto. Un dispositivo diferente no garantiza independencia física. Ante fallo, preservar el directorio incompleto para revisión; no sobrescribir ni reintentar automáticamente.
 8. Registrar evidencia privada: identidad de proyecto y SHA, alcance, tiempos de inicio/fin, inventarios, límites, digest cifrado, destino, resultado de copia, operador/revisor y discrepancias. Catalogar como copy_verified únicamente si se comprobó la copia, no como restauración verificada. Los catálogos e inventarios contienen información privada y no deben publicarse. Mantener protegida esta primera copia; no autorizar vencimientos ni eliminación.
 
 ## 3. Ensayo de recuperación independiente

@@ -2,6 +2,9 @@
 """Local synthetic copies; no real storage providers or network."""
 import hashlib
 import importlib.util
+import io
+import subprocess
+import sys
 import os
 from pathlib import Path
 import tempfile
@@ -32,9 +35,9 @@ class CopyTests(unittest.TestCase):
         self.tmp.cleanup()
         os.umask(self.old)
 
-    def copy(self, expected=SHA):
+    def copy(self, expected=SHA, max_bytes=len(DATA)):
         with patch.object(c, "separate_filesystems", return_value=True):
-            return c.copy_bundle(self.source, self.dest, expected)
+            return c.copy_bundle(self.source, self.dest, expected, max_bytes)
 
     def test_copy_and_no_overwrite(self):
         self.assertEqual(self.copy(), self.target)
@@ -45,9 +48,33 @@ class CopyTests(unittest.TestCase):
             self.copy()
         self.assertEqual((self.target / "backup.tar.gpg").read_bytes(), DATA)
 
+    def test_budget_rejected_before_destination_creation(self):
+        for limit in (0, -1, True, 1.5, c.MAX_BYTES + 1, len(DATA) - 1):
+            with self.subTest(limit=limit), self.assertRaises(ValueError):
+                self.copy(max_bytes=limit)
+            self.assertEqual(list(self.dest.iterdir()), [])
+
+    def test_stream_budget_checked_before_write(self):
+        target = io.BytesIO()
+        with self.assertRaises(ValueError):
+            c.digest(io.BytesIO(DATA), len(DATA) - 1, target)
+        self.assertEqual(target.getvalue(), b"")
+        self.assertEqual(c.digest(io.BytesIO(DATA), len(DATA), target), SHA)
+        self.assertEqual(target.getvalue(), DATA)
+
+    def test_old_cli_requires_explicit_budget(self):
+        result = subprocess.run(
+            [sys.executable, str(Path(c.__file__)), "--source", str(self.source),
+             "--dest", str(self.dest), "--expected-sha256", SHA,
+             "--confirm", "CONFIRMAR_COPIA_CIFRADA_EXTERNA"],
+            capture_output=True, check=False)
+        self.assertEqual(result.returncode, 2)
+        self.assertIn(b"--max-bytes", result.stderr)
+        self.assertEqual(list(self.dest.iterdir()), [])
+
     def test_same_filesystem(self):
         with self.assertRaises(ValueError):
-            c.copy_bundle(self.source, self.dest, SHA)
+            c.copy_bundle(self.source, self.dest, SHA, len(DATA))
         self.assertEqual(list(self.dest.iterdir()), [])
 
     def test_wrong_hash_and_corruption(self):

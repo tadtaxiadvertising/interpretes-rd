@@ -37,6 +37,10 @@ class CapacityTests(unittest.TestCase):
     def test_grouping_and_no_authorization(self):
         report = self.review()
         self.assertEqual(report["status"], "CAPACITY_ESTIMATE_SUFFICIENT")
+        self.assertEqual(report["declared_byte_budgets"], {
+            "database": 10*c.MIB, "storage_tar": 20*c.MIB, "storage_object": 5*c.MIB,
+            "encrypted_package": 32*c.MIB, "external_ciphertext": 32*c.MIB,
+            "reserve_per_device": c.MIN_RESERVE})
         local, external = report["filesystems"]
         self.assertEqual(local["locations"], ["workspace", "package"])
         self.assertEqual(local["required_bytes"], c.MIN_RESERVE + 69*c.MIB)
