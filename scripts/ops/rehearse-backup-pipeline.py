@@ -7,6 +7,8 @@ import json
 import os
 from pathlib import Path
 import stat
+import signal
+import time
 import subprocess
 import sys
 import tempfile
@@ -51,14 +53,50 @@ def exclusive_lock(directory):
     # Keep the lock inode: unlinking it could create two independent locks.
 
 
+def run_group(argv, env, timeout=120):
+    # Linux: observe termination without reaping the leader. Its PID stays
+    # reserved until group cleanup has finished, avoiding a reused PGID.
+    process = subprocess.Popen(argv, cwd=HERE, env=env, start_new_session=True,
+                               stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                               stderr=subprocess.DEVNULL)
+    owns_group = True
+    deadline = time.monotonic() + timeout
+    try:
+        while True:
+            try:
+                event = os.waitid(os.P_PID, process.pid,
+                                  os.WEXITED | os.WNOHANG | os.WNOWAIT)
+            except ChildProcessError:
+                # An unexpected external reaper invalidates PID ownership.
+                owns_group = False
+                raise
+            if event is not None:
+                break
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise subprocess.TimeoutExpired(argv, timeout)
+            time.sleep(min(0.05, remaining))
+    finally:
+        if owns_group:
+            # The suite is disposable. On every exit, terminate any remaining
+            # members of this newly-created group, before reaping its leader.
+            # Detached sessions, SIGKILL of the controller and uninterruptible
+            # kernel waits are outside this mechanism's guarantees.
+            try:
+                os.killpg(process.pid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+            process.wait(timeout=5)
+    if process.returncode:
+        raise subprocess.CalledProcessError(process.returncode, argv)
+
+
 def run_stage(command):
     # Fixed checked-in synthetic scripts only. Do not pass inherited credentials.
     env = {"PATH": os.environ.get("PATH", "/usr/bin:/bin"),
            "HOME": os.environ.get("HOME", "/tmp"),
            "LANG": "C.UTF-8", "PYTHONDONTWRITEBYTECODE": "1"}
-    subprocess.run([command[0], str(HERE / command[1])], cwd=HERE, env=env,
-                   stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
-                   stderr=subprocess.DEVNULL, timeout=120, check=True)
+    run_group([command[0], str(HERE / command[1])], env, timeout=120)
 
 
 def utc_now():
@@ -144,18 +182,27 @@ def rehearse(lock_dir, runner=run_stage):
     return result
 
 
+def interrupted_by_signal(signum, frame):
+    raise KeyboardInterrupt()
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--lock-dir", required=True)
     parser.add_argument("--confirm", required=True)
     args = parser.parse_args()
     os.umask(0o077)
+    previous_handler = signal.signal(signal.SIGTERM, interrupted_by_signal)
     try:
         require(args.confirm == "CONFIRMAR_ENSAYO_SINTETICO")
         report = rehearse(args.lock_dir)
         print(json.dumps(report, indent=2))
+    except KeyboardInterrupt:
+        parser.exit(130, "Synthetic rehearsal interrupted; inspect the private journal.\n")
     except Exception:
         parser.exit(1, "Synthetic rehearsal blocked; no production operation attempted.\n")
+    finally:
+        signal.signal(signal.SIGTERM, previous_handler)
     if report["status"] != "REHEARSAL_PASSED":
         raise SystemExit(1)
 
