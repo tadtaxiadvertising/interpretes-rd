@@ -63,14 +63,14 @@ def sync_dir(path):
         os.close(fd)
 
 
-def digest(stream, target=None):
+def digest(stream, limit, target=None):
     checksum, count = hashlib.sha256(), 0
     while chunk := stream.read(1024 * 1024):
         count += len(chunk)
-        require(count <= MAX_BYTES)
+        require(count <= limit)
         checksum.update(chunk)
         if target is not None:
-            target.write(chunk)
+            require(target.write(chunk) == len(chunk))
     require(count > 0)
     return checksum.hexdigest()
 
@@ -79,7 +79,8 @@ def separate_filesystems(source, dest):
     return source.stat().st_dev != dest.stat().st_dev
 
 
-def copy_bundle(source, dest, expected):
+def copy_bundle(source, dest, expected, max_bytes):
+    require(type(max_bytes) is int and 1 <= max_bytes <= MAX_BYTES)
     require(isinstance(expected, str) and re.fullmatch(r"[0-9a-f]{64}", expected))
     source, dest = private_dir(source), private_dir(dest)
     require(source != dest and source not in dest.parents and dest not in source.parents)
@@ -90,20 +91,20 @@ def copy_bundle(source, dest, expected):
     require(read_small(source / "SHA256SUMS", 128) == manifest)
     # Check the source before reserving a destination. Same-user concurrent
     # modification is outside the trust model; the copy is hashed again below.
-    with private_reader(source / "backup.tar.gpg", MAX_BYTES) as stream:
-        require(digest(stream) == expected)
+    with private_reader(source / "backup.tar.gpg", max_bytes) as stream:
+        require(digest(stream, max_bytes) == expected)
     target = dest / ("backup-" + expected)
     target.mkdir(mode=0o700)  # exclusive; never overwrite an existing backup
     # Failure leaves a reserved incomplete directory for manual review. Never
     # remove or retry it automatically. Consumers must require COMPLETE.
-    with private_reader(source / "backup.tar.gpg", MAX_BYTES) as incoming:
+    with private_reader(source / "backup.tar.gpg", max_bytes) as incoming:
         with new_file(target / "backup.tar.gpg") as outgoing:
-            require(digest(incoming, outgoing) == expected)
+            require(digest(incoming, max_bytes, outgoing) == expected)
             outgoing.flush()
             os.fsync(outgoing.fileno())
     write_sync(target / "SHA256SUMS", manifest)
-    with private_reader(target / "backup.tar.gpg", MAX_BYTES) as stream:
-        require(digest(stream) == expected)
+    with private_reader(target / "backup.tar.gpg", max_bytes) as stream:
+        require(digest(stream, max_bytes) == expected)
     require(read_small(target / "SHA256SUMS", 128) == manifest)
     sync_dir(target)
     sync_dir(dest)
@@ -127,11 +128,13 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     for arg in ("source", "dest", "expected-sha256", "confirm"):
         parser.add_argument("--" + arg, required=True)
+    parser.add_argument("--max-bytes", required=True, type=int,
+                        help="same ciphertext byte budget as the encrypted packager")
     args = parser.parse_args()
     os.umask(0o077)
     try:
         require(args.confirm == "CONFIRMAR_COPIA_CIFRADA_EXTERNA")
-        copy_bundle(args.source, args.dest, args.expected_sha256)
+        copy_bundle(args.source, args.dest, args.expected_sha256, args.max_bytes)
     except Exception:
         parser.exit(1, "Backup copy not confirmed; inspect destination privately before retrying.\n")
     print("Encrypted backup copied and read-back hash verified; restore not verified.")
