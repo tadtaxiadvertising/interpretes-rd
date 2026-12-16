@@ -38,7 +38,9 @@ Las variables indicadas son nombres simbólicos que el operador debe definir loc
 3. Capturar el inventario previo desde una fuente autorizada independiente. Debe contener proyecto, bucket, nombre, tamaño exacto y SHA-256 de origen cuando exista. Incluir objetos de todos los buckets dentro del alcance acordado, revisar versiones y metadatos necesarios. No usar el resultado de la descarga como inventario de origen.
 4. Exportar PostgreSQL con servicio libpq y archivo de contraseña privado revisados. No pasar contraseñas por argumentos, historial o variables heredadas. Verificar que el servicio apunta al proyecto autorizado. No modificar políticas ni aumentar permisos para superar errores.
 
-       bash scripts/ops/export-postgres-backup.sh "$EXPORT_DIR" "$SERVICE_FILE" "$PASS_FILE" "$SERVICE" CONFIRMAR_EXPORTACION_LECTURA
+       bash scripts/ops/export-postgres-backup.sh "$EXPORT_DIR" "$SERVICE_FILE" "$PASS_FILE" "$SERVICE" "$MAX_DUMP_BYTES" CONFIRMAR_EXPORTACION_LECTURA
+
+   Definir MAX_DUMP_BYTES como presupuesto explícito de 1 a 8589934592 bytes, coherente con la revisión de capacidad y el presupuesto del paquete. El límite duro por archivo se aplica a pg_dump mediante prlimit en Linux. No limita el total de todos los archivos, ni reserva espacio ni evita escrituras concurrentes de otros procesos. La interfaz anterior sin presupuesto se rechaza.
 
    El archivo custom de pg_dump no constituye por sí solo una copia integral de Supabase. Revisar por separado roles globales, ACL, extensiones, Auth, configuración y secretos recuperables por canales seguros. La [documentación de Supabase](https://supabase.com/docs/guides/platform/backups) distingue exportación lógica y objetos Storage. Si se requiere una cobertura diferente, revisar el procedimiento soportado por el proveedor antes de continuar. No declarar éxito por un simple pg_restore --list.
 5. Descargar los objetos autorizados. Clave publicable y JWT de la cuenta de lectura en archivos privados; no compartirlos ni copiar el token a CI.
