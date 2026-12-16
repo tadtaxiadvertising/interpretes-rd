@@ -8,7 +8,7 @@ fail() { printf '%s\n' "Backup packaging failed: $1" >&2; exit 1; }
 [[ $# == 4 ]] || fail 'expected source, destination, GPG home and recipient fingerprint'
 source_dir=$1; dest_dir=$2; gpg_home=$3; fingerprint=$4
 [[ $fingerprint =~ ^[0-9A-F]{40}$ ]] || fail 'expected canonical full OpenPGP fingerprint'
-for tool in gpg tar sha256sum mktemp stat realpath; do
+for tool in gpg tar sha256sum mktemp stat realpath awk; do
   command -v "$tool" >/dev/null || fail 'required local utility unavailable'
 done
 for dir in "$source_dir" "$dest_dir" "$gpg_home"; do
@@ -30,7 +30,29 @@ done
 # The recipient fingerprint must be independently verified by the operator.
 # No key discovery, import, network key lookup or passphrase is performed.
 gpg_args=(--no-options --homedir "$gpg_home" --batch --no-tty --no-auto-key-locate --auto-key-locate local --no-auto-key-retrieve)
-gpg "${gpg_args[@]}" --list-keys "$fingerprint" >/dev/null 2>&1 || fail 'recipient not present in local keyring'
+# A dedicated exporter must not have any secret keys (including stubs).
+secret_records=$(gpg "${gpg_args[@]}" --with-colons --list-secret-keys 2>/dev/null) || fail 'cannot inspect secret key inventory'
+[[ -z $secret_records ]] || fail 'exporter keyring must contain public keys only'
+# Require exactly the approved primary fingerprint, a currently usable key
+# and aggregate encryption capability. GnuPG still checks the actual
+# encryption key/subkey during encryption. The trusted keyring must not
+# be modified concurrently. This does not authenticate the fingerprint.
+public_records=$(gpg "${gpg_args[@]}" --with-colons --fixed-list-mode --list-keys "$fingerprint" 2>/dev/null) || fail 'recipient not present in local keyring'
+if ! printf '%s\n' "$public_records" | awk -F: -v expected="$fingerprint" '
+  $1 == "pub" {
+    pubs++
+    if ($2 ~ /[redi]/ || $12 !~ /E/ || $12 ~ /D/) bad=1
+    awaiting=1
+  }
+  $1 == "fpr" && awaiting {
+    primary++
+    if ($10 != expected) bad=1
+    awaiting=0
+  }
+  END { exit !(pubs == 1 && primary == 1 && !bad && !awaiting) }
+'; then
+  fail 'recipient must be an exact usable encryption-capable primary key'
+fi
 bundle=$(mktemp -d -- "$dest_dir/backup-XXXXXXXXXXXX")
 complete=false
 cleanup() { if [[ $complete != true ]]; then rm -rf -- "$bundle"; fi; }
