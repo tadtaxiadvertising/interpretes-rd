@@ -120,3 +120,14 @@ test('manual API verification selects its own URL without frontend fallback', ()
   assert.match(manual, /EASYPANEL_VERIFY_ATTEMPTS: '1'/);
   assert.doesNotMatch(manual, /^  (push|pull_request|schedule):/m);
 });
+
+test('isolated runtime uses the same pinned PostgreSQL image as the CI service', () => {
+  const image = jobBody('validate').match(/^\s*image: (public\.ecr\.aws\/docker\/library\/postgres@sha256:[a-f0-9]{64})$/m);
+  assert.ok(image, 'CI PostgreSQL service must use an exact ECR digest');
+  const runtime = readFileSync(new URL('./verify-api-runtime-isolated.sh', import.meta.url), 'utf8');
+  assert.ok(runtime.includes("pg_ref='" + image[1] + "'"));
+  assert.ok(runtime.includes("pg_image=\"$(docker_local image inspect --format '{{.Id}}' \"$pg_ref\")\""));
+  assert.ok(runtime.includes("docker_local inspect --type container --format '{{.Image}}' \"$source_id\""));
+  assert.match(runtime, /--pull=never --network none/);
+  assert.doesNotMatch(runtime, /image inspect[^\n]* postgres:16\b/);
+});
