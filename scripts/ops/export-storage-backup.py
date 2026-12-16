@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Operator-run, inventory-scoped Storage export. No upload or restore."""
 import argparse
+import base64
 import hashlib
 import http.client
 import io
@@ -160,6 +161,12 @@ def main():
         token = read_private(args.access_token_file, 16384).decode("ascii").strip()
         require(re.fullmatch(r"sb_publishable_[A-Za-z0-9_-]+", key))
         require(re.fullmatch(r"[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+", token))
+        # Reject recognizable privileged JWTs; the server still validates the
+        # signature and authorizes the dedicated account's SELECT requests.
+        payload = token.split(".")[1]
+        claims = json.loads(base64.urlsafe_b64decode(payload + "=" * (-len(payload) % 4)),
+                            object_pairs_hook=unique_keys)
+        require(isinstance(claims, dict) and claims.get("role") == "authenticated")
         export(args.dest, args.project, objects, key, token)
         print("Inventory-scoped Storage archive created; no restore was attempted.")
     except Exception:
