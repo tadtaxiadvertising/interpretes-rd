@@ -82,6 +82,7 @@ jobs:
           bash -n scripts/ci/verify-postgres-export-tls-isolated.sh
           docker run --rm --pull=never --platform linux/amd64 --network none -i \
             --add-host db.aaaaaaaaaaaaaaaaaaaa.supabase.co:127.0.0.1 \
+            --add-host wrong-host.example.invalid:127.0.0.1 \
             --entrypoint bash \
             -e CI=true -e CI_ISOLATED_EXPORT_TLS=true \
             --mount "type=bind,source=$GITHUB_WORKSPACE/scripts/ops/export-postgres-backup.sh,target=/export-postgres-backup.sh,readonly" \

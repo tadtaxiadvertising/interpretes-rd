@@ -2,16 +2,25 @@
 # Synthetic PostgreSQL TLS export/restore. Only in a fresh network-none CI container.
 set -Eeuo pipefail
 umask 077
-[[ "${CI:-}" == true && "${CI_ISOLATED_EXPORT_TLS:-}" == true && "$(id -u)" == 0 ]] || exit 78
-[[ -f /export-postgres-backup.sh && ! -L /export-postgres-backup.sh ]] || exit 78
-for tool in gosu initdb pg_ctl pg_dump pg_restore psql openssl prlimit timeout getent; do
-  command -v "$tool" >/dev/null || exit 78
+preflight_fail() { printf 'TLS rehearsal preflight: %s\n' "$1" >&2; exit 78; }
+[[ "${CI:-}" == true && "${CI_ISOLATED_EXPORT_TLS:-}" == true && "$(id -u)" == 0 ]] || preflight_fail 'expected CI container context'
+[[ -f /export-postgres-backup.sh && ! -L /export-postgres-backup.sh ]] || preflight_fail 'exporter mount missing'
+for tool in gosu initdb pg_ctl pg_dump pg_restore psql openssl prlimit timeout getent awk sort; do
+  command -v "$tool" >/dev/null || preflight_fail "missing utility: $tool"
 done
-# A fictional project hostname resolves solely to the container's loopback.
-# Check before starting the server or passing any connection parameters.
+# getent ahostsv4 uses AI_ADDRCONFIG, which may reject a loopback-only
+# network namespace. Check the exact /etc/hosts mapping and NSS hosts
+# lookup instead, for two explicitly mapped synthetic names.
 host=db.aaaaaaaaaaaaaaaaaaaa.supabase.co
-[[ "$(getent ahostsv4 "$host" | awk '{print $1}' | sort -u)" == 127.0.0.1 ]] || exit 78
-[[ "$(getent ahostsv4 localhost | awk '{print $1}' | sort -u)" == 127.0.0.1 ]] || exit 78
+wrong_host=wrong-host.example.invalid
+for name in "$host" "$wrong_host"; do
+  [[ "$(awk -v name="$name" '{for(i=2;i<=NF;i++) if($i==name) print $1}' /etc/hosts | sort -u)" == 127.0.0.1 ]] ||
+    preflight_fail 'synthetic loopback mapping missing or ambiguous'
+  [[ "$(getent hosts "$name" | awk '{print $1}' | sort -u)" == 127.0.0.1 ]] ||
+    preflight_fail 'synthetic hostname lookup failed'
+done
+printf '%s\n' 'TLS rehearsal: preflight passed.' 
+trap 'printf "TLS rehearsal failed at line %s (exit %s).\n" "$LINENO" "$?" >&2' ERR
 tmp=$(mktemp -d /tmp/ci-pg-tls.XXXXXXXX)
 server=$tmp/server
 cleanup() {
@@ -44,6 +53,7 @@ openssl req -x509 -newkey rsa:2048 -nodes -sha256 -days 1 \
   -keyout "$tmp/keys/wrong.key" -out "$tmp/keys/wrong.pem" >/dev/null 2>&1
 chmod 600 "$server/server.key"
 chown -R postgres:postgres "$server"
+printf '%s\n' 'TLS rehearsal: synthetic certificates generated.'
 gosu postgres initdb -D "$server/data" --auth-local=trust --auth-host=reject \
   --no-locale --encoding=UTF8 >/dev/null
 # The only TCP client allowed is the synthetic reader over TLS. Administrative
@@ -58,6 +68,7 @@ HBA
 gosu postgres pg_ctl -D "$server/data" -l "$server/server.log" \
   -o "-c listen_addresses=127.0.0.1 -c port=5432 -c unix_socket_directories=$server/socket -c unix_socket_permissions=0700 -c ssl=on -c ssl_cert_file=$server/server.crt -c ssl_key_file=$server/server.key" \
   -w start >/dev/null
+printf '%s\n' 'TLS rehearsal: disposable server started.'
 admin() {
   env -i PATH="$PATH" HOME="$tmp/home" PGHOST="$server/socket" PGPORT=5432 PGUSER=postgres \
     psql -X -q -v ON_ERROR_STOP=1 "$@"
@@ -81,7 +92,7 @@ profile() {
 }
 profile "$tmp/keys/service" "$host" "$tmp/keys/ca.pem"
 profile "$tmp/keys/wrong-ca" "$host" "$tmp/keys/wrong.pem"
-profile "$tmp/keys/wrong-host" localhost "$tmp/keys/ca.pem"
+profile "$tmp/keys/wrong-host" "$wrong_host" "$tmp/keys/ca.pem"
 # Synthetic credential is confined to the fresh container; never pass a real
 # password in a command or use production service files.
 printf '*:5432:postgres:ci_backup_reader:synthetic-tls-only\n' > "$tmp/keys/pass"
@@ -99,6 +110,7 @@ if reader "$tmp/keys/service" -c "INSERT INTO ci_fixture.records VALUES (3,'forb
 grep -Fq 'read-only transaction' "$tmp/keys/error"
 if reader "$tmp/keys/service" -c 'SET default_transaction_read_only=off' -c "INSERT INTO ci_fixture.records VALUES (3,'forbidden')" >"$tmp/keys/error" 2>&1; then exit 1; fi
 grep -Fq 'permission denied' "$tmp/keys/error"
+printf '%s\n' 'TLS rehearsal: reader session and write restrictions verified.'
 export_dump() {
   env -i PATH="$PATH" HOME="$tmp/home" \
     bash /export-postgres-backup.sh "$1" "$2" "$tmp/keys/pass" backup "$3" CONFIRMAR_EXPORTACION_LECTURA
