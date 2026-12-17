@@ -37,11 +37,20 @@ trap cleanup EXIT
 # inside distinct private subdirectories. No host volumes are written.
 chmod 711 "$tmp"
 mkdir -m 700 "$server" "$server/socket" "$tmp/keys" "$tmp/home" "$tmp/export" "$tmp/rejected"
-openssl req -x509 -newkey rsa:2048 -nodes -sha256 -days 1 \
-  -subj '/CN=Synthetic Export CA' \
-  -addext 'basicConstraints=critical,CA:TRUE' \
-  -addext 'keyUsage=critical,keyCertSign,cRLSign' \
-  -keyout "$tmp/keys/ca.key" -out "$tmp/keys/ca.pem" >/dev/null 2>&1
+if [[ "${CI_SYNTHETIC_REVIEWED_PG:-}" == true ]]; then
+  [[ $# == 8 && $1 == /bin/bash && $2 == */scripts/ops/export-postgres-backup.sh &&
+     $6 == backup && $7 == 1048576 && $8 == CONFIRMAR_EXPORTACION_LECTURA ]] || exit 78
+  [[ -f "$2" && -d "$3" && -f "$4" && -f "$5" && -z "$(find "$3" -mindepth 1 -print -quit)" ]] || exit 78
+  [[ "${HANDOFF_UID:-}" =~ ^[1-9][0-9]{0,9}$ && "${HANDOFF_GID:-}" =~ ^[1-9][0-9]{0,9}$ ]] || exit 78
+  cp -- "$(dirname "$4")/ca.pem" "$tmp/keys/ca.pem"
+  cp -- "$(dirname "$4")/ca.key" "$tmp/keys/ca.key"
+else
+  openssl req -x509 -newkey rsa:2048 -nodes -sha256 -days 1 \
+    -subj '/CN=Synthetic Export CA' \
+    -addext 'basicConstraints=critical,CA:TRUE' \
+    -addext 'keyUsage=critical,keyCertSign,cRLSign' \
+    -keyout "$tmp/keys/ca.key" -out "$tmp/keys/ca.pem" >/dev/null 2>&1
+fi
 openssl req -newkey rsa:2048 -nodes -sha256 -subj "/CN=$host" \
   -keyout "$server/server.key" -out "$tmp/keys/server.csr" >/dev/null 2>&1
 printf 'basicConstraints=critical,CA:FALSE\nkeyUsage=critical,digitalSignature,keyEncipherment\nextendedKeyUsage=serverAuth\nsubjectAltName=DNS:%s\n' "$host" > "$tmp/keys/extensions"
@@ -128,11 +137,22 @@ if export_dump "$tmp/rejected" "$tmp/keys/wrong-host" 1048576 >/dev/null 2>&1; t
 empty_rejected
 if export_dump "$tmp/rejected" "$tmp/keys/service" 128 >/dev/null 2>&1; then exit 1; fi
 empty_rejected
-export_dump "$tmp/export" "$tmp/keys/service" 1048576 >/dev/null
-archive="$tmp/export/database.dump"
+if [[ "${CI_SYNTHETIC_REVIEWED_PG:-}" == true ]]; then
+  # Forward the exact reviewed command and absolute input/destination paths.
+  env -i PATH="$PATH" HOME="$tmp/home" "$@" >/dev/null
+  archive="$3/database.dump"
+else
+  export_dump "$tmp/export" "$tmp/keys/service" 1048576 >/dev/null
+  archive="$tmp/export/database.dump"
+fi
 [[ -s "$archive" && "$(stat -c '%a' "$archive")" == 600 && "$(stat -c '%s' "$archive")" -le 1048576 ]]
 digest=$(sha256sum "$archive" | cut -d ' ' -f 1)
-if export_dump "$tmp/export" "$tmp/keys/service" 1048576 >/dev/null 2>&1; then exit 1; fi
+if [[ "${CI_SYNTHETIC_REVIEWED_PG:-}" == true ]]; then
+  # This invocation is a negative no-overwrite fixture, not a second guard call.
+  if env -i PATH="$PATH" HOME="$tmp/home" "$@" >/dev/null 2>&1; then exit 1; fi
+else
+  if export_dump "$tmp/export" "$tmp/keys/service" 1048576 >/dev/null 2>&1; then exit 1; fi
+fi
 [[ "$(sha256sum "$archive" | cut -d ' ' -f 1)" == "$digest" ]]
 env -i PATH="$PATH" HOME="$tmp/home" PGHOST="$server/socket" PGPORT=5432 PGUSER=postgres \
   pg_restore --exit-on-error --single-transaction --dbname=ci_tls_restored "$archive"
@@ -147,6 +167,9 @@ snapshot() {
 [[ "$(snapshot postgres)" == "$(snapshot ci_tls_restored)" ]]
 [[ "$(admin -d postgres -Atc 'SELECT count(*) FROM ci_fixture.records')" == 2 ]]
 [[ "$(admin -d ci_tls_restored -Atc 'SELECT count(*) FROM ci_fixture.records')" == 2 ]]
+if [[ "${CI_SYNTHETIC_REVIEWED_PG:-}" == true ]]; then
+  chown "$HANDOFF_UID:$HANDOFF_GID" "$archive"
+fi
 # Optional synthetic handoff to the full-chain CI step. Only the verified
 # dump, never server data, credentials or CA keys, leaves the container.
 if [[ "${CI_SYNTHETIC_HANDOFF:-}" == true ]]; then
