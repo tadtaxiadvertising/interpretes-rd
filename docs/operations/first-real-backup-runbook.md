@@ -90,6 +90,10 @@ Las comprobaciones de bytes no constituyen una instantánea: mantener entradas, 
 
 CI ejecuta el guard interno con checkout temporal real, revisores reales, clientes PostgreSQL simulados (sin conexión) y transporte HTTP Storage simulado en el proceso de prueba. Comprueba rechazo de digests modificados, publicación de archivos, presupuesto TAR, hash independiente y rechazo de sobrescritura. No ejecuta la CLI operativa desde CI. Los clientes simulados no acreditan TLS libpq, un dump válido ni restauración de PostgreSQL; el transporte simulado no acredita autenticación remota ni cobertura real. Mantener pendiente el ensayo con servidores aislados y la autorización independiente.
 
+### Ensayo PostgreSQL real con TLS aislado
+
+CI ejecuta verify-postgres-export-tls-isolated.sh dentro de la imagen PostgreSQL 16 verificada por digest, con red none, sin puertos publicados y únicamente el exportador original montado en solo lectura. El hostname ficticio se resuelve a loopback. Crea CA y certificado efímeros, clúster descartable y lector sintético; comprueba TLS verify-full, transacción de lectura, ausencia de permisos de escritura, rechazo de CA/hostname incorrectos, límite de bytes, publicación exclusiva y restauración transaccional de un dump real con comparación de filas, propietario, restricciones y ACL. No utiliza claves ni servidores reales, no ejecuta la entrada vinculada completa en el clúster y no acredita TLS, permisos, compatibilidad, alcance o restauración de producción. OpenSSL y clientes PostgreSQL deben existir en la imagen de ensayo; ante falta de herramientas, fallar sin instalar paquetes ni acceder a red.
+
 ## 2. Secuencia manual, solo después de autorización separada
 
 Las variables indicadas son nombres simbólicos que el operador debe definir localmente; no utilizar valores ficticios contra producción. Revisar el código y los argumentos en el SHA aprobado. No ejecutar toda la secuencia como un script desatendido.
