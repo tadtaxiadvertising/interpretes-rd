@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Combine only CI-produced synthetic exports, copy and recover verified bytes."""
+from datetime import datetime, timedelta, timezone
 import hashlib
 import importlib.util
 import io
@@ -13,9 +14,16 @@ import sys
 import tarfile
 import tempfile
 
+sys.dont_write_bytecode = True
 HERE = Path(__file__).resolve().parent
 PROJECT = "a"*20
 LIMIT = 8*1024**2
+DATABASE_LIMIT = 1048576  # matches isolated TLS export
+STORAGE_LIMIT = 10240  # matches isolated HTTPS export
+SCRIPTS = ("run-reviewed-offline-backup-stage.py", "review-backup-stage-arguments.py",
+           "review-backup-plan.py", "review-backup-capacity.py",
+           "review-first-backup-readiness.py", "package-encrypted-backup.sh",
+           "copy-encrypted-backup.py")
 
 
 def require(condition):
@@ -58,7 +66,9 @@ def main():
             and not list(recovered.iterdir()))
     expected = {"database.dump": read(pg/"database.dump"),
                 "storage.tar": read(storage/"storage.tar")}
-    require(expected["database.dump"].startswith(b"PGDMP"))
+    require(expected["database.dump"].startswith(b"PGDMP")
+            and len(expected["database.dump"]) <= DATABASE_LIMIT
+            and len(expected["storage.tar"]) == STORAGE_LIMIT)
     spec = importlib.util.spec_from_file_location("verifier", HERE/"verify-storage-backup.py")
     verifier = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(verifier)
@@ -74,7 +84,85 @@ def main():
             path.mkdir(mode=0o700)
         for name, data in expected.items():
             (workspace/name).write_bytes(data)
-        env = {"PATH": "/usr/bin:/bin", "HOME": str(home), "LANG": "C.UTF-8"}
+        env = {"PATH": "/usr/bin:/bin", "HOME": str(home), "LANG": "C.UTF-8",
+               "GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_GLOBAL": "/dev/null",
+               "GIT_OPTIONAL_LOCKS": "0"}
+        checkout = root/"checkout"
+        scripts = checkout/"scripts"/"ops"
+        scripts.mkdir(parents=True, mode=0o700)
+        for name in SCRIPTS:
+            shutil.copyfile(HERE/name, scripts/name)
+
+        def git(*args):
+            return subprocess.check_output(["/usr/bin/git", *args], cwd=checkout,
+                                           env=env, stderr=subprocess.DEVNULL, timeout=30)
+
+        git("init", "-q")
+        git("add", "--", "scripts")
+        git("-c", "user.name=Synthetic", "-c", "user.email=test@example.invalid",
+            "commit", "-q", "--no-gpg-sign", "-m", "Synthetic full-chain fixture")
+        source_sha = git("rev-parse", "HEAD").decode().strip()
+        spec = importlib.util.spec_from_file_location(
+            "guard", scripts/"run-reviewed-offline-backup-stage.py")
+        guard = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(guard)
+        now = datetime.now(timezone.utc).replace(microsecond=0)
+
+        def stamp(dt):
+            return dt.strftime("%Y-%m-%dT%H:%M:%S+00:00")
+
+        doc = {"schema": 1, "project": PROJECT, "source_sha": source_sha,
+               "created_at": stamp(now-timedelta(seconds=1)),
+               "expires_at": stamp(now+timedelta(hours=1)),
+               "directories": {"workspace": str(workspace), "package": str(package),
+                               "external": str(external)},
+               "budgets": {"database_bytes": DATABASE_LIMIT, "storage_bytes": STORAGE_LIMIT,
+                           "object_bytes": 1024, "package_bytes": LIMIT,
+                           "reserve_bytes": 256*1024**2},
+               "storage_timeout_seconds": 10}
+        evidence = {"schema": 1, "project": PROJECT, "source_sha": source_sha,
+                    "checks": {name: {"state": "confirmed", "checked_at": stamp(now),
+                                      "evidence_ref": "EV-SYNTHETIC-ONLY"}
+                               for name in guard.stage_review.plan.readiness.CHECKS}}
+
+        def capacity(**kwargs):
+            # Only availability of unused local PostgreSQL clients is simulated.
+            # Real permissions, devices, free bytes and inodes remain checked.
+            def locate(name):
+                if name in ("pg_dump", "pg_restore"):
+                    return "/synthetic/unused-client"
+                return shutil.which(name, path=env["PATH"])
+            return guard.stage_review.plan.capacity.review(**kwargs, locate=locate)
+
+        def review_plan(*args):
+            return guard.stage_review.plan.review(*args, check_capacity=capacity)
+
+        plan = review_plan(doc, PROJECT, source_sha, now)
+        require(plan["status"] == "CAPACITY_ESTIMATE_SUFFICIENT")
+        plan_sha = plan["plan_sha256"]
+
+        def verify(*args):
+            return guard.stage_review.verify(*args, review_plan=review_plan)
+
+        calls = []
+
+        def child(command, **kwargs):
+            calls.append(command)
+            return subprocess.run(command, **kwargs, timeout=90,
+                                  stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+
+        def stage(name, argv, digest=plan_sha):
+            guard.run_stage(doc, PROJECT, source_sha, digest, name, argv,
+                            guard.CONFIRM, evidence, env=env, verify=verify, run=child)
+
+        def reject(name, argv, digest=plan_sha):
+            previous = len(calls)
+            try:
+                stage(name, argv, digest)
+            except ValueError:
+                require(len(calls) == previous)
+            else:
+                raise ValueError("unexpected stage acceptance")
 
         def run(command, input_data=None):
             return subprocess.run(command, input=input_data, env=env, check=True,
@@ -92,14 +180,25 @@ def main():
                                if line.startswith("fpr:"))
             require(re.fullmatch(r"[0-9A-F]{40}", fingerprint))
             run(gpg(public)+["--import"], run(gpg(keys)+["--export", fingerprint]))
-            bundle = Path(run(["bash", str(HERE/"package-encrypted-backup.sh"),
-                               str(workspace), str(package), str(public), fingerprint,
-                               str(LIMIT)]).decode().strip())
-            require(bundle.parent == package)
+            argv = ["bash", "scripts/ops/package-encrypted-backup.sh", str(workspace),
+                    str(package), str(public), fingerprint, str(LIMIT)]
+            reject("package", argv, "0"*64)
+            reject("package", argv[:-1]+[str(LIMIT-1)])
+            require(not list(package.iterdir()))
+            stage("package", argv)
+            bundles = list(package.iterdir())
+            require(len(bundles) == 1)
+            bundle = bundles[0]
             digest = sha(read(bundle/"backup.tar.gpg"))
-            run(["python3", str(HERE/"copy-encrypted-backup.py"), "--source", str(bundle),
-                 "--dest", str(external), "--expected-sha256", digest, "--max-bytes", str(LIMIT),
-                 "--confirm", "CONFIRMAR_COPIA_CIFRADA_EXTERNA"])
+            copy = ["python3", "scripts/ops/copy-encrypted-backup.py", "--source", str(bundle),
+                    "--dest", str(external), "--expected-sha256", digest, "--max-bytes", str(LIMIT),
+                    "--confirm", "CONFIRMAR_COPIA_CIFRADA_EXTERNA"]
+            changed = copy.copy()
+            changed[9] = str(LIMIT-1)
+            reject("external_copy", changed)
+            require(not list(external.iterdir()))
+            stage("external_copy", copy)
+            require(len(calls) == 2)
             target = external/("backup-"+digest)
             require({p.name for p in target.iterdir()} == {"backup.tar.gpg", "SHA256SUMS", "COMPLETE"})
             require(read(target/"COMPLETE") == b"encrypted-backup-v1\n"
@@ -124,8 +223,8 @@ def main():
                                       storage/"after.json", PROJECT)
             require(checked["independent_hashes"] == 1 and not checked["restore_verified"])
             require(read(recovered/"database.dump") == expected["database.dump"])
-            print("PASS: real TLS/HTTPS synthetic exports packaged, copied to distinct device, "
-                  "decrypted and recovered byte-for-byte; Storage inventory reverified.")
+            print("PASS: real TLS/HTTPS synthetic exports packaged and copied through reviewed "
+                  "offline stage guard, recovered byte-for-byte; Storage inventory reverified.")
         finally:
             for path in (keys, public):
                 subprocess.run(["gpgconf", "--homedir", str(path), "--kill", "gpg-agent"],
