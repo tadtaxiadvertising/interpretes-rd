@@ -122,6 +122,17 @@ jobs:
         run: python3 scripts/ops/run-reviewed-backup-export-stage.test.py
       - name: Rehearse reviewed export stages with synthetic clients and transport
         run: python3 scripts/ops/run-reviewed-backup-export-stage.integration.test.py
+      - name: Rehearse real Storage HTTPS transport in loopback-only network namespace
+        shell: bash
+        run: |
+          host_ns=$(readlink /proc/self/ns/net)
+          operator=$(id -un)
+          sudo --non-interactive unshare --net -- /bin/bash -eu -c '
+            /usr/sbin/ip link set lo up
+            exec /usr/sbin/runuser -u "$1" -- /usr/bin/env -i \
+              PATH=/usr/bin:/bin CI=true CI_ISOLATED_STORAGE_HTTPS=true \
+              HOST_NETNS="$2" /usr/bin/python3 "$3"
+          ' _ "$operator" "$host_ns" "$GITHUB_WORKSPACE/scripts/ops/export-storage-backup.https.test.py"
       - name: Check outbox restore shell syntax
         run: bash -n scripts/ci/verify-audio-outbox-backup-restore.sh
       - name: Rehearse outbox backup and restore with owners and ACLs
