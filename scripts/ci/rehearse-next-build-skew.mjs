@@ -134,7 +134,7 @@ async function main() {
     };
     const validA = await invoke(servers[0], manifests[0].ids[0]);
     assert.equal(validA.status, 200);
-    assert.match(validA.contentType ?? '', /^text\/x-component\b/);
+    assert.equal((validA.contentType ?? '').split(';')[0].trim(), 'text/x-component');
     assert.ok(validA.body.includes('SYNTHETIC_ACTION_A'));
     const stale = await invoke(servers[1], manifests[0].ids[0]);
     assert.equal(stale.status, 404, 'Expected Next.js 15 unknown-action rejection');
@@ -142,7 +142,7 @@ async function main() {
     assert.ok(!stale.body.includes('SYNTHETIC_ACTION_B'));
     const validB = await invoke(servers[1], manifests[1].ids[0]);
     assert.equal(validB.status, 200);
-    assert.match(validB.contentType ?? '', /^text\/x-component\b/);
+    assert.equal((validB.contentType ?? '').split(';')[0].trim(), 'text/x-component');
     assert.ok(validB.body.includes('SYNTHETIC_ACTION_B'));
 
     stage.name = 'browser-switch';
