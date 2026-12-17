@@ -21,6 +21,7 @@ on:
       - 'scripts/ops/review-backup-capacity*.py'
       - 'scripts/ops/review-backup-plan*.py'
       - 'scripts/ops/review-backup-stage-arguments*.py'
+      - 'scripts/ops/review-backup-export-inputs*.py'
       - 'scripts/ops/run-reviewed-offline-backup-stage*.py'
       - 'prisma/migrations/20261026_roleplay_candidate_active_session_unique/migration.sql'
       - 'scripts/ci/verify-offhost-release-gate.mjs'
@@ -102,6 +103,8 @@ jobs:
         run: python3 scripts/ops/run-reviewed-offline-backup-stage.test.py
       - name: Rehearse reviewed offline stage with synthetic encryption and separate filesystem copy
         run: python3 scripts/ops/run-reviewed-offline-backup-stage.roundtrip.test.py
+      - name: Verify approved export inputs offline without credentials or connections
+        run: python3 scripts/ops/review-backup-export-inputs.test.py
       - name: Check outbox restore shell syntax
         run: bash -n scripts/ci/verify-audio-outbox-backup-restore.sh
       - name: Rehearse outbox backup and restore with owners and ACLs
