@@ -13,6 +13,7 @@ import subprocess
 import sys
 import tarfile
 import tempfile
+from unittest.mock import patch
 
 sys.dont_write_bytecode = True
 HERE = Path(__file__).resolve().parent
@@ -23,7 +24,8 @@ STORAGE_LIMIT = 10240  # matches isolated HTTPS export
 SCRIPTS = ("run-reviewed-offline-backup-stage.py", "review-backup-stage-arguments.py",
            "review-backup-plan.py", "review-backup-capacity.py",
            "review-first-backup-readiness.py", "package-encrypted-backup.sh",
-           "copy-encrypted-backup.py")
+           "copy-encrypted-backup.py", "run-reviewed-backup-export-stage.py",
+           "review-backup-export-inputs.py", "export-storage-backup.py")
 
 
 def require(condition):
@@ -62,18 +64,18 @@ def main():
     require(len({pg, storage, recovered}) == 3
             and pg.parent == storage.parent == recovered.parent
             and {p.name for p in pg.iterdir()} == {"database.dump"}
-            and {p.name for p in storage.iterdir()} == {"storage.tar", "before.json", "after.json"}
+            and not list(storage.iterdir())
             and not list(recovered.iterdir()))
-    expected = {"database.dump": read(pg/"database.dump"),
-                "storage.tar": read(storage/"storage.tar")}
+    expected = {"database.dump": read(pg/"database.dump")}
     require(expected["database.dump"].startswith(b"PGDMP")
-            and len(expected["database.dump"]) <= DATABASE_LIMIT
-            and len(expected["storage.tar"]) == STORAGE_LIMIT)
+            and len(expected["database.dump"]) <= DATABASE_LIMIT)
+    spec = importlib.util.spec_from_file_location("https_fixture", HERE/"export-storage-backup.https.test.py")
+    fixture = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(fixture)
+    fixture.assert_isolated()
     spec = importlib.util.spec_from_file_location("verifier", HERE/"verify-storage-backup.py")
     verifier = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(verifier)
-    report = verifier.verify(storage/"storage.tar", storage/"before.json", storage/"after.json", PROJECT)
-    require(report["independent_hashes"] == 1 and not report["restore_verified"])
     with tempfile.TemporaryDirectory(prefix="chain-", dir=pg.parent) as tmp, \
          tempfile.TemporaryDirectory(prefix="chain-copy-", dir="/dev/shm") as second:
         root, external = Path(tmp), Path(second)
@@ -164,6 +166,67 @@ def main():
             else:
                 raise ValueError("unexpected stage acceptance")
 
+        # Exercise the original Storage exporter over real HTTPS while the
+        # fixture supplies its ephemeral CA and loopback resolution. The
+        # online guard shares the exact same plan, SHA and evidence as offline.
+        spec = importlib.util.spec_from_file_location(
+            "online", scripts/"run-reviewed-backup-export-stage.py")
+        online = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(online)
+        spec = importlib.util.spec_from_file_location(
+            "storage_exporter", scripts/"export-storage-backup.py")
+        exporter = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(exporter)
+        storage_calls = []
+
+        def compare(*args):
+            return online.inputs.stage.verify(*args, review_plan=review_plan)
+
+        def verify_export(*args):
+            return online.inputs.verify(*args, compare=compare)
+
+        def reviewed_export(argv):
+            proposed = ["python3", "scripts/ops/export-storage-backup.py", *argv[1:]]
+            inventory_sha = sha(Path(proposed[7]).read_bytes())
+
+            def storage_child(command, **kwargs):
+                require(command == ["/usr/bin/python3", str(scripts/"export-storage-backup.py"),
+                                    *proposed[2:]])
+                require(kwargs == {"cwd": checkout, "env": env, "check": False})
+                storage_calls.append(command)
+                # Only the test runner is injected; main(), TLS, HTTP, files
+                # and digest checks are the original implementations.
+                with patch.object(sys, "argv", command[1:]):
+                    try:
+                        exporter.main()
+                    except SystemExit as exc:
+                        return subprocess.CompletedProcess(command, exc.code)
+                return subprocess.CompletedProcess(command, 0)
+
+            def invoke(digest):
+                online.run_stage(doc, PROJECT, source_sha, plan_sha, "storage", proposed,
+                                 digest, None, evidence, online.CONFIRM, env=env,
+                                 verify=verify_export, run=storage_child)
+
+            try:
+                invoke("0"*64)
+            except ValueError:
+                require(not storage_calls and not (workspace/"storage.tar").exists())
+            else:
+                raise ValueError("unexpected inventory digest acceptance")
+            invoke(inventory_sha)
+            require(len(storage_calls) == 1)
+
+        fixture.HTTPSRehearsal().exercise_https(reviewed_export=reviewed_export,
+                                              reviewed_dest=workspace, handoff_dir=storage)
+        require(len(storage_calls) == 1)
+        expected["storage.tar"] = read(workspace/"storage.tar")
+        require(len(expected["storage.tar"]) == STORAGE_LIMIT
+                and read(storage/"storage.tar") == expected["storage.tar"])
+        report = verifier.verify(workspace/"storage.tar", storage/"before.json",
+                                 storage/"after.json", PROJECT)
+        require(report["independent_hashes"] == 1 and not report["restore_verified"])
+
         def run(command, input_data=None):
             return subprocess.run(command, input=input_data, env=env, check=True,
                                   stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=90).stdout
@@ -223,8 +286,8 @@ def main():
                                       storage/"after.json", PROJECT)
             require(checked["independent_hashes"] == 1 and not checked["restore_verified"])
             require(read(recovered/"database.dump") == expected["database.dump"])
-            print("PASS: real TLS/HTTPS synthetic exports packaged and copied through reviewed "
-                  "offline stage guard, recovered byte-for-byte; Storage inventory reverified.")
+            print("PASS: real synthetic Storage HTTPS, encryption and copy used one reviewed "
+                  "plan; PostgreSQL TLS dump recovered byte-for-byte and Storage inventory reverified.")
         finally:
             for path in (keys, public):
                 subprocess.run(["gpgconf", "--homedir", str(path), "--kill", "gpg-agent"],

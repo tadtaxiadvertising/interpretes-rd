@@ -80,7 +80,13 @@ class FixtureHandler(BaseHTTPRequestHandler):
 
 class HTTPSRehearsal(unittest.TestCase):
     def test_original_exporter_over_real_tls(self):
+        self.exercise_https()
+
+    def exercise_https(self, reviewed_export=None, reviewed_dest=None, handoff_dir=None):
         assert_isolated()
+        if reviewed_export is not None:
+            self.assertIsNotNone(reviewed_dest)
+            self.assertIsNotNone(handoff_dir)
         old = os.umask(0o077)
         try:
             with tempfile.TemporaryDirectory(prefix="ird-https-") as tmp:
@@ -126,8 +132,15 @@ class HTTPSRehearsal(unittest.TestCase):
                 original_resolve = socket.getaddrinfo
 
                 def exercise(cert, ca, mode, expected, label):
-                    dest = root / label
-                    dest.mkdir(mode=0o700)
+                    if expected and reviewed_export is not None:
+                        dest = Path(reviewed_dest)
+                        self.assertTrue(dest.is_absolute() and dest.resolve(strict=True) == dest)
+                        self.assertEqual(dest.stat().st_uid, os.geteuid())
+                        self.assertEqual(dest.stat().st_mode & 0o777, 0o700)
+                        self.assertFalse(os.path.lexists(dest/"storage.tar"))
+                    else:
+                        dest = root / label
+                        dest.mkdir(mode=0o700)
                     state = {"mode": mode, "requests": [], "bad_headers": 0}
                     server = HTTPServer(("127.0.0.1", 0), FixtureHandler)
                     server.state = state
@@ -160,7 +173,10 @@ class HTTPSRehearsal(unittest.TestCase):
                                                      "SSL_CERT_DIR": str(empty_cas)}), \
                              patch.object(sys, "argv", argv):
                             if expected:
-                                exporter.main()
+                                if reviewed_export is None:
+                                    exporter.main()
+                                else:
+                                    reviewed_export(argv)
                                 archive = dest/"storage.tar"
                                 self.assertEqual(archive.stat().st_size, 10240)
                                 report = verifier.verify(archive, before, after, PROJECT)
@@ -171,7 +187,7 @@ class HTTPSRehearsal(unittest.TestCase):
                                     exporter.main()
                                 self.assertEqual(exc.exception.code, 1)
                                 self.assertEqual(archive.read_bytes(), saved)
-                                handoff = os.environ.get("CI_SYNTHETIC_STORAGE_HANDOFF")
+                                handoff = handoff_dir or os.environ.get("CI_SYNTHETIC_STORAGE_HANDOFF")
                                 if handoff:
                                     # Only a fresh private fixture directory may receive
                                     # the verified archive and independent inventories.
