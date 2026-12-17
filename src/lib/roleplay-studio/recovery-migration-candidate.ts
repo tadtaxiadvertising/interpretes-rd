@@ -8,7 +8,7 @@ export const STUDIO_RECOVERY_CANDIDATE_LOCK = STUDIO_RECOVERY_CANDIDATE_KEY + ':
 export type SourceIdentity = { size: number; fingerprint: string; duration: number };
 type MigrationResult =
   | { status: 'copied' }
-  | { status: 'occupied' | 'legacy-changed' | 'invalid' | 'busy' | 'unsupported' };
+  | { status: 'occupied' | 'legacy-changed' | 'invalid' | 'busy' | 'unsupported' | 'cancelled' };
 type StorageAccess = Pick<Storage, 'getItem' | 'setItem'>;
 
 /** Rebuild portable recovery data from validated fields only. */
@@ -27,13 +27,14 @@ export function normalizeRecoveryCandidate(raw: string, source: SourceIdentity):
  * Explicit import prototype. The caller must obtain consent for the exact
  * reviewed legacy bytes and supply the identity of the reselected recording.
  * No automatic fallback, deletion, overwrite, or synchronization with v1.
- * Only the isolated fixture invokes this; no editor or production wiring.
+ * The editor supplies a live consent/context check for the lock callback.
  */
 export async function importLegacyRecoveryCandidate(
   reviewedLegacy: string,
   source: SourceIdentity,
   locks: LockManager | null = typeof navigator !== 'undefined' ? navigator.locks ?? null : null,
   storage: StorageAccess = localStorage,
+  stillCurrent: () => boolean = () => true,
 ): Promise<MigrationResult> {
   if (!locks) return { status: 'unsupported' };
   let candidate: string;
@@ -44,6 +45,7 @@ export async function importLegacyRecoveryCandidate(
   }
   return locks.request(STUDIO_RECOVERY_CANDIDATE_LOCK, { mode: 'exclusive', ifAvailable: true }, (lock): MigrationResult => {
     if (!lock) return { status: 'busy' };
+    if (!stillCurrent()) return { status: 'cancelled' };
     if (storage.getItem(STUDIO_RECOVERY_CANDIDATE_KEY) !== null) return { status: 'occupied' };
     if (storage.getItem(STUDIO_RECOVERY_KEY) !== reviewedLegacy) return { status: 'legacy-changed' };
     // This imports a reviewed immutable copy, not the "latest" v1 state.

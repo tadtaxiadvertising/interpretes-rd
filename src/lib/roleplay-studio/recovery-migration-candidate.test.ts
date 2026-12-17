@@ -47,6 +47,21 @@ describe('isolated recovery migration candidate',()=>{
     expect(localStorage.getItem(STUDIO_RECOVERY_CANDIDATE_KEY)).toBe('existing');
     expect(localStorage.getItem(STUDIO_RECOVERY_KEY)).toBe(raw);
   });
+  it('does not copy when editor consent expires before the lock callback',async()=>{
+    localStorage.setItem(STUDIO_RECOVERY_KEY,raw);
+    let current=true;
+    const request=vi.fn(async (_name:string,_options:LockOptions,callback:(lock:Lock|null)=>unknown)=>{
+      current=false;
+      return callback({name:STUDIO_RECOVERY_CANDIDATE_LOCK,mode:'exclusive'} as Lock);
+    });
+    const manager={request} as unknown as LockManager;
+    const storage={getItem:vi.fn((key:string)=>localStorage.getItem(key)),setItem:vi.fn()};
+    expect(await importLegacyRecoveryCandidate(raw,source,manager,storage,()=>current)).toEqual({status:'cancelled'});
+    expect(request).toHaveBeenCalledTimes(1);
+    expect(storage.setItem).not.toHaveBeenCalled();
+    expect(localStorage.getItem(STUDIO_RECOVERY_KEY)).toBe(raw);
+    expect(localStorage.getItem(STUDIO_RECOVERY_CANDIDATE_KEY)).toBeNull();
+  });
   it('preserves the original on candidate quota failure',async()=>{
     const storage={getItem:(key:string)=>key===STUDIO_RECOVERY_KEY?raw:null,
       setItem:vi.fn(()=>{throw new DOMException('Synthetic quota failure','QuotaExceededError');})};

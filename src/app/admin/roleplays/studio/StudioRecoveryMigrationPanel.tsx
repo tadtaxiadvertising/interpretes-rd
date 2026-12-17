@@ -26,6 +26,7 @@ export default function StudioRecoveryMigrationPanel({audio,duration,disabled,ca
   const [busy,setBusy]=useState(false);
   const [comparison,setComparison]=useState<ReturnType<typeof compareStudioRecoveryCopies>|null>(null);
   const comparisonEpoch=useRef(0);
+  const consentEpoch=useRef(0);
   const [status,setStatus]=useState('');
   const inFlight=useRef(false);
   const mounted=useRef(false);
@@ -40,31 +41,36 @@ export default function StudioRecoveryMigrationPanel({audio,duration,disabled,ca
   useEffect(refresh,[refresh,candidateAvailable]);
   useEffect(()=>{
     comparisonEpoch.current+=1;
+    consentEpoch.current+=1;
     setComparison(null);
+    setReview(null);
   },[audio,duration,disabled,candidateAvailable]);
   useEffect(()=>{
     mounted.current=true;
     const changed=(event:StorageEvent)=>{
       if(event.key!==null && event.key!==STUDIO_RECOVERY_KEY && event.key!==STUDIO_RECOVERY_CANDIDATE_KEY)return;
       comparisonEpoch.current+=1;
+      consentEpoch.current+=1;
       setComparison(null);
+      setReview(null);
       refresh();
     };
-    const onPageHide=()=>{comparisonEpoch.current+=1;setComparison(null);};
+    const onPageHide=()=>{comparisonEpoch.current+=1;consentEpoch.current+=1;setComparison(null);setReview(null);};
     window.addEventListener('pagehide',onPageHide);
     window.addEventListener('storage',changed);
-    return ()=>{mounted.current=false;comparisonEpoch.current+=1;window.removeEventListener('storage',changed);window.removeEventListener('pagehide',onPageHide);};
+    return ()=>{mounted.current=false;comparisonEpoch.current+=1;consentEpoch.current+=1;window.removeEventListener('storage',changed);window.removeEventListener('pagehide',onPageHide);};
   },[refresh]);
   const validReview=review && review.audio===audio && review.duration===duration ? review:null;
   const inspect=async()=>{
     if(!audio || !duration || disabled || inFlight.current)return;
+    const epoch=consentEpoch.current;
     inFlight.current=true;setBusy(true);setReview(null);setStatus('Verificando la grabación con el respaldo anterior…');
     try {
       const raw=localStorage.getItem(STUDIO_RECOVERY_KEY);
       if(!raw)throw new Error('missing');
       const fingerprint=await fingerprintLocalMedia(audio);
       if(!mounted.current)return;
-      if(current.current.audio!==audio || current.current.duration!==duration || current.current.disabled){
+      if(epoch!==consentEpoch.current || current.current.audio!==audio || current.current.duration!==duration || current.current.disabled){
         setStatus('La grabación o el estado del editor cambió. Revisa de nuevo.');return;
       }
       if(localStorage.getItem(STUDIO_RECOVERY_KEY)!==raw) {
@@ -104,18 +110,25 @@ export default function StudioRecoveryMigrationPanel({audio,duration,disabled,ca
     if(!window.confirm('¿Copiar el respaldo anterior revisado al almacenamiento protegido? Se conservarán el original y el proyecto abierto. No se sincronizarán las dos copias.'))return;
     inFlight.current=true;setBusy(true);
     const reviewed=validReview;
+    const epoch=consentEpoch.current;
+    const stillCurrent=()=>mounted.current&&epoch===consentEpoch.current&&
+      current.current.audio===reviewed.audio&&current.current.duration===reviewed.duration&&!current.current.disabled;
     try {
-      const result=await importLegacyRecoveryCandidate(reviewed.raw,{size:reviewed.audio.size,fingerprint:reviewed.fingerprint,duration:reviewed.duration});
+      const result=await importLegacyRecoveryCandidate(reviewed.raw,
+        {size:reviewed.audio.size,fingerprint:reviewed.fingerprint,duration:reviewed.duration},
+        undefined,undefined,stillCurrent);
       if(!mounted.current)return;
+      if(!stillCurrent()){setReview(null);return;}
       const messages={copied:'Copia creada. Para abrirla, usa «Recuperar respaldo local». El respaldo anterior se conserva.',
         occupied:'Ya existe un respaldo protegido. No se ha sobrescrito.',
         'legacy-changed':'El respaldo anterior cambió. Revisa de nuevo.',
         invalid:'La copia no es compatible con la grabación.',
         busy:'Otra pestaña utiliza el almacenamiento protegido. Inténtalo de nuevo.',
-        unsupported:'El navegador no admite la reserva exclusiva. No se ha copiado nada.'};
+        unsupported:'El navegador no admite la reserva exclusiva. No se ha copiado nada.',
+        cancelled:'El estado del editor cambió. No se ha copiado nada.'};
       setStatus(messages[result.status]);
       if(result.status==='copied'){setReview(null);onCopied();}
-      else if(result.status==='legacy-changed'||result.status==='invalid'||result.status==='occupied')setReview(null);
+      else if(result.status==='legacy-changed'||result.status==='invalid'||result.status==='occupied'||result.status==='cancelled')setReview(null);
     } catch {if(mounted.current)setStatus('No se pudo copiar el respaldo. Se conserva el original; comprueba el almacenamiento disponible.');}
     finally {inFlight.current=false;if(mounted.current){setBusy(false);refresh();}}
   };
