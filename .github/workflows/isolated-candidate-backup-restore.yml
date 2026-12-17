@@ -157,9 +157,8 @@ jobs:
             /usr/sbin/ip link set lo up
             exec /usr/sbin/runuser -u "$1" -- /usr/bin/env -i \
               PATH=/usr/bin:/bin CI=true CI_ISOLATED_STORAGE_HTTPS=true \
-              HOST_NETNS="$2" CI_SYNTHETIC_STORAGE_HANDOFF="$4" /usr/bin/python3 "$3"
-          ' _ "$(id -un)" "$host_ns" "$GITHUB_WORKSPACE/scripts/ops/export-storage-backup.https.test.py" "$work/storage"
-          CI_SYNTHETIC_CHAIN=true python3 scripts/ops/backup-full-chain.test.py "$work/pg" "$work/storage" "$work/recovered"
+              HOST_NETNS="$2" CI_SYNTHETIC_CHAIN=true /usr/bin/python3 "$3" "$4" "$5" "$6"
+          ' _ "$(id -un)" "$host_ns" "$GITHUB_WORKSPACE/scripts/ops/backup-full-chain.test.py" "$work/pg" "$work/storage" "$work/recovered"
           bash -n scripts/ci/verify-recovered-backup-chain.sh
           docker run --rm --pull=never --platform linux/amd64 --network none -i \
             --entrypoint bash -e CI=true -e CI_SYNTHETIC_CHAIN_RESTORE=true \
