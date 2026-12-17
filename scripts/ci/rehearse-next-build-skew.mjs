@@ -63,7 +63,7 @@ async function main() {
       writeFileSync(join(dir, 'app/layout.jsx'), "import VersionGuard from './VersionGuard';\nexport default function Layout({ children }) { return <html lang=\"es\"><body><VersionGuard />{children}</body></html>; }\n");
       // Deliberately remove the action module from the next revision.
       // This is synthetic and never writes data.
-      writeFileSync(join(dir, 'app/action-' + name + '.js'), "'use server';\nexport async function run() {}\n");
+      writeFileSync(join(dir, 'app/action-' + name + '.js'), "'use server';\nexport async function run() { return 'SYNTHETIC_ACTION_" + name.toUpperCase() + "'; }\n");
       writeFileSync(join(dir, 'app/page.jsx'), "import { run } from './action-" + name + "';\nexport default function Page() { return <form action={run}><label>Borrador <input name=\"draft\" /></label><button type=\"submit\">Enviar prueba</button></form>; }\n");
       const build = spawnSync(process.execPath, [join(root, 'scripts/ci/build-next.mjs')], {
         cwd: dir, env, stdio: 'inherit', timeout: 180_000,
@@ -71,7 +71,7 @@ async function main() {
       assert.equal(build.status, 0, 'Synthetic Next build failed');
       const manifest = JSON.parse(readFileSync(join(dir, '.next/server/server-reference-manifest.json'), 'utf8'));
       const ids = [...Object.keys(manifest.node ?? {}), ...Object.keys(manifest.edge ?? {})];
-      assert.ok(ids.length > 0, 'Synthetic action must be included');
+      assert.equal(ids.length, 1, 'Fixture must contain exactly one action');
       const check = inspectManifest(manifest, ids[0]);
       assert.equal(check.requestedActionPresent, true);
       assert.equal(check.encryptionKeyPresent, true);
@@ -109,6 +109,41 @@ async function main() {
       servers.push({ port, token });
     }
     assert.notEqual(servers[0].token, servers[1].token, 'Independent build tokens must differ');
+
+    stage.name = 'action-http-contract';
+    // Test the actual Next action transport against our two synthetic local
+    // servers only. No action IDs, bodies or keys are included in the report.
+    const invoke = async (server, id) => {
+      const origin = 'http://127.0.0.1:' + server.port;
+      const response = await fetch(origin + '/', {
+        method: 'POST',
+        headers: {
+          'next-action': id, origin, accept: 'text/x-component',
+          'content-type': 'text/plain;charset=UTF-8',
+        },
+        body: '[]',
+        redirect: 'error',
+        signal: AbortSignal.timeout(10_000),
+      });
+      return {
+        status: response.status,
+        notFound: response.headers.get('x-nextjs-action-not-found'),
+        contentType: response.headers.get('content-type'),
+        body: await response.text(),
+      };
+    };
+    const validA = await invoke(servers[0], manifests[0].ids[0]);
+    assert.equal(validA.status, 200);
+    assert.equal((validA.contentType ?? '').split(';')[0].trim(), 'text/x-component');
+    assert.ok(validA.body.includes('SYNTHETIC_ACTION_A'));
+    const stale = await invoke(servers[1], manifests[0].ids[0]);
+    assert.equal(stale.status, 404, 'Expected Next.js 15 unknown-action rejection');
+    assert.equal(stale.notFound, '1');
+    assert.ok(!stale.body.includes('SYNTHETIC_ACTION_B'));
+    const validB = await invoke(servers[1], manifests[1].ids[0]);
+    assert.equal(validB.status, 200);
+    assert.equal((validB.contentType ?? '').split(';')[0].trim(), 'text/x-component');
+    assert.ok(validB.body.includes('SYNTHETIC_ACTION_B'));
 
     stage.name = 'browser-switch';
     let active = servers[0].port;
@@ -152,7 +187,7 @@ async function main() {
     await expect(draft).toHaveValue('Borrador sintético intacto');
     assert.equal(actionPosts, 0);
     assert.equal(navigations, 0);
-    console.log(JSON.stringify({ independentNextBuilds: 2, removedActionAbsent: true, runtimeTokensDiffer: true, staleBrowserNotified: true, draftPreserved: true, reloadVetoHonored: true, actionPosts, navigations }));
+    console.log(JSON.stringify({ independentNextBuilds: 2, removedActionAbsent: true, validActionsAccepted: true, staleActionRejected: true, staleActionStatus: stale.status, runtimeTokensDiffer: true, staleBrowserNotified: true, draftPreserved: true, reloadVetoHonored: true, actionPosts, navigations }));
   } catch {
     // Avoid emitting action IDs, manifest keys or arbitrary runtime details.
     console.error('Isolated build-skew rehearsal failed at stage: ' + stage.name);
