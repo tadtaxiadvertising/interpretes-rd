@@ -141,24 +141,18 @@ jobs:
           set -euo pipefail
           umask 077
           work=$(mktemp -d)
-          trap 'rm -rf -- "$work"' EXIT
+          external=$(mktemp -d /dev/shm/ird-chain.XXXXXXXX)
+          trap 'rm -rf -- "$work" "$external"' EXIT
           mkdir -m 700 "$work/pg" "$work/storage" "$work/recovered"
           image='public.ecr.aws/docker/library/postgres@sha256:a58e0deb74f7f4e9241cabc21dc18b9ba9d1e6d311fe099edbfd52fc8692c811'
-          docker run --rm --pull=never --platform linux/amd64 --network none -i \
-            --add-host db.aaaaaaaaaaaaaaaaaaaa.supabase.co:127.0.0.1 \
-            --add-host wrong-host.example.invalid:127.0.0.1 \
-            --entrypoint bash -e CI=true -e CI_ISOLATED_EXPORT_TLS=true \
-            -e CI_SYNTHETIC_HANDOFF=true -e HANDOFF_UID="$(id -u)" -e HANDOFF_GID="$(id -g)" \
-            --mount "type=bind,source=$GITHUB_WORKSPACE/scripts/ops/export-postgres-backup.sh,target=/export-postgres-backup.sh,readonly" \
-            --mount "type=bind,source=$work/pg,target=/synthetic-handoff" \
-            "$image" -s < scripts/ci/verify-postgres-export-tls-isolated.sh
+          CI_SYNTHETIC_CHAIN=true python3 scripts/ops/backup-full-chain.test.py prepare-postgres "$work/pg" "$work/storage" "$work/recovered" "$external"
           host_ns=$(readlink /proc/self/ns/net)
           sudo --non-interactive unshare --net -- /bin/bash -eu -c '
             /usr/sbin/ip link set lo up
             exec /usr/sbin/runuser -u "$1" -- /usr/bin/env -i \
               PATH=/usr/bin:/bin CI=true CI_ISOLATED_STORAGE_HTTPS=true \
-              HOST_NETNS="$2" CI_SYNTHETIC_CHAIN=true /usr/bin/python3 "$3" "$4" "$5" "$6"
-          ' _ "$(id -un)" "$host_ns" "$GITHUB_WORKSPACE/scripts/ops/backup-full-chain.test.py" "$work/pg" "$work/storage" "$work/recovered"
+              HOST_NETNS="$2" CI_SYNTHETIC_CHAIN=true /usr/bin/python3 "$3" recover "$4" "$5" "$6" "$7"
+          ' _ "$(id -un)" "$host_ns" "$GITHUB_WORKSPACE/scripts/ops/backup-full-chain.test.py" "$work/pg" "$work/storage" "$work/recovered" "$external"
           bash -n scripts/ci/verify-recovered-backup-chain.sh
           docker run --rm --pull=never --platform linux/amd64 --network none -i \
             --entrypoint bash -e CI=true -e CI_SYNTHETIC_CHAIN_RESTORE=true \
