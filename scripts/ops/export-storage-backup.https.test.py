@@ -171,6 +171,20 @@ class HTTPSRehearsal(unittest.TestCase):
                                     exporter.main()
                                 self.assertEqual(exc.exception.code, 1)
                                 self.assertEqual(archive.read_bytes(), saved)
+                                handoff = os.environ.get("CI_SYNTHETIC_STORAGE_HANDOFF")
+                                if handoff:
+                                    # Only a fresh private fixture directory may receive
+                                    # the verified archive and independent inventories.
+                                    out = Path(handoff)
+                                    self.assertTrue(out.is_absolute() and out.resolve(strict=True) == out)
+                                    self.assertEqual(out.stat().st_uid, os.geteuid())
+                                    self.assertEqual(out.stat().st_mode & 0o777, 0o700)
+                                    self.assertEqual(list(out.iterdir()), [])
+                                    for name, data in (("storage.tar", saved),
+                                                       ("before.json", before.read_bytes()),
+                                                       ("after.json", after.read_bytes())):
+                                        with (out/name).open("xb") as stream:
+                                            stream.write(data)
                             else:
                                 with self.assertRaises(SystemExit) as exc:
                                     exporter.main()
