@@ -13,6 +13,8 @@ on:
       - 'scripts/ci/verify-audio-outbox-backup-restore.sh'
       - 'scripts/ops/verify-storage-backup*.py'
       - 'scripts/ops/backup-roundtrip.test.py'
+      - 'scripts/ops/backup-full-chain.test.py'
+      - 'scripts/ci/verify-recovered-backup-chain.sh'
       - 'scripts/ops/copy-encrypted-backup*.py'
       - 'scripts/ops/plan-backup-retention*.py'
       - 'scripts/ops/review-backup-catalog*.py'
@@ -133,6 +135,36 @@ jobs:
               PATH=/usr/bin:/bin CI=true CI_ISOLATED_STORAGE_HTTPS=true \
               HOST_NETNS="$2" /usr/bin/python3 "$3"
           ' _ "$operator" "$host_ns" "$GITHUB_WORKSPACE/scripts/ops/export-storage-backup.https.test.py"
+      - name: Rehearse four-stage recovery using real synthetic exports
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          work=$(mktemp -d)
+          trap 'rm -rf -- "$work"' EXIT
+          mkdir -m 700 "$work/pg" "$work/storage" "$work/recovered"
+          image='public.ecr.aws/docker/library/postgres@sha256:a58e0deb74f7f4e9241cabc21dc18b9ba9d1e6d311fe099edbfd52fc8692c811'
+          docker run --rm --pull=never --platform linux/amd64 --network none -i \
+            --add-host db.aaaaaaaaaaaaaaaaaaaa.supabase.co:127.0.0.1 \
+            --add-host wrong-host.example.invalid:127.0.0.1 \
+            --entrypoint bash -e CI=true -e CI_ISOLATED_EXPORT_TLS=true \
+            -e CI_SYNTHETIC_HANDOFF=true -e HANDOFF_UID="$(id -u)" -e HANDOFF_GID="$(id -g)" \
+            --mount "type=bind,source=$GITHUB_WORKSPACE/scripts/ops/export-postgres-backup.sh,target=/export-postgres-backup.sh,readonly" \
+            --mount "type=bind,source=$work/pg,target=/synthetic-handoff" \
+            "$image" -s < scripts/ci/verify-postgres-export-tls-isolated.sh
+          host_ns=$(readlink /proc/self/ns/net)
+          sudo --non-interactive unshare --net -- /bin/bash -eu -c '
+            /usr/sbin/ip link set lo up
+            exec /usr/sbin/runuser -u "$1" -- /usr/bin/env -i \
+              PATH=/usr/bin:/bin CI=true CI_ISOLATED_STORAGE_HTTPS=true \
+              HOST_NETNS="$2" CI_SYNTHETIC_STORAGE_HANDOFF="$4" /usr/bin/python3 "$3"
+          ' _ "$(id -un)" "$host_ns" "$GITHUB_WORKSPACE/scripts/ops/export-storage-backup.https.test.py" "$work/storage"
+          CI_SYNTHETIC_CHAIN=true python3 scripts/ops/backup-full-chain.test.py "$work/pg" "$work/storage" "$work/recovered"
+          bash -n scripts/ci/verify-recovered-backup-chain.sh
+          docker run --rm --pull=never --platform linux/amd64 --network none -i \
+            --entrypoint bash -e CI=true -e CI_SYNTHETIC_CHAIN_RESTORE=true \
+            --mount "type=bind,source=$work/recovered/database.dump,target=/recovered.dump,readonly" \
+            "$image" -s < scripts/ci/verify-recovered-backup-chain.sh
       - name: Check outbox restore shell syntax
         run: bash -n scripts/ci/verify-audio-outbox-backup-restore.sh
       - name: Rehearse outbox backup and restore with owners and ACLs

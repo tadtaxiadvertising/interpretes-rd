@@ -147,4 +147,13 @@ snapshot() {
 [[ "$(snapshot postgres)" == "$(snapshot ci_tls_restored)" ]]
 [[ "$(admin -d postgres -Atc 'SELECT count(*) FROM ci_fixture.records')" == 2 ]]
 [[ "$(admin -d ci_tls_restored -Atc 'SELECT count(*) FROM ci_fixture.records')" == 2 ]]
+# Optional synthetic handoff to the full-chain CI step. Only the verified
+# dump, never server data, credentials or CA keys, leaves the container.
+if [[ "${CI_SYNTHETIC_HANDOFF:-}" == true ]]; then
+  [[ -d /synthetic-handoff && ! -L /synthetic-handoff ]] || exit 78
+  [[ "${HANDOFF_UID:-}" =~ ^[1-9][0-9]{0,9}$ && "${HANDOFF_GID:-}" =~ ^[1-9][0-9]{0,9}$ ]] || exit 78
+  [[ -z "$(find /synthetic-handoff -mindepth 1 -print -quit)" ]] || exit 78
+  install -m 600 -o "$HANDOFF_UID" -g "$HANDOFF_GID" -- "$archive" /synthetic-handoff/database.dump
+  [[ "$(sha256sum /synthetic-handoff/database.dump | cut -d ' ' -f 1)" == "$digest" ]]
+fi
 printf '%s\n' 'PASS: isolated PostgreSQL 16 TLS verify-full, reader permissions, wrong CA/host rejection, byte cap, no overwrite, real dump and transactional restore with rows, owner, constraints and ACL comparison.'
