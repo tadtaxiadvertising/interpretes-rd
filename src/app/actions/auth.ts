@@ -400,8 +400,9 @@ export async function logout() {
 }
 
 export async function requestPasswordReset(formData: FormData) {
-  const email = ((formData.get('email') as string) || '').toLowerCase().trim();
-  if (!email) return { success: false, error: 'Email is required' };
+  const parsed = z.string().trim().toLowerCase().email().max(254).safeParse(formData.get('email'));
+  if (!parsed.success) return { success: false, error: 'Introduce un correo electrónico válido.' };
+  const email = parsed.data;
 
   try {
     // Use a configured origin only. Do not construct password-recovery URLs
