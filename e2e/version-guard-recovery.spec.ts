@@ -39,7 +39,10 @@ test('a simulated new build preserves a pending form and respects a reload veto'
   await page.goto('/postular');
   const initial = await firstCheck;
   expect(initial.headers()['x-app-build-token']).toBe(local);
-  await initial.finished();
+  expect(initial.ok()).toBe(true);
+  // VersionGuard only consumes response headers. Do not await the body:
+  // Chromium may leave a routed fetch unfinished when its body is unread.
+  // The focus polling below waits for an observable subsequent request.
 
   const draft = page.getByRole('textbox', { name: 'Nombre completo', exact: true });
   const update = page.getByRole('button', { name: 'Actualizar página', exact: true });
