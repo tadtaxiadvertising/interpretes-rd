@@ -86,6 +86,10 @@ Para Storage usar --stage storage, --expected-input-sha con digest del inventari
 
 Las comprobaciones de bytes no constituyen una instantánea: mantener entradas, checkout y directorios quiescentes bajo control exclusivo hasta terminar; no autentican permisos, TLS remoto, inventario completo ni declaraciones. Los scripts directos siguen disponibles y no están interceptados; las líneas directas de la sección 2 describen los argumentos de la entrada vinculada. No usar esta entrada como autorización. Pruebas de la entrada solo con mocks; antes de un primer uso real se requiere ensayo integrado aislado y aprobación independiente.
 
+### Ensayo de integración de exportadores
+
+CI ejecuta el guard interno con checkout temporal real, revisores reales, clientes PostgreSQL simulados (sin conexión) y transporte HTTP Storage simulado en el proceso de prueba. Comprueba rechazo de digests modificados, publicación de archivos, presupuesto TAR, hash independiente y rechazo de sobrescritura. No ejecuta la CLI operativa desde CI. Los clientes simulados no acreditan TLS libpq, un dump válido ni restauración de PostgreSQL; el transporte simulado no acredita autenticación remota ni cobertura real. Mantener pendiente el ensayo con servidores aislados y la autorización independiente.
+
 ## 2. Secuencia manual, solo después de autorización separada
 
 Las variables indicadas son nombres simbólicos que el operador debe definir localmente; no utilizar valores ficticios contra producción. Revisar el código y los argumentos en el SHA aprobado. No ejecutar toda la secuencia como un script desatendido.
