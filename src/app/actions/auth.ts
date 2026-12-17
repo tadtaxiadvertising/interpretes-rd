@@ -83,22 +83,28 @@ async function syncUserProfileFromAuth(params: {
  * ACTION: User Login
  */
 export async function login(formData: FormData) {
-  const email = ((formData.get('email') as string) || '').toLowerCase().trim();
-  const password = (formData.get('password') as string) || '';
-  const selectedRole = ((formData.get('role') as string) || 'interpreter').toLowerCase() as UserRole;
-  // The selected portal is untrusted client input. Supabase users get admin
-  // privileges only from the protected identity allowlist or an existing
-  // trusted profile; selecting "admin" in the form never elevates a new account.
-  const candidateForLogin = await prisma.recruitmentCandidate.findUnique({
-    where: { email },
-    select: { applications: { select: { status: true }, take: 1, orderBy: { createdAt: 'desc' } } },
-  });
-  const hasActiveApplication = !!candidateForLogin && candidateForLogin.applications[0]?.status !== 'HIRED';
-  const hasHiredApplication = candidateForLogin?.applications[0]?.status === 'HIRED';
-  const requestedRole = resolveUserRoleByEmail(email, hasActiveApplication ? 'candidate' : selectedRole);
-  const effectiveRequestedRole = resolveUserRoleByEmail(email, hasActiveApplication ? 'candidate' : 'interpreter');
-
   try {
+    const emailInput = formData.get('email');
+    const passwordInput = formData.get('password');
+    const roleInput = formData.get('role');
+    // Validate untrusted form fields before any database/provider work.
+    const submitted = AuthSchema.parse({
+      email: typeof emailInput === 'string' ? emailInput.toLowerCase().trim() : emailInput,
+      password: passwordInput,
+      role: typeof roleInput === 'string' ? roleInput.toLowerCase() : roleInput ?? undefined,
+    });
+    const { email, password, role: selectedRole } = submitted;
+    // The selected portal is untrusted client input. Supabase users get admin
+    // privileges only from the protected identity allowlist or an existing
+    // trusted profile; selecting "admin" in the form never elevates a new account.
+    const candidateForLogin = await prisma.recruitmentCandidate.findUnique({
+      where: { email },
+      select: { applications: { select: { status: true }, take: 1, orderBy: { createdAt: 'desc' } } },
+    });
+    const hasActiveApplication = !!candidateForLogin && candidateForLogin.applications[0]?.status !== 'HIRED';
+    const hasHiredApplication = candidateForLogin?.applications[0]?.status === 'HIRED';
+    const requestedRole = resolveUserRoleByEmail(email, hasActiveApplication ? 'candidate' : selectedRole);
+    const effectiveRequestedRole = resolveUserRoleByEmail(email, hasActiveApplication ? 'candidate' : 'interpreter');
     const validated = AuthSchema.parse({ email, password, role: effectiveRequestedRole });
     const supabase = await createClient();
 
