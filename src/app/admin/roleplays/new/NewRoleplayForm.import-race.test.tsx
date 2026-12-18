@@ -275,6 +275,30 @@ describe('Admin roleplay import concurrency', () => {
     expect(fetcher).not.toHaveBeenCalled();
   });
 
+  it('does not accept or consume an old verification after the same token is restaged', async () => {
+    const token='restaged-transfer';
+    const first=new File(['a'.repeat(22)],'roleplay-studio.zip',{type:'application/zip'});
+    const replacement=new File(['b'.repeat(22)],'roleplay-studio.zip',{type:'application/zip'});
+    const audio=new File(['ID3'],'segment-01.mp3',{type:'audio/mpeg'});
+    stageStudioHandoff(token,first);
+    let finish!: (files:File[])=>void;
+    vi.mocked(extractStudioZip).mockImplementationOnce(()=>new Promise(resolve=>{finish=resolve;}));
+    vi.mocked(prepareRoleplayManifestImport).mockResolvedValueOnce([{
+      title:'Paquete antiguo',baseAudioFile:audio,durationLimitSec:120,scriptPrompt:'',sha256:'a'.repeat(64),
+    }]);
+    render(<NewRoleplayForm interpreters={[]} candidates={[]} studioTransfer={token}/>);
+    expect(screen.getByRole('button',{name:'Interrumpir verificación'})).toBeTruthy();
+    const originalId=screen.getByTestId('draft-scenario').getAttribute('data-draft-id');
+    clearStudioHandoff(token);
+    stageStudioHandoff(token,replacement);
+    await act(async()=>{finish([audio]);});
+    expect(screen.getByText(/El paquete temporal caducó o cambió durante la verificación/)).toBeTruthy();
+    expect(screen.queryByText('Paquete antiguo')).toBeNull();
+    expect(screen.getByTestId('draft-scenario').getAttribute('data-draft-id')).toBe(originalId);
+    expect(peekStudioHandoff(token)).toBe(replacement);
+    expect(URL.revokeObjectURL).toHaveBeenCalledWith('blob:validated-mp3');
+  });
+
   it('imports local WAV cuts without a ZIP reader or automatic publication', async () => {
     const manifest = new File(['{}'], 'manifest.json', { type: 'application/json' });
     const audio = new File(['x'.repeat(48)], 'segment-01.wav', { type: 'audio/wav' });
