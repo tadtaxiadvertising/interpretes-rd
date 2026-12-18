@@ -8,6 +8,7 @@ import { themeBootstrapScript } from "@/lib/theme-bootstrap";
 export const metadata: Metadata = {
   metadataBase: new URL("https://interpretes.rd.ibusiness.com.do"),
   robots: { index: false, follow: false },
+  other: { google: "notranslate" },
   title: "Intérpretes RD | Plataforma de gestión y oportunidades",
   description:
     "Conoce Intérpretes RD: una plataforma para postulación de candidatos, seguimiento profesional y gestión operativa de intérpretes.",
@@ -35,7 +36,7 @@ export default function RootLayout({
   children: React.ReactNode;
 }>) {
   return (
-    <html lang="es" suppressHydrationWarning>
+    <html lang="es" translate="no" suppressHydrationWarning>
       <head>
         <script dangerouslySetInnerHTML={{ __html: themeBootstrapScript }} />
       </head>
