@@ -114,6 +114,7 @@ async function awaitPublication<T>(operation: Promise<T>, signal?: AbortSignal):
 export default function NewRoleplayForm({ interpreters, candidates, initialCandidateId, librarySource, libraryReturnHref = '/admin/roleplays/library', openingAssignmentEnabled = false, directUploadEnabled = false, creationRecoveryEnabled = false, receiptRecoveryEnabled = creationRecoveryEnabled, studioTransfer, preferGuidedStudioTransfer = false, editorialTopicsEnabled = false, customGroupPublicationEnabled = false }: NewRoleplayFormProps) {
   const [participantType, setParticipantType] = useState<'interpreter' | 'candidate' | 'all-active-interpreters' | 'all-candidates' | CustomRoleplayRecipientType>(initialCandidateId ? 'candidate' : 'interpreter');
   const [selectedParticipantId, setSelectedParticipantId] = useState<string>(initialCandidateId ? String(initialCandidateId) : '');
+  const [existingSession, setExistingSession] = useState<{ id: string; recipient: string } | null>(null);
   const [participantSearch, setParticipantSearch] = useState('');
   const [assignmentGuided, setAssignmentGuided] = useState<boolean | null>(null);
   const [assignmentStage, setAssignmentStage] = useState<'recipient' | 'package' | 'review'>('recipient');
@@ -362,6 +363,8 @@ export default function NewRoleplayForm({ interpreters, candidates, initialCandi
     ? [selectedParticipant, ...matchingParticipants] : matchingParticipants;
   const singleSearchMatch = search && matchingParticipants.length === 1 ? matchingParticipants[0] : undefined;
   const selectParticipant = (id: string) => {
+    if (createPending.current || isCreating || directLocked || keyedStatus !== null || submissionUncertain) return;
+    setExistingSession(null);
     setSelectedParticipantId(id);
     setError(null);
   };
@@ -394,11 +397,11 @@ export default function NewRoleplayForm({ interpreters, candidates, initialCandi
     scenarios.filter(scenario => scenario.durationLimitSec === 0).length;
 
   const changeParticipantType = (nextType: typeof participantType) => {
-    if (nextType === participantType || createPending.current || isCreating || directLocked || keyedStatus !== null) return;
-    if ((isCustomGroup || isCustomRoleplayRecipientType(nextType)) && submissionUncertain) return;
-    setVerifiedGroup(null);
-    setParticipantType(nextType);
-    setSelectedParticipantId('');
+      if (nextType === participantType || createPending.current || isCreating || directLocked || keyedStatus !== null || submissionUncertain) return;
+      setVerifiedGroup(null);
+      setExistingSession(null);
+      setParticipantType(nextType);
+      setSelectedParticipantId('');
     setParticipantSearch('');
     setEligibility(null);
     setEligibilityLoading(false);
@@ -835,6 +838,7 @@ export default function NewRoleplayForm({ interpreters, candidates, initialCandi
     createPending.current = true;
 
     setIsCreating(true);
+    setExistingSession(null);
     setError(null);
     // Preserve an earlier uncertain result until a successful creation.
     // A later rejection does not establish that the previous request rolled back.
@@ -927,6 +931,8 @@ export default function NewRoleplayForm({ interpreters, candidates, initialCandi
       const data = raw as {
         success: boolean;
         error?: unknown;
+        sessionId?: unknown;
+        status?: unknown;
         data?: {
           bulk?: boolean;
           createdCount?: number;
@@ -945,6 +951,18 @@ export default function NewRoleplayForm({ interpreters, candidates, initialCandi
         if (res.ok === true) {
           setSubmissionUncertain(true);
           throw new Error(unknownResultMessage);
+        }
+        // Catálogo canónico de estados bloqueantes (ver
+        // src/lib/roleplay-assignment-ownership.ts). Evita presentar un enlace
+        // ante un 409 cuyo estado no sea un estado de sesión conocido.
+        if (res.status === 409 && participantType === 'candidate' &&
+            !keyedAttempt.current && !submissionUncertain &&
+            isConfirmedRoleplaySessionId(data.sessionId) &&
+            typeof data.status === 'string' &&
+            ['DRAFT', 'INVITED', 'STARTED', 'IN_PROGRESS', 'SUBMITTED', 'UNDER_REVIEW', 'EVALUATED', 'PASSED', 'FAILED'].includes(data.status)) {
+          setExistingSession({ id: data.sessionId, recipient: selectedParticipantId });
+          setError(`El candidato ya tiene una sesión de roleplay existente (estado ${data.status}). Consulta la sesión antes de crear otra.`);
+          return;
         }
         throw new Error(typeof data.error === 'string' && data.error.trim()
           ? data.error : 'El servidor rechazó la creación del roleplay.');
@@ -1273,6 +1291,7 @@ export default function NewRoleplayForm({ interpreters, candidates, initialCandi
           </label>
           <select
             id="roleplay-participant-select"
+            disabled={isCreating || directLocked || keyedStatus !== null || submissionUncertain}
             value={selectedParticipantId}
             onChange={(event) => selectParticipant(event.currentTarget.value)}
             className="w-full rounded-xl border border-[var(--theme-control-border)] bg-[var(--theme-control-bg)] px-4 py-3 text-[var(--theme-control-text)] focus:border-[var(--theme-focus)]"
@@ -1288,7 +1307,7 @@ export default function NewRoleplayForm({ interpreters, candidates, initialCandi
             })}
           </select>
           {singleSearchMatch && String(singleSearchMatch.id) !== selectedParticipantId && (
-            <button type="button" onClick={() => selectParticipant(String(singleSearchMatch.id))}
+            <button type="button" disabled={isCreating || directLocked || keyedStatus !== null || submissionUncertain} onClick={() => selectParticipant(String(singleSearchMatch.id))}
               className="theme-action-secondary inline-flex min-h-11 w-full items-center justify-center rounded-xl px-4 py-2 text-sm font-semibold sm:w-auto">
               Seleccionar a {singleSearchMatch.name}
             </button>
@@ -1300,7 +1319,7 @@ export default function NewRoleplayForm({ interpreters, candidates, initialCandi
                 <p className="break-words text-sm font-semibold text-[var(--foreground)]">{selectedParticipant.name}</p>
                 <p className="break-words text-xs text-[var(--text-secondary)]">{selectedParticipant.email || selectedParticipant.externalId || selectedParticipant.emailCorporativo || 'Sin identificador adicional'}{selectedParticipant.status ? ' · ' + selectedParticipant.status : ''}</p>
               </div>
-              <button type="button" onClick={() => selectParticipant('')} className="theme-action-secondary min-h-11 rounded-lg px-3 py-2 text-sm font-semibold">Quitar selección</button>
+              <button type="button" disabled={isCreating || directLocked || keyedStatus !== null || submissionUncertain} onClick={() => selectParticipant('')} className="theme-action-secondary min-h-11 rounded-lg px-3 py-2 text-sm font-semibold">Quitar selección</button>
             </div>
           )}
           {participantType === 'candidate' && selectedParticipant && (
@@ -1676,7 +1695,12 @@ export default function NewRoleplayForm({ interpreters, candidates, initialCandi
       {error && (
         <div className="p-4 bg-red-500/10 border border-red-500/20 rounded-xl text-[var(--theme-danger)] flex items-center gap-3">
           <AlertCircle />
-          <span>{error}</span>
+          <div>
+            <span role="alert">{error}</span>
+            {existingSession && participantType === 'candidate' && existingSession.recipient === selectedParticipantId && (
+              <Link href={`/admin/roleplays/${encodeURIComponent(existingSession.id)}`} target="_blank" rel="noopener noreferrer" prefetch={false} className="mt-2 block underline">Consultar la sesión existente (nueva pestaña)</Link>
+            )}
+          </div>
         </div>
       )}
       {keyedStatus !== null && (
