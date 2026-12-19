@@ -41,7 +41,10 @@ export async function waitForRoleplayWorkerPoll(
     await delay(ms, undefined, { signal: shutdownSignal });
   } catch (error) {
     // A normal shutdown cancels only the timer and is not a queue error.
-    if (shutdownSignal.aborted && error instanceof Error && error.name === 'AbortError') return;
+    // DOMException is not an Error subclass in Node, so compare the name.
+    if (shutdownSignal.aborted && (error as { name?: string } | null)?.name === 'AbortError') {
+      return;
+    }
     throw error;
   }
 }
