@@ -49,6 +49,8 @@ export async function readBoundedMultipartFormData(
     }, idleTimeoutMs);
   };
 
+  let internalRequest: Request | null = null;
+
   try {
     const limitedStream = request.body.pipeThrough(
       new TransformStream<Uint8Array, Uint8Array>({
@@ -80,7 +82,7 @@ export async function readBoundedMultipartFormData(
     const contentType = request.headers.get('content-type');
     if (contentType) headers.set('content-type', contentType);
 
-    const internalRequest = new Request(request.url, {
+    internalRequest = new Request(request.url, {
       method: 'POST',
       headers,
       body: limitedStream,
@@ -95,5 +97,10 @@ export async function readBoundedMultipartFormData(
     throw error;
   } finally {
     clearIdleTimer();
+    // Best-effort cleanup: the bodies are not used after parsing or an error,
+    // and cancel() can already be settled by the runtime. A fully consumed
+    // ReadableStream is closed; cancel() on a closed stream throws in Undici.
+    await internalRequest?.body?.cancel().catch(() => {});
+    await request.body?.cancel().catch(() => {});
   }
 }
