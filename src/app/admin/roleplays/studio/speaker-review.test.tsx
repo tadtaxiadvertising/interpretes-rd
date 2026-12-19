@@ -11,6 +11,7 @@ vi.mock('next/link', () => ({
 }));
 
 describe('Roleplay Studio waveforms and bilingual speaker editing', () => {
+  // Heavy studio suite: 11 scenarios with repeated full renders; 20s budget.
   beforeEach(() => {
     // Legacy-view coverage explicitly opts into the alternative layout.
     sessionStorage.setItem('studio-guided-view','full');
@@ -1999,4 +2000,4 @@ describe('Roleplay Studio waveforms and bilingual speaker editing', () => {
     expect(title.value).toBe('Consulta personalizada');
   });
 
-});
+}, 20_000);

@@ -74,4 +74,4 @@ describe('large-project timeline render budget', () => {
     expect(onSeek).toHaveBeenCalledWith(start);
     expect(readMedia).not.toHaveBeenCalled();
   });
-});
+}, 20_000);

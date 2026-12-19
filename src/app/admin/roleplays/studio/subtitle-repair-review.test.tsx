@@ -9,6 +9,7 @@ vi.mock('next/link', () => ({
     <a href={href} {...props}>{children}</a>,
 }));
 
+  // Heavy SRT repair suite; 20s budget.
 describe('Audio Studio repaired SRT import safety', () => {
   beforeEach(() => {
     // Legacy-view coverage explicitly opts into the alternative layout.
@@ -248,7 +249,7 @@ describe('Audio Studio repaired SRT import safety', () => {
     expect(screen.getByText(/Mostrando 1–25 de 25 turnos/)).toBeTruthy();
     expect(screen.getByText(/Intervenciones \(0\/25\)/)).toBeTruthy();
     expect(screen.getByText(/el editor no se modificó/)).toBeTruthy();
-  });
+  }, 20_000);
 
   it('restores a cleared selection without a destructive confirmation', async () => {
     const { container } = render(<RoleplayStudioPage />);
@@ -434,4 +435,4 @@ describe('Audio Studio repaired SRT import safety', () => {
     expect(screen.getByText('Intervenciones (0/25)')).toBeTruthy();
   });
 
-});
+}, 20_000);

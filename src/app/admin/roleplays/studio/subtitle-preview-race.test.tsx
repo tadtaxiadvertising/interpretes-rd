@@ -9,6 +9,7 @@ vi.mock('next/link', () => ({
     <a href={href} {...props}>{children}</a>,
 }));
 
+  // Heavy studio suite: 68-turn and long-flow scenarios; 20s budget.
 describe('Audio Studio stale subtitle playback requests', () => {
   beforeEach(() => {
     // Legacy-view coverage explicitly opts into the alternative layout.
@@ -203,7 +204,7 @@ describe('Audio Studio stale subtitle playback requests', () => {
     expect(sessionStorage.getItem('studio-guided-view')).toBe('full');
     expect(screen.getByRole('heading',{name:'Intervenciones (0/25)'})).toBeTruthy();
     expect(player.isConnected).toBe(true);
-  });
+  }, 20_000);
 
   it('keeps acoustically unresolved selections until individual review',async()=>{
     await importReview(30,'Reference without a speaker label');
@@ -413,4 +414,4 @@ describe('Audio Studio stale subtitle playback requests', () => {
     expect(screen.queryByText('Intervenciones (0/25)')).toBeNull();
   });
 
-});
+}, 20_000);

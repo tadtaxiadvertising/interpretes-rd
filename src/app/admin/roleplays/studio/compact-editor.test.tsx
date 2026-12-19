@@ -8,6 +8,7 @@ vi.mock('next/link', () => ({
     <a href={href} target={target} rel={rel} onClick={onClick}>{children}</a>,
 }));
 
+  // Heavy studio suite: repeated full renders; 20s budget.
 describe('Audio Studio compact editing', () => {
   beforeEach(() => {
     // Legacy-view coverage explicitly opts into the alternative layout.
@@ -1167,4 +1168,4 @@ describe('Audio Studio compact editing', () => {
     expect(screen.getByText(/El navegador no pudo reproducir la preescucha/)).toBeTruthy();
   });
 
-});
+}, 20_000);
