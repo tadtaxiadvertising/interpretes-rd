@@ -25,10 +25,13 @@ import { validateAction } from '@/lib/auth/actions';
 import { MultipartBodyIdleTimeoutError, MultipartBodyTooLargeError, readBoundedMultipartFormData } from '@/lib/roleplay-studio/bounded-multipart';
 
 function request(): Request {
-  const form = new FormData();
-  form.append('participantType', 'all-active-interpreters');
+  // The multipart parser is mocked in this file; a plain body keeps the
+  // Request fully buffered. A FormData body would be an async undici stream
+  // that can be closed while the serializer is still enqueueing, producing
+  // an unhandled "ReadableStream is already closed" rejection.
   return new Request('http://localhost/api/admin/roleplays', {
-    method: 'POST', body: form,
+    method: 'POST',
+    body: 'participantType=all-active-interpreters',
   });
 }
 
