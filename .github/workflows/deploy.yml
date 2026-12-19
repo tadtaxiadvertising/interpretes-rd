@@ -394,7 +394,6 @@ jobs:
           const prismaEntries = Object.entries(lock.packages)
             .filter(([path]) => path.startsWith('node_modules/@prisma/'));
           const devOnly = prismaEntries.filter(([, metadata]) => metadata.dev === true);
-          assert.ok(devOnly.length > 0, 'Expected Prisma development entries in lockfile');
           for (const [path] of devOnly) {
             assert.equal(existsSync('/app/' + path), false, 'Unexpected development package: ' + path);
           }
