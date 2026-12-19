@@ -101,16 +101,38 @@ function buildRequest(fields: {
   requiresBilingualOpening?: string;
   checksums?: string;
 }) {
-  const formData = new FormData();
-  if (fields.requiresBilingualOpening !== undefined) formData.append('requiresBilingualOpening', fields.requiresBilingualOpening);
-  if (fields.participantType !== undefined) formData.append('participantType', fields.participantType);
-  if (fields.participantId !== undefined) formData.append('participantId', fields.participantId);
-  if (fields.scenarios !== undefined) formData.append('scenarios', fields.scenarios);
-  if (fields.librarySessionId !== undefined) formData.append('librarySessionId', fields.librarySessionId);
-  if (fields.libraryFingerprint !== undefined) formData.append('libraryFingerprint', fields.libraryFingerprint);
-  for (const a of fields.audios ?? []) formData.append('scenarioAudios', a);
-  if (fields.checksums !== undefined) formData.append('scenarioAudioSha256', fields.checksums);
-  return new Request('http://localhost/api/admin/roleplays', { method: 'POST', body: formData });
+  // Build a buffered multipart string instead of a FormData body. undici
+  // reports an unhandled "ReadableStream is already closed" rejection when a
+  // FormData request body is cancelled/closed by the route/helper in early-exit
+  // paths. The audioFile fixtures are zero-filled, so the file bytes below are
+  // equivalent while keeping the body fully buffered and synchronous.
+  const CRLF = String.fromCharCode(13, 10);
+  const boundary = `----interpretes-${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`;
+  const parts: string[] = [];
+  const pushField = (name: string, value: string) => {
+    parts.push(`--${boundary}${CRLF}Content-Disposition: form-data; name="${name}"${CRLF}${CRLF}${value}${CRLF}`);
+  };
+  const pushFile = (name: string, file: File) => {
+    parts.push(`--${boundary}${CRLF}Content-Disposition: form-data; name="${name}"; filename="${file.name}"${CRLF}Content-Type: ${file.type}${CRLF}${CRLF}`);
+    parts.push(String.fromCharCode(0).repeat(file.size));
+    parts.push(CRLF);
+  };
+
+  if (fields.requiresBilingualOpening !== undefined) pushField('requiresBilingualOpening', fields.requiresBilingualOpening);
+  if (fields.participantType !== undefined) pushField('participantType', fields.participantType);
+  if (fields.participantId !== undefined) pushField('participantId', fields.participantId);
+  if (fields.scenarios !== undefined) pushField('scenarios', fields.scenarios);
+  if (fields.librarySessionId !== undefined) pushField('librarySessionId', fields.librarySessionId);
+  if (fields.libraryFingerprint !== undefined) pushField('libraryFingerprint', fields.libraryFingerprint);
+  for (const a of fields.audios ?? []) pushFile('scenarioAudios', a);
+  if (fields.checksums !== undefined) pushField('scenarioAudioSha256', fields.checksums);
+  parts.push(`--${boundary}--${CRLF}`);
+
+  return new Request('http://localhost/api/admin/roleplays', {
+    method: 'POST',
+    headers: { 'content-type': `multipart/form-data; boundary=${boundary}` },
+    body: parts.join(''),
+  });
 }
 
 const oneScenario = JSON.stringify([{ title: 'Escenario 1', durationLimitSec: 0, scriptPrompt: 'Saluda' }]);
