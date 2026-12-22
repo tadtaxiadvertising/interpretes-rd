@@ -109,7 +109,7 @@ describe('Roleplay admin: conflicto HTTP 409 individual de candidato', () => {
 
   it('no muestra enlace para un conflicto de intérprete aunque el payload sea válido', async () => {
     vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
-      if (String(input) === '/api/admin/roleplays') return conflictResponse('intérprete-session_1', 'EVALUATED');
+      if (String(input) === '/api/admin/roleplays') return conflictResponse('interpreter-session_1', 'EVALUATED');
       throw new Error(`Solicitud inesperada: ${String(input)}`);
     }));
 

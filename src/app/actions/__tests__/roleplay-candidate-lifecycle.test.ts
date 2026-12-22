@@ -1,5 +1,5 @@
 // @vitest-environment node
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createHash } from "crypto";
 
 const m = vi.hoisted(() => {
@@ -59,7 +59,7 @@ const m = vi.hoisted(() => {
       tokenHash: "",
       validatedAt: new Date("2026-12-01T00:00:00.000Z"),
       usedAt: null as Date | null,
-      expiresAt: new Date("2027-01-01T00:00:00.000Z"),
+      expiresAt: new Date(Date.now() + 24 * 60 * 60 * 1000),
     },
     candidate: { id: 5, resultRoleplay: null as number | null },
     application: { id: 1, candidateId: 5, status: "ROLEPLAY_PENDING" as string },
@@ -486,6 +486,9 @@ async function prepareSubmittedSession() {
 
 describe("candidate roleplay lifecycle composition", () => {
   beforeEach(() => {
+    // Run after the former fixture cutoff; only Date is faked.
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date("2027-01-02T00:00:00.000Z"));
     vi.clearAllMocks();
     m.state.session = {
       id: "sess-1",
@@ -525,7 +528,7 @@ describe("candidate roleplay lifecycle composition", () => {
       tokenHash: "",
       validatedAt: new Date("2026-12-01T00:00:00.000Z"),
       usedAt: null,
-      expiresAt: new Date("2027-01-01T00:00:00.000Z"),
+      expiresAt: new Date(Date.now() + 24 * 60 * 60 * 1000),
     };
     m.state.candidate = { id: 5, resultRoleplay: null };
     m.state.application = {
@@ -546,6 +549,10 @@ describe("candidate roleplay lifecycle composition", () => {
     m.confirmUpload.mockResolvedValue(
       "https://signed.example/confirmed.webm",
     );
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
   });
 
   it("confirms, self-assesses, submits and replays the full candidate flow without duplicates", async () => {
@@ -762,6 +769,24 @@ describe("candidate roleplay lifecycle composition", () => {
     expect(m.advanceApplication).not.toHaveBeenCalled();
   });
 
+  it("rejects an expired invitation without consuming it or binding the session", async () => {
+    m.state.access.tokenHash = createHash("sha256")
+      .update("expired-token")
+      .digest("hex");
+    m.state.access.expiresAt = new Date(Date.now() - 1);
+
+    const validation = await validateInviteToken({ token: "expired-token" });
+
+    expect(validation).toMatchObject({
+      success: false,
+      code: "TOKEN_EXPIRED",
+    });
+    expect(m.state.access.usedAt).toBeNull();
+    expect(m.state.session.status).toBe("INVITED");
+    expect(m.state.cookieStore.set).not.toHaveBeenCalled();
+    expect(m.advanceApplication).not.toHaveBeenCalled();
+  });
+
   it("validates an invitation without consuming it and starts the session once", async () => {
     m.state.session.status = "INVITED";
     m.state.application.status = "ROLEPLAY_PENDING";
@@ -771,7 +796,7 @@ describe("candidate roleplay lifecycle composition", () => {
       .update("invite-token")
       .digest("hex");
     m.state.access.usedAt = null;
-    m.state.access.expiresAt = new Date("2027-01-01T00:00:00.000Z");
+    m.state.access.expiresAt = new Date(Date.now() + 24 * 60 * 60 * 1000);
 
     const validation = await validateInviteToken({ token: "invite-token" });
     expect(validation.success).toBe(true);

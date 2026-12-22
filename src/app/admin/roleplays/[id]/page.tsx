@@ -45,6 +45,20 @@ export default async function RoleplayEvaluationPage({ params }: PageProps) {
     notFound();
   }
 
+  // Candidate-owned sessions take precedence over a provisional interpreter
+  // retained in legacy rows, as in the server-side assignment ownership rules.
+  const candidateOwned = session.recruitmentCandidateId !== null;
+  const interpreterOwned = !candidateOwned && session.interpreterId !== null;
+  const participantName = candidateOwned
+    ? session.recruitmentCandidate?.name
+    : interpreterOwned ? session.interpreter?.name : null;
+  const participantEmail = candidateOwned
+    ? session.recruitmentCandidate?.email
+    : interpreterOwned ? session.interpreter?.emailCorporativo : null;
+  const participantType = candidateOwned
+    ? 'Candidato'
+    : interpreterOwned ? 'Intérprete' : 'Sin participante';
+
   const opening = await loadBilingualOpeningReview(prisma, session.id, getSignedBilingualOpeningAudioUrl);
 
   // Sign first-party base clips as well as participant responses. The
@@ -94,13 +108,13 @@ export default async function RoleplayEvaluationPage({ params }: PageProps) {
             <div>
               <h3 className="text-sm font-bold text-gray-400 uppercase tracking-wider mb-2">Participante</h3>
               <p className="text-lg font-bold text-white">
-                {session.interpreter?.name || session.recruitmentCandidate?.name || 'Desconocido'}
+                {participantName || 'Desconocido'}
               </p>
               <p className="text-sm text-gray-400 mt-1">
-                {session.interpreter?.emailCorporativo || session.recruitmentCandidate?.email || ''}
+                {participantEmail || ''}
               </p>
               <p className="text-xs text-gray-500 mt-1">
-                {session.interpreter ? 'Intérprete' : 'Candidato'}
+                {participantType}
               </p>
             </div>
             <div>
