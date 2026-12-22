@@ -36,8 +36,37 @@ describe('Admin roleplay ownership filters and pagination', () => {
     expect(where.status).toBe('SUBMITTED');
     expect(where.recruitmentCandidateId).toBeNull();
     expect(where.interpreterId).toEqual({ not: null });
-    expect(where.OR).toHaveLength(5);
+    expect(where.OR).toEqual([{
+      interpreterId: { not: null },
+      recruitmentCandidateId: null,
+      OR: [
+        { interpreter: { name: { contains: 'ana', mode: 'insensitive' } } },
+        { interpreter: { emailCorporativo: { contains: 'ana', mode: 'insensitive' } } },
+        { interpreter: { externalId: { contains: 'ana', mode: 'insensitive' } } },
+      ],
+    }]);
     expect(JSON.stringify(where.OR)).toContain('"contains":"ana"');
+  });
+
+  it('searches only canonical owner fields for an unfiltered search', () => {
+    const where = buildAdminRoleplayWhere(parseAdminRoleplayFilters({ search: 'legacy' }));
+    expect(where.OR).toEqual([
+      {
+        interpreterId: { not: null }, recruitmentCandidateId: null,
+        OR: [
+          { interpreter: { name: { contains: 'legacy', mode: 'insensitive' } } },
+          { interpreter: { emailCorporativo: { contains: 'legacy', mode: 'insensitive' } } },
+          { interpreter: { externalId: { contains: 'legacy', mode: 'insensitive' } } },
+        ],
+      },
+      {
+        recruitmentCandidateId: { not: null },
+        OR: [
+          { recruitmentCandidate: { name: { contains: 'legacy', mode: 'insensitive' } } },
+          { recruitmentCandidate: { email: { contains: 'legacy', mode: 'insensitive' } } },
+        ],
+      },
+    ]);
   });
 
   it('treats untrusted role/status/page values as non-authoritative', () => {

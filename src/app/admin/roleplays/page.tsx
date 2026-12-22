@@ -5,7 +5,7 @@ import prisma from '@/lib/prisma';
 import { safeServerErrorCategory } from '@/lib/security/safe-server-error';
 import {
   ADMIN_ROLEPLAY_FILTERABLE_STATUSES, ADMIN_ROLEPLAY_PAGE_SIZE,
-  boundAdminRoleplayPage, buildAdminRoleplayWhere, parseAdminRoleplayFilters,
+  boundAdminRoleplayPage, buildAdminRoleplayWhere, parseAdminRoleplayFilters, getAdminRoleplayParticipant,
   type AdminRoleplayFilters, type AdminRoleplaySearchParams,
 } from '@/lib/admin-roleplays-list';
 import { hasCandidateRoleplayStartAudio } from '@/lib/roleplay/candidate-start-readiness';
@@ -132,6 +132,7 @@ export default async function AdminRoleplaysPage({
   const participantTypeColors: Record<string, string> = {
     interpreter: 'bg-blue-500/10 text-[var(--theme-link)]',
     candidate: 'bg-purple-500/10 text-[var(--theme-purple)]',
+    unassigned: 'bg-slate-500/10 text-[var(--text-secondary)]',
   };
 
   return (
@@ -283,19 +284,21 @@ export default async function AdminRoleplaysPage({
                 </tr>
               </thead>
               <tbody className="divide-y divide-[var(--border)]">
-                {roleplays.map((session) => (
+                {roleplays.map((session) => {
+                  const participant = getAdminRoleplayParticipant(session);
+                  return (
                   <tr key={session.id} className="group transition-colors hover:bg-[var(--theme-hover)]">
                     <td className="py-5 px-6">
                       <div className="font-mono text-sm text-[var(--text-secondary)]">{session.id.slice(0, 12)}…</div>
                       <div className="text-xs text-[var(--text-secondary)] mt-1">{formatDate(session.createdAt)}</div>
                     </td>
                     <td className="py-5 px-4">
-                      <p className="font-semibold text-[var(--foreground)]">{session.interpreter?.name || session.recruitmentCandidate?.name || 'Participante no disponible'}</p>
-                      <p className="text-xs text-[var(--text-secondary)] mt-1">{session.interpreter?.emailCorporativo || session.recruitmentCandidate?.email || '—'}</p>
+                      <p className="font-semibold text-[var(--foreground)]">{participant.name || 'Participante no disponible'}</p>
+                      <p className="text-xs text-[var(--text-secondary)] mt-1">{participant.email || '—'}</p>
                     </td>
                     <td className="py-5 px-4">
-                      <span className={cn('px-3 py-1 rounded-full text-xs font-bold', participantTypeColors[session.interpreter ? 'interpreter' : 'candidate'])}>
-                        {session.interpreter ? 'Intérprete' : 'Candidato'}
+                      <span className={cn('px-3 py-1 rounded-full text-xs font-bold', participantTypeColors[participant.type])}>
+                        {participant.label}
                       </span>
                     </td>
                     <td className="py-5 px-4">
@@ -336,7 +339,8 @@ export default async function AdminRoleplaysPage({
                       </div>
                     </td>
                   </tr>
-                ))}
+                  );
+                })}
               </tbody>
             </table>
           </div>

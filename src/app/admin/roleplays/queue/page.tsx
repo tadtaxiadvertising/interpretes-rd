@@ -3,6 +3,7 @@ import { Loader2, Filter, Search, ArrowUpDown, ChevronLeft, ChevronRight, AlertT
 import Link from 'next/link';
 import { cn, formatDate } from '@/lib/utils';
 import prisma from '@/lib/prisma';
+import { buildAdminRoleplayWhere, getAdminRoleplayParticipant, parseAdminRoleplayFilters } from '@/lib/admin-roleplays-list';
 import { safeServerErrorCategory } from '@/lib/security/safe-server-error';
 import QueueSortControls from './QueueSortControls';
 
@@ -21,6 +22,7 @@ const STATUS_COLORS: Record<string, string> = {
 const PARTICIPANT_COLORS: Record<string, string> = {
   interpreter: 'bg-blue-500/10 text-blue-400',
   candidate: 'bg-purple-500/10 text-purple-400',
+  unassigned: 'bg-slate-500/10 text-gray-400',
 };
 
 interface QueueFilters {
@@ -54,27 +56,14 @@ async function loadQueueData(filters: QueueFilters = {}) {
   const pageSize = filters.pageSize || 20;
   const skip = (page - 1) * pageSize;
 
-  const where: any = {
-    status: { in: ['SUBMITTED', 'UNDER_REVIEW', 'EVALUATED', 'PASSED', 'FAILED'] },
-  };
-
-  if (filters.status && filters.status !== 'all') {
-    where.status = filters.status;
-  }
-
-  if (filters.participantType === 'interpreter') {
-    where.interpreterId = { not: null };
-  } else if (filters.participantType === 'candidate') {
-    where.recruitmentCandidateId = { not: null };
-  }
-
-  if (filters.search) {
-    where.OR = [
-      { interpreter: { name: { contains: filters.search, mode: 'insensitive' } } },
-      { interpreter: { emailCorporativo: { contains: filters.search, mode: 'insensitive' } } },
-      { recruitmentCandidate: { name: { contains: filters.search, mode: 'insensitive' } } },
-      { recruitmentCandidate: { email: { contains: filters.search, mode: 'insensitive' } } },
-    ];
+  const canonicalFilters = parseAdminRoleplayFilters({
+    status: filters.status,
+    participantType: filters.participantType,
+    search: filters.search,
+  });
+  const where = buildAdminRoleplayWhere(canonicalFilters);
+  if (canonicalFilters.status === 'all') {
+    where.status = { in: ['SUBMITTED', 'UNDER_REVIEW', 'EVALUATED', 'PASSED', 'FAILED'] };
   }
 
   const [sessions, total] = await Promise.all([
@@ -231,7 +220,7 @@ export default async function AdminRoleplayQueuePage({
             <input
               type="text"
               name="search"
-              placeholder="Buscar por nombre o correo..."
+              placeholder="Buscar por nombre, correo o ID..."
               defaultValue={searchQuery}
               className="w-full bg-white/5 border border-white/10 rounded-xl py-3 pl-10 pr-4 text-white focus:outline-none focus:border-blue-500/50 transition-colors"
             />
@@ -295,7 +284,9 @@ export default async function AdminRoleplayQueuePage({
                 </tr>
               </thead>
               <tbody className="divide-y divide-white/5">
-                {sessions.map((session: any) => (
+                {sessions.map((session) => {
+                  const participant = getAdminRoleplayParticipant(session);
+                  return (
                   <tr key={session.id} className="group hover:bg-white/5 transition-colors">
                     <td className="py-6 px-8">
                       <div className="font-mono text-sm text-gray-400">{session.id.slice(0, 12)}...</div>
@@ -304,22 +295,22 @@ export default async function AdminRoleplayQueuePage({
                     <td className="py-6 px-4">
                       <div>
                         <p className="font-bold text-white">
-                          {session.interpreter?.name || session.recruitmentCandidate?.name || 'Desconocido'}
+                          {participant.name || 'Desconocido'}
                         </p>
                         <p className="text-xs text-gray-500">
-                          {session.interpreter?.emailCorporativo || session.recruitmentCandidate?.email}
+                          {participant.email}
                         </p>
-                        {session.interpreter?.externalId && (
-                          <p className="text-xs text-blue-400">ID: {session.interpreter.externalId}</p>
+                        {participant.externalId && (
+                          <p className="text-xs text-blue-400">ID: {participant.externalId}</p>
                         )}
                       </div>
                     </td>
                     <td className="py-6 px-4">
                       <span className={cn(
                         "px-3 py-1 rounded-full text-xs font-bold",
-                        PARTICIPANT_COLORS[session.interpreter ? 'interpreter' : 'candidate']
+                        PARTICIPANT_COLORS[participant.type]
                       )}>
-                        {session.interpreter ? 'Intérprete' : 'Candidato'}
+                        {participant.label}
                       </span>
                     </td>
                     <td className="py-6 px-4">
@@ -329,7 +320,7 @@ export default async function AdminRoleplayQueuePage({
                       )}>
                         {session.status}
                       </span>
-                      {session.reviewPriority > 0 && (
+                      {(session.reviewPriority ?? 0) > 0 && (
                         <span className="ml-1 px-2 py-0.5 bg-red-500/20 text-red-400 text-xs rounded">
                           Prioridad {session.reviewPriority}
                         </span>
@@ -359,7 +350,7 @@ export default async function AdminRoleplayQueuePage({
                       {session.scenarios?.length || 0}
                     </td>
                     <td className="py-6 px-4 text-center">
-                      {session.scenarios?.filter((s: any) => s.responses?.length > 0).length || 0} / {session.scenarios?.length || 0}
+                      {session.scenarios?.filter((s) => s.responses?.length > 0).length || 0} / {session.scenarios?.length || 0}
                     </td>
                     <td className="py-6 px-4 text-right">
                       <div className="flex items-center justify-end gap-2">
@@ -372,7 +363,8 @@ export default async function AdminRoleplayQueuePage({
                       </div>
                     </td>
                   </tr>
-                ))}
+                  );
+                })}
               </tbody>
             </table>
 

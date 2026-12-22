@@ -51,7 +51,7 @@ describe('Roleplay administration in both themes', () => {
     ] as never);
     vi.mocked(prisma.roleplaySession.findMany).mockResolvedValue([
       {
-        id: 'roleplay-test-001', status: 'PASSED',
+        id: 'roleplay-test-001', status: 'PASSED', interpreterId: 1, recruitmentCandidateId: null,
         createdAt: new Date('2026-11-20T12:00:00.000Z'),
         interpreter: { id: 1, name: 'Intérprete de prueba', emailCorporativo: 'test@example.test' },
         recruitmentCandidate: null,
@@ -75,9 +75,30 @@ describe('Roleplay administration in both themes', () => {
       }),
     );
   });
+  it('shows only the candidate owner, even when a historical interpreter is retained', async () => {
+    const interpreter = { id: 7, name: 'Legacy interpreter', emailCorporativo: 'legacy@example.test', externalId: 'LEGACY-ID' };
+    const candidate = { id: 9, name: 'Canonical candidate', email: 'candidate@example.test' };
+    const row = { id: 'dual-owner', status: 'SUBMITTED', createdAt: new Date('2026-11-20T12:00:00Z'), qaScore: null, scenarios: [] };
+    vi.mocked(prisma.roleplaySession.count).mockResolvedValue(3);
+    vi.mocked(prisma.roleplaySession.findMany).mockResolvedValue([
+      { ...row, interpreterId: 7, recruitmentCandidateId: 9, interpreter, recruitmentCandidate: candidate },
+      { ...row, id: 'missing-owner', interpreterId: 7, recruitmentCandidateId: 10, interpreter, recruitmentCandidate: null },
+      { ...row, id: 'orphan-owner', interpreterId: null, recruitmentCandidateId: null, interpreter: null, recruitmentCandidate: null },
+    ] as never);
+    const html = renderToStaticMarkup(await AdminRoleplaysPage({ searchParams: Promise.resolve({}) }));
+    expect(html).toContain(candidate.name);
+    expect(html).toContain(candidate.email);
+    expect(html.match(/>Candidato</g)).toHaveLength(2);
+    expect(html).toContain('>Sin participante<');
+    expect(html).not.toContain(interpreter.name);
+    expect(html).not.toContain(interpreter.emailCorporativo);
+    expect(html).not.toContain(interpreter.externalId);
+    expect(html).not.toContain('>Intérprete<');
+  });
+
   it('flags only active candidate exercises with missing or blank audio metadata, without changing their status', async () => {
     const fixture = (id: string, status: string, candidateId: number | null, scenarios: { baseAudioUrl: string }[]) => ({
-      id, status, recruitmentCandidateId: candidateId, createdAt: new Date('2026-11-20T12:00:00.000Z'),
+      id, status, interpreterId: candidateId === null ? 1 : null, recruitmentCandidateId: candidateId, createdAt: new Date('2026-11-20T12:00:00.000Z'),
       interpreter: candidateId === null ? { id: 1, name: 'Fixture interpreter' } : null,
       recruitmentCandidate: candidateId === null ? null : { id: candidateId, name: 'Fixture candidate' },
       qaScore: null, scenarios,

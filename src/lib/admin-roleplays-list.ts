@@ -41,15 +41,58 @@ export function buildAdminRoleplayWhere(filters: AdminRoleplayFilters): Prisma.R
   }
   if (filters.participantType === 'candidate') where.recruitmentCandidateId = { not: null };
   if (filters.search) {
-    where.OR = [
-      { interpreter: { name: { contains: filters.search, mode: 'insensitive' } } },
-      { interpreter: { emailCorporativo: { contains: filters.search, mode: 'insensitive' } } },
-      { interpreter: { externalId: { contains: filters.search, mode: 'insensitive' } } },
-      { recruitmentCandidate: { name: { contains: filters.search, mode: 'insensitive' } } },
-      { recruitmentCandidate: { email: { contains: filters.search, mode: 'insensitive' } } },
-    ];
+    const textFilter = { contains: filters.search, mode: 'insensitive' as const };
+    where.OR = [];
+    if (filters.participantType !== 'candidate') {
+      where.OR.push({
+        interpreterId: { not: null },
+        recruitmentCandidateId: null,
+        OR: [
+          { interpreter: { name: textFilter } },
+          { interpreter: { emailCorporativo: textFilter } },
+          { interpreter: { externalId: textFilter } },
+        ],
+      });
+    }
+    if (filters.participantType !== 'interpreter') {
+      where.OR.push({
+        recruitmentCandidateId: { not: null },
+        OR: [
+          { recruitmentCandidate: { name: textFilter } },
+          { recruitmentCandidate: { email: textFilter } },
+        ],
+      });
+    }
   }
   return where;
+}
+
+type AdminRoleplayParticipantSource = {
+  recruitmentCandidateId: number | null;
+  interpreterId: number | null;
+  recruitmentCandidate: { name: string | null; email: string | null } | null;
+  interpreter: { name: string | null; emailCorporativo: string | null; externalId: string | null } | null;
+};
+
+/** Use the canonical foreign keys, never the presence of a legacy relation. */
+export function getAdminRoleplayParticipant(session: AdminRoleplayParticipantSource) {
+  if (session.recruitmentCandidateId !== null) {
+    return {
+      type: 'candidate', label: 'Candidato',
+      name: session.recruitmentCandidate?.name ?? null,
+      email: session.recruitmentCandidate?.email ?? null,
+      externalId: null,
+    } as const;
+  }
+  if (session.interpreterId !== null) {
+    return {
+      type: 'interpreter', label: 'Intérprete',
+      name: session.interpreter?.name ?? null,
+      email: session.interpreter?.emailCorporativo ?? null,
+      externalId: session.interpreter?.externalId ?? null,
+    } as const;
+  }
+  return { type: 'unassigned', label: 'Sin participante', name: null, email: null, externalId: null } as const;
 }
 
 /** Keep SQL OFFSET and the visible page number in sync, even with stale URLs. */

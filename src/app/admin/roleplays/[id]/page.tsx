@@ -5,6 +5,7 @@ import { resolveCurrentIdentity } from '@/lib/identity/resolve-user';
 import { loadBilingualOpeningReview } from '@/lib/roleplay/bilingual-opening-review';
 import { RoleplayOpeningReview } from '@/components/roleplay/RoleplayOpeningReview';
 import prisma from '@/lib/prisma';
+import { getAdminRoleplayParticipant } from '@/lib/admin-roleplays-list';
 import { getAdminReviewUrl, getSignedBilingualOpeningAudioUrl } from '@/lib/roleplay';
 import { resolveResponseAudioUrl } from '@/lib/roleplay-review';
 import { resolveAdminBaseAudioPlaybackUrl } from '@/lib/roleplay/admin-base-audio-playback';
@@ -45,19 +46,7 @@ export default async function RoleplayEvaluationPage({ params }: PageProps) {
     notFound();
   }
 
-  // Candidate-owned sessions take precedence over a provisional interpreter
-  // retained in legacy rows, as in the server-side assignment ownership rules.
-  const candidateOwned = session.recruitmentCandidateId !== null;
-  const interpreterOwned = !candidateOwned && session.interpreterId !== null;
-  const participantName = candidateOwned
-    ? session.recruitmentCandidate?.name
-    : interpreterOwned ? session.interpreter?.name : null;
-  const participantEmail = candidateOwned
-    ? session.recruitmentCandidate?.email
-    : interpreterOwned ? session.interpreter?.emailCorporativo : null;
-  const participantType = candidateOwned
-    ? 'Candidato'
-    : interpreterOwned ? 'Intérprete' : 'Sin participante';
+  const participant = getAdminRoleplayParticipant(session);
 
   const opening = await loadBilingualOpeningReview(prisma, session.id, getSignedBilingualOpeningAudioUrl);
 
@@ -108,13 +97,13 @@ export default async function RoleplayEvaluationPage({ params }: PageProps) {
             <div>
               <h3 className="text-sm font-bold text-gray-400 uppercase tracking-wider mb-2">Participante</h3>
               <p className="text-lg font-bold text-white">
-                {participantName || 'Desconocido'}
+                {participant.name || 'Desconocido'}
               </p>
               <p className="text-sm text-gray-400 mt-1">
-                {participantEmail || ''}
+                {participant.email || ''}
               </p>
               <p className="text-xs text-gray-500 mt-1">
-                {participantType}
+                {participant.label}
               </p>
             </div>
             <div>

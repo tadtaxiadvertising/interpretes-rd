@@ -4,6 +4,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { formatDate } from '@/lib/utils';
 import {
   makeQueueFixtures,
+  makeQueueSession,
   type QueueSessionFixture,
 } from '@/test/fixtures/platform-data';
 
@@ -113,18 +114,13 @@ describe('Admin roleplay QA queue with synthetic rows', () => {
       status: 'UNDER_REVIEW',
       recruitmentCandidateId: { not: null },
     });
-    expect(findManyCall.where.OR).toEqual([
-      { interpreter: { name: { contains: 'Pedro', mode: 'insensitive' } } },
-      {
-        interpreter: { emailCorporativo: { contains: 'Pedro', mode: 'insensitive' } },
-      },
-      {
-        recruitmentCandidate: { name: { contains: 'Pedro', mode: 'insensitive' } },
-      },
-      {
-        recruitmentCandidate: { email: { contains: 'Pedro', mode: 'insensitive' } },
-      },
-    ]);
+    expect(findManyCall.where.OR).toEqual([{
+      recruitmentCandidateId: { not: null },
+      OR: [
+        { recruitmentCandidate: { name: { contains: 'Pedro', mode: 'insensitive' } } },
+        { recruitmentCandidate: { email: { contains: 'Pedro', mode: 'insensitive' } } },
+      ],
+    }]);
     expect(findManyCall.orderBy).toEqual({ submittedAt: 'asc' });
     expect(findManyCall.take).toBe(20);
     expect(findManyCall.skip).toBe(0);
@@ -133,6 +129,42 @@ describe('Admin roleplay QA queue with synthetic rows', () => {
     expect(html).toContain(
       'href="/admin/roleplays/queue?page=2&amp;status=UNDER_REVIEW&amp;participantType=candidate&amp;search=Pedro"',
     );
+  });
+
+  it('never shows the historical interpreter identity or ID for a candidate session', async () => {
+    const interpreter = makeQueueSession();
+    const candidate = makeQueueFixtures().sessions[1];
+    mockQueueData([
+      { ...candidate, interpreterId: interpreter.interpreterId, interpreter: interpreter.interpreter },
+      { ...candidate, id: 'candidate-missing', recruitmentCandidate: null, interpreterId: interpreter.interpreterId, interpreter: interpreter.interpreter },
+      makeQueueSession({ id: 'orphan', interpreterId: null, interpreter: null }),
+    ]);
+    const html = renderToStaticMarkup(await AdminRoleplayQueuePage({ searchParams: Promise.resolve({}) }));
+    expect(html).toContain('Pedro Soto');
+    expect(html).toContain('pedro.soto@fixture.test');
+    expect(html.match(/>Candidato</g)).toHaveLength(2);
+    expect(html).toContain('>Sin participante<');
+    expect(html).not.toContain('Ana Carlos');
+    expect(html).not.toContain('ana.carlos@fixture.test');
+    expect(html).not.toContain('EXT-1001');
+    expect(html).not.toContain('>Intérprete<');
+  });
+
+  it('excludes historical candidate sessions from interpreter queue search', async () => {
+    mockQueueData([]);
+    await AdminRoleplayQueuePage({ searchParams: Promise.resolve({ participantType: 'interpreter', search: 'EXT-1001' }) });
+    const where = vi.mocked(prisma.roleplaySession.findMany).mock.calls[0][0]?.where;
+    expect(where).toMatchObject({
+      interpreterId: { not: null }, recruitmentCandidateId: null,
+      OR: [{
+        interpreterId: { not: null }, recruitmentCandidateId: null,
+        OR: [
+          { interpreter: { name: { contains: 'EXT-1001', mode: 'insensitive' } } },
+          { interpreter: { emailCorporativo: { contains: 'EXT-1001', mode: 'insensitive' } } },
+          { interpreter: { externalId: { contains: 'EXT-1001', mode: 'insensitive' } } },
+        ],
+      }],
+    });
   });
 
   it('keeps populated rows free of inline DOM handlers in the Server Component', async () => {
