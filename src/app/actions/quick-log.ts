@@ -1,5 +1,6 @@
 'use server';
 
+import { createHash } from 'node:crypto';
 import prisma from '@/lib/prisma';
 import { validateAction } from '@/lib/auth/actions';
 import type { ActionResult } from '@/lib/types';
@@ -13,13 +14,38 @@ const MAX_DURATION_MINUTES = 100_000;
 const MAX_DB_AMOUNT = 99_999_999.99;
 
 const QuickLogSchema = z.object({
+  requestKey: z.string().uuid(),
   durationMinutes: z.coerce.number().int().min(0).max(MAX_DURATION_MINUTES),
   seconds: z.coerce.number().int().min(0).max(59),
 });
 
+type Receipt = { kind: 'CREATED'; id: number } | { kind: 'KEY_REUSED' } | { kind: 'SETTLED' } | { kind: 'LOCKED_PAYROLL' };
+
+function payloadDigest(durationSeconds: number): string {
+  return createHash('sha256').update(`quick-log:v1:${durationSeconds}`).digest('hex');
+}
+
+async function readCommittedReceipt(interpreterId: number, requestKey: string, digest: string): Promise<Receipt | null> {
+  const saved = await db.quickLogRequest.findUnique({
+    where: { interpreterId_requestKey: { interpreterId, requestKey } },
+    select: { payloadHash: true, callSessionId: true },
+  });
+  if (!saved) return null;
+  if (saved.payloadHash !== digest) return { kind: 'KEY_REUSED' };
+  // The request row and its receipt are written in one transaction. A null
+  // receipt is therefore treated as a conflict, never as permission to write.
+  if (saved.callSessionId == null) return null;
+  return { kind: 'CREATED', id: saved.callSessionId };
+}
+
+function isPrismaCode(error: unknown, code: string): boolean {
+  return Boolean(error && typeof error === 'object' && 'code' in error && error.code === code);
+}
+
 /**
- * Creates a call session and updates the authenticated interpreter's production
- * log for today. A paid or settled period is immutable.
+ * Creates one Quick Log accounting operation. Replays with the same key and
+ * payload return the original call receipt; reusing a key for another payload
+ * is rejected. The request ledger, call and production writes commit atomically.
  */
 export async function quickLog(formData: FormData): Promise<ActionResult<{ id: number }>> {
   const auth = await validateAction('interpreter');
@@ -30,15 +56,21 @@ export async function quickLog(formData: FormData): Promise<ActionResult<{ id: n
     return { success: false, error: 'Interpreter profile not found', code: 'NOT_FOUND' };
   }
 
+  let requestKey: string | null = null;
+  let digest: string | null = null;
+
   try {
     const validated = QuickLogSchema.parse({
+      requestKey: formData.get('requestKey'),
       durationMinutes: formData.get('durationMinutes'),
       seconds: formData.get('seconds'),
     });
+    requestKey = validated.requestKey;
     const durationSeconds = validated.durationMinutes * 60 + validated.seconds;
     if (durationSeconds <= 0) {
       return { success: false, error: 'Duration must be positive', code: 'VALIDATION_ERROR' };
     }
+    digest = payloadDigest(durationSeconds);
 
     const interpreter = await db.interpreter.findUnique({
       where: { id: interpreterId },
@@ -50,10 +82,7 @@ export async function quickLog(formData: FormData): Promise<ActionResult<{ id: n
 
     const now = new Date();
     const startedAt = new Date(now.getTime() - durationSeconds * 1000);
-    // Use the call's *start day* for all accounting. API Quick Log and
-    // endCall already use startedAt, not the submission/end timestamp.
-    // Otherwise a call logged at 00:01 that began at 23:59 can silently
-    // increment the next day's ProductionLog or evade yesterday's payroll lock.
+    // Accounting belongs to the call's start day in Santo Domingo.
     const dayStr = new Intl.DateTimeFormat('en-CA', {
       timeZone: 'America/Santo_Domingo',
       year: 'numeric',
@@ -72,26 +101,28 @@ export async function quickLog(formData: FormData): Promise<ActionResult<{ id: n
       return { success: false, error: 'Calculated call amount is outside the permitted range', code: 'VALIDATION_ERROR' };
     }
 
-    const result = await db.$transaction(async (tx) => {
+    const result = await db.$transaction(async (tx): Promise<Receipt> => {
+      const previous = await tx.quickLogRequest.findUnique({
+        where: { interpreterId_requestKey: { interpreterId, requestKey: validated.requestKey } },
+        select: { payloadHash: true, callSessionId: true },
+      });
+      if (previous) {
+        if (previous.payloadHash !== digest) return { kind: 'KEY_REUSED' };
+        return previous.callSessionId == null
+          ? { kind: 'LOCKED_PAYROLL' }
+          : { kind: 'CREATED', id: previous.callSessionId };
+      }
+
       const existingLog = await tx.productionLog.findFirst({
         where: { interpreterId, date: logDate },
       });
-      if (existingLog?.isSettled) return { kind: 'SETTLED' as const };
+      if (existingLog?.isSettled) return { kind: 'SETTLED' };
 
-      // A period can be financially immutable before payment occurs.
-      // Match the reconciler's allow-list: only PENDING/Pendiente with no
-      // paidAt can be changed. Check any explicit log/payroll link too.
       const lockedPayroll = await tx.payrollRecord.findFirst({
         where: {
           OR: [
-            {
-              interpreterId,
-              periodStart: { lte: logDate },
-              periodEnd: { gte: logDate },
-            },
-            ...(existingLog?.payrollRecordId
-              ? [{ id: existingLog.payrollRecordId }]
-              : []),
+            { interpreterId, periodStart: { lte: logDate }, periodEnd: { gte: logDate } },
+            ...(existingLog?.payrollRecordId ? [{ id: existingLog.payrollRecordId }] : []),
           ],
           AND: [{
             OR: [
@@ -103,7 +134,19 @@ export async function quickLog(formData: FormData): Promise<ActionResult<{ id: n
         },
         select: { id: true },
       });
-      if (lockedPayroll) return { kind: 'LOCKED_PAYROLL' as const };
+      if (lockedPayroll) return { kind: 'LOCKED_PAYROLL' };
+
+      // Unique(interpreterId, requestKey) serializes concurrent duplicate
+      // submissions. The ledger is in this transaction, so no partial request
+      // can be observed after commit.
+      const request = await tx.quickLogRequest.create({
+        data: {
+          interpreterId,
+          requestKey: validated.requestKey,
+          payloadHash: digest,
+        },
+        select: { id: true },
+      });
 
       const session = await tx.callSession.create({
         data: {
@@ -145,10 +188,6 @@ export async function quickLog(formData: FormData): Promise<ActionResult<{ id: n
         productionLogId = createdLog.id;
       }
 
-      // Persist provenance for every Quick Log within the same transaction.
-      // Keep the existing business behavior: even a sub-minute Quick Log
-      // increments callsAttended by 1, but contributes zero whole minutes.
-      // A failed ledger insert rolls back the session and production write.
       await tx.callProductionEntry.create({
         data: {
           callSessionId: session.id,
@@ -160,9 +199,17 @@ export async function quickLog(formData: FormData): Promise<ActionResult<{ id: n
         },
       });
 
-      return { kind: 'CREATED' as const, id: session.id };
+      await tx.quickLogRequest.update({
+        where: { id: request.id },
+        data: { callSessionId: session.id },
+      });
+
+      return { kind: 'CREATED', id: session.id };
     }, { isolationLevel: 'Serializable' });
 
+    if (result.kind === 'KEY_REUSED') {
+      return { success: false, error: 'This request key was already used for a different duration. Start a new Quick Log operation.', code: 'CONFLICT' };
+    }
     if (result.kind === 'LOCKED_PAYROLL') {
       return { success: false, error: 'This payroll period is approved, paid or otherwise locked and cannot be changed.', code: 'CONFLICT' };
     }
@@ -170,8 +217,6 @@ export async function quickLog(formData: FormData): Promise<ActionResult<{ id: n
       return { success: false, error: 'This production log is already settled and cannot be changed.', code: 'CONFLICT' };
     }
 
-    // The transaction already committed. Cache failures must never report a
-    // completed call as unsaved, which can prompt a duplicate submission.
     try {
       revalidatePath('/dashboard');
       revalidateInterpreterProfileRecords(interpreterId);
@@ -183,16 +228,28 @@ export async function quickLog(formData: FormData): Promise<ActionResult<{ id: n
     if (error instanceof z.ZodError) {
       return { success: false, error: 'Invalid input data', code: 'VALIDATION_ERROR' };
     }
-    // P2025: the conditional productionLog.update({ id, isSettled:false })
-    // no longer matched, typically because the day settled/deleted after the
-    // initial read. P2034: the serializable transaction was aborted by a race.
-    // Neither is an unspecified server error and neither should invite a
-    // blind retry of an accounting operation without checking the day.
-    if (error && typeof error === 'object' && 'code' in error &&
-        (error.code === 'P2025' || error.code === 'P2034')) {
+
+    // A concurrent request may win the unique-key race or abort this
+    // Serializable transaction. Read the durable receipt before returning an
+    // error; never rerun the accounting writes blindly.
+    if (requestKey && digest && (isPrismaCode(error, 'P2002') || isPrismaCode(error, 'P2034'))) {
+      try {
+        const receipt = await readCommittedReceipt(interpreterId, requestKey, digest);
+        if (receipt?.kind === 'CREATED') {
+          return { success: true, data: { id: receipt.id } };
+        }
+        if (receipt?.kind === 'KEY_REUSED') {
+          return { success: false, error: 'This request key was already used for a different duration.', code: 'CONFLICT' };
+        }
+      } catch (readError) {
+        console.error('quickLog receipt recovery failed:', safeServerErrorCategory(readError));
+      }
+    }
+
+    if (isPrismaCode(error, 'P2025') || isPrismaCode(error, 'P2034') || isPrismaCode(error, 'P2002')) {
       return {
         success: false,
-        error: 'The production period changed or is locked. Review the call history before submitting again.',
+        error: 'The production period changed or the request could not be reconciled. Review call history before starting a new operation.',
         code: 'CONFLICT',
       };
     }

@@ -6,6 +6,46 @@ import { Plus, Clock, Send, Loader2 } from 'lucide-react';
 import { Modal } from './Modal';
 import { quickLog } from '@/app/actions/quick-log';
 
+const PENDING_REQUEST_STORAGE_KEY = 'interpretes-rd:quick-log:pending:v1';
+
+type PendingRequest = { requestKey: string; durationSeconds: number };
+
+function getPendingRequest(durationSeconds: number, fallback: React.MutableRefObject<PendingRequest | null>): PendingRequest {
+  try {
+    const raw = window.sessionStorage.getItem(PENDING_REQUEST_STORAGE_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw) as Partial<PendingRequest>;
+      if (typeof parsed.requestKey === 'string' && typeof parsed.durationSeconds === 'number' &&
+          parsed.durationSeconds === durationSeconds) {
+        const pending = { requestKey: parsed.requestKey, durationSeconds };
+        fallback.current = pending;
+        return pending;
+      }
+    }
+    const pending = { requestKey: window.crypto.randomUUID(), durationSeconds };
+    window.sessionStorage.setItem(PENDING_REQUEST_STORAGE_KEY, JSON.stringify(pending));
+    fallback.current = pending;
+    return pending;
+  } catch {
+    if (fallback.current?.durationSeconds === durationSeconds) return fallback.current;
+    const pending = { requestKey: window.crypto.randomUUID(), durationSeconds };
+    fallback.current = pending;
+    return pending;
+  }
+}
+
+function clearPendingRequest(requestKey: string, fallback: React.MutableRefObject<PendingRequest | null>) {
+  if (fallback.current?.requestKey === requestKey) fallback.current = null;
+  try {
+    const raw = window.sessionStorage.getItem(PENDING_REQUEST_STORAGE_KEY);
+    if (raw && (JSON.parse(raw) as Partial<PendingRequest>).requestKey === requestKey) {
+      window.sessionStorage.removeItem(PENDING_REQUEST_STORAGE_KEY);
+    }
+  } catch {
+    // The in-memory fallback has already been cleared.
+  }
+}
+
 export function QuickLogButton() {
   const [isOpen, setIsOpen] = useState(false);
   const [minutes, setMinutes] = useState('');
@@ -14,6 +54,7 @@ export function QuickLogButton() {
   const [submissionError, setSubmissionError] = useState<string | null>(null);
   const [needsReview, setNeedsReview] = useState(false);
   const submitInFlight = useRef(false);
+  const pendingRequest = useRef<PendingRequest | null>(null);
 
   const router = useRouter();
 
@@ -26,45 +67,45 @@ export function QuickLogButton() {
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    // A ref is synchronous even when React has not committed disabled=true.
-    // This protects two submissions arriving in the same event batch.
     if (submitInFlight.current || needsReview || !validDuration) return;
     submitInFlight.current = true;
     setIsSubmitting(true);
     setSubmissionError(null);
+    const durationSeconds = enteredMinutes * 60 + enteredSeconds;
+    const request = getPendingRequest(durationSeconds, pendingRequest);
+
     try {
       const formData = new FormData();
+      formData.append('requestKey', request.requestKey);
       formData.append('durationMinutes', minutes || '0');
       formData.append('seconds', seconds || '0');
 
       const result = await quickLog(formData);
       if (!result.success) {
         if (result.code === 'CONFLICT') {
-          setSubmissionError('No se guardó: el período de producción cambió o está bloqueado. Revisa tus registros antes de continuar.');
+          setSubmissionError('No se pudo confirmar la operación o el período está bloqueado. Revisa tu historial antes de iniciar otro registro.');
+          setNeedsReview(true);
         } else if (result.code === 'VALIDATION_ERROR') {
           setSubmissionError('Revisa la duración ingresada. No se guardó la llamada.');
         } else {
-          // A backend failure can happen after a DB commit. Without an
-          // idempotency key, retrying blindly risks a second paid call.
           setNeedsReview(true);
           setSubmissionError('No se pudo confirmar el guardado. Revisa tu historial antes de intentar registrar de nuevo esta llamada.');
         }
         return;
       }
 
+      clearPendingRequest(request.requestKey, pendingRequest);
       setIsOpen(false);
       setMinutes('');
       setSeconds('');
       setNeedsReview(false);
-      // Database commit succeeded. A UI refresh failure is not a failed call.
       try {
         router.refresh();
       } catch {
-        // The next page load will pick up the stored record.
+        // The database receipt is durable; the next page load will show it.
       }
     } catch {
-      // A network drop cannot establish whether the database committed.
-      // Keep the draft and block retries until the operator reviews history.
+      // Keep the same durable key for the next attempt, including after reload.
       setNeedsReview(true);
       setSubmissionError('No se pudo confirmar el guardado. Revisa tu historial antes de intentar registrar de nuevo esta llamada.');
     } finally {
@@ -96,18 +137,11 @@ export function QuickLogButton() {
         <form onSubmit={handleSubmit} aria-label="Formulario de registro rápido" className="space-y-6">
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <div>
-              <label htmlFor="minutes" className="block text-xs font-bold text-[var(--text-tertiary)] uppercase tracking-wider mb-2">
-                Minutos
-              </label>
+              <label htmlFor="minutes" className="block text-xs font-bold text-[var(--text-tertiary)] uppercase tracking-wider mb-2">Minutos</label>
               <div className="relative">
                 <Clock className="absolute left-4 top-1/2 -translate-y-1/2 text-[var(--text-tertiary)]" size={18} />
                 <input
-                  id="minutes"
-                  type="number"
-                  min="0"
-                  max="100000"
-                  step="1"
-                  disabled={isSubmitting}
+                  id="minutes" type="number" min="0" max="100000" step="1" disabled={isSubmitting}
                   value={minutes}
                   onChange={(e) => { setMinutes(e.target.value); if (!needsReview) setSubmissionError(null); }}
                   placeholder="0"
@@ -115,19 +149,12 @@ export function QuickLogButton() {
                 />
               </div>
             </div>
-
             <div>
-              <label htmlFor="seconds" className="block text-xs font-bold text-[var(--text-tertiary)] uppercase tracking-wider mb-2">
-                Segundos
-              </label>
+              <label htmlFor="seconds" className="block text-xs font-bold text-[var(--text-tertiary)] uppercase tracking-wider mb-2">Segundos</label>
               <div className="relative">
                 <Clock className="absolute left-4 top-1/2 -translate-y-1/2 text-[var(--text-tertiary)]" size={18} />
                 <input
-                  id="seconds"
-                  type="number"
-                  min="0"
-                  disabled={isSubmitting}
-                  max="59"
+                  id="seconds" type="number" min="0" max="59" disabled={isSubmitting}
                   value={seconds}
                   onChange={(e) => { setSeconds(e.target.value); if (!needsReview) setSubmissionError(null); }}
                   placeholder="00"
@@ -138,34 +165,15 @@ export function QuickLogButton() {
           </div>
 
           {submissionError && (
-            <p role="alert" className="rounded-xl border border-[var(--border)] bg-[var(--theme-surface-muted)] p-3 text-sm text-[var(--theme-warning)]">
-              {submissionError}
-            </p>
+            <p role="alert" className="rounded-xl border border-[var(--border)] bg-[var(--theme-surface-muted)] p-3 text-sm text-[var(--theme-warning)]">{submissionError}</p>
           )}
           {needsReview && (
             <div className="space-y-3 rounded-xl border border-amber-500/30 p-3">
-              <a
-                href="/dashboard"
-                target="_blank"
-                rel="noopener noreferrer"
-                className="block text-sm font-semibold text-[var(--theme-link)] underline underline-offset-2"
-              >
+              <a href="/dashboard" target="_blank" rel="noopener noreferrer" className="block text-sm font-semibold text-[var(--theme-link)] underline underline-offset-2">
                 Abrir historial de llamadas en otra pestaña
               </a>
-              <button
-                type="button"
-                disabled={isSubmitting}
-                onClick={() => {
-                  if (submitInFlight.current) return;
-                  setNeedsReview(false);
-                  setSubmissionError(null);
-                }}
-                className="theme-action-secondary w-full rounded-xl px-3 py-2 text-sm font-semibold"
-              >
-                Confirmo que la llamada no aparece; habilitar registro
-              </button>
               <p className="text-xs text-[var(--text-secondary)]">
-                Si aparece en el historial, cierra este formulario sin reenviarlo.
+                El mismo intento conserva su clave para evitar duplicados. Si no puedes confirmar el resultado, no inicies otro registro con esa llamada.
               </p>
             </div>
           )}
@@ -175,14 +183,7 @@ export function QuickLogButton() {
             disabled={isSubmitting || needsReview || !validDuration}
             className="theme-action-primary w-full flex items-center justify-center gap-2 py-4 rounded-2xl font-bold text-lg transition-colors"
           >
-            {isSubmitting ? (
-              <Loader2 className="w-6 h-6 animate-spin" />
-            ) : (
-              <>
-                <Send size={20} />
-                Guardar Registro
-              </>
-            )}
+            {isSubmitting ? <Loader2 className="w-6 h-6 animate-spin" /> : <><Send size={20} />Guardar Registro</>}
           </button>
         </form>
       </Modal>

@@ -46,6 +46,7 @@ model Interpreter {
   shiftStart                  String?                  @default("09:00") @map("shift_start")
   shiftEnd                    String?                  @default("17:00") @map("shift_end")
   callSessions                CallSession[]
+  quickLogRequests            QuickLogRequest[]
   accountRates                InterpreterAccountRate[]
   accountAssignments          InterpreterAccountAssignment[]
   auditLogs                   PayrateAuditLog[]
@@ -821,12 +822,29 @@ model CallSession {
   isSettled       Boolean      @default(false) @map("is_settled")
   payrollRecordId String?      @map("payroll_record_id")
   interpreter     Interpreter? @relation(fields: [interpreterId], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  quickLogRequest QuickLogRequest?
   payrollRecord   PayrollRecord? @relation(fields: [payrollRecordId], references: [id], onDelete: SetNull, onUpdate: NoAction)
 
   @@index([interpreterId], map: "idx_call_sessions_interpreter_id")
   @@index([startedAt], map: "idx_call_sessions_started_at")
   @@unique([interpreterId], map: "unique_active_call", where: { endedAt: null })
   @@map("call_sessions")
+  @@schema("public")
+}
+
+model QuickLogRequest {
+  id            String      @id @default(cuid())
+  interpreterId Int         @map("interpreter_id")
+  requestKey    String      @map("request_key") @db.Uuid
+  payloadHash   String      @map("payload_hash") @db.VarChar(64)
+  callSessionId Int?        @unique @map("call_session_id")
+  createdAt     DateTime    @default(now()) @map("created_at") @db.Timestamptz(6)
+  interpreter   Interpreter @relation(fields: [interpreterId], references: [id], onDelete: Cascade)
+  callSession   CallSession? @relation(fields: [callSessionId], references: [id], onDelete: Restrict)
+
+  @@unique([interpreterId, requestKey], map: "quick_log_requests_interpreter_key")
+  @@index([createdAt], map: "idx_quick_log_requests_created_at")
+  @@map("quick_log_requests")
   @@schema("public")
 }
 
