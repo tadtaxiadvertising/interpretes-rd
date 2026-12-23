@@ -1,5 +1,6 @@
 import { createServerClient } from '@supabase/ssr';
 import { NextResponse, type NextRequest } from 'next/server';
+import { safeServerErrorCategory } from '@/lib/security/safe-server-error';
 
 type UpdateSessionResult = {
   response: NextResponse;
@@ -131,7 +132,7 @@ export async function updateSession(request: NextRequest): Promise<UpdateSession
     if (isInvalidRefreshTokenError(error)) {
       collectStaleCookieNames(staleCookieNames, request);
     } else {
-      console.warn('🔴 [MIDDLEWARE] Unexpected Supabase auth error:', error);
+      console.warn('🔴 [MIDDLEWARE] Unexpected Supabase auth error:', safeServerErrorCategory(error));
     }
   }
   const { pathname } = request.nextUrl;
