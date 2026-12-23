@@ -70,7 +70,8 @@ export async function quickLog(formData: FormData): Promise<ActionResult<{ id: n
     if (durationSeconds <= 0) {
       return { success: false, error: 'Duration must be positive', code: 'VALIDATION_ERROR' };
     }
-    digest = payloadDigest(durationSeconds);
+    const requestDigest = payloadDigest(durationSeconds);
+    digest = requestDigest;
 
     const interpreter = await db.interpreter.findUnique({
       where: { id: interpreterId },
@@ -107,7 +108,7 @@ export async function quickLog(formData: FormData): Promise<ActionResult<{ id: n
         select: { payloadHash: true, callSessionId: true },
       });
       if (previous) {
-        if (previous.payloadHash !== digest) return { kind: 'KEY_REUSED' };
+        if (previous.payloadHash !== requestDigest) return { kind: 'KEY_REUSED' };
         return previous.callSessionId == null
           ? { kind: 'LOCKED_PAYROLL' }
           : { kind: 'CREATED', id: previous.callSessionId };
@@ -143,7 +144,7 @@ export async function quickLog(formData: FormData): Promise<ActionResult<{ id: n
         data: {
           interpreterId,
           requestKey: validated.requestKey,
-          payloadHash: digest,
+          payloadHash: requestDigest,
         },
         select: { id: true },
       });
