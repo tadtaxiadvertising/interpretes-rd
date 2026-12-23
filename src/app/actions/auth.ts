@@ -346,12 +346,10 @@ export async function getCurrentProfile(): Promise<UserProfile | null> {
 
     if (!profile) return null;
 
-    let resolvedRole = resolveUserRoleByEmail(profile.email, profile.role);
+    const resolvedRole = resolveUserRoleByEmail(profile.email, profile.role);
     if (profile.role !== resolvedRole) {
-      await prisma.userProfile.update({
-        where: { id: profile.id },
-        data: { role: resolvedRole, interpreterId: resolvedRole === 'admin' ? null : undefined },
-      });
+      // A profile read must not rewrite authorization or unlink an interpreter.
+      // Keep the existing response projection; persist changes only in explicit flows.
       profile = { ...profile, role: resolvedRole, interpreterId: resolvedRole === 'admin' ? null : profile.interpreterId, interpreter: resolvedRole === 'admin' ? null : profile.interpreter };
     }
 
