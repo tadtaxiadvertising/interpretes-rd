@@ -1238,10 +1238,10 @@ try{
   assert.equal(signIns,4);
   assert.equal(adminReads,2);
   // Preserve candidate checks, then authenticate a distinct administrator.
-  qaReady=true;
-  const qaDeadline=Date.now()+25000;
-  while(!qaReleased&&Date.now()<qaDeadline)await delay(100);
-  assert.equal(qaReleased,true,'Supervisor did not verify candidate submission');
+  submissionReady=true;
+  const submissionDeadline=Date.now()+25000;
+  while(!submissionReleased&&Date.now()<submissionDeadline)await delay(100);
+  assert.equal(submissionReleased,true,'Supervisor did not verify candidate submission');
   await page.goto(origin+'/login?next='+encodeURIComponent('/admin/roleplays/'+ownSession),{waitUntil:'domcontentloaded'});
   const adminHydrationDeadline=Date.now()+15000;
   while(Date.now()<adminHydrationDeadline){
