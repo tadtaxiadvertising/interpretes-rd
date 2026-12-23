@@ -158,7 +158,7 @@ export function QuickLogButton() {
               <div className="relative">
                 <Clock className="absolute left-4 top-1/2 -translate-y-1/2 text-[var(--text-tertiary)]" size={18} />
                 <input
-                  id="minutes" type="number" min="0" max="100000" step="1" disabled={isSubmitting}
+                  id="minutes" type="number" min="0" max="100000" step="1" disabled={isSubmitting || needsReview}
                   value={minutes}
                   onChange={(e) => { setMinutes(e.target.value); if (!needsReview) setSubmissionError(null); }}
                   placeholder="0"
@@ -171,7 +171,7 @@ export function QuickLogButton() {
               <div className="relative">
                 <Clock className="absolute left-4 top-1/2 -translate-y-1/2 text-[var(--text-tertiary)]" size={18} />
                 <input
-                  id="seconds" type="number" min="0" max="59" disabled={isSubmitting}
+                  id="seconds" type="number" min="0" max="59" disabled={isSubmitting || needsReview}
                   value={seconds}
                   onChange={(e) => { setSeconds(e.target.value); if (!needsReview) setSubmissionError(null); }}
                   placeholder="00"
