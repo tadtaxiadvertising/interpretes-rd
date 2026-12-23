@@ -58,7 +58,7 @@ let openingPath, openingBytes, openingSigns=0, openingUploads=0, openingReadSign
 let infoMode='absent', rejectedInfos=0, rejectionReady=0, rejectionReleased=0;
 const workerKey='ci-synthetic-browser-worker-key';
 let conversionReady=false,committed=false,processedPath,processedBytes,workerReads=0,workerWrites=0,mp3Signs=0,mp3Reads=0;
-let assessmentReady=false,assessmentReleased=false,qaReady=false,qaReleased=false,adminSigns=0;
+let assessmentReady=false,assessmentReleased=false,submissionReady=false,submissionReleased=false,adminSigns=0;
 let loseConfirmationResponse=false, lostConfirmationResponses=0;
 let confirmationActionId, confirmationRequests=0;
 let qaReady=0,qaReleased=0,qaOpeningSigns=0,qaOpeningReads=0,qaMp3Signs=0;
@@ -380,15 +380,18 @@ const fixture=createServer(async(req,res)=>{
   try{
     const url=new URL(req.url,'http://127.0.0.1:18081');
     assert.ok(req.url.startsWith('/')&&!req.url.startsWith('//'));
+    if(url.pathname==='/__ci_submission_control'){
+      requireWorker(req);
+      if(req.method==='GET'){res.writeHead(submissionReady?200:425).end();return;}
+      if(req.method==='POST'){
+        assert.ok(submissionReady&&!submissionReleased&&assessmentReleased);
+        assert.deepEqual(JSON.parse((await bodyBytes(req,1024)).toString()),{phase:'SUBMISSION_PERSISTED'});
+        submissionReleased=true;res.writeHead(200).end();return;
+      }
+      throw Error('Unsupported submission control operation');
+    }
     if(url.pathname==='/__ci_qa_control'){
       requireWorker(req);
-      if(req.method==='GET'){res.writeHead(qaReady?200:425).end();return;}
-      if(req.method==='POST'){
-        assert.ok(qaReady&&!qaReleased&&assessmentReleased);
-        assert.deepEqual(JSON.parse((await bodyBytes(req,1024)).toString()),{phase:'SUBMISSION_PERSISTED'});
-        qaReleased=true;res.writeHead(200).end();return;
-      }
-      throw Error('Unsupported QA control operation');
       if(req.method==='GET'){
         if(url.searchParams.get('diagnostics')==='1'){
           res.writeHead(200,{'content-type':'application/json'}).end(JSON.stringify({stage:qaStage,ready:qaReady,released:qaReleased,requests:qaRequests,replies:qaReplies,statuses:qaStatuses,outcomes:qaOutcomes,auxiliary:qaAuxiliaryRequests,nativeSubmits:qaNativeSubmits,referenceResolved:qaActionId!==undefined}));return;
@@ -601,9 +604,9 @@ const fixture=createServer(async(req,res)=>{
           if(data.expiresIn===604800)confirmationSigns++;else readSigns++;
         }else{
           assert.equal(path,processedPath);assert.ok(processedBytes);
-          if(data.expiresIn===86400){assert.ok(qaReleased);adminSigns++;}
+          if(data.expiresIn===86400){assert.ok(submissionReleased);adminSigns++;}
           else{assert.equal(data.expiresIn,3600);mp3Signs++;}
-          assert.ok(data.expiresIn===3600||(qaReleased>=1&&data.expiresIn===86400));
+          assert.ok(data.expiresIn===3600||(submissionReleased&&data.expiresIn===86400));
           if(data.expiresIn===86400)qaMp3Signs++;else mp3Signs++;
         }
         res.writeHead(200).end(JSON.stringify({signedURL:'/object/sign/roleplay-audio/'+path+'?token='+playbackToken}));return;
