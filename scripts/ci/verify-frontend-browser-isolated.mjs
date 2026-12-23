@@ -1198,6 +1198,9 @@ try{
   assert.equal(await page.getByRole('button',{name:'Comenzar Grabación',exact:true}).count(),0);
   assert.equal(uploadSigns,1);assert.equal(uploads,1);assert.equal(confirmationSigns,1);
   assert.equal(openingSigns,1);assert.equal(openingUploads,1);assert.equal(openingReadSigns,1);assert.equal(openingReads,1);
+  assert.equal(await protectedStatus(),403);
+  assert.equal(qaOpeningSigns,0,'Candidate must never receive an administrative opening signature');
+  assert.equal(qaMp3Signs,0,'Candidate must never receive an administrative MP3 signature');
   console.log('CI browser submission: five saved criteria, persisted review stage, explicit submission, candidate portal and terminal receipt verified.');
   await page.goto(origin+'/login?ci=media-complete',{waitUntil:'domcontentloaded'});
 
