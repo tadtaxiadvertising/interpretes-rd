@@ -1341,8 +1341,8 @@ try{
   qaActionId=resolveQaActionReference(actionEntries)??undefined;
   assert.ok(qaActionId,'Compiled QA form action reference not available');
   console.log('CI administrative QA: compiled form action reference resolved');
-  const qaSession=await session();
-  assert.equal(qaSession.user.id,qaId);assert.equal(qaSession.user.role,'ADMIN');
+  const secondaryQaSession=await session();
+  assert.equal(secondaryQaSession.user.id,qaId);assert.equal(secondaryQaSession.user.role,'ADMIN');
   await heading('Protocolo de apertura bilingüe');
   await page.getByText(notes,{exact:true}).waitFor({state:'visible'});
   const qaOpening=page.getByLabel('Grabación de apertura bilingüe',{exact:true});
