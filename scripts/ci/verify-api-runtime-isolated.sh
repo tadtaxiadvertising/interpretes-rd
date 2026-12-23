@@ -378,6 +378,8 @@ echo 'CI browser QA: submission committed and correctly addressed notifications 
 qa_control POST
 wait "$browser_pid"
 browser_pid=""
+qa_control() {
+ docker_local exec "$frontend_name" node -e '
  const command=process.argv[1],phase=Number(process.argv[2]),diagnostics=command==="DIAG";
  const method=diagnostics?"GET":command;
  const headers={apikey:"ci-synthetic-browser-worker-key",authorization:"Bearer ci-synthetic-browser-worker-key"};
