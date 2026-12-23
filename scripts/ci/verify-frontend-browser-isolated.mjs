@@ -59,7 +59,6 @@ let infoMode='absent', rejectedInfos=0, rejectionReady=0, rejectionReleased=0;
 const workerKey='ci-synthetic-browser-worker-key';
 let conversionReady=false,committed=false,processedPath,processedBytes,workerReads=0,workerWrites=0,mp3Signs=0,mp3Reads=0;
 let assessmentReady=false,assessmentReleased=false,qaReady=false,qaReleased=false,adminSigns=0;
-let assessmentReady=false,assessmentReleased=false;
 let loseConfirmationResponse=false, lostConfirmationResponses=0;
 let confirmationActionId, confirmationRequests=0;
 let qaReady=0,qaReleased=0,qaOpeningSigns=0,qaOpeningReads=0,qaMp3Signs=0;
