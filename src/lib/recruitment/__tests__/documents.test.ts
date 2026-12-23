@@ -48,7 +48,9 @@ describe('recruitment document validation', () => {
 
   it('does not trust client-controlled filenames in storage paths', () => {
     const path = buildDocumentStoragePath('app-1', 'IDENTITY', '..\\..\\private/id-card.png', '.png');
-    expect(path).toMatch(/^app-1\/identity\/[0-9a-f-]+-id-card\.png$/);
+    expect(path).toMatch(/^app-1\/identity\/[0-9a-f-]+\.png$/);
+    expect(path).not.toContain('id-card');
+    expect(buildDocumentStoragePath('app-1', 'CV', 'synthetic-name-12345678901.pdf', '.pdf')).not.toMatch(/synthetic-name|12345678901/);
     expect(path).not.toContain('..');
     expect(path).not.toContain('\\');
   });
@@ -68,12 +70,35 @@ describe('recruitment document ownership', () => {
     expect(id).toBeNull();
   });
 
-  it('requires an approved identity document', async () => {
+  it('requires the latest identity document rather than filtering for an old approval', async () => {
+    vi.mocked(prisma.recruitmentDocument.findFirst).mockClear();
     (prisma.recruitmentDocument.findFirst as any).mockResolvedValueOnce(null);
     expect(await hasApprovedIdentityDocument('app-1')).toBe(false);
-    expect(prisma.recruitmentDocument.findFirst).toHaveBeenCalledWith({
-      where: { applicationId: 'app-1', type: 'IDENTITY', status: 'APPROVED' },
+    expect(prisma.recruitmentDocument.findFirst).toHaveBeenCalledExactlyOnceWith({
+      where: { applicationId: 'app-1', type: 'IDENTITY' },
+      orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+      select: { id: true, status: true, createdAt: true },
+    });
+  });
+
+  it.each(['UPLOADED', 'UNDER_REVIEW', 'REJECTED'])('does not fall back to earlier approvals when current status is %s', async status => {
+    vi.mocked(prisma.recruitmentDocument.findFirst).mockClear();
+    (prisma.recruitmentDocument.findFirst as any).mockResolvedValueOnce({ id: 'new', status, createdAt: new Date() });
+    expect(await hasApprovedIdentityDocument('app-1')).toBe(false);
+    expect(prisma.recruitmentDocument.findFirst).toHaveBeenCalledTimes(1);
+  });
+
+  it('requires a single active latest approval and rejects ties or other active identities', async () => {
+    const createdAt = new Date('2026-01-01T00:00:00Z');
+    const latest = { id: 'current', status: 'APPROVED', createdAt };
+    (prisma.recruitmentDocument.findFirst as any).mockResolvedValueOnce(latest).mockResolvedValueOnce({ id: 'ambiguous' });
+    expect(await hasApprovedIdentityDocument('app-1')).toBe(false);
+    expect(prisma.recruitmentDocument.findFirst).toHaveBeenLastCalledWith({
+      where: { applicationId: 'app-1', type: 'IDENTITY', id: { not: 'current' },
+        OR: [{ status: { not: 'REJECTED' } }, { createdAt: { gte: createdAt } }] },
       select: { id: true },
     });
+    (prisma.recruitmentDocument.findFirst as any).mockResolvedValueOnce(latest).mockResolvedValueOnce(null);
+    expect(await hasApprovedIdentityDocument('app-1')).toBe(true);
   });
 });

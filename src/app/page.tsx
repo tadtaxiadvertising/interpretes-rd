@@ -1,253 +1,142 @@
+import type { Metadata } from "next";
 import Link from "next/link";
 import Image from "next/image";
 import { ThemeSwitcher } from "@/components/ThemeSwitcher";
-import {
-  ArrowRight,
-  BarChart3,
-  CheckCircle2,
-  ClipboardCheck,
-  Clock3,
-  Globe2,
-  Headphones,
-  ShieldCheck,
-  Users,
-  Workflow,
-} from "lucide-react";
+import { CandidateHighlights } from "@/components/recruitment/CandidateHighlights";
+import { ArrowRight, CheckCircle2, ClipboardCheck, Globe2, Headphones, ShieldCheck, Users, Clock3, Mic, Phone, Video } from "lucide-react";
 import { redirect } from "next/navigation";
-import {
-  resolveCurrentIdentity,
-  resolveDestination,
-} from "@/lib/identity/resolve-user";
-import { getLandingStats } from "@/lib/stats/landing-stats";
+import { resolveCurrentIdentity, resolveDestination } from "@/lib/identity/resolve-user";
+
+export const metadata: Metadata = {
+  title: "Intérprete remoto en República Dominicana | Intérpretes RD",
+  description: "Conoce oportunidades de interpretación remota por teléfono (OPI) y video (VRI). Consulta los requisitos y postúlate en línea desde República Dominicana.",
+  alternates: { canonical: "/" },
+  robots: { index: true, follow: true },
+  openGraph: {
+    type: "website",
+    locale: "es_DO",
+    siteName: "Intérpretes RD",
+    title: "Tu inglés puede abrirte nuevas oportunidades | Intérpretes RD",
+    description: "Conoce el proceso de selección para interpretación remota y postúlate en línea.",
+    url: "/",
+    images: [{ url: "/interpretes-rd-logo.webp", alt: "Intérpretes RD" }],
+  },
+};
 
 export const dynamic = "force-dynamic";
 
-const numberFormatter = new Intl.NumberFormat("es-DO");
-
-const pillars = [
-  {
-    number: "01",
-    icon: ClipboardCheck,
-    title: "Postulación guiada",
-    description:
-      "Crea tu perfil, comparte tu experiencia e idiomas y conoce los pasos de evaluación. Tu avance queda organizado para que puedas retomarlo.",
-  },
-  {
-    number: "02",
-    icon: Headphones,
-    title: "Portal del intérprete",
-    description:
-      "Consulta tu actividad, registra la producción permitida para tu rol y revisa minutos, horas y métricas desde un mismo espacio.",
-  },
-  {
-    number: "03",
-    icon: BarChart3,
-    title: "Operaciones y reportes",
-    description:
-      "Los equipos autorizados gestionan candidatos, revisiones, intérpretes activos y reportes con trazabilidad y permisos definidos.",
-  },
-];
-
+const primary = "min-h-12 min-w-0 max-w-full items-center justify-center gap-2 text-center rounded-xl bg-[#1764bf] px-6 py-3 font-bold text-white transition hover:bg-[#1554a8] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#8ab4ff]";
+const secondary = "inline-flex min-h-12 items-center justify-center rounded-xl border border-white/15 px-5 py-3 font-semibold text-white transition hover:bg-white/5 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#8ab4ff]";
 const stages = [
-  ["01", "Regístrate", "Completa tus datos de contacto y crea tu perfil."],
-  ["02", "Comparte tu experiencia", "Indica idiomas, habilidades y experiencia relevante."],
-  ["03", "Completa las evaluaciones", "Sigue las instrucciones y etapas que te sean asignadas."],
-  ["04", "Consulta tu progreso", "Revisa el estado de tu proceso y las siguientes acciones disponibles."],
+  { title: "Postúlate", detail: "Completa tus datos y comparte tu certificado de inglés.", icon: Users },
+  { title: "Conoce el proceso", detail: "Revisa la inducción y sigue las instrucciones de tu cuenta.", icon: ClipboardCheck },
+  { title: "Demuestra tus habilidades", detail: "Realiza tu simulación de interpretación (roleplay) cuando esté disponible.", icon: Headphones },
+  { title: "Revisa tu resultado", detail: "Consulta el estado de tu candidatura y los próximos pasos.", icon: CheckCircle2 },
+];
+const questions = [
+  ["¿Qué necesito para postularme?", "Tus datos de contacto, provincia, nivel de inglés, velocidad de descarga de internet y enlace HTTPS a tu certificado EFSET."],
+  ["¿Cómo funciona la evaluación?", "Después de postularte, sigue las indicaciones de tu cuenta para completar la inducción y la simulación de interpretación."],
+  ["¿Ya tengo una cuenta?", "Inicia sesión con el correo que usaste para postularte. No necesitas enviar otra solicitud."],
+  ["¿Cuándo recibiré pagos?", "Los pagos son mensuales para quienes trabajen en una cuenta, de acuerdo con las condiciones aplicables. Postularte no garantiza contratación ni ingresos."],
 ];
 
 export default async function RootPage() {
   const identity = await resolveCurrentIdentity();
-
-  // Keep the existing authenticated routing behavior. Only anonymous visitors
-  // receive the public marketing page.
-  if (identity) {
-    redirect(resolveDestination(identity));
-  }
-
-  const stats = await getLandingStats();
+  if (identity) redirect(resolveDestination(identity));
 
   return (
-    <div className="theme-public min-h-screen overflow-hidden bg-[#07111f] text-slate-100">
-      <header className="relative z-10 border-b border-white/10 bg-[#07111f]/90">
-        <nav className="mx-auto flex max-w-7xl items-center justify-between px-5 py-5 sm:px-8">
+    <div className="theme-public w-full min-w-0 min-h-screen bg-[#07111f] text-slate-100">
+      <header className="sticky top-0 z-20 border-b border-white/10 bg-[#07111f]/90 backdrop-blur-lg">
+        <nav aria-label="Navegación principal" className="mx-auto flex w-full max-w-7xl flex-wrap items-center justify-between gap-3 px-4 py-3 sm:px-8">
           <Link href="/" className="flex items-center gap-3" aria-label="Intérpretes RD, inicio">
-            <Image src="/interpretes-rd-logo.webp" alt="" width={48} height={48} className="shrink-0 rounded-xl bg-white p-1" />
-            <span>
-              <span className="block text-sm font-bold tracking-wide text-white">INTÉRPRETES RD</span>
-              <span className="block text-xs text-slate-400">Plataforma de operaciones</span>
-            </span>
+            <Image src="/interpretes-rd-logo.webp" alt="" width={44} height={44} className="shrink-0 rounded-xl bg-white p-1" />
+            <span className="text-sm font-bold text-white">INTÉRPRETES RD</span>
           </Link>
-          <div className="flex items-center gap-3">
+          <div className="hidden items-center gap-6 text-sm font-medium text-slate-300 lg:flex">
+            <a href="#impacto">Nuestra trayectoria</a><a href="#postulacion">Cómo aplicar</a><a href="#preguntas">Preguntas</a>
+          </div>
+          <div className="flex min-w-0 max-w-full flex-wrap items-center gap-2">
             <ThemeSwitcher />
-            <Link href="/login" className="hidden rounded-xl px-4 py-2.5 text-sm font-semibold text-slate-200 transition hover:bg-white/5 sm:inline-flex">
-              Iniciar sesión
-            </Link>
-            <Link href="/postular" className="inline-flex items-center gap-2 rounded-xl bg-[#1764bf] px-4 py-2.5 text-sm font-bold text-white transition hover:bg-[#1554a8] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#8ab4ff]">
-              Postularme <ArrowRight size={16} />
-            </Link>
+            <Link href="/login" className="rounded-xl px-3 py-3 text-sm font-semibold text-slate-200 hover:underline">Ingresar</Link>
+            <Link href="/postular" className={primary + " hidden sm:inline-flex text-sm"}>Postularme <ArrowRight size={16} aria-hidden="true" /></Link>
           </div>
         </nav>
       </header>
-
       <main>
-        <section className="relative isolate">
-          <div className="pointer-events-none absolute inset-0 -z-10 bg-[radial-gradient(ellipse_at_75%_10%,rgba(38,117,255,0.18),transparent_45%),radial-gradient(ellipse_at_15%_60%,rgba(38,117,255,0.12),transparent_40%)]" />
-          <div className="mx-auto grid max-w-7xl items-center gap-14 px-5 py-20 sm:px-8 sm:py-28 lg:grid-cols-[1.1fr_0.9fr] lg:py-32">
-            <div>
-              <div className="mb-7 inline-flex items-center gap-2 rounded-full border border-[#8ab4ff]/20 bg-[#8ab4ff]/5 px-3.5 py-2 text-xs font-semibold tracking-wide text-[#8ab4ff]">
-                <Globe2 size={15} /> PERSONAS · PROCESOS · OPERACIONES
+        <section className="relative isolate overflow-hidden">
+          <div aria-hidden="true" className="pointer-events-none absolute inset-0 -z-10 bg-[radial-gradient(ellipse_at_80%_20%,rgba(38,117,255,0.23),transparent_55%)]" />
+          <div className="mx-auto grid w-full max-w-7xl grid-cols-1 items-center gap-10 px-5 py-14 sm:px-8 sm:py-20 lg:grid-cols-[1.1fr_0.9fr] lg:py-24">
+            <div className="min-w-0">
+              <p className="inline-flex max-w-full items-center gap-2 rounded-full border border-[#8ab4ff]/25 bg-[#1764bf]/10 px-3 py-2 text-sm font-semibold text-[var(--theme-public-accent)]"><Globe2 size={16} aria-hidden="true" /> Interpretación remota · República Dominicana</p>
+              <h1 className="mt-6 max-w-3xl text-4xl font-extrabold leading-[1.08] tracking-tight text-white sm:text-6xl lg:text-7xl">Tu inglés puede abrirte <span className="text-[var(--theme-public-accent)]">nuevas oportunidades.</span></h1>
+              <p className="mt-5 max-w-xl text-lg leading-8 text-slate-300">Postúlate para trabajar como intérprete remoto por teléfono o video. Completa tu perfil, demuestra tus habilidades y sigue tu proceso en línea.</p>
+              <div className="mt-7 flex flex-col gap-3 sm:flex-row">
+                <Link href="/postular" className={primary + " inline-flex"}>Comenzar mi postulación <ArrowRight size={19} aria-hidden="true" /></Link>
+                <Link href="/login" className={secondary}>Ya tengo una cuenta</Link>
               </div>
-              <h1 className="max-w-3xl text-4xl font-semibold leading-[1.08] tracking-tight text-white sm:text-6xl lg:text-7xl">
-                Conectamos idiomas con <span className="text-[var(--theme-public-accent)]">oportunidades reales.</span>
-              </h1>
-              <p className="mt-7 max-w-2xl text-base leading-8 text-slate-300 sm:text-lg">
-                Intérpretes RD centraliza la postulación, el seguimiento profesional y la operación diaria de los intérpretes en una plataforma organizada, transparente y segura.
-              </p>
-              <div className="mt-9 flex flex-col gap-3 sm:flex-row">
-                <Link href="/postular" className="inline-flex items-center justify-center gap-2 rounded-xl bg-[#1764bf] px-6 py-3.5 font-bold text-white transition hover:bg-[#1554a8] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#8ab4ff]">
-                  Comenzar mi postulación <ArrowRight size={18} />
-                </Link>
-                <Link href="/login" className="inline-flex items-center justify-center rounded-xl border border-white/15 px-6 py-3.5 font-semibold text-white transition hover:bg-white/5">
-                  Ya tengo una cuenta
-                </Link>
-              </div>
-              <div className="mt-10 flex flex-wrap gap-x-6 gap-y-3 text-sm text-slate-400">
-                <span className="inline-flex items-center gap-2"><CheckCircle2 size={16} className="text-[var(--theme-public-accent)]" /> Progreso organizado</span>
-                <span className="inline-flex items-center gap-2"><ShieldCheck size={16} className="text-[var(--theme-public-accent)]" /> Accesos por rol</span>
-                <span className="inline-flex items-center gap-2"><Workflow size={16} className="text-[var(--theme-public-accent)]" /> Procesos conectados</span>
-              </div>
+              <p className="mt-5 flex flex-wrap gap-x-5 gap-y-2 text-sm text-slate-300"><span className="inline-flex items-center gap-2"><CheckCircle2 size={17} aria-hidden="true" className="text-[var(--theme-public-accent)]" /> Proceso en línea</span><span className="inline-flex items-center gap-2"><ShieldCheck size={17} aria-hidden="true" className="text-[var(--theme-public-accent)]" /> Seguimiento privado</span></p>
             </div>
-
-            <div className="relative mx-auto w-full max-w-xl">
-              <div className="absolute -inset-5 rounded-[2rem] bg-[#1764bf]/10 blur-3xl" />
-              <div className="relative rounded-[2rem] border border-white/10 bg-[#0d1b2b]/95 p-5 shadow-2xl shadow-black/30 sm:p-7">
-                <div className="flex items-start justify-between gap-4 border-b border-white/10 pb-5">
-                  <div>
-                    <p className="text-sm text-slate-400">Tu espacio de trabajo</p>
-                    <h2 className="mt-1 text-xl font-semibold text-white">Todo en un solo lugar</h2>
+            <div className="min-w-0 space-y-3">
+              <div className="relative isolate overflow-hidden rounded-[2rem] border border-white/10 bg-[#0d1b2b] p-5 shadow-2xl shadow-black/15 sm:p-7">
+                <div aria-hidden="true" className="pointer-events-none absolute inset-0 -z-10 bg-[radial-gradient(ellipse_at_50%_0%,rgba(38,117,255,0.20),transparent_65%)]" />
+                <div className="flex items-center justify-between gap-3">
+                  <span className="text-xs font-semibold uppercase tracking-[0.12em] text-[var(--theme-public-accent)]">Tu camino profesional</span>
+                  <span className="rounded-full border border-white/10 px-3 py-1 text-xs font-semibold text-slate-300">OPI · VRI</span>
+                </div>
+                <div className="relative mx-auto my-6 grid min-h-40 max-w-xs place-items-center sm:min-h-48" aria-hidden="true">
+                  <div className="absolute h-36 w-36 rounded-full border border-[#8ab4ff]/20 sm:h-44 sm:w-44" />
+                  <div className="absolute h-28 w-28 rounded-full border border-[#8ab4ff]/30 bg-[#1764bf]/10 sm:h-36 sm:w-36" />
+                  <div className="relative flex h-24 w-24 items-center justify-center rounded-3xl bg-[#1764bf] text-[#ffffff] shadow-lg shadow-[#1764bf]/30 sm:h-28 sm:w-28">
+                    <Headphones size={54} strokeWidth={1.5} />
                   </div>
-                  <span className="rounded-xl border border-[#8ab4ff]/20 bg-[#8ab4ff]/10 p-3 text-[#8ab4ff]"><Workflow size={22} /></span>
+                  <div className="absolute left-1 top-4 flex h-12 w-12 items-center justify-center rounded-2xl border border-white/10 bg-[#0b1928] text-[var(--theme-public-accent)] sm:left-2"><Globe2 size={24} /></div>
+                  <div className="absolute bottom-3 right-1 flex h-12 w-12 items-center justify-center rounded-2xl border border-white/10 bg-[#0b1928] text-[var(--theme-public-accent)] sm:right-2"><Mic size={24} /></div>
                 </div>
-                <div className="mt-5 space-y-3">
-                  {[
-                    { icon: Users, title: "Perfil y postulación", detail: "Información personal y experiencia", tag: "Candidatos" },
-                    { icon: ClipboardCheck, title: "Etapas y evaluaciones", detail: "Pasos claros y seguimiento", tag: "Selección" },
-                    { icon: Clock3, title: "Tiempo y producción", detail: "Actividad y métricas de trabajo", tag: "Intérpretes" },
-                    { icon: ShieldCheck, title: "Gestión y control", detail: "Permisos, reportes y trazabilidad", tag: "Administración" },
-                  ].map((item) => {
-                    const Icon = item.icon;
-                    return (
-                      <div key={item.title} className="flex items-center gap-4 rounded-2xl border border-white/8 bg-white/[0.035] p-4">
-                        <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-white/5 text-[#8ab4ff]"><Icon size={20} /></span>
-                        <div className="min-w-0 flex-1">
-                          <p className="font-semibold text-white">{item.title}</p>
-                          <p className="mt-1 text-xs leading-5 text-slate-400">{item.detail}</p>
-                        </div>
-                        <span className="hidden rounded-full bg-white/5 px-2.5 py-1 text-[10px] font-semibold text-slate-300 sm:inline-flex">{item.tag}</span>
-                      </div>
-                    );
-                  })}
+                <h2 className="text-center text-2xl font-bold tracking-tight text-white sm:text-3xl">De postulante a intérprete</h2>
+                <p className="mt-2 text-center text-sm leading-6 text-slate-300">Conecta personas e idiomas a través de tus habilidades de comunicación.</p>
+                <div className="mt-6 grid grid-cols-2 gap-3">
+                  <div className="min-w-0 rounded-2xl border border-white/10 bg-[#0b1928] p-3 sm:p-4"><Phone size={22} aria-hidden="true" className="mb-2 text-[var(--theme-public-accent)]" /><p className="font-bold text-white">OPI</p><p className="mt-1 text-xs leading-5 text-slate-400">Por teléfono</p></div>
+                  <div className="min-w-0 rounded-2xl border border-white/10 bg-[#0b1928] p-3 sm:p-4"><Video size={22} aria-hidden="true" className="mb-2 text-[var(--theme-public-accent)]" /><p className="font-bold text-white">VRI</p><p className="mt-1 text-xs leading-5 text-slate-400">Por video</p></div>
                 </div>
-                <p className="mt-5 text-xs leading-5 text-slate-500">Las funciones disponibles dependen de tu cuenta, etapa y permisos asignados.</p>
               </div>
+              <a href="#postulacion" className="flex min-h-14 items-center justify-between gap-3 rounded-2xl border border-white/10 bg-[#0b1928] p-4 text-sm font-semibold text-slate-200 hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#8ab4ff]">
+                <span className="min-w-0">Conoce las cuatro etapas de selección</span><ArrowRight className="shrink-0 text-[var(--theme-public-accent)]" size={20} aria-hidden="true" />
+              </a>
             </div>
           </div>
         </section>
-
-        {stats && (
-          <section id="impacto" aria-label="Métricas de la plataforma" className="border-y border-white/8 bg-white/[0.025]">
-            <div className="mx-auto grid max-w-7xl gap-10 px-5 py-16 sm:px-8 md:grid-cols-2">
-              <div className="text-center md:text-left">
-                <p className="text-5xl font-black tracking-tight text-[var(--theme-public-accent)] sm:text-6xl">
-                  {numberFormatter.format(stats.interpreters)}
-                </p>
-                <p className="mt-3 text-sm font-bold uppercase tracking-[0.18em] text-slate-200">Intérpretes</p>
-                <p className="mt-1 text-sm leading-6 text-slate-400">Profesionales registrados en la plataforma.</p>
-              </div>
-              <div className="text-center md:text-left">
-                <p className="text-5xl font-black tracking-tight text-[var(--theme-public-accent)] sm:text-6xl">
-                  {numberFormatter.format(stats.accountsWorked)}
-                </p>
-                <p className="mt-3 text-sm font-bold uppercase tracking-[0.18em] text-slate-200">Cuentas trabajadas</p>
-                <p className="mt-1 text-sm leading-6 text-slate-400">Cuentas con producción registrada en los últimos 5 años.</p>
-              </div>
-            </div>
-          </section>
-        )}
-
-        <section id="plataforma" className="border-y border-white/8 bg-white/[0.025]">
-          <div className="mx-auto max-w-7xl px-5 py-20 sm:px-8 sm:py-24">
-            <div className="max-w-2xl">
-              <p className="text-sm font-bold uppercase tracking-[0.18em] text-[var(--theme-public-accent)]">Una plataforma, tres pilares</p>
-              <h2 className="mt-4 text-3xl font-semibold tracking-tight text-white sm:text-4xl">Diseñada para acompañar todo el ciclo profesional.</h2>
-              <p className="mt-5 leading-7 text-slate-300">Cada área tiene una responsabilidad clara y comparte la información necesaria sin duplicar procesos ni exponer datos a personas no autorizadas.</p>
-            </div>
-            <div className="mt-11 grid gap-5 md:grid-cols-3">
-              {pillars.map((pillar) => {
-                const Icon = pillar.icon;
-                return (
-                  <article key={pillar.number} className="rounded-2xl border border-white/10 bg-[#0b1928] p-6 sm:p-7">
-                    <div className="flex items-center justify-between">
-                      <span className="flex h-12 w-12 items-center justify-center rounded-xl bg-[#1764bf]/10 text-[#8ab4ff]"><Icon size={23} /></span>
-                      <span className="text-sm font-semibold text-slate-600">{pillar.number}</span>
-                    </div>
-                    <h3 className="mt-6 text-xl font-semibold text-white">{pillar.title}</h3>
-                    <p className="mt-3 text-sm leading-7 text-slate-300">{pillar.description}</p>
-                  </article>
-                );
-              })}
+        <div id="impacto" className="mx-auto max-w-7xl scroll-mt-32 px-5 pb-12 sm:px-8 sm:pb-20">
+          <CandidateHighlights />
+        </div>
+        <section id="plataforma" className="border-y border-white/10 bg-[#0b1928]">
+          <div className="mx-auto max-w-7xl px-5 py-14 sm:px-8 sm:py-20">
+            <h2 className="candidate-scroll-reveal max-w-2xl text-3xl font-bold tracking-tight text-white sm:text-4xl">Trabaja con tus habilidades. Avanza a tu ritmo.</h2>
+            <div className="mt-7 grid grid-cols-1 gap-4 md:grid-cols-3">
+              {[
+                {icon: Headphones, title: "Interpretación remota", detail: "Oportunidades de interpretación por teléfono (OPI) y video (VRI)."},
+                {icon: Clock3, title: "Pagos mensuales", detail: "Consulta las condiciones de la cuenta antes de comenzar a trabajar."},
+                {icon: ShieldCheck, title: "Tu proceso, en un solo lugar", detail: "Accede a tu cuenta para consultar evaluaciones, avance y siguientes pasos."},
+              ].map(({icon: Icon, title, detail}) => <article key={title} className="candidate-scroll-reveal rounded-2xl border border-white/10 bg-[#0d1b2b] p-6"><Icon size={27} aria-hidden="true" className="text-[var(--theme-public-accent)]" /><h3 className="mt-4 text-lg font-bold text-white">{title}</h3><p className="mt-2 text-sm leading-6 text-slate-300">{detail}</p></article>)}
             </div>
           </div>
         </section>
-
-        <section id="postulacion" className="mx-auto max-w-7xl px-5 py-20 sm:px-8 sm:py-24">
-          <div className="grid gap-12 lg:grid-cols-[0.8fr_1.2fr]">
-            <div>
-              <p className="text-sm font-bold uppercase tracking-[0.18em] text-[var(--theme-public-accent)]">Tu camino empieza aquí</p>
-              <h2 className="mt-4 text-3xl font-semibold tracking-tight text-white sm:text-4xl">Un proceso paso a paso, sin perder de vista lo que sigue.</h2>
-              <p className="mt-5 leading-7 text-slate-300">La postulación debe ayudarte a saber qué información necesitas, qué etapas has completado y cuándo debes realizar una nueva acción.</p>
-              <Link href="/postular" className="mt-7 inline-flex items-center gap-2 font-bold text-[#8ab4ff] hover:text-[#a9c9ff]">
-                Iniciar postulación <ArrowRight size={17} />
-              </Link>
-            </div>
-            <ol className="space-y-4">
-              {stages.map(([number, title, description]) => (
-                <li key={number} className="flex gap-5 rounded-2xl border border-white/10 bg-white/[0.025] p-5 sm:p-6">
-                  <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border border-[#8ab4ff]/20 bg-[#8ab4ff]/5 text-sm font-bold text-[#8ab4ff]">{number}</span>
-                  <div>
-                    <h3 className="font-semibold text-white">{title}</h3>
-                    <p className="mt-1 text-sm leading-6 text-slate-300">{description}</p>
-                  </div>
-                </li>
-              ))}
+        <section id="postulacion" className="mx-auto max-w-7xl scroll-mt-32 px-5 py-14 sm:px-8 sm:py-20">
+          <div className="grid grid-cols-1 items-start gap-8 lg:grid-cols-[0.8fr_1.2fr]">
+            <div className="candidate-scroll-reveal"><p className="text-sm font-bold text-[var(--theme-public-accent)]">CÓMO APLICAR</p><h2 className="mt-3 text-3xl font-bold tracking-tight text-white sm:text-4xl">Cuatro pasos para empezar.</h2><p className="mt-4 leading-7 text-slate-300">Tu avance se guarda en tu cuenta para que puedas continuar sin volver a empezar.</p><Link href="/postular" className={primary + " inline-flex mt-6"}>Quiero postularme <ArrowRight size={18} aria-hidden="true" /></Link></div>
+            <ol className="grid min-w-0 grid-cols-1 gap-4 sm:grid-cols-2">
+              {stages.map(({title, detail}, i) => <li key={title} className="candidate-scroll-reveal rounded-2xl border border-white/10 bg-[#0b1928] p-5"><span className="text-xl font-bold text-[var(--theme-public-accent)]">0{i+1}</span><h3 className="mt-3 font-bold text-white">{title}</h3><p className="mt-2 text-sm leading-6 text-slate-300">{detail}</p></li>)}
             </ol>
           </div>
         </section>
-
-        <section id="confianza" className="border-y border-white/8 bg-[#0b1928]">
-          <div className="mx-auto grid max-w-7xl gap-8 px-5 py-16 sm:px-8 md:grid-cols-3">
-            <div><ShieldCheck size={24} className="text-[var(--theme-public-accent)]" /><h3 className="mt-4 font-semibold text-white">Acceso responsable</h3><p className="mt-2 text-sm leading-6 text-slate-300">Cada persona debe acceder únicamente a la información y acciones que le corresponden.</p></div>
-            <div><Workflow size={24} className="text-[var(--theme-public-accent)]" /><h3 className="mt-4 font-semibold text-white">Estados trazables</h3><p className="mt-2 text-sm leading-6 text-slate-300">Los procesos deben conservar su progreso y registrar los cambios importantes.</p></div>
-            <div><BarChart3 size={24} className="text-[var(--theme-public-accent)]" /><h3 className="mt-4 font-semibold text-white">Datos útiles</h3><p className="mt-2 text-sm leading-6 text-slate-300">La producción y los reportes ayudan a organizar la operación con información verificable.</p></div>
-          </div>
+        <section id="preguntas" className="mx-auto max-w-4xl scroll-mt-32 px-5 pb-16 sm:px-8">
+          <h2 className="mb-6 text-3xl font-bold text-white">Preguntas frecuentes</h2>
+          <div className="space-y-3">{questions.map(([question, answer]) => <details key={question} className="rounded-2xl border border-white/10 bg-[#0b1928] p-5"><summary className="cursor-pointer font-semibold text-white focus-visible:outline-2 focus-visible:outline-offset-4">{question}</summary><p className="mt-3 leading-7 text-slate-300">{answer}</p></details>)}</div>
         </section>
-
-        <section className="mx-auto max-w-5xl px-5 py-20 text-center sm:px-8 sm:py-24">
-          <h2 className="text-3xl font-semibold tracking-tight text-white sm:text-4xl">¿Listo para dar el siguiente paso?</h2>
-          <p className="mx-auto mt-4 max-w-2xl leading-7 text-slate-300">Crea tu cuenta para comenzar o entra al portal si ya formas parte del equipo.</p>
-          <div className="mt-8 flex flex-col justify-center gap-3 sm:flex-row">
-            <Link href="/postular" className="inline-flex items-center justify-center gap-2 rounded-xl bg-[#1764bf] px-6 py-3.5 font-bold text-white hover:bg-[#1554a8] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#8ab4ff]">Quiero postularme <ArrowRight size={18} /></Link>
-            <Link href="/login" className="inline-flex items-center justify-center rounded-xl border border-white/15 px-6 py-3.5 font-semibold text-white hover:bg-white/5">Iniciar sesión</Link>
-          </div>
+        <section className="mx-auto max-w-7xl px-5 pb-16 sm:px-8">
+          <div className="candidate-scroll-reveal min-w-0 rounded-3xl border border-white/10 bg-[#0d1b2b] px-4 py-12 text-center sm:px-12"><h2 className="text-3xl font-bold text-white sm:text-4xl">Empieza tu próximo capítulo.</h2><p className="mt-3 text-slate-300">Completa tu postulación y conoce los siguientes pasos.</p><Link href="/postular" className={primary + " inline-flex mt-6"}>Comenzar ahora <ArrowRight size={18} aria-hidden="true" /></Link></div>
         </section>
       </main>
-
-      <footer className="border-t border-white/10">
-        <div className="mx-auto flex max-w-7xl flex-col gap-3 px-5 py-7 text-xs text-slate-500 sm:flex-row sm:items-center sm:justify-between sm:px-8">
-          <span>© {new Date().getFullYear()} Intérpretes RD</span>
-          <div className="flex gap-5"><Link href="/login" className="hover:text-slate-300">Acceso al portal</Link><a href="#plataforma" className="hover:text-slate-300">La plataforma</a></div>
-        </div>
-      </footer>
+      <footer className="border-t border-white/10"><div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-4 px-5 py-6 text-sm text-slate-400 sm:px-8"><span>© {new Date().getFullYear()} Intérpretes RD</span><Link href="/login" className="hover:underline">Acceso al portal</Link></div></footer>
     </div>
   );
 }

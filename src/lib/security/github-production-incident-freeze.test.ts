@@ -6,8 +6,11 @@ import { describe, expect, it } from 'vitest';
 // Regression guard for the emergency freeze while Easypanel/VPS is unreachable.
 // Every production-writing job must be disabled by source, not by a mutable
 // GitHub variable, input, or the success/skipped state of another job.
+const CRLF = String.fromCharCode(13, 10);
+const LF = String.fromCharCode(10);
 const workflow = (name: string) =>
-  readFileSync(join(process.cwd(), '.github', 'workflows', name), 'utf8');
+  // Workflows in this repo use CRLF; normalize so parsing never depends on the line ending.
+  readFileSync(join(process.cwd(), '.github', 'workflows', name), 'utf8').split(CRLF).join(LF);
 
 function jobBody(source: string, name: string) {
   const marker = `\n  ${name}:\n`;

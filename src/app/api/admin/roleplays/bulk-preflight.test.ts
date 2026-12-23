@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { NextRequest } from 'next/server';
 import { blockingAssignmentStatuses } from '@/lib/roleplay-assignment-ownership';
@@ -162,8 +163,14 @@ describe('bulk roleplay creation: avoid unnecessary storage uploads', () => {
   });
 
   it('rejects oversized declared batches before parsing or touching the database', async () => {
-    const req = bulkRequest(25);
-    req.headers.set('content-length', String(25 * 15 * 1024 * 1024 + 2 * 1024 * 1024 + 1));
+    // The declared length alone triggers the preflight; no body is sent so
+    // the test does not leave an unconsumed stream behind.
+    const req = new Request('http://localhost/api/admin/roleplays', {
+      method: 'POST',
+      headers: {
+        'content-length': String(25 * 15 * 1024 * 1024 + 2 * 1024 * 1024 + 1),
+      },
+    });
     const res = await POST(req);
     expect(res.status).toBe(413);
     expect(res.headers.get('Cache-Control')).toBe('private, no-store');

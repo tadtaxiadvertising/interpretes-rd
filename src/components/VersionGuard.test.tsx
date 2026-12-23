@@ -32,7 +32,7 @@ describe('VersionGuard', () => {
     const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false);
     render(<VersionGuard />);
     const button = await screen.findByRole('button', { name: 'Actualizar página' });
-    expect(fetcher).toHaveBeenCalledWith('/api/version', expect.objectContaining({ method: 'GET', cache: 'no-store' }));
+    expect(fetcher).toHaveBeenCalledWith('/api/version', expect.objectContaining({ method: 'GET', cache: 'no-store', credentials: 'omit' }));
     expect(confirm).not.toHaveBeenCalled();
     fireEvent.click(button);
     expect(confirm).toHaveBeenCalledTimes(1);
@@ -78,6 +78,44 @@ describe('VersionGuard', () => {
     expect(event.defaultPrevented).toBe(false);
     expect(confirm).not.toHaveBeenCalled();
     expect(fetcher.mock.calls.every(([url]) => url === '/api/version')).toBe(true);
+  });
+
+  it('coalesces action failures during an in-flight check into one fresh version read', async () => {
+    let finishFirst!: (response: Response) => void;
+    const first = new Promise<Response>(resolve => { finishFirst = resolve; });
+    const fetcher = vi.fn().mockReturnValueOnce(first).mockResolvedValue(versionResponse(remote));
+    vi.stubGlobal('fetch', fetcher);
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false);
+    render(<VersionGuard />);
+    expect(fetcher).toHaveBeenCalledTimes(1);
+    const error = new Error('Failed to find Server Action "example".');
+    await act(async () => {
+      window.dispatchEvent(new ErrorEvent('error', { error }));
+      const rejection = new Event('unhandledrejection');
+      Object.defineProperty(rejection, 'reason', { value: error });
+      window.dispatchEvent(rejection);
+    });
+    expect(fetcher).toHaveBeenCalledTimes(1);
+    expect(screen.queryByRole('status')).toBeNull();
+    await act(async () => { finishFirst(versionResponse(local)); });
+    expect(await screen.findByRole('status')).toBeTruthy();
+    expect(fetcher).toHaveBeenCalledTimes(2);
+    expect(fetcher.mock.calls.every(([url, init]) =>
+      url === '/api/version' && init.method === 'GET' && init.credentials === 'omit')).toBe(true);
+    expect(confirm).not.toHaveBeenCalled();
+  });
+
+  it('does not start a queued action check after unmounting', async () => {
+    let finishFirst!: (response: Response) => void;
+    const fetcher = vi.fn().mockReturnValue(new Promise<Response>(resolve => { finishFirst = resolve; }));
+    vi.stubGlobal('fetch', fetcher);
+    const { unmount } = render(<VersionGuard />);
+    await act(async () => {
+      window.dispatchEvent(new ErrorEvent('error', { error: new Error('Failed to find Server Action "example".') }));
+    });
+    unmount();
+    await act(async () => { finishFirst(versionResponse(local)); });
+    expect(fetcher).toHaveBeenCalledTimes(1);
   });
 
   it('ignores unrelated errors and requires a different valid build token even on action errors', async () => {

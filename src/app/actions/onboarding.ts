@@ -7,7 +7,8 @@ import { validateAction } from '@/lib/auth/actions';
 import { z } from 'zod';
 import { headers } from 'next/headers';
 import { hasCurrentLegalAcceptance, recordCurrentLegalAcceptance } from '@/app/actions/legal-agreements';
-import { findOwnedApplicationId, hasApprovedIdentityDocument } from '@/lib/recruitment/documents';
+import { approvedIdentityEvidence, currentApprovedIdentityId, findOwnedApplicationId, hasApprovedIdentityDocument, readVerifiedDocumentBytes } from '@/lib/recruitment/documents';
+import { documentEvidenceMode } from '@/lib/recruitment/document-scan-evidence';
 
 const db = prisma;
 
@@ -262,12 +263,27 @@ export async function saveBankingDetails(data: {
  * Updates BOTH canonical and legacy fields in a single transaction for Supabase users.
  */
 export async function completeOnboarding(): Promise<ActionResult> {
-  const auth = await validateAction();
+  const auth = await validateAction('interpreter');
   if ('error' in auth) return { success: false, error: auth.error, code: auth.code };
 
   try {
     const actor = auth.user;
+    const interpreterId = actor.interpreterId;
+    if (actor.role !== 'interpreter' || typeof interpreterId !== 'number' ||
+        !Number.isSafeInteger(interpreterId) || interpreterId <= 0) {
+      return { success: false, error: 'No hay un perfil de intérprete autorizado para finalizar.', code: 'UNAUTHORIZED' };
+    }
     const isAuthJsUser = actor.provider === 'authjs';
+    if (!isAuthJsUser && (actor.provider !== 'supabase' || actor.profileId !== actor.userId)) {
+      return { success: false, error: 'La cuenta no tiene un perfil autorizado.', code: 'UNAUTHORIZED' };
+    }
+    // A candidate link alone does not authorize activation. The canonical
+    // hired-interpreter association must match the authenticated identity.
+    const hiredWhere = {
+      hiredInterpreterId: interpreterId,
+      status: 'HIRED' as const,
+      ...(actor.candidateId != null ? { candidateId: actor.candidateId } : {}),
+    };
     const hasCurrentAgreement = await hasCurrentLegalAcceptance(
       isAuthJsUser ? { interpreterId: actor.interpreterId } : { userId: actor.userId }
     );
@@ -280,6 +296,8 @@ export async function completeOnboarding(): Promise<ActionResult> {
         where: { id: actor.userId },
         select: {
           onboardingComplete: true,
+          interpreterId: true,
+          role: true,
           termsAcceptedAt: true,
           bankName: true,
           bankAccount: true,
@@ -289,6 +307,9 @@ export async function completeOnboarding(): Promise<ActionResult> {
       });
       if (existingProfile?.onboardingComplete) {
         return { success: false, error: 'Onboarding ya fue completado previamente', code: 'CONFLICT' };
+      }
+      if (!existingProfile || existingProfile.interpreterId !== interpreterId || existingProfile.role !== 'interpreter') {
+        return { success: false, error: 'La vinculación del perfil no coincide con la cuenta autenticada.', code: 'UNAUTHORIZED' };
       }
       const hasTerms = hasCurrentAgreement;
       const hasBanking = !!(existingProfile?.bankName && existingProfile?.bankAccount && existingProfile?.bankAccountType && existingProfile?.bankCedula);
@@ -319,11 +340,14 @@ export async function completeOnboarding(): Promise<ActionResult> {
 
     // Identity confirmation is a hiring requirement: an uploaded ID is not
     // enough. An administrator must approve the exact document on file.
-    const applicationId = await findOwnedApplicationId(actor);
-    const identityApproved = applicationId
-      ? await hasApprovedIdentityDocument(applicationId)
-      : false;
-    if (!identityApproved) {
+    const application = await db.recruitmentApplication.findFirst({
+      where: hiredWhere, select: { id: true },
+    });
+    const applicationId = application?.id;
+    const approvedIdentityId = applicationId
+      ? await currentApprovedIdentityId(applicationId)
+      : null;
+    if (!applicationId || !approvedIdentityId) {
       return {
         success: false,
         error: 'La identificación debe estar aprobada por el administrador antes de finalizar el onboarding.',
@@ -331,50 +355,78 @@ export async function completeOnboarding(): Promise<ActionResult> {
       };
     }
 
-    if (isAuthJsUser) {
-      if (actor.interpreterId) {
-        await db.interpreter.update({
-          where: { id: actor.interpreterId },
-          data: {
-            documentosCompleto: true,
-            metodoPago: 'Transferencia Bancaria',
-            status: 'Activo'
-          },
-          select: { id: true }
-        });
-        changedInterpreterId = actor.interpreterId;
-      } else {
-        return { success: false, error: 'No interpreter profile linked to this RBAC user', code: 'NOT_FOUND' };
-      }
-    } else {
-      // ── Execute in Transaction for Supabase User ──────────────────────────
-      // Update BOTH canonical (user_profiles.onboardingComplete) and legacy (interpreters.documentosCompleto)
-      await db.$transaction(async (tx) => {
-        const profile = await tx.userProfile.update({
-          where: { id: actor.userId },
-          data: { onboardingComplete: true },
-          select: { interpreterId: true }
-        });
+    const mode = documentEvidenceMode();
+    if (mode === 'invalid') {
+      return { success: false, error: 'La revisión de seguridad no está disponible. Inténtalo más tarde.', code: 'SERVICE_UNAVAILABLE' };
+    }
+    // Verify the stored bytes outside the database transaction. The
+    // compatibility mode does not perform additional reads or Storage I/O.
+    const evidence = mode === 'required'
+      ? await approvedIdentityEvidence(applicationId, approvedIdentityId)
+      : null;
+    if (mode === 'required' && (!evidence || !(await readVerifiedDocumentBytes(
+      evidence.storagePath, evidence.size, evidence.digest,
+    )))) {
+      return { success: false, error: 'No se pudo verificar la seguridad de la identificación aprobada. Solicita una nueva carga o inténtalo más tarde.', code: 'BAD_REQUEST' };
+    }
 
-        if (profile?.interpreterId) {
-          changedInterpreterId = profile.interpreterId;
-          await tx.interpreter.update({
-            where: { id: profile.interpreterId },
-            data: {
-              documentosCompleto: true,
-              metodoPago: 'Transferencia Bancaria',
-              status: 'Activo'
-            },
-            select: { id: true }
-          });
-        }
+    // Re-read the exact approval and evidence in the same serializable
+    // transaction as the activation write. No Storage or scanner I/O here.
+    const completed = await db.$transaction(async (tx) => {
+      const hired = await tx.recruitmentApplication.findFirst({
+        where: { ...hiredWhere, id: applicationId }, select: { id: true },
       });
+      if (hired?.id !== applicationId) return false;
+      if (await currentApprovedIdentityId(applicationId, tx) !== approvedIdentityId) return false;
+      if (mode === 'required') {
+        const current = await approvedIdentityEvidence(applicationId, approvedIdentityId, tx);
+        if (!evidence || !current || current.digest !== evidence.digest ||
+            current.storagePath !== evidence.storagePath || current.size !== evidence.size ||
+            current.mimeType !== evidence.mimeType) return false;
+      }
+      if (isAuthJsUser) {
+        const interpreter = await tx.interpreter.findUnique({
+          where: { id: interpreterId },
+          select: { documentosCompleto: true, banco: true, cuentaPago: true, tipoCuenta: true, cedulaRnc: true },
+        });
+        if (!interpreter || interpreter.documentosCompleto ||
+            !interpreter.banco || !interpreter.cuentaPago || !interpreter.tipoCuenta || !interpreter.cedulaRnc) return false;
+      } else {
+        const profile = await tx.userProfile.findUnique({
+          where: { id: actor.userId },
+          select: { interpreterId: true, role: true, onboardingComplete: true,
+            bankName: true, bankAccount: true, bankAccountType: true, bankCedula: true },
+        });
+        if (!profile || profile.interpreterId !== interpreterId || profile.role !== 'interpreter' ||
+            profile.onboardingComplete || !profile.bankName || !profile.bankAccount ||
+            !profile.bankAccountType || !profile.bankCedula) return false;
+        await tx.userProfile.update({
+          where: { id: actor.userId, interpreterId, role: 'interpreter', onboardingComplete: false },
+          data: { onboardingComplete: true },
+          select: { interpreterId: true },
+        });
+      }
+      // Always write to the authenticated interpreter ID, never a newly
+      // returned or changed profile association.
+      await tx.interpreter.update({
+        where: { id: interpreterId },
+        data: { documentosCompleto: true, metodoPago: 'Transferencia Bancaria', status: 'Activo' },
+        select: { id: true },
+      });
+      changedInterpreterId = interpreterId;
+      return true;
+    }, { isolationLevel: 'Serializable' });
+    if (!completed) {
+      return { success: false, error: 'El expediente o el perfil cambió durante la finalización. Actualiza la página y revisa los requisitos.', code: 'CONFLICT' };
     }
 
     revalidateInterpreterProfileRecords(changedInterpreterId);
     return { success: true };
   } catch (error) {
-    console.error('[ONBOARDING] completeOnboarding error:', error);
+    if (typeof error === 'object' && error !== null && 'code' in error && error.code === 'P2034') {
+      return { success: false, error: 'El expediente cambió durante la finalización. Actualiza la página e inténtalo de nuevo.', code: 'CONFLICT' };
+    }
+    console.error('[ONBOARDING] completeOnboarding error:', error instanceof Error ? 'Error' : 'UnknownError');
     return { success: false, error: 'Error inesperado al finalizar el onboarding', code: 'INTERNAL_ERROR' };
   }
 }

@@ -9,6 +9,7 @@ vi.mock('next/link', () => ({
     <a href={href}>{children}</a>,
 }));
 
+  // Heavy long-transcript fixtures; 20s budget.
 describe('Audio Studio manual selection from long SRT transcripts', () => {
   beforeEach(() => {
     // Legacy-view coverage explicitly opts into the alternative layout.
@@ -78,4 +79,4 @@ describe('Audio Studio manual selection from long SRT transcripts', () => {
     expect(screen.getByText('Transcripción de referencia · solo editor')).toBeTruthy();
     expect(screen.getAllByText('Doctor: Review line 30').length).toBeGreaterThan(0);
   });
-});
+}, 20_000);

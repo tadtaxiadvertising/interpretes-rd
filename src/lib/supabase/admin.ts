@@ -139,3 +139,31 @@ function createLazyAdminClient() {
  * Throws SupabaseAdminUnavailableError on property access if SUPABASE_SERVICE_ROLE_KEY is missing.
  */
 export const supabaseAdmin = createLazyAdminClient();
+
+
+/** Dedicated Storage client for a bounded private read. The shared admin
+ * client and its other operations retain their existing behavior.
+ */
+export function createAbortableAdminStorage(signal: AbortSignal) {
+  signal.throwIfAborted();
+  const configured = process.env.NEXT_PUBLIC_SUPABASE_URL?.trim();
+  if (!configured) throw new SupabaseAdminUnavailableError();
+  const origin = new URL(configured);
+  if (!['http:', 'https:'].includes(origin.protocol) || origin.username || origin.password) {
+    throw new SupabaseAdminUnavailableError();
+  }
+  const scopedFetch: typeof fetch = (input, init) => {
+    signal.throwIfAborted();
+    const destination = new URL(typeof input === 'string' ? input : input instanceof URL ? input.href : input.url);
+    if (destination.origin !== origin.origin || destination.username || destination.password) {
+      throw new Error('DOCUMENT_STORAGE_ORIGIN_MISMATCH');
+    }
+    const combined = init?.signal ? AbortSignal.any([signal, init.signal]) : signal;
+    combined.throwIfAborted();
+    return fetch(input, { ...init, signal: combined, redirect: 'error', cache: 'no-store' });
+  };
+  return createClient(configured, getSupabaseServiceRoleKey(), {
+    auth: { autoRefreshToken: false, persistSession: false },
+    global: { fetch: scopedFetch },
+  }).storage;
+}

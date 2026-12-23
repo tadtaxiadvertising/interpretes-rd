@@ -18,6 +18,9 @@ CREATE TABLE public.interpreters(id integer PRIMARY KEY);
 INSERT INTO public.interpreters VALUES(1),(2),(3);
 SQL
 schema="$root/docs/operations/staged-sql/interpreter-observed-online.sql"
+readiness="$root/scripts/ci/observed-online-readiness.sql"
+storage_readiness="$root/scripts/ci/recruitment-document-storage-readiness.sql"
+db < "$readiness" | jq -e '.tablesPresent == false and .columnsMatch == false and .externalTableAccessDenied == false and .externalFunctionAccessDenied == false' >/dev/null
 db < "$schema"
 [[ "$(db -c "SELECT to_regclass('public.interpreter_online_cursor') IS NULL AND to_regclass('public.interpreter_online_month') IS NULL")" == t ]]
 # Commit only inside this disposable database, to test independent connections.
@@ -56,6 +59,49 @@ BEGIN
 END
 $test$;
 SQL
+# Catalog diagnostics must detect both effective permissions and unsafe defaults.
+db < "$readiness" | jq -e '.tablesPresent and .columnsMatch and .primaryKeysMatch and .rlsEnabled and .noTablePolicies and .functionContractMatches and .externalRolesPresent and .externalTableAccessDenied and .externalFunctionAccessDenied and .runtimeTableDmlGranted and .runtimeFunctionExecuteGranted and .runtimeElevatedRole and .runtimeOwnsTarget and (.runtimeRlsActive == false)' >/dev/null
+db -c 'GRANT SELECT (observed_ms) ON public.interpreter_online_month TO authenticated'
+db < "$readiness" | jq -e '.externalTableAccessDenied == false' >/dev/null
+db -c 'REVOKE SELECT (observed_ms) ON public.interpreter_online_month FROM authenticated; GRANT EXECUTE ON FUNCTION public.record_interpreter_online_observation(integer,timestamptz) TO PUBLIC'
+db < "$readiness" | jq -e '.externalTableAccessDenied and (.externalFunctionAccessDenied == false)' >/dev/null
+db -c 'REVOKE EXECUTE ON FUNCTION public.record_interpreter_online_observation(integer,timestamptz) FROM PUBLIC'
+# Synthetic Storage metadata only; no objects or personal documents.
+db <<'SQL'
+CREATE SCHEMA storage;
+CREATE TABLE storage.buckets(id text PRIMARY KEY,public boolean,file_size_limit bigint,allowed_mime_types text[]);
+CREATE TABLE storage.objects(id integer PRIMARY KEY);
+ALTER TABLE storage.objects ENABLE ROW LEVEL SECURITY;
+SQL
+db < "$storage_readiness" | jq -e '.bucketPresent == false and .bucketPrivate == false and .policyAuthorizationVerified == false' >/dev/null
+db <<'SQL'
+INSERT INTO storage.buckets VALUES('recruitment-documents',false,10485760,ARRAY['application/pdf','image/png','image/jpeg','application/msword','application/vnd.openxmlformats-officedocument.wordprocessingml.document']);
+SQL
+db < "$storage_readiness" | jq -e '.bucketPresent and .bucketPrivate and .fileLimitMatches and .mimeAllowlistMatches and .objectRlsEnabled and (.policyAuthorizationVerified == false)' >/dev/null
+db -c "UPDATE storage.buckets SET public=true,allowed_mime_types=ARRAY['application/pdf']"
+db < "$storage_readiness" | jq -e '.bucketPresent and (.bucketPrivate == false) and (.mimeAllowlistMatches == false)' >/dev/null
+# Reconcile only synthetic document references and Storage metadata.
+inventory="$root/scripts/ci/recruitment-document-inventory.sql"
+db <<'SQL'
+ALTER TABLE storage.objects ADD COLUMN bucket_id text, ADD COLUMN name text,
+  ADD COLUMN created_at timestamptz, ADD COLUMN updated_at timestamptz;
+CREATE TABLE public.recruitment_documents(storage_path text NOT NULL);
+INSERT INTO public.recruitment_documents VALUES ('fixture/held.pdf'),('fixture/held.pdf'),('fixture/missing.pdf');
+INSERT INTO storage.objects VALUES
+  (1,'recruitment-documents','fixture/held.pdf',now()-interval '30 days',now()-interval '30 days'),
+  (2,'recruitment-documents','fixture/aged.pdf',now()-interval '30 days',now()-interval '20 days'),
+  (3,'recruitment-documents','fixture/recent.pdf',now()-interval '30 days',now()-interval '1 day'),
+  (4,'recruitment-documents','fixture/unknown.pdf',NULL,now()-interval '30 days'),
+  (5,'recruitment-documents','fixture/future.pdf',now()+interval '1 day',now()+interval '1 day'),
+  (6,'recruitment-documents','fixture/duplicate.pdf',now()-interval '30 days',now()-interval '30 days'),
+  (7,'recruitment-documents','fixture/duplicate.pdf',now()-interval '30 days',now()-interval '30 days'),
+  (8,'other-bucket','fixture/missing.pdf',now()-interval '30 days',now()-interval '30 days');
+SQL
+db < "$inventory" | jq -e '(.inventoryAvailable == false) and (.documentRows == null) and (.deletionAuthorized == false)' >/dev/null
+db -c "UPDATE storage.buckets SET public=false WHERE id='recruitment-documents'"
+db < "$inventory" | jq -e '.inventoryAvailable and (.documentRows == 3) and (.distinctReferenceKeys == 2) and (.multiplyReferencedKeys == 1) and (.missingMetadataKeys == 1) and (.objectMetadataRows == 7) and (.duplicateMetadataKeys == 1) and (.referencedKeys == 1) and (.unreferencedRecentKeys == 1) and (.unreferencedUnknownAgeKeys == 3) and (.unreferencedAgedReviewCandidates == 1) and (.deletionAuthorized == false) and (.objectsDeleted == 0)' >/dev/null
+[[ "$(db -c 'SELECT count(*) FROM storage.objects')" == 8 ]]
+[[ "$(db -c 'SELECT count(*) FROM public.recruitment_documents')" == 3 ]]
 # Separate concurrent connections: same receipt must contribute once.
 db -c "SELECT public.record_interpreter_online_observation(3,'2026-10-01 04:00:00+00')" >/dev/null
 db -c "BEGIN; SELECT public.record_interpreter_online_observation(3,'2026-10-01 04:01:00+00'); SELECT pg_sleep(1); COMMIT;" >/dev/null &
@@ -68,4 +114,9 @@ wait "$second"
 db -c "BEGIN; SELECT public.record_interpreter_online_observation(3,'2026-10-01 04:02:00+00'); ROLLBACK;" >/dev/null
 [[ "$(db -c 'SELECT observed_ms FROM public.interpreter_online_month WHERE interpreter_id=3')" == 60000 ]]
 [[ "$(db -c "SELECT last_observed_at='2026-10-01 04:01:00+00' FROM public.interpreter_online_cursor WHERE interpreter_id=3")" == t ]]
+# Rehearse a restricted execution model, then prove the fixture rolled back.
+db < "$root/scripts/ci/verify-observed-online-roles.sql"
+[[ "$(db -c "SELECT count(*) FROM pg_roles WHERE rolname IN ('fixture_presence_writer','fixture_presence_runtime')")" == 0 ]]
+[[ "$(db -c "SELECT prosecdef FROM pg_proc WHERE oid='public.record_interpreter_online_observation(integer,timestamptz)'::regprocedure")" == f ]]
+[[ "$(db -c 'SELECT observed_ms FROM public.interpreter_online_month WHERE interpreter_id=3')" == 60000 ]]
 echo 'Isolated presence persistence checks passed'

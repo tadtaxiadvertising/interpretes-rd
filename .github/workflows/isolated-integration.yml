@@ -23,7 +23,7 @@ jobs:
     timeout-minutes: 45
     services:
       postgres:
-        image: postgres:16
+        image: public.ecr.aws/docker/library/postgres@sha256:a58e0deb74f7f4e9241cabc21dc18b9ba9d1e6d311fe099edbfd52fc8692c811
         env:
           POSTGRES_DB: interpreters_e2e
           POSTGRES_USER: postgres
@@ -101,6 +101,15 @@ jobs:
 
       - name: Run isolated browser E2E
         run: npm run test:e2e
+
+      - name: Preserve public visual evidence
+        if: ${{ always() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: public-landing-visual-evidence
+          path: test-results/**/public-visual-*.png
+          if-no-files-found: warn
+          retention-days: 7
 
       # Run the *actual* Express production image with one healthy and one
       # intentionally unreachable local PostgreSQL endpoint. No remote URLs.

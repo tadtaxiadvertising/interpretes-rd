@@ -82,7 +82,7 @@ jobs:
       # Compile the independent Express backend image and its bundled CA.
       # No runtime connection or remote database credentials are involved.
       - name: Build dedicated API image with verified TLS
-        run: docker build --file Dockerfile.api --tag interpreters-api:static-ci .
+        run: python3 scripts/ci/build-ci-image.py Dockerfile.api --tag interpreters-api:static-ci .
 
       # IMPORTANT: A successful static-quality run is not release approval.
       # CI/CD Pipeline > Validate & Test still contains the mandatory

@@ -32,7 +32,7 @@ require_status() {
 }
 
 # The URLs below are hardcoded to ephemeral loopback databases only.
-docker build --file Dockerfile.api --tag "$image" .
+python3 scripts/ci/build-ci-image.py Dockerfile.api --tag "$image" .
 docker run --detach --rm --network host --name "$healthy_name" \
   --env PORT="$ready_port" \
   --env JWT_SECRET="synthetic-ci-api-readiness-secret-2026" \

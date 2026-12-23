@@ -9,6 +9,7 @@ vi.mock('next/link', () => ({
     <a href={href} {...props}>{children}</a>,
 }));
 
+  // Heavy audio-graph race suite; 20s budget.
 describe('Audio Studio auxiliary gapless pair preview races', () => {
   beforeEach(() => {
     // Legacy-view coverage explicitly opts into the alternative layout.
@@ -142,4 +143,4 @@ describe('Audio Studio auxiliary gapless pair preview races', () => {
     fireEvent.ended(auxiliary);
     expect(pairButton(1, 2).getAttribute('aria-pressed')).toBe('false');
   });
-});
+}, 20_000);

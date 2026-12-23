@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { Mail, AlertCircle, Loader2, User } from 'lucide-react';
 import Link from 'next/link';
 import Image from 'next/image';
@@ -13,6 +13,7 @@ export default function RegisterPage() {
   const [isLoading, setIsLoading] = useState(false);
   const [nextPath, setNextPath] = useState<string | null>(null);
   const [requested, setRequested] = useState(false);
+  const inFlight = useRef(false);
 
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
@@ -21,6 +22,8 @@ export default function RegisterPage() {
 
   const handleSubmit = async (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault();
+    if (inFlight.current) return;
+    inFlight.current = true;
     setIsLoading(true);
     setError(null);
 
@@ -36,6 +39,7 @@ export default function RegisterPage() {
     } catch {
       setError('No pudimos preparar tu acceso. Inténtalo de nuevo.');
     } finally {
+      inFlight.current = false;
       setIsLoading(false);
     }
   };
@@ -64,7 +68,7 @@ export default function RegisterPage() {
           {error && (
             <div className="flex items-center gap-3 p-4 rounded-2xl bg-red-500/10 border border-red-500/20 mb-6">
               <AlertCircle size={18} className="text-red-400 shrink-0" />
-              <div className="space-y-2"><p className="text-sm text-red-300">{error}</p><Link href="/forgot-password" className="inline-block text-sm font-semibold text-blue-300 underline underline-offset-2">Recuperar o activar mi acceso</Link></div>
+              <div className="space-y-2"><p role="alert" className="text-sm text-red-300">{error}</p><Link href="/forgot-password" className="inline-block text-sm font-semibold text-blue-300 underline underline-offset-2">Recuperar o activar mi acceso</Link></div>
             </div>
           )}
 
@@ -86,6 +90,8 @@ export default function RegisterPage() {
                   id="name"
                   name="name"
                   type="text"
+                  autoComplete="name"
+                  maxLength={150}
                   required
                   placeholder="Tu nombre y apellido"
                   className="w-full pl-12 pr-4 py-3 bg-white/5 border border-white/10 rounded-xl text-white placeholder-gray-600 focus:outline-none focus:ring-2 focus:ring-blue-500/50 focus:border-blue-500/50 transition-all"
@@ -103,6 +109,8 @@ export default function RegisterPage() {
                   id="email"
                   name="email"
                   type="email"
+                  autoComplete="email"
+                  maxLength={254}
                   required
                   placeholder="usuario@interpretesrd.com"
                   className="w-full pl-12 pr-4 py-3 bg-white/5 border border-white/10 rounded-xl text-white placeholder-gray-600 focus:outline-none focus:ring-2 focus:ring-blue-500/50 focus:border-blue-500/50 transition-all"

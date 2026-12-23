@@ -1,8 +1,10 @@
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
+import type { Prisma } from '@prisma/client';
 import type { CurrentActor } from '@/lib/auth/current-actor';
 import prisma from '@/lib/prisma';
-import { supabaseAdmin } from '@/lib/supabase/admin';
+import { createAbortableAdminStorage, supabaseAdmin } from '@/lib/supabase/admin';
 import type { RecruitmentDocumentType } from '@/lib/prisma-types';
+import { matchingDocumentDigest, DOCUMENT_EVIDENCE_SELECT, documentEvidenceWhere } from './document-scan-evidence';
 
 export const RECRUITMENT_DOCUMENT_BUCKET = 'recruitment-documents';
 export const RECRUITMENT_DOCUMENT_MAX_BYTES = 10 * 1024 * 1024;
@@ -95,24 +97,16 @@ export function validateDocumentFile(
   return { valid: true, extension: format.extension, mimeType: normalizedMime };
 }
 
-/** Build an unguessable object key without trusting the client filename. */
+/** New object keys contain no original filename or other user-provided text. */
 export function buildDocumentStoragePath(
   applicationId: string,
   type: UploadableDocumentType,
   filename: string,
   extension: string
 ): string {
-  const base = filename
-    .replace(/\\/g, '/')
-    .split('/')
-    .pop()
-    ?.replace(/\.[^.]+$/, '')
-    .replace(/[^a-zA-Z0-9._-]/g, '-')
-    .replace(/-+/g, '-')
-    .replace(/^[.-]+|[.-]+$/g, '')
-    .slice(0, 60) ?? '';
-  const safeBase = base || type.toLowerCase();
-  return `${applicationId}/${type.toLowerCase()}/${randomUUID()}-${safeBase}${extension}`;
+  // Keep the existing call signature for compatibility; never persist filename.
+  void filename;
+  return `${applicationId}/${type.toLowerCase()}/${randomUUID()}${extension}`;
 }
 
 /**
@@ -142,12 +136,54 @@ export async function findOwnedApplicationId(
   return null;
 }
 
-export async function hasApprovedIdentityDocument(applicationId: string): Promise<boolean> {
-  const document = await prisma.recruitmentDocument.findFirst({
-    where: { applicationId, type: 'IDENTITY', status: 'APPROVED' },
+/** Require the latest identity to be approved and unambiguous. Never fall
+ * back to an older approval, including when the newest upload was rejected.
+ * A tie in creation time or another active identity requires manual review.
+ */
+export async function currentApprovedIdentityId(
+  applicationId: string,
+  db: Pick<Prisma.TransactionClient, 'recruitmentDocument'> = prisma,
+): Promise<string | null> {
+  const latest = await db.recruitmentDocument.findFirst({
+    where: { applicationId, type: 'IDENTITY' },
+    orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+    select: { id: true, status: true, createdAt: true },
+  });
+  if (!latest || latest.status !== 'APPROVED') return null;
+  const conflict = await db.recruitmentDocument.findFirst({
+    where: {
+      applicationId, type: 'IDENTITY', id: { not: latest.id },
+      OR: [{ status: { not: 'REJECTED' } }, { createdAt: { gte: latest.createdAt } }],
+    },
     select: { id: true },
   });
-  return !!document;
+  return conflict ? null : latest.id;
+}
+
+export async function hasApprovedIdentityDocument(applicationId: string): Promise<boolean> {
+  return (await currentApprovedIdentityId(applicationId)) !== null;
+}
+
+/** Read only metadata scoped to the already authorized application and its
+ * approved identity. This helper never contacts Storage.
+ */
+export async function approvedIdentityEvidence(
+  applicationId: string,
+  documentId: string,
+  client: Pick<Prisma.TransactionClient, 'recruitmentDocument' | 'recruitmentEvent'> = prisma,
+) {
+  const document = await client.recruitmentDocument.findFirst({
+    where: { id: documentId, applicationId, type: 'IDENTITY', status: 'APPROVED' },
+    select: { id: true, type: true, storagePath: true, size: true, mimeType: true },
+  });
+  if (!document) return null;
+  const events = await client.recruitmentEvent.findMany({
+    where: documentEvidenceWhere(applicationId, documentId),
+    select: DOCUMENT_EVIDENCE_SELECT,
+    take: 2,
+  });
+  const digest = matchingDocumentDigest(document, events);
+  return digest ? { ...document, digest } : null;
 }
 
 /** Fail closed if the bucket is absent, public, or its privacy cannot be verified.
@@ -180,4 +216,68 @@ export async function signDocumentPath(path: string): Promise<string | null> {
     .createSignedUrl(path, RECRUITMENT_DOCUMENT_SIGN_SECONDS);
   if (error || !data?.signedUrl) return null;
   return data.signedUrl;
+}
+
+const MAX_VERIFIED_READS = 2;
+let verifiedReads = 0;
+
+/** Only for an already authorized document with a matching evidence digest.
+ * Never return the temporary Storage URL to a caller. Read bounded bytes and
+ * return exactly the verified snapshot, not a second fetch of the object.
+ */
+export async function readVerifiedDocumentBytes(
+  path: string, size: number, sha256: string,
+): Promise<ArrayBuffer | null> {
+  if (!Number.isSafeInteger(size) || size <= 0 || size > RECRUITMENT_DOCUMENT_MAX_BYTES ||
+      !/^[0-9a-f]{64}$/.test(sha256) || verifiedReads >= MAX_VERIFIED_READS) return null;
+  verifiedReads++;
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 8000);
+  let reader: ReadableStreamDefaultReader<Uint8Array> | undefined;
+  try {
+    // Use one abort signal for bucket metadata, signing and byte transfer.
+    // Never share the scoped client or its signal with other admin operations.
+    const storage = createAbortableAdminStorage(controller.signal);
+    const bucket = await storage.getBucket(RECRUITMENT_DOCUMENT_BUCKET);
+    if (controller.signal.aborted || bucket.error || bucket.data?.public !== false) return null;
+    const signedResult = await storage.from(RECRUITMENT_DOCUMENT_BUCKET)
+      .createSignedUrl(path, 30);
+    const signed = signedResult.data?.signedUrl;
+    if (signedResult.error || !signed || controller.signal.aborted) return null;
+    const url = new URL(signed);
+    const origin = new URL(process.env.NEXT_PUBLIC_SUPABASE_URL ?? '');
+    if (!['http:', 'https:'].includes(url.protocol) || url.origin !== origin.origin ||
+        url.username || url.password || url.hash) return null;
+    const response = await fetch(url, {
+      cache: 'no-store', redirect: 'error', credentials: 'omit', signal: controller.signal,
+    });
+    // Acquire the reader even for an unsuccessful response so finally
+    // cancels its body instead of leaving the connection consuming bytes.
+    if (response.body) reader = response.body.getReader();
+    if (response.status !== 200 || !reader) return null;
+    const contentLength = response.headers.get('content-length');
+    if (contentLength !== null && (!/^\d+$/.test(contentLength) || Number(contentLength) !== size)) return null;
+    const buffer = new ArrayBuffer(size);
+    const bytes = new Uint8Array(buffer);
+    const hash = createHash('sha256');
+    let offset = 0;
+    while (true) {
+      const { done, value } = await reader.read();
+      if (controller.signal.aborted) return null;
+      if (done) break;
+      if (!value || value.byteLength > size - offset) return null;
+      bytes.set(value, offset);
+      hash.update(value);
+      offset += value.byteLength;
+    }
+    if (offset !== size || hash.digest('hex') !== sha256) return null;
+    return buffer;
+  } catch {
+    return null;
+  } finally {
+    clearTimeout(timer);
+    controller.abort();
+    if (reader) void reader.cancel().catch(() => {});
+    verifiedReads--;
+  }
 }

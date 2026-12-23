@@ -1,8 +1,9 @@
 // @vitest-environment node
 import { beforeAll, afterAll, describe, expect, it, vi } from 'vitest';
 import { webcrypto } from 'node:crypto';
-import { studioProductionKey, productionStatus, trackProductionTransfer, advanceProductionTransfer, restoreProductionReceipts, productionReceipts } from './production-tracking';
+import { studioProductionKey, productionStatus, trackProductionTransfer, advanceProductionTransfer, restoreProductionReceipts, productionReceipts, protectedProductionBackupMatches } from './production-tracking';
 import { STUDIO_MAX_EDITOR_SEGMENTS } from './draft';
+import { STUDIO_RECOVERY_CANDIDATE_KEY } from './recovery-migration-candidate';
 import { STUDIO_RECOVERY_KEY, createStudioRecovery, openStudioRecovery } from './recovery';
 
 beforeAll(()=>vi.stubGlobal('crypto',webcrypto));
@@ -77,6 +78,20 @@ describe('advisory same-tab production tracking',()=>{
     expect(storage.get(STUDIO_RECOVERY_KEY)).toBe(raw);
     expect(setItem).toHaveBeenCalledTimes(2);
   });
+  it('preserves a competing snapshot arriving before the production receipt commit',()=>{
+    const hash='ab'.repeat(32), key='ab'.repeat(31)+'cd';
+    const raw=createStudioRecovery(300,hash,120,[{...turn,id:'a'}],new Set(),undefined,0);
+    const newer=createStudioRecovery(300,hash,120,[{...turn,id:'a',title:'Newer edit'}],new Set(),undefined,0);
+    const getItem=vi.fn().mockReturnValueOnce(raw).mockReturnValue(newer);
+    const setItem=vi.fn();
+    vi.stubGlobal('localStorage',{getItem,setItem});
+    trackProductionTransfer('competing-receipt',key,raw);
+    expect(advanceProductionTransfer('competing-receipt','unconfirmed')).toBe('backup-changed');
+    expect(getItem).toHaveBeenCalledTimes(2);
+    expect(advanceProductionTransfer('competing-receipt','created')).toBe('backup-changed');
+    expect(setItem).not.toHaveBeenCalled();
+    expect(productionStatus(key)).toBe('created');
+  });
   it('does not re-arm a changed backup or rebind an active production reference',()=>{
     const hash='ab'.repeat(32), key='88'.repeat(32), other='99'.repeat(32);
     const raw=createStudioRecovery(300,hash,120,[{...turn,id:'a'}],new Set(),undefined,0);
@@ -95,6 +110,101 @@ describe('advisory same-tab production tracking',()=>{
     expect(storage.get(STUDIO_RECOVERY_KEY)).toBe(raw);
     expect(setItem).not.toHaveBeenCalled();
   });
+  it('persists durable receipts exclusively through the supplied writer', () => {
+    const hash='ab'.repeat(32), key='d1'.repeat(32);
+    const raw=createStudioRecovery(300,hash,120,[{...turn,id:'a'}],new Set(),undefined,0);
+    let stored=raw;
+    const setItem=vi.fn();
+    vi.stubGlobal('localStorage',{getItem:()=>stored,setItem});
+    const commit=vi.fn((expected: string | null, replacement: string | null)=>{
+      expect(expected).toBe(stored);
+      stored=replacement!;
+      return {status:'saved' as const};
+    });
+    trackProductionTransfer('leased-receipt',key,raw,commit);
+    advanceProductionTransfer('leased-receipt','verified');
+    expect(commit).not.toHaveBeenCalled();
+    expect(advanceProductionTransfer('leased-receipt','unconfirmed')).toBe('saved');
+    expect(advanceProductionTransfer('leased-receipt','created')).toBe('saved');
+    expect(openStudioRecovery(stored,300,hash,120).production).toEqual([{key,status:'created'}]);
+    expect(commit).toHaveBeenCalledTimes(2);
+    expect(setItem).not.toHaveBeenCalled();
+  });
+
+  it('never falls back or re-arms a released writer for the same transfer', () => {
+    const hash='ab'.repeat(32), key='d2'.repeat(32);
+    const raw=createStudioRecovery(300,hash,120,[{...turn,id:'a'}],new Set(),undefined,0);
+    const setItem=vi.fn();
+    vi.stubGlobal('localStorage',{getItem:()=>raw,setItem});
+    const expired=vi.fn(()=>({status:'released' as const}));
+    const replacement=vi.fn(()=>({status:'saved' as const}));
+    trackProductionTransfer('released-receipt',key,raw,expired);
+    expect(advanceProductionTransfer('released-receipt','unconfirmed')).toBe('backup-changed');
+    trackProductionTransfer('released-receipt',key,raw,replacement);
+    expect(advanceProductionTransfer('released-receipt','created')).toBe('backup-changed');
+    expect(productionStatus(key)).toBe('created');
+    expect(expired).toHaveBeenCalledTimes(1);
+    expect(replacement).not.toHaveBeenCalled();
+    expect(setItem).not.toHaveBeenCalled();
+  });
+
+  it('invalidates an observed protected backup conflict permanently, even if the original bytes return', () => {
+    const hash='ab'.repeat(32), key='d8'.repeat(32);
+    const raw=createStudioRecovery(300,hash,120,[{...turn,id:'a'}],new Set(),undefined,0);
+    let stored: string | null=raw;
+    const commit=vi.fn(()=>({status:'saved' as const}));
+    vi.stubGlobal('localStorage',{getItem:()=>stored});
+    trackProductionTransfer('observed-conflict',key,raw,commit);
+    expect(protectedProductionBackupMatches('unrelated')).toBe(false);
+    expect(protectedProductionBackupMatches('observed-conflict')).toBe(true);
+    stored=null;
+    expect(protectedProductionBackupMatches('observed-conflict')).toBe(false);
+    stored=raw;
+    expect(protectedProductionBackupMatches('observed-conflict')).toBe(false);
+    expect(advanceProductionTransfer('observed-conflict','created')).toBe('backup-changed');
+    expect(productionStatus(key)).toBe('created');
+    expect(commit).not.toHaveBeenCalled();
+  });
+
+  it('checks the latest protected receipt snapshot rather than the initial one', () => {
+    const hash='ab'.repeat(32), key='d9'.repeat(32);
+    let stored=createStudioRecovery(300,hash,120,[{...turn,id:'a'}],new Set(),undefined,0);
+    const commit=vi.fn((expected:string|null,replacement:string|null)=>{
+      expect(expected).toBe(stored);
+      stored=replacement!;
+      return {status:'saved' as const};
+    });
+    vi.stubGlobal('localStorage',{getItem:()=>stored});
+    trackProductionTransfer('latest-protected',key,stored,commit);
+    expect(advanceProductionTransfer('latest-protected','unconfirmed')).toBe('saved');
+    expect(protectedProductionBackupMatches('latest-protected')).toBe(true);
+    expect(advanceProductionTransfer('latest-protected','created')).toBe('saved');
+    expect(protectedProductionBackupMatches('latest-protected')).toBe(true);
+  });
+
+  it('binds candidate receipts to V2 without reading or writing V1 or falling back', () => {
+    const hash='ab'.repeat(32), key='de'.repeat(32);
+    const raw=createStudioRecovery(300,hash,120,[{...turn,id:'a'}],new Set(),undefined,0);
+    let candidate=raw;
+    const getItem=vi.fn((slot:string)=>slot===STUDIO_RECOVERY_CANDIDATE_KEY?candidate:'legacy');
+    const setItem=vi.fn();
+    vi.stubGlobal('localStorage',{getItem,setItem});
+    const commit=vi.fn((expected:string|null,replacement:string|null)=>{
+      expect(expected).toBe(candidate);
+      candidate=replacement!;
+      return {status:'saved' as const};
+    });
+    expect(()=>trackProductionTransfer('candidate-no-writer',key,raw,undefined,STUDIO_RECOVERY_CANDIDATE_KEY)).toThrow(/escritor exclusivo/);
+    trackProductionTransfer('candidate-receipt',key,raw,commit,STUDIO_RECOVERY_CANDIDATE_KEY);
+    expect(()=>trackProductionTransfer('candidate-receipt',key,raw,commit)).toThrow(/referencia de producción/);
+    expect(protectedProductionBackupMatches('candidate-receipt')).toBe(true);
+    expect(advanceProductionTransfer('candidate-receipt','unconfirmed')).toBe('saved');
+    expect(advanceProductionTransfer('candidate-receipt','created')).toBe('saved');
+    expect(openStudioRecovery(candidate,300,hash,120).production).toEqual([{key,status:'created'}]);
+    expect(getItem.mock.calls.every(([slot])=>slot===STUDIO_RECOVERY_CANDIDATE_KEY)).toBe(true);
+    expect(setItem).not.toHaveBeenCalled();
+  });
+
   it('retains durable receipts across the expanded editorial capacity', () => {
     const receipts = Array.from({ length: STUDIO_MAX_EDITOR_SEGMENTS }, (_, index) => ({
       key: (index + 10000).toString(16).padStart(64, '0'),

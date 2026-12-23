@@ -275,6 +275,3 @@ export function makeQueueFixtures(): {
   };
 }
 
-export function makeLandingStats() {
-  return { interpreters: 1234, accountsWorked: 567 };
-}

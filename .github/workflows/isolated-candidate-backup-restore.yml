@@ -5,7 +5,28 @@ on:
     paths:
       - '.github/workflows/isolated-candidate-backup-restore.yml'
       - 'scripts/ci/verify-candidate-backup-restore.sh'
+      - 'scripts/ci/verify-postgres-export-tls-isolated.sh'
+      - 'scripts/ops/export-postgres-backup*.sh'
+      - 'scripts/ops/export-storage-backup*.py'
+      - 'scripts/ops/package-encrypted-backup*.sh'
+      - 'scripts/ops/verify-backup-key-custody.test.sh'
       - 'scripts/ci/verify-audio-outbox-backup-restore.sh'
+      - 'scripts/ops/verify-storage-backup*.py'
+      - 'scripts/ops/backup-roundtrip.test.py'
+      - 'scripts/ops/backup-full-chain.test.py'
+      - 'scripts/ci/verify-recovered-backup-chain.sh'
+      - 'scripts/ops/copy-encrypted-backup*.py'
+      - 'scripts/ops/plan-backup-retention*.py'
+      - 'scripts/ops/review-backup-catalog*.py'
+      - 'scripts/ops/rehearse-backup-pipeline*.py'
+      - 'scripts/ops/review-rehearsal-health*.py'
+      - 'scripts/ops/review-first-backup-readiness*.py'
+      - 'scripts/ops/review-backup-capacity*.py'
+      - 'scripts/ops/review-backup-plan*.py'
+      - 'scripts/ops/review-backup-stage-arguments*.py'
+      - 'scripts/ops/review-backup-export-inputs*.py'
+      - 'scripts/ops/run-reviewed-backup-export-stage*.py'
+      - 'scripts/ops/run-reviewed-offline-backup-stage*.py'
       - 'prisma/migrations/20261026_roleplay_candidate_active_session_unique/migration.sql'
       - 'scripts/ci/verify-offhost-release-gate.mjs'
       - 'scripts/ci/verify-offhost-release-gate.test.mjs'
@@ -25,22 +46,124 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+      - name: Verify offline backup packaging and export failure handling
+        run: |
+          for script in scripts/ops/{package-encrypted-backup,export-postgres-backup}{,.test}.sh; do
+            bash -n "$script"
+          done
+          bash scripts/ops/package-encrypted-backup.test.sh
+          bash scripts/ops/export-postgres-backup.test.sh
+          python3 scripts/ops/export-storage-backup.test.py
+      - name: Rehearse synthetic key custody with separated keyrings
+        run: |
+          bash -n scripts/ops/verify-backup-key-custody.test.sh
+          bash scripts/ops/verify-backup-key-custody.test.sh
       - name: Check rehearsal shell syntax
         run: bash -n scripts/ci/verify-candidate-backup-restore.sh
+      - name: Pull verified PostgreSQL fixture from ECR Public
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          export DOCKER_CONFIG="$(mktemp -d)"
+          trap 'rm -rf -- "$DOCKER_CONFIG"' EXIT
+          image='public.ecr.aws/docker/library/postgres@sha256:a58e0deb74f7f4e9241cabc21dc18b9ba9d1e6d311fe099edbfd52fc8692c811'
+          timeout --kill-after=10s 180s docker pull --platform linux/amd64 "$image"
+          docker image inspect --format '{{range .RepoDigests}}{{println .}}{{end}}' "$image" | grep -Fx -- "$image"
       - name: Rehearse backup and restore in a private PostgreSQL cluster
         shell: bash
         run: |
-          docker run --rm --network none -i \
+          docker run --rm --pull=never --platform linux/amd64 --network none -i \
             --entrypoint bash \
             -e CI=true -e CI_ISOLATED_RESTORE=true \
             --mount "type=bind,source=$GITHUB_WORKSPACE/prisma/migrations/20261026_roleplay_candidate_active_session_unique/migration.sql,target=/migration.sql,readonly" \
-            postgres:16 -s < scripts/ci/verify-candidate-backup-restore.sh
+            public.ecr.aws/docker/library/postgres@sha256:a58e0deb74f7f4e9241cabc21dc18b9ba9d1e6d311fe099edbfd52fc8692c811 -s < scripts/ci/verify-candidate-backup-restore.sh
+      - name: Rehearse real PostgreSQL export over TLS in a network-none container
+        shell: bash
+        run: |
+          bash -n scripts/ci/verify-postgres-export-tls-isolated.sh
+          docker run --rm --pull=never --platform linux/amd64 --network none -i \
+            --add-host db.aaaaaaaaaaaaaaaaaaaa.supabase.co:127.0.0.1 \
+            --add-host wrong-host.example.invalid:127.0.0.1 \
+            --entrypoint bash \
+            -e CI=true -e CI_ISOLATED_EXPORT_TLS=true \
+            --mount "type=bind,source=$GITHUB_WORKSPACE/scripts/ops/export-postgres-backup.sh,target=/export-postgres-backup.sh,readonly" \
+            public.ecr.aws/docker/library/postgres@sha256:a58e0deb74f7f4e9241cabc21dc18b9ba9d1e6d311fe099edbfd52fc8692c811 -s < scripts/ci/verify-postgres-export-tls-isolated.sh
+      - name: Verify Storage backup against independent synthetic inventories
+        run: python3 scripts/ops/verify-storage-backup.test.py
+      - name: Verify synthetic Storage export and encrypted package roundtrip
+        run: python3 scripts/ops/backup-roundtrip.test.py
+      - name: Verify encrypted backup copy and read-back failure handling
+        run: python3 scripts/ops/copy-encrypted-backup.test.py
+      - name: Verify review-only backup retention policy
+        run: python3 scripts/ops/plan-backup-retention.test.py
+      - name: Reconcile synthetic backup catalog against mounted copies
+        run: python3 scripts/ops/review-backup-catalog.test.py
+      - name: Verify synthetic rehearsal orchestration and failure handling
+        run: |
+          python3 scripts/ops/rehearse-backup-pipeline.test.py
+          lock_dir=$(mktemp -d)
+          python3 scripts/ops/rehearse-backup-pipeline.py --lock-dir "$lock_dir" --confirm CONFIRMAR_ENSAYO_SINTETICO
+          python3 scripts/ops/review-rehearsal-health.test.py
+          python3 scripts/ops/review-rehearsal-health.py --lock-dir "$lock_dir" --as-of "$(date -u +%Y-%m-%dT%H:%M:%S)+00:00"
+      - name: Verify first backup readiness declarations remain review only
+        run: python3 scripts/ops/review-first-backup-readiness.test.py
+      - name: Verify offline capacity estimates and fail-closed resource checks
+        run: python3 scripts/ops/review-backup-capacity.test.py
+      - name: Verify private backup plan and derived budget arguments
+        run: python3 scripts/ops/review-backup-plan.test.py
+      - name: Verify proposed backup stage arguments without execution
+        run: python3 scripts/ops/review-backup-stage-arguments.test.py
+      - name: Verify reviewed offline stage execution boundary with synthetic mocks
+        run: python3 scripts/ops/run-reviewed-offline-backup-stage.test.py
+      - name: Rehearse reviewed offline stage with synthetic encryption and separate filesystem copy
+        run: python3 scripts/ops/run-reviewed-offline-backup-stage.roundtrip.test.py
+      - name: Verify approved export inputs offline without credentials or connections
+        run: python3 scripts/ops/review-backup-export-inputs.test.py
+      - name: Verify reviewed export stage boundary with synthetic mocks
+        run: python3 scripts/ops/run-reviewed-backup-export-stage.test.py
+      - name: Rehearse reviewed export stages with synthetic clients and transport
+        run: python3 scripts/ops/run-reviewed-backup-export-stage.integration.test.py
+      - name: Rehearse real Storage HTTPS transport in loopback-only network namespace
+        shell: bash
+        run: |
+          host_ns=$(readlink /proc/self/ns/net)
+          operator=$(id -un)
+          sudo --non-interactive unshare --net -- /bin/bash -eu -c '
+            /usr/sbin/ip link set lo up
+            exec /usr/sbin/runuser -u "$1" -- /usr/bin/env -i \
+              PATH=/usr/bin:/bin CI=true CI_ISOLATED_STORAGE_HTTPS=true \
+              HOST_NETNS="$2" /usr/bin/python3 "$3"
+          ' _ "$operator" "$host_ns" "$GITHUB_WORKSPACE/scripts/ops/export-storage-backup.https.test.py"
+      - name: Rehearse four-stage recovery using real synthetic exports
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          work=$(mktemp -d)
+          external=$(mktemp -d /dev/shm/ird-chain.XXXXXXXX)
+          trap 'rm -rf -- "$work" "$external"' EXIT
+          mkdir -m 700 "$work/pg" "$work/storage" "$work/recovered"
+          image='public.ecr.aws/docker/library/postgres@sha256:a58e0deb74f7f4e9241cabc21dc18b9ba9d1e6d311fe099edbfd52fc8692c811'
+          CI_SYNTHETIC_CHAIN=true python3 scripts/ops/backup-full-chain.test.py prepare-postgres "$work/pg" "$work/storage" "$work/recovered" "$external"
+          host_ns=$(readlink /proc/self/ns/net)
+          sudo --non-interactive unshare --net -- /bin/bash -eu -c '
+            /usr/sbin/ip link set lo up
+            exec /usr/sbin/runuser -u "$1" -- /usr/bin/env -i \
+              PATH=/usr/bin:/bin CI=true CI_ISOLATED_STORAGE_HTTPS=true \
+              HOST_NETNS="$2" CI_SYNTHETIC_CHAIN=true /usr/bin/python3 "$3" recover "$4" "$5" "$6" "$7"
+          ' _ "$(id -un)" "$host_ns" "$GITHUB_WORKSPACE/scripts/ops/backup-full-chain.test.py" "$work/pg" "$work/storage" "$work/recovered" "$external"
+          bash -n scripts/ci/verify-recovered-backup-chain.sh
+          docker run --rm --pull=never --platform linux/amd64 --network none -i \
+            --entrypoint bash -e CI=true -e CI_SYNTHETIC_CHAIN_RESTORE=true \
+            --mount "type=bind,source=$work/recovered/database.dump,target=/recovered.dump,readonly" \
+            "$image" -s < scripts/ci/verify-recovered-backup-chain.sh
       - name: Check outbox restore shell syntax
         run: bash -n scripts/ci/verify-audio-outbox-backup-restore.sh
       - name: Rehearse outbox backup and restore with owners and ACLs
         shell: bash
         run: |
-          docker run --rm --network none -i \
+          docker run --rm --pull=never --platform linux/amd64 --network none -i \
             --entrypoint bash \
             -e CI=true -e CI_OUTBOX_RESTORE=true \
-            postgres:16 -s < scripts/ci/verify-audio-outbox-backup-restore.sh
+            public.ecr.aws/docker/library/postgres@sha256:a58e0deb74f7f4e9241cabc21dc18b9ba9d1e6d311fe099edbfd52fc8692c811 -s < scripts/ci/verify-audio-outbox-backup-restore.sh

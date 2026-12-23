@@ -11,6 +11,7 @@ vi.mock('next/link', () => ({
     <a href={href} {...props}>{children}</a>,
 }));
 
+  // Heavy clip-review suite: many full renders and 27-turn fixtures; 20s budget.
 describe('Audio Studio clip review player', () => {
   let pause: ReturnType<typeof vi.spyOn>;
   const selectServerZip = () => fireEvent.click(screen.getByRole('radio', {
@@ -646,7 +647,11 @@ describe('Audio Studio clip review player', () => {
     fireEvent.loadedMetadata(player);
     for (let i=0;i<2;i++) fireEvent.click(screen.getByRole('button',{name:/Añadir fragmento/i}));
     await act(async()=>{fireEvent.click(screen.getByRole('button',{name:/Habilitar procesamiento local MP3/i}));});
-    await waitFor(()=>expect(screen.getByRole('button',{name:'Preparar parte 1 en WAV local'})).toHaveProperty('disabled',false));
+    await waitFor(
+      () => expect(screen.getByRole('button', { name: 'Preparar parte 1 en WAV local' })).toHaveProperty('disabled', false),
+      // Local conversion/state transition can lag behind the full-suite render load.
+      { timeout: 5_000 },
+    );
     expect(plan).toHaveBeenCalledTimes(1);
     selectServerZip();
     expect(screen.getByRole('button',{name:'Preparar para asignación'})).toHaveProperty('disabled',false);
@@ -656,7 +661,11 @@ describe('Audio Studio clip review player', () => {
     await act(async()=>{await new Promise(resolve=>setTimeout(resolve,200));});
     expect(plan).toHaveBeenCalledTimes(1);
     fireEvent.click(screen.getByRole('radio',{name:/Local \(predeterminado\)/i}));
-    await waitFor(()=>expect(screen.getByRole('button',{name:'Preparar parte 1 en WAV local'})).toHaveProperty('disabled',false));
+    await waitFor(
+      () => expect(screen.getByRole('button', { name: 'Preparar parte 1 en WAV local' })).toHaveProperty('disabled', false),
+      // Local conversion/state transition can lag behind the full-suite render load.
+      { timeout: 5_000 },
+    );
     expect(plan).toHaveBeenCalledTimes(2);
     expect(convert).toHaveBeenCalledTimes(1);
     expect(fetcher.mock.calls.filter(([,options])=>options?.method==='POST')).toHaveLength(0);
@@ -1745,4 +1754,4 @@ describe('Audio Studio clip review player', () => {
     expect(screen.getByText('Grabación lista. Comprueba que corresponde a la transcripción seleccionada.')).toBeTruthy();
   });
 
-});
+}, 20_000);

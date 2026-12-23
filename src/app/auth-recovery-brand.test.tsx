@@ -49,6 +49,25 @@ describe('Branded account recovery', () => {
     expect(data.get('email')).toBe('interprete@example.com');
   });
 
+  it('prevents overlapping recovery submissions and permits retry after an error', async () => {
+    let complete!: (value: { success: boolean; error?: string }) => void;
+    m.requestPasswordReset.mockImplementationOnce(() => new Promise(resolve => { complete = resolve; }));
+    m.requestPasswordReset.mockResolvedValueOnce({ success: true });
+    render(<ForgotPasswordPage />);
+    const email = screen.getByLabelText('Correo electrónico') as HTMLInputElement;
+    fireEvent.change(email, { target: { value: 'person@example.test' } });
+    expect(email.form).not.toBeNull();
+    fireEvent.submit(email.form!);
+    fireEvent.submit(email.form!);
+    expect(m.requestPasswordReset).toHaveBeenCalledTimes(1);
+    complete({ success: false, error: 'Inténtalo más tarde.' });
+    await waitFor(() => expect(screen.getByRole('alert').textContent).toContain('Inténtalo más tarde.'));
+    expect(email.value).toBe('person@example.test');
+    fireEvent.submit(email.form!);
+    await waitFor(() => expect(screen.getByRole('status').textContent).toContain('Revisa tu correo'));
+    expect(m.requestPasswordReset).toHaveBeenCalledTimes(2);
+  });
+
   it('keeps password field names unchanged and presents Spanish feedback', async () => {
     m.updatePassword.mockResolvedValue({
       success: false, error: 'Las contraseñas no coinciden o están vacías.',

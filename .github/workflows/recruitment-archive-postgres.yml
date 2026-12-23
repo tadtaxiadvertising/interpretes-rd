@@ -24,7 +24,7 @@ jobs:
     timeout-minutes: 5
     services:
       postgres:
-        image: postgres:16
+        image: public.ecr.aws/docker/library/postgres@sha256:a58e0deb74f7f4e9241cabc21dc18b9ba9d1e6d311fe099edbfd52fc8692c811
         env:
           POSTGRES_DB: recruitment_archive_test
           POSTGRES_USER: postgres
@@ -48,7 +48,7 @@ jobs:
     timeout-minutes: 5
     services:
       postgres:
-        image: postgres:17
+        image: public.ecr.aws/docker/library/postgres@sha256:2c8b5bd9fc09bfde001dd6a6f7cd19294a20be098d555b64c945a1de8a233a49
         env:
           POSTGRES_DB: assignment_extension_test
           POSTGRES_USER: postgres
@@ -75,7 +75,7 @@ jobs:
     timeout-minutes: 5
     services:
       postgres:
-        image: postgres:17
+        image: public.ecr.aws/docker/library/postgres@sha256:2c8b5bd9fc09bfde001dd6a6f7cd19294a20be098d555b64c945a1de8a233a49
         env:
           POSTGRES_DB: rotation_cas_test
           POSTGRES_USER: postgres

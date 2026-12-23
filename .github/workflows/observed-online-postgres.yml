@@ -4,6 +4,10 @@ on:
     paths:
       - 'docs/operations/staged-sql/interpreter-observed-online.sql'
       - 'scripts/ci/verify-observed-online-postgres.sh'
+      - 'scripts/ci/verify-observed-online-roles.sql'
+      - 'scripts/ci/observed-online-readiness.sql'
+      - 'scripts/ci/recruitment-document-storage-readiness.sql'
+      - 'scripts/ci/recruitment-document-inventory.sql'
       - '.github/workflows/observed-online-postgres.yml'
       - 'prisma/schema.prisma'
   push:
@@ -16,7 +20,7 @@ jobs:
     timeout-minutes: 5
     services:
       postgres:
-        image: postgres:16
+        image: public.ecr.aws/docker/library/postgres@sha256:a58e0deb74f7f4e9241cabc21dc18b9ba9d1e6d311fe099edbfd52fc8692c811
         env:
           POSTGRES_DB: observed_online_test
           POSTGRES_USER: postgres

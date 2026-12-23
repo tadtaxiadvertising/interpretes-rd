@@ -47,6 +47,8 @@ export async function reconcileCandidateNotifications(actor: CurrentActor, nowMs
       select: {
         id: true, status: true, version: true, candidate: { select: { email: true } },
         events: {
+          // DOCUMENT_UPLOADED is a same-state audit, not a pipeline transition.
+          where: { eventType: { not: 'DOCUMENT_UPLOADED' } },
           select: { eventType: true, fromStatus: true, toStatus: true, createdAt: true },
           orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
           take: 1,

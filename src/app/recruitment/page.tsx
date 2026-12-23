@@ -105,6 +105,7 @@ export default async function RecruitmentPage({searchParams}: {searchParams:Prom
           <p className="text-[var(--text-secondary)]">Consulta y administra las postulaciones y sus etapas de selección.</p>
         </div>
         <div className="flex flex-wrap gap-3">
+          <Link href="/recruitment/metrics" className="theme-action-secondary inline-flex min-h-11 items-center justify-center rounded-xl px-4 py-2 text-sm font-semibold">Métricas de selección</Link>
           {result!==null&&<div className="space-y-1"><ExportCandidatesButton data={candidates as any}/><p className="text-xs text-[var(--text-secondary)]">CSV de la página cargada</p></div>}
           <AddCandidateButton />
         </div>

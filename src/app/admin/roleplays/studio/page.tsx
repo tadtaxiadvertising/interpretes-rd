@@ -22,7 +22,11 @@ import { availableStudioInterval } from '@/lib/roleplay-studio/available-interva
 import { summarizeStudioCoverage } from '@/lib/roleplay-studio/coverage';
 import { proposeStudioBoundaries } from '@/lib/roleplay-studio/boundary-proposals';
 import { restoreExcludedIssue, STUDIO_MAX_EXCLUDED_TURNS } from '@/lib/roleplay-studio/editorial-trash';
-import { useStudioLocalRecovery, type RestoredStudioRecovery } from './useStudioLocalRecovery';
+import type { RestoredStudioRecovery } from './useStudioLocalRecovery';
+import { useStudioRecoveryPilot } from './useStudioRecoveryPilot';
+import StudioRecoveryMigrationPanel from './StudioRecoveryMigrationPanel';
+import StudioRecoveryArchivePanel from './StudioRecoveryArchivePanel';
+import { STUDIO_RECOVERY_CANDIDATE_KEY } from '@/lib/roleplay-studio/recovery-migration-candidate';
 import { studioReviewIssue, nextUnconfirmedTurn, inspectStudioReview, studioTurnFieldValidity, type StudioReviewCode, adjacentPendingTurn, studioTurnsOverlap } from '@/lib/roleplay-studio/quick-review';
 import { sourceSpeakerGroup, propagateSpeakerProfile, summarizeSourceSpeakerGroups, inspectSpeakerProfilePropagation } from '@/lib/roleplay-studio/speaker-groups';
 import { planStudioPublicationParts, STUDIO_PACKAGE_AUDIO_SECONDS, type StudioPublicationPart } from '@/lib/roleplay-studio/publication-parts';
@@ -54,7 +58,7 @@ import { prepareLocalWavAssignment, planLocalWavParts, type LocalWavPart } from 
 import { studioProductionKey, productionStatus, trackProductionTransfer } from '@/lib/roleplay-studio/production-tracking';
 import StudioTopicPicker from './StudioTopicPicker';
 import { parseEditorialRoleplayTopic } from '@/lib/roleplay-library-topics';
-import { stageStudioHandoff, stageLocalWavHandoff, STUDIO_HANDOFF_MAX_BYTES, type StudioTopicSelection } from '@/lib/roleplay-studio/assignment-handoff';
+import { stageStudioHandoff, stageLocalWavHandoff, attachStudioRecoveryLease, clearStudioHandoff, STUDIO_HANDOFF_MAX_BYTES, type StudioTopicSelection } from '@/lib/roleplay-studio/assignment-handoff';
 import FocusTimeline from './FocusTimeline';
 import StudioTranscriptLanes from './StudioTranscriptLanes';
 import StudioAcousticReview from './StudioAcousticReview';
@@ -569,6 +573,13 @@ export default function RoleplayStudioPage() {
       nextUrl = URL.createObjectURL(file);
     } catch {
       setError('No se pudo preparar la nueva grabación en el navegador. Se conservó el proyecto actual.');
+      return;
+    }
+    // The original file and writer must still be active for the final
+    // snapshot. A failed protected save must not reset the open project.
+    if (!preserveBeforeSourceChange()) {
+      URL.revokeObjectURL(nextUrl);
+      setError('No se cambió la grabación: no se pudo actualizar el respaldo exclusivo. Conserva tu proyecto y vuelve a intentarlo.');
       return;
     }
     clearCombinedImport();
@@ -2908,8 +2919,8 @@ export default function RoleplayStudioPage() {
   const {
     recoveryEnabled, recoveryAvailable, recoveryStatus, resetRecoveryForSource,
     startRecovery, pauseRecovery, clearRecovery, flushRecovery, canResumeRecovery, resumeRecovery,
-    recoveryVerification, recoveryVerifying,
-  } = useStudioLocalRecovery({
+    recoveryVerification, recoveryVerifying, recoveryLeasePending, exclusiveRecovery, takeRecoveryLease, preserveBeforeSourceChange, recoveryStorageKey, refreshRecoveryAvailability,
+  } = useStudioRecoveryPilot({
     audio, duration, segments, excludedTurns, confirmedIds, workspaceTurnId, editorialTopic, activeProductionKeys,
     activeAudioFile, editorRevision: subtitleImportRevision, editorialMetadataRevision, player,
     disabled: recoveryBlocked, hasActiveEditorWork,
@@ -2930,6 +2941,7 @@ export default function RoleplayStudioPage() {
     const beforeVersionReload = (event: Event) => {
       if (busy || draftBusy || activeDraftOperation.current === draftOperationRevision.current || analyzingSilences ||
           readingSubtitleRevision.current === subtitleImportRevision.current || recoveryVerification.current !== null ||
+          (exclusiveRecovery && (recoveryLeasePending.current || recoveryVerifying)) ||
           happyScribeImporting || happyScribeMediaImporting || waitingCombinedMetadata) {
         event.preventDefault();
         return;
@@ -2941,7 +2953,7 @@ export default function RoleplayStudioPage() {
     window.addEventListener('app:before-version-reload', beforeVersionReload);
     return () => window.removeEventListener('app:before-version-reload', beforeVersionReload);
   }, [busy, draftBusy, analyzingSilences, happyScribeImporting, happyScribeMediaImporting,
-    waitingCombinedMetadata, recoveryEnabled, flushRecovery, recoveryVerification]);
+    waitingCombinedMetadata, recoveryEnabled, flushRecovery, recoveryVerification, exclusiveRecovery, recoveryLeasePending, recoveryVerifying]);
 
   useEffect(() => {
     if (!hasActiveEditorWork && !recoveryEnabled) return;
@@ -3234,10 +3246,14 @@ export default function RoleplayStudioPage() {
               onClick={() => void startRecovery(true)} className="theme-action-primary rounded-lg px-3 py-2 text-xs font-semibold">Recuperar respaldo local</button>}
             {recoveryEnabled && <button type="button" onClick={pauseRecovery}
               className="theme-action-secondary rounded-lg px-3 py-2 text-xs font-semibold">Pausar guardado local</button>}
-            {(recoveryAvailable || recoveryEnabled) && <button type="button" onClick={clearRecovery}
+            {recoveryStorageKey !== STUDIO_RECOVERY_CANDIDATE_KEY && (recoveryAvailable || recoveryEnabled) && <button type="button" onClick={clearRecovery}
               className="rounded-lg border border-[var(--border)] px-3 py-2 text-xs text-[var(--theme-danger)]">Eliminar respaldo local</button>}
           </div>
           {recoveryStatus && <p role="status" aria-label="Estado del respaldo local" className="text-xs text-[var(--text-secondary)]">{recoveryStatus}</p>}
+          {recoveryStorageKey === STUDIO_RECOVERY_CANDIDATE_KEY && <StudioRecoveryMigrationPanel audio={audio} duration={duration}
+            disabled={recoveryBlocked || recoveryVerifying || recoveryEnabled} candidateAvailable={recoveryAvailable} onCopied={refreshRecoveryAvailability}/>}
+          {recoveryStorageKey === STUDIO_RECOVERY_CANDIDATE_KEY && <StudioRecoveryArchivePanel audio={audio} duration={duration}
+            disabled={recoveryBlocked || recoveryVerifying || recoveryEnabled} candidateAvailable={recoveryAvailable} onChanged={refreshRecoveryAvailability} download={downloadStudioBlob}/>}
         </div>
         {/* Keep the provider panel available before a source is selected. */}
         <HappyScribeLibraryPanel key={happyScribeFilterEpoch}
@@ -4561,7 +4577,7 @@ export default function RoleplayStudioPage() {
                     if (event.ctrlKey || event.metaKey || event.shiftKey || event.altKey || event.button !== 0) {
                       event.preventDefault(); setError('Continúa en esta misma pestaña para conservar el paquete temporal.'); return;
                     }
-                    if (readyAssignment.revision !== subtitleImportRevision.current || busy || draftBusy || !confirmEditorNavigation(false)) {
+                    if (readyAssignment.revision !== subtitleImportRevision.current || busy || draftBusy || (exclusiveRecovery && recoveryVerifying) || !confirmEditorNavigation(false)) {
                       event.preventDefault(); return;
                     }
                     const key = activeProductionKeys?.get(readyAssignment.partKey ?? publicationPlan.parts[0]?.key ?? '');
@@ -4571,13 +4587,28 @@ export default function RoleplayStudioPage() {
                     }
                     try {
                       const backup = recoveryEnabled ? flushRecovery.current?.() : undefined;
+                      if (exclusiveRecovery && recoveryEnabled && (!backup || !key)) {
+                        event.preventDefault(); setError('No se pudo verificar el respaldo exclusivo para asignar. Conserva el proyecto y vuelve a intentarlo.'); return;
+                      }
                       if (recoveryEnabled && !backup && !window.confirm('No se pudo actualizar el respaldo local. La producción quedará registrada solo en esta pestaña. ¿Continuar?')) {
                         event.preventDefault(); return;
                       }
                       const selection = parseEditorialRoleplayTopic(editorialTopic.topic, editorialTopic.subtopic);
                       if (readyAssignment.files) stageLocalWavHandoff(readyAssignment.token, readyAssignment.files, selection);
                       else stageStudioHandoff(readyAssignment.token, readyAssignment.file, selection);
-                      if (key) trackProductionTransfer(readyAssignment.token, key, backup);
+                      if (exclusiveRecovery && recoveryEnabled) {
+                        const lease = takeRecoveryLease();
+                        try {
+                          if (!lease || !key || !backup || !attachStudioRecoveryLease(readyAssignment.token, lease)) {
+                            throw new Error('No se pudo transferir la reserva exclusiva.');
+                          }
+                          trackProductionTransfer(readyAssignment.token, key, backup, lease.commit, recoveryStorageKey);
+                        } catch (cause) {
+                          clearStudioHandoff(readyAssignment.token);
+                          if (lease) void lease.release().catch(console.error);
+                          throw cause;
+                        }
+                      } else if (key) trackProductionTransfer(readyAssignment.token, key, backup);
                     }
                     catch (cause) { event.preventDefault(); setError(cause instanceof Error ? cause.message : 'No se pudo transferir el paquete.'); }
                   }}

@@ -25,6 +25,10 @@ import {
 import type { RecruitmentApplicationStatus } from '@/lib/prisma-types';
 import { inviteCandidateAuthUser } from '@/lib/supabase/auth-users';
 import { safeServerErrorCategory } from '@/lib/security/safe-server-error';
+import { isProtectedAdminEmail, normalizeEmail } from '@/lib/admin-identity';
+import { approvedIdentityEvidence, currentApprovedIdentityId, readVerifiedDocumentBytes } from '@/lib/recruitment/documents';
+import { documentEvidenceMode } from '@/lib/recruitment/document-scan-evidence';
+import { inspectCandidateAccount } from '@/lib/recruitment/candidate-account-guard';
 import { deleteCandidateWithoutRoleplayHistory } from '@/lib/recruitment/delete-candidate-without-roleplay-history';
 
 const db = prisma;
@@ -159,34 +163,11 @@ async function provisionCandidateAccess(params: {
   name: string;
 }): Promise<CandidateAccountAccess> {
   try {
-    const [existingProfile, existingRbacUser] = await Promise.all([
-      db.userProfile.findUnique({
-        where: { email: params.email },
-        select: { id: true, role: true, interpreterId: true },
-      }),
-      db.rbacUser.findUnique({
-        where: { email: params.email },
-        select: { id: true },
-      }),
-    ]);
-
-    // Existing Auth.js identities remain intact. Their role is resolved from
-    // the persisted recruitment application after authentication.
-    if (existingRbacUser && !existingProfile) return 'existing';
-
-    if (existingProfile) {
-      if (existingProfile.role !== 'admin') {
-        await db.userProfile.update({
-          where: { id: existingProfile.id },
-          data: {
-            role: 'candidate',
-            interpreterId: null,
-            displayName: params.name,
-          },
-        });
-      }
-      return 'existing';
-    }
+    const before = await inspectCandidateAccount(params.email, db);
+    if (!before.allowed) return 'manual';
+    // Existing candidate profiles are read-only, even with a valid public
+    // application cookie. Never refresh the display name or role here.
+    if (before.profile) return 'existing';
 
     const configuredOrigin =
       process.env.NEXT_PUBLIC_SITE_URL ||
@@ -199,28 +180,38 @@ async function provisionCandidateAccess(params: {
       displayName: params.name,
       redirectTo,
     });
+    if (!user.id || normalizeEmail(user.email) !== params.email) return 'manual';
 
-    await db.userProfile.upsert({
-      where: { id: user.id },
-      update: {
-        email: params.email,
-        displayName: params.name,
-        role: 'candidate',
-        interpreterId: null,
-      },
-      create: {
-        id: user.id,
-        email: params.email,
-        displayName: params.name,
-        role: 'candidate',
-        interpreterId: null,
-      },
-    });
-
-    return invited ? 'invited' : 'existing';
+    // Provider call is outside the transaction. Re-check collisions before
+    // creating a profile and never upsert over an existing authenticated ID.
+    return await db.$transaction(async (tx) => {
+      const after = await inspectCandidateAccount(params.email, tx);
+      if (!after.allowed) return 'manual';
+      const byId = await tx.userProfile.findUnique({
+        where: { id: user.id },
+        select: { id: true, email: true, role: true, interpreterId: true, onboardingComplete: true },
+      });
+      if (after.profile || byId) {
+        return after.profile?.id === user.id && byId?.id === user.id &&
+          byId.email === params.email && byId.role === 'candidate' &&
+          byId.interpreterId === null && !byId.onboardingComplete ? 'existing' : 'manual';
+      }
+      // An already-existing provider identity without a compatible profile
+      // requires reconciliation; only a newly invited identity is created.
+      if (!invited) return 'manual';
+      await tx.userProfile.create({
+        data: {
+          id: user.id,
+          email: params.email,
+          displayName: params.name,
+          role: 'candidate',
+          interpreterId: null,
+        },
+      });
+      return 'invited';
+    }, { isolationLevel: 'Serializable' });
   } catch (error) {
-    // The application is already durably saved. Missing Supabase admin
-    // configuration must not erase or roll back the candidate's application.
+    // The saved application remains available for manual recovery.
     console.warn('[recruitment] Candidate account provisioning deferred:', safeServerErrorCategory(error));
     return 'manual';
   }
@@ -271,10 +262,14 @@ export async function submitApplicationAction(data: ApplicantData) {
     const cookieStore = await cookies();
     const ownership = await resolveOwnership();
 
-    // 2. Create-or-resume inside a transaction. Retry once to absorb a
-    //    concurrent first submission racing on the unique email.
+    // 2. Create-or-resume in a serializable transaction. Retry only
+    //    known rolled-back conflicts, including concurrent first submissions.
     const runSubmit = (): Promise<SubmitOutcome> =>
       db.$transaction(async (tx) => {
+        // Reject collisions before creating an application that could affect
+        // recruitment-based role resolution for an existing account.
+        const account = await inspectCandidateAccount(email, tx);
+        if (!account.allowed) throw new Error('RECRUITMENT_ACCOUNT_REVIEW_REQUIRED');
         const existing = await tx.recruitmentCandidate.findUnique({
           where: { email },
           select: {
@@ -382,18 +377,30 @@ export async function submitApplicationAction(data: ApplicantData) {
           owned: true,
           funnelStep,
         };
-      });
+      }, { isolationLevel: 'Serializable' });
 
-    let outcome: SubmitOutcome;
-    try {
-      outcome = await runSubmit();
-    } catch (error) {
-      const isUniqueViolation =
-        error && typeof error === 'object' && 'code' in error && error.code === 'P2002';
-      if (!isUniqueViolation) throw error;
-      // Concurrent first submission won the race; resume now.
-      outcome = await runSubmit();
-    }
+    // A serializable write conflict (P2034) can replace the unique
+    // violation (P2002) observed under the former isolation level.
+    // Each attempt re-runs the account guard and reads fresh state.
+    // Keep notifications, cookies and provider calls outside the retry loop.
+    const submitWithRetry = async (): Promise<SubmitOutcome> => {
+      const maxAttempts = 5;
+      for (let attempt = 1; ; attempt++) {
+        try {
+          return await runSubmit();
+        } catch (error) {
+          const retryable = error && typeof error === 'object' && 'code' in error &&
+            (error.code === 'P2002' || error.code === 'P2034');
+          if (!retryable || attempt >= maxAttempts) throw error;
+          // Wait outside the rolled-back transaction so concurrent writers can
+          // commit before the next fresh snapshot. Exponential backoff + jitter
+          // avoids immediately repeating the same serialization conflict.
+          const delayMs = 50 * 2 ** (attempt - 1) + Math.floor(Math.random() * 50);
+          await new Promise<void>((resolve) => setTimeout(resolve, delayMs));
+        }
+      }
+    };
+    const outcome = await submitWithRetry();
 
     if (outcome.applicationCreated) {
       await notifyRecruitmentAdmins({ kind: 'application-created', applicationId: outcome.applicationId });
@@ -587,6 +594,7 @@ const UpdateRecruitmentCandidateSchema = z.object({
 export async function updateRecruitmentCandidateAction(input: unknown): Promise<ActionResult> {
   const auth = await validateAction('admin');
   if ('error' in auth) return { success: false, error: auth.error, code: auth.code };
+  if (auth.user.role !== 'admin') return { success: false, error: 'Access denied: insufficient permissions', code: 'UNAUTHORIZED' };
 
   const parsed = UpdateRecruitmentCandidateSchema.safeParse(input);
   if (!parsed.success) {
@@ -594,12 +602,18 @@ export async function updateRecruitmentCandidateAction(input: unknown): Promise<
   }
 
   try {
-    const { id, efsetLink, cvUrl, ...profile } = parsed.data;
+    const { id, email, efsetLink, cvUrl, ...profile } = parsed.data;
     const existing = await db.recruitmentCandidate.findUnique({
       where: { id },
-      select: { id: true, notas: true },
+      select: { id: true, email: true, notas: true },
     });
     if (!existing) return { success: false, error: 'Candidate not found', code: 'NOT_FOUND' };
+
+    // Email participates in authentication and mailbox ownership. Ordinary
+    // edits must neither transfer the application nor normalize stored identity.
+    if (email !== normalizeEmail(existing.email)) {
+      return { success: false, error: 'El correo de identidad requiere un procedimiento de verificación independiente.', code: 'CONFLICT' };
+    }
 
     let storedNotes: Record<string, unknown> = {};
     if (existing.notas) {
@@ -626,7 +640,7 @@ export async function updateRecruitmentCandidateAction(input: unknown): Promise<
     }
 
     await db.recruitmentCandidate.update({
-      where: { id },
+      where: { id, email: existing.email, notas: existing.notas },
       data: { ...profile, notas: JSON.stringify(nextNotes) },
       select: { id: true },
     });
@@ -634,10 +648,10 @@ export async function updateRecruitmentCandidateAction(input: unknown): Promise<
     return { success: true };
   } catch (error) {
     const isPrismaError = error && typeof error === 'object' && 'code' in error;
-    if (isPrismaError && error.code === 'P2002') {
-      return { success: false, error: 'Ese correo ya está asociado a otro candidato.', code: 'CONFLICT' };
+    if (isPrismaError && (error.code === 'P2025' || error.code === 'P2002' || error.code === 'P2034')) {
+      return { success: false, error: 'El expediente cambió. Actualiza la página antes de guardar.', code: 'CONFLICT' };
     }
-    console.error('[recruitment] Failed to update candidate:', error);
+    console.error('[recruitment] Failed to update candidate:', safeServerErrorCategory(error));
     return { success: false, error: 'No se pudieron guardar los cambios del candidato.', code: 'INTERNAL_ERROR' };
   }
 }
@@ -750,11 +764,29 @@ export async function markApplicationReadyAction(candidateId: number): Promise<A
 export async function hireCandidate(id: number): Promise<ActionResult> {
   const auth = await validateAction('admin');
   if ('error' in auth) return { success: false, error: auth.error, code: auth.code };
+  if (auth.user.role !== 'admin') return { success: false, error: 'Access denied: insufficient permissions', code: 'UNAUTHORIZED' };
   if (!Number.isSafeInteger(id) || id < 1) {
     return { success: false, error: 'Invalid candidate id', code: 'BAD_REQUEST' };
   }
 
   try {
+    const mode = documentEvidenceMode();
+    // Required mode verifies bytes before entering the write transaction.
+    // Already-hired retries remain read-only and do not need another scan.
+    let verified: { applicationId: string; evidence: NonNullable<Awaited<ReturnType<typeof approvedIdentityEvidence>>> } | null = null;
+    if (mode === 'required') {
+      const application = await db.recruitmentApplication.findUnique({
+        where: { candidateId: id }, select: { id: true, status: true },
+      });
+      if (application && (application.status === 'READY_FOR_ACTIVATION' || application.status === 'HIRING')) {
+        const identityId = await currentApprovedIdentityId(application.id);
+        const evidence = identityId ? await approvedIdentityEvidence(application.id, identityId) : null;
+        if (!evidence || !(await readVerifiedDocumentBytes(evidence.storagePath, evidence.size, evidence.digest))) {
+          return { success: false, error: 'No se pudo verificar la seguridad de la identificación vigente. Revisa el expediente.', code: 'BAD_REQUEST' };
+        }
+        verified = { applicationId: application.id, evidence };
+      }
+    }
     const result = await db.$transaction(async (tx) => {
       const candidate = await tx.recruitmentCandidate.findUnique({
         where: { id },
@@ -776,6 +808,24 @@ export async function hireCandidate(id: number): Promise<ActionResult> {
         };
       }
 
+      if (mode === 'invalid') {
+        return { ok: false as const, error: 'La revisión de seguridad no está disponible.', code: 'SERVICE_UNAVAILABLE' as const };
+      }
+      const identityId = await currentApprovedIdentityId(application.id, tx);
+      if (!identityId) {
+        return { ok: false as const, error: 'La identificación vigente debe estar aprobada antes de contratar.', code: 'BAD_REQUEST' as const };
+      }
+      if (mode === 'required') {
+        if (!verified || verified.applicationId !== application.id || verified.evidence.id !== identityId) {
+          return { ok: false as const, error: 'La identificación cambió durante la contratación. Revisa el expediente.', code: 'CONFLICT' as const };
+        }
+        const current = await approvedIdentityEvidence(application.id, identityId, tx);
+        if (!current || current.digest !== verified.evidence.digest || current.storagePath !== verified.evidence.storagePath ||
+            current.size !== verified.evidence.size || current.mimeType !== verified.evidence.mimeType) {
+          return { ok: false as const, error: 'La evidencia de identificación cambió durante la contratación.', code: 'CONFLICT' as const };
+        }
+      }
+
       const rateConfig = await tx.systemConfig.findUnique({
         where: { key: 'DEFAULT_INTERPRETER_TARIFF_PER_MINUTE' },
         select: { value: true },
@@ -785,12 +835,43 @@ export async function hireCandidate(id: number): Promise<ActionResult> {
         return { ok: false as const, error: 'Configure DEFAULT_INTERPRETER_TARIFF_PER_MINUTE in system_configs before hiring.', code: 'SERVICE_UNAVAILABLE' as const };
       }
 
-      // Reuse the restricted interpreter record created during application instead
-      // of creating a duplicate. Candidate becomes the same interpreter account.
-      const existing = await tx.interpreter.findFirst({
-        where: { emailCorporativo: candidate.email },
-        select: { id: true, status: true },
+      // Email is a discovery key only. Never overwrite an unrelated
+      // operational identity or promote an ambiguous/privileged account.
+      const email = normalizeEmail(candidate.email);
+      const bindingConflict = {
+        ok: false as const, code: 'CONFLICT' as const,
+        error: 'La vinculación de cuenta requiere revisión administrativa antes de contratar.',
+      };
+      if (!email || email !== candidate.email || isProtectedAdminEmail(email) ||
+          application.hiredInterpreterId !== null) return bindingConflict;
+      const profiles = await tx.userProfile.findMany({
+        where: { email: { equals: email, mode: 'insensitive' } },
+        select: { id: true, email: true, role: true, interpreterId: true, onboardingComplete: true },
+        take: 2,
       });
+      if (profiles.length !== 1) return bindingConflict;
+      const profile = profiles[0];
+      if (profile.email !== email || profile.role !== 'candidate' || profile.onboardingComplete) return bindingConflict;
+      const privilegedRbac = await tx.rbacUser.findFirst({
+        where: { email: { equals: email, mode: 'insensitive' }, role: { in: ['ADMIN', 'HOLDER'] } },
+        select: { id: true },
+      });
+      if (privilegedRbac) return bindingConflict;
+      const externalId = `recruitment-candidate-${candidate.id}`;
+      const existingMatches = await tx.interpreter.findMany({
+        where: { OR: [{ emailCorporativo: { equals: email, mode: 'insensitive' } }, { externalId }] },
+        select: { id: true, externalId: true, emailCorporativo: true, status: true, documentosCompleto: true,
+          userProfile: { select: { id: true } }, hiredRecruitmentApplication: { select: { id: true } } },
+        take: 2,
+      });
+      if (existingMatches.length > 1) return bindingConflict;
+      const existing = existingMatches[0];
+      if (existing && (existing.externalId !== externalId || existing.emailCorporativo !== email ||
+          existing.status !== 'Inactivo' || existing.documentosCompleto !== false ||
+          existing.hiredRecruitmentApplication || (existing.userProfile && existing.userProfile.id !== profile.id))) {
+        return bindingConflict;
+      }
+      if (profile.interpreterId !== null && profile.interpreterId !== existing?.id) return bindingConflict;
 
       // The recruitment location field retains its legacy name, but new
       // applications store a Dominican province there. Do not copy a province
@@ -824,7 +905,7 @@ export async function hireCandidate(id: number): Promise<ActionResult> {
       } else {
         const created = await tx.interpreter.create({
           data: {
-            externalId: `recruitment-candidate-${candidate.id}`,
+            externalId,
             name: candidate.name,
             status: 'Activo',
             emailCorporativo: candidate.email,
@@ -849,10 +930,13 @@ export async function hireCandidate(id: number): Promise<ActionResult> {
 
       // Promote the same authenticated identity only after the recruitment
       // transaction has created/reused its operational interpreter record.
-      await tx.userProfile.updateMany({
-        where: { email: candidate.email },
+      const promoted = await tx.userProfile.updateMany({
+        where: { id: profile.id, email, role: 'candidate', interpreterId: profile.interpreterId, onboardingComplete: false },
         data: { role: 'interpreter', interpreterId: interpreter.id },
       });
+      if (promoted.count !== 1) {
+        throw new TransactionAborted({ success: false, error: 'La vinculación de cuenta cambió durante la contratación.', code: 'CONFLICT' });
+      }
 
       const advanced = await advanceApplication({
         db: tx,
@@ -886,7 +970,7 @@ export async function hireCandidate(id: number): Promise<ActionResult> {
         data: { fechaInicio: new Date() },
       });
       return { ok: true as const, interpreterId: interpreter.id };
-    });
+    }, { isolationLevel: 'Serializable' });
 
     if (!result.ok) {
       return { success: false, error: result.error, code: result.code };
@@ -899,7 +983,10 @@ export async function hireCandidate(id: number): Promise<ActionResult> {
     if (error instanceof TransactionAborted) {
       return error.result;
     }
-    console.error('Error in hireCandidate action:', error);
+    if (typeof error === 'object' && error !== null && 'code' in error && error.code === 'P2034') {
+      return { success: false, error: 'El expediente cambió durante la contratación. Actualiza la página e inténtalo de nuevo.', code: 'CONFLICT' };
+    }
+    console.error('Error in hireCandidate action:', safeServerErrorCategory(error));
     return {
       success: false,
       error: 'No se pudo completar la contratación. Revisa la configuración y los registros del servidor.',

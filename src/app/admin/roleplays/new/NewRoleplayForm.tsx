@@ -13,11 +13,12 @@ import { ROLEPLAY_MAX_SCENARIOS, ROLEPLAY_RESPONSE_MAX_DURATION_SEC } from '@/li
 import { prepareRoleplayManifestImport } from '@/lib/roleplay-manifest-import';
 import { inspectRoleplayAdminAudioDraft } from '@/lib/roleplay/browser-audio-preflight';
 import { extractStudioZip } from '@/lib/roleplay-studio/zip';
-import { advanceProductionTransfer, productionStatusForTransfer } from '@/lib/roleplay-studio/production-tracking';
+import { advanceProductionTransfer, productionStatusForTransfer, protectedProductionBackupMatches, productionRecoveryStorageKey } from '@/lib/roleplay-studio/production-tracking';
 import { confirmRoleplayCreationRetry } from '@/lib/roleplay/creation-retry-guard';
 import { formatCreationRecoveryReference, isConfirmedRoleplaySessionId, parseCreationRecoveryReference, recoverSingleRoleplayCreation, type SingleCreationRecovery } from '@/lib/roleplay/creation-receipt-browser';
-import { peekStudioHandoff, peekLocalWavHandoff, clearStudioHandoff, peekStudioHandoffTopic, type StudioTopicSelection } from '@/lib/roleplay-studio/assignment-handoff';
+import { peekStudioHandoff, peekLocalWavHandoff, clearStudioHandoff, peekStudioHandoffTopic, captureStudioRecoveryClaim, captureStudioRecoveryDiscard, type StudioTopicSelection } from '@/lib/roleplay-studio/assignment-handoff';
 import PublishedRoleplayTopic from './PublishedRoleplayTopic';
+import type { RecoveryLease } from '@/lib/roleplay-studio/recovery-storage-exclusive';
 import { ROLEPLAY_TOPICS } from '@/lib/roleplay-library-topics';
 import { extractExternalStudioZip } from '@/lib/roleplay-studio/external-zip';
 import DirectReservationObservationSummary from '@/components/admin/DirectReservationObservationSummary';
@@ -113,6 +114,7 @@ async function awaitPublication<T>(operation: Promise<T>, signal?: AbortSignal):
 export default function NewRoleplayForm({ interpreters, candidates, initialCandidateId, librarySource, libraryReturnHref = '/admin/roleplays/library', openingAssignmentEnabled = false, directUploadEnabled = false, creationRecoveryEnabled = false, receiptRecoveryEnabled = creationRecoveryEnabled, studioTransfer, preferGuidedStudioTransfer = false, editorialTopicsEnabled = false, customGroupPublicationEnabled = false }: NewRoleplayFormProps) {
   const [participantType, setParticipantType] = useState<'interpreter' | 'candidate' | 'all-active-interpreters' | 'all-candidates' | CustomRoleplayRecipientType>(initialCandidateId ? 'candidate' : 'interpreter');
   const [selectedParticipantId, setSelectedParticipantId] = useState<string>(initialCandidateId ? String(initialCandidateId) : '');
+  const [existingSession, setExistingSession] = useState<{ id: string; recipient: string } | null>(null);
   const [participantSearch, setParticipantSearch] = useState('');
   const [assignmentGuided, setAssignmentGuided] = useState<boolean | null>(null);
   const [assignmentStage, setAssignmentStage] = useState<'recipient' | 'package' | 'review'>('recipient');
@@ -186,8 +188,70 @@ export default function NewRoleplayForm({ interpreters, candidates, initialCandi
   const [transferredTopic, setTransferredTopic] = useState<StudioTopicSelection | null>(null);
   const trackedImportRevision = useRef<number | null>(null);
   const [productionBackupWarning, setProductionBackupWarning] = useState(false);
+  // Only an explicitly attached experimental lease can be claimed here.
+  // Normal transfers and manual imports retain their existing behavior.
+  const ownedRecovery = useRef<{token: string; lease: RecoveryLease} | null>(null);
+  const [detachedRecovery, setDetachedRecovery] = useState(false);
+  const releaseOwnedRecovery = useCallback(() => {
+    const owned = ownedRecovery.current;
+    ownedRecovery.current = null;
+    if (owned) void owned.lease.release().catch(console.error);
+  }, []);
+  // A changed editorial draft no longer represents the verified transfer.
+  // Stop holding its reservation; preserve the original backup and never
+  // credit the modified package to that production identity.
+  const detachOwnedRecovery = useCallback(() => {
+    if (!ownedRecovery.current) return;
+    releaseOwnedRecovery();
+    setDetachedRecovery(true);
+  }, [releaseOwnedRecovery]);
+  const claimVerifiedRecovery = (token: string, claim: (() => RecoveryLease | null) | null) => {
+    if (!claim) return;
+    const lease = claim();
+    if (!lease) {
+      setUnavailableTransfer(token);
+      throw new Error('La reserva exclusiva caducó o fue sustituida durante la verificación. Vuelve a Audio Studio para preparar el paquete.');
+    }
+    releaseOwnedRecovery();
+    ownedRecovery.current = { token, lease };
+    if (!protectedProductionBackupMatches(token)) {
+      releaseOwnedRecovery();
+      setUnavailableTransfer(token);
+      setProductionBackupWarning(true);
+      throw new Error('El respaldo exclusivo cambió durante la transferencia. Vuelve a Audio Studio para preparar el paquete.');
+    }
+    setDetachedRecovery(false);
+  };
+  useEffect(() => {
+    const onPageHide = () => {
+      if (!ownedRecovery.current) return;
+      releaseOwnedRecovery();
+      setProductionBackupWarning(true);
+    };
+    const onStorage = (event: StorageEvent) => {
+      const owned = ownedRecovery.current;
+      if (!owned || (event.key !== null && event.key !== productionRecoveryStorageKey(owned.token))) return;
+      // Read the current snapshot, not a possibly queued older event.
+      if (protectedProductionBackupMatches(owned.token)) return;
+      releaseOwnedRecovery();
+      setProductionBackupWarning(true);
+    };
+    window.addEventListener('pagehide', onPageHide);
+    window.addEventListener('storage', onStorage);
+    return () => {
+      window.removeEventListener('pagehide', onPageHide);
+      window.removeEventListener('storage', onStorage);
+      releaseOwnedRecovery();
+    };
+  }, [studioTransfer, releaseOwnedRecovery]);
+  useEffect(() => {
+    if (success || recoveredSessionId) releaseOwnedRecovery();
+  }, [success, recoveredSessionId, releaseOwnedRecovery]);
   const recordProductionAttempt = (token: string | null, status: 'unconfirmed' | 'created') => {
-    if (token && advanceProductionTransfer(token, status) === 'backup-changed') setProductionBackupWarning(true);
+    if (token && advanceProductionTransfer(token, status) === 'backup-changed') {
+      if (ownedRecovery.current?.token === token) releaseOwnedRecovery();
+      setProductionBackupWarning(true);
+    }
   };
   const [validationFocus, setValidationFocus] = useState<{
     scenarioId: string; field: 'title' | 'audio'; requestId: number;
@@ -202,6 +266,12 @@ export default function NewRoleplayForm({ interpreters, candidates, initialCandi
   // can edit a draft while a ZIP/SHA-256 validation is still awaiting.
   const importRevision = useRef(0);
   const importPending = useRef(false);
+  const pendingRecoveryDiscard = useRef<{token: string; discard: () => boolean} | null>(null);
+  const discardPendingRecovery = useCallback(() => {
+    const pending = pendingRecoveryDiscard.current;
+    pendingRecoveryDiscard.current = null;
+    return pending?.discard() ? pending.token : null;
+  }, []);
   // Object URLs are browser resources. Track every preview created by this
   // editor, including previews awaiting React state commits. Releasing only
   // on replace/remove leaks them when navigating away from the form.
@@ -228,10 +298,11 @@ export default function NewRoleplayForm({ interpreters, candidates, initialCandi
       // Cancel async ZIP/SHA-256 work from committing after unmount.
       importRevision.current += 1;
       importPending.current = false;
+      discardPendingRecovery();
       for (const url of ownedPreviewUrls) URL.revokeObjectURL(url);
       ownedPreviewUrls.clear();
     };
-  }, []);
+  }, [discardPendingRecovery]);
 
   const invalidatePendingImport = useCallback(() => {
     setImportNotice(null);
@@ -241,18 +312,23 @@ export default function NewRoleplayForm({ interpreters, candidates, initialCandi
     // Increment on every draft edit, including one React processes after an
     // import has resolved but before its state update has committed.
     importRevision.current += 1;
+    detachOwnedRecovery();
     if (!importPending.current) return;
     importPending.current = false;
+    const abandoned = discardPendingRecovery();
+    if (abandoned) setUnavailableTransfer(abandoned);
     setIsImporting(false);
     setError('Importación descartada: modificaste el borrador antes de terminar la verificación.');
-  }, []);
+  }, [discardPendingRecovery, detachOwnedRecovery]);
   const stopImportVerification = () => {
     if (!importPending.current) return;
     importRevision.current += 1;
     importPending.current = false;
+    const abandoned = discardPendingRecovery();
+    if (abandoned) setUnavailableTransfer(abandoned);
     setIsImporting(false);
     setImportNotice(null);
-    setError('Verificación interrumpida. El borrador se conserva. Puedes volver a cargar el paquete si sigue disponible.');
+    setError(abandoned ? 'Verificación interrumpida. El borrador se conserva y la reserva se liberó. Vuelve a Audio Studio para preparar el paquete.' : 'Verificación interrumpida. El borrador se conserva. Puedes volver a cargar el paquete si sigue disponible.');
   };
   const [eligibility, setEligibility] = useState<{ activeCount: number; eligibleCount: number; skippedCount: number } | null>(null);
   const [eligibilityLoading, setEligibilityLoading] = useState(false);
@@ -287,6 +363,8 @@ export default function NewRoleplayForm({ interpreters, candidates, initialCandi
     ? [selectedParticipant, ...matchingParticipants] : matchingParticipants;
   const singleSearchMatch = search && matchingParticipants.length === 1 ? matchingParticipants[0] : undefined;
   const selectParticipant = (id: string) => {
+    if (createPending.current || isCreating || directLocked || keyedStatus !== null || submissionUncertain) return;
+    setExistingSession(null);
     setSelectedParticipantId(id);
     setError(null);
   };
@@ -319,11 +397,11 @@ export default function NewRoleplayForm({ interpreters, candidates, initialCandi
     scenarios.filter(scenario => scenario.durationLimitSec === 0).length;
 
   const changeParticipantType = (nextType: typeof participantType) => {
-    if (nextType === participantType || createPending.current || isCreating || directLocked || keyedStatus !== null) return;
-    if ((isCustomGroup || isCustomRoleplayRecipientType(nextType)) && submissionUncertain) return;
-    setVerifiedGroup(null);
-    setParticipantType(nextType);
-    setSelectedParticipantId('');
+      if (nextType === participantType || createPending.current || isCreating || directLocked || keyedStatus !== null || submissionUncertain) return;
+      setVerifiedGroup(null);
+      setExistingSession(null);
+      setParticipantType(nextType);
+      setSelectedParticipantId('');
     setParticipantSearch('');
     setEligibility(null);
     setEligibilityLoading(false);
@@ -456,6 +534,12 @@ export default function NewRoleplayForm({ interpreters, candidates, initialCandi
     if (selected.length === 0) return;
     if (createPending.current || directAttempt.current) return;
     const revision = ++importRevision.current;
+    detachOwnedRecovery();
+    const abandoned = discardPendingRecovery();
+    if (abandoned) setUnavailableTransfer(abandoned);
+    const claim = transferToken ? captureStudioRecoveryClaim(transferToken) : null;
+    const discard = transferToken ? captureStudioRecoveryDiscard(transferToken) : null;
+    if (transferToken && discard) pendingRecoveryDiscard.current = {token: transferToken, discard};
     const incomingTopic = transferToken ? peekStudioHandoffTopic(transferToken) : null;
     importPending.current = true;
     setIsImporting(true);
@@ -506,7 +590,7 @@ export default function NewRoleplayForm({ interpreters, candidates, initialCandi
             (current.sourceEndSec ?? null) === (incoming.sourceEndSec ?? null);
         });
       if (identicalPackage) {
-        if (transferToken) { rememberPriorStudioProduction(transferToken); setTransferredTopic(incomingTopic); clearStudioHandoff(transferToken); setImportedTransfer(transferToken); trackedImportRevision.current = revision; advanceProductionTransfer(transferToken, 'verified'); }
+        if (transferToken) { claimVerifiedRecovery(transferToken, claim); rememberPriorStudioProduction(transferToken); setTransferredTopic(incomingTopic); clearStudioHandoff(transferToken); setImportedTransfer(transferToken); trackedImportRevision.current = revision; advanceProductionTransfer(transferToken, 'verified'); }
         if (!transferToken && studioTransfer && unavailableTransfer === studioTransfer) setManualRecoveryTransfer(studioTransfer);
         setImportNotice('Este paquete ya está importado y no tiene cambios. Conservamos los escenarios existentes.');
         return;
@@ -528,6 +612,9 @@ export default function NewRoleplayForm({ interpreters, candidates, initialCandi
         return;
       }
       if (revision !== importRevision.current) return;
+      // Claim the same reservation before accepting the verified draft. If
+      // it expired during hashing or confirmation, leave the old draft intact.
+      if (transferToken) claimVerifiedRecovery(transferToken, claim);
       const next = prepared.map((scenario) => {
         const baseAudioPreview = URL.createObjectURL(scenario.baseAudioFile);
         previewUrls.current.add(baseAudioPreview);
@@ -552,10 +639,13 @@ export default function NewRoleplayForm({ interpreters, candidates, initialCandi
       }
     } catch (cause) {
       if (revision === importRevision.current) {
+        if (claim && ownedRecovery.current?.token === transferToken) releaseOwnedRecovery();
         setError(cause instanceof Error ? cause.message : 'No se pudo importar el manifiesto.');
       }
     } finally {
       if (revision === importRevision.current) {
+        const abandoned = discardPendingRecovery();
+        if (abandoned) setUnavailableTransfer(abandoned);
         importPending.current = false;
         setIsImporting(false);
       }
@@ -577,7 +667,22 @@ export default function NewRoleplayForm({ interpreters, candidates, initialCandi
   const studioTransferAction = useRef(importStudioTransfer);
   studioTransferAction.current = importStudioTransfer;
   useEffect(() => {
-    if (studioTransfer && !librarySource) studioTransferAction.current();
+    if (!studioTransfer || librarySource) return;
+    // Preserve the immediate import and missing-package guidance for
+    // conventional transfers. Only a pending exclusive reservation needs
+    // protection from the first StrictMode cleanup.
+    if (!captureStudioRecoveryDiscard(studioTransfer)) {
+      studioTransferAction.current();
+      return;
+    }
+    // StrictMode replays mount effects synchronously. Start protected
+    // verification only after that cycle, so its first cleanup cannot
+    // discard the lease. Real unmounts cancel this scheduled start.
+    let active = true;
+    queueMicrotask(() => {
+      if (active) studioTransferAction.current();
+    });
+    return () => { active = false; };
   }, [studioTransfer, librarySource]);
 
   const validateForm = () => {
@@ -733,6 +838,7 @@ export default function NewRoleplayForm({ interpreters, candidates, initialCandi
     createPending.current = true;
 
     setIsCreating(true);
+    setExistingSession(null);
     setError(null);
     // Preserve an earlier uncertain result until a successful creation.
     // A later rejection does not establish that the previous request rolled back.
@@ -825,6 +931,8 @@ export default function NewRoleplayForm({ interpreters, candidates, initialCandi
       const data = raw as {
         success: boolean;
         error?: unknown;
+        sessionId?: unknown;
+        status?: unknown;
         data?: {
           bulk?: boolean;
           createdCount?: number;
@@ -843,6 +951,18 @@ export default function NewRoleplayForm({ interpreters, candidates, initialCandi
         if (res.ok === true) {
           setSubmissionUncertain(true);
           throw new Error(unknownResultMessage);
+        }
+        // Catálogo canónico de estados bloqueantes (ver
+        // src/lib/roleplay-assignment-ownership.ts). Evita presentar un enlace
+        // ante un 409 cuyo estado no sea un estado de sesión conocido.
+        if (res.status === 409 && participantType === 'candidate' &&
+            !keyedAttempt.current && !submissionUncertain &&
+            isConfirmedRoleplaySessionId(data.sessionId) &&
+            typeof data.status === 'string' &&
+            ['DRAFT', 'INVITED', 'STARTED', 'IN_PROGRESS', 'SUBMITTED', 'UNDER_REVIEW', 'EVALUATED', 'PASSED', 'FAILED'].includes(data.status)) {
+          setExistingSession({ id: data.sessionId, recipient: selectedParticipantId });
+          setError(`El candidato ya tiene una sesión de roleplay existente (estado ${data.status}). Consulta la sesión antes de crear otra.`);
+          return;
         }
         throw new Error(typeof data.error === 'string' && data.error.trim()
           ? data.error : 'El servidor rechazó la creación del roleplay.');
@@ -988,6 +1108,7 @@ export default function NewRoleplayForm({ interpreters, candidates, initialCandi
         {editorialTopicsEnabled && success.sessionId && success.topic && <PublishedRoleplayTopic sessionId={success.sessionId} selection={success.topic}/>}
         {transferredTopic && (!editorialTopicsEnabled || !success.sessionId) && <p className="mb-4 text-sm text-[var(--text-secondary)]">La sesión está creada. La categoría no se guardó automáticamente; puedes clasificarla en la biblioteca cuando esté habilitada la edición temática.</p>}
         {productionBackupWarning && <p role="status" className="mb-4 text-sm text-[var(--theme-warning)]">La creación está confirmada, pero el respaldo local cambió o no se pudo actualizar. Consulta las sesiones existentes antes de repetirla.</p>}
+        {detachedRecovery && <p role="status" className="mb-4 text-sm text-[var(--theme-warning)]">La creación corresponde a un borrador modificado y no se registró en el respaldo original de Audio Studio. Consulta las sesiones existentes antes de repetirla.</p>}
         {importedTransfer && <section aria-label="Continuar proyecto de Audio Studio" className="mb-4 space-y-2 rounded-xl border border-[var(--border)] bg-[var(--theme-surface-muted)] p-4 text-left text-sm">
           <h3 className="font-semibold text-[var(--foreground)]">¿El proyecto tiene más partes?</h3>
           <p className="text-[var(--text-secondary)]">Vuelve al paso de recuperación, selecciona la misma grabación y recupera el respaldo local autorizado o abre el JSON maestro. Después revisa el seguimiento de producción y elige la siguiente parte pendiente.</p>
@@ -1025,6 +1146,7 @@ export default function NewRoleplayForm({ interpreters, candidates, initialCandi
   return (
     <div className="glass rounded-3xl border border-[var(--border)] p-4 sm:p-6 space-y-5">
       {productionBackupWarning && <p role="status" className="text-sm text-[var(--theme-warning)]">No se pudo actualizar el respaldo local del intento de producción. Conserva esta pestaña y consulta las sesiones existentes antes de repetir.</p>}
+      {detachedRecovery && <p role="status" className="text-sm text-[var(--theme-warning)]">El borrador ya no corresponde al paquete verificado. Se liberó la reserva del respaldo original; los cambios actuales y su publicación no actualizarán ese respaldo. Vuelve a Audio Studio para preparar otro paquete si necesitas conservar el seguimiento.</p>}
       {receiptRecoveryEnabled && keyedStatus === null && !directLocked && (
         <details className="rounded-xl border border-[var(--border)] bg-[var(--theme-surface-muted)] p-3">
           <summary className="cursor-pointer font-semibold text-sm text-[var(--foreground)]">Recuperar una creación anterior</summary>
@@ -1169,6 +1291,7 @@ export default function NewRoleplayForm({ interpreters, candidates, initialCandi
           </label>
           <select
             id="roleplay-participant-select"
+            disabled={isCreating || directLocked || keyedStatus !== null || submissionUncertain}
             value={selectedParticipantId}
             onChange={(event) => selectParticipant(event.currentTarget.value)}
             className="w-full rounded-xl border border-[var(--theme-control-border)] bg-[var(--theme-control-bg)] px-4 py-3 text-[var(--theme-control-text)] focus:border-[var(--theme-focus)]"
@@ -1184,7 +1307,7 @@ export default function NewRoleplayForm({ interpreters, candidates, initialCandi
             })}
           </select>
           {singleSearchMatch && String(singleSearchMatch.id) !== selectedParticipantId && (
-            <button type="button" onClick={() => selectParticipant(String(singleSearchMatch.id))}
+            <button type="button" disabled={isCreating || directLocked || keyedStatus !== null || submissionUncertain} onClick={() => selectParticipant(String(singleSearchMatch.id))}
               className="theme-action-secondary inline-flex min-h-11 w-full items-center justify-center rounded-xl px-4 py-2 text-sm font-semibold sm:w-auto">
               Seleccionar a {singleSearchMatch.name}
             </button>
@@ -1196,7 +1319,7 @@ export default function NewRoleplayForm({ interpreters, candidates, initialCandi
                 <p className="break-words text-sm font-semibold text-[var(--foreground)]">{selectedParticipant.name}</p>
                 <p className="break-words text-xs text-[var(--text-secondary)]">{selectedParticipant.email || selectedParticipant.externalId || selectedParticipant.emailCorporativo || 'Sin identificador adicional'}{selectedParticipant.status ? ' · ' + selectedParticipant.status : ''}</p>
               </div>
-              <button type="button" onClick={() => selectParticipant('')} className="theme-action-secondary min-h-11 rounded-lg px-3 py-2 text-sm font-semibold">Quitar selección</button>
+              <button type="button" disabled={isCreating || directLocked || keyedStatus !== null || submissionUncertain} onClick={() => selectParticipant('')} className="theme-action-secondary min-h-11 rounded-lg px-3 py-2 text-sm font-semibold">Quitar selección</button>
             </div>
           )}
           {participantType === 'candidate' && selectedParticipant && (
@@ -1572,7 +1695,12 @@ export default function NewRoleplayForm({ interpreters, candidates, initialCandi
       {error && (
         <div className="p-4 bg-red-500/10 border border-red-500/20 rounded-xl text-[var(--theme-danger)] flex items-center gap-3">
           <AlertCircle />
-          <span>{error}</span>
+          <div>
+            <span role="alert">{error}</span>
+            {existingSession && participantType === 'candidate' && existingSession.recipient === selectedParticipantId && (
+              <Link href={`/admin/roleplays/${encodeURIComponent(existingSession.id)}`} target="_blank" rel="noopener noreferrer" prefetch={false} className="mt-2 block underline">Consultar la sesión existente (nueva pestaña)</Link>
+            )}
+          </div>
         </div>
       )}
       {keyedStatus !== null && (

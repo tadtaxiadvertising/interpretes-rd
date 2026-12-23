@@ -1,18 +1,73 @@
 import { parseEditorialRoleplayTopic } from '@/lib/roleplay-library-topics';
+import type { RecoveryLease } from './recovery-storage-exclusive';
 
 export type StudioTopicSelection = { topic: string; subtopic: string };
 // Same-tab, in-memory handoff only. Never store clinical media in browser
 // persistence, a URL, or a server cache. A full reload intentionally loses it.
 export const STUDIO_HANDOFF_MAX_BYTES = 16 * 1024 * 1024;
 const HANDOFF_TTL_MS = 5 * 60 * 1000;
-let pending: { token: string; files: File[]; kind: 'zip' | 'wav'; topic: StudioTopicSelection | null; expiresAt: number } | null = null;
+let pending: { token: string; files: File[]; kind: 'zip' | 'wav'; topic: StudioTopicSelection | null; expiresAt: number; recoveryLease?: RecoveryLease } | null = null;
 let timer: ReturnType<typeof setTimeout> | undefined;
 
 export function clearStudioHandoff(token?: string) {
   if (token !== undefined && pending?.token !== token) return;
+  const lease = pending?.recoveryLease;
   pending = null;
+  if (lease) {
+    window.removeEventListener('pagehide', discardPendingLease);
+    void lease.release().catch(console.error);
+  }
   if (timer !== undefined) clearTimeout(timer);
   timer = undefined;
+}
+
+// Experimental, same-document only. A pending package owns the reservation
+// until the verified receiving form claims it. Replacement, expiry or exit
+// releases unclaimed ownership. Never persist a lease or extend media TTL.
+function discardPendingLease() {
+  if (pending?.recoveryLease) clearStudioHandoff(pending.token);
+}
+export function attachStudioRecoveryLease(token: string, lease: RecoveryLease): boolean {
+  if (pending && pending.expiresAt <= Date.now()) clearStudioHandoff();
+  if (!pending || pending.token !== token || pending.recoveryLease) return false;
+  pending.recoveryLease = lease;
+  window.addEventListener('pagehide', discardPendingLease);
+  return true;
+}
+// Capture the exact pending reservation, not just its token: a late
+// cancellation must never discard a newer staging of that same token.
+export function captureStudioRecoveryDiscard(token: string): (() => boolean) | null {
+  if (pending && pending.expiresAt <= Date.now()) clearStudioHandoff();
+  const entry = pending;
+  const lease = entry?.recoveryLease;
+  if (!entry || entry.token !== token || !lease) return null;
+  return () => {
+    if (pending !== entry || entry.recoveryLease !== lease) return false;
+    clearStudioHandoff(token);
+    return true;
+  };
+}
+
+// Capture before asynchronous validation. A matching token alone is not
+// proof that the same package and reservation survived that validation.
+export function captureStudioRecoveryClaim(token: string): (() => RecoveryLease | null) | null {
+  if (pending && pending.expiresAt <= Date.now()) clearStudioHandoff();
+  const entry = pending;
+  const lease = entry?.recoveryLease;
+  if (!entry || entry.token !== token || !lease) return null;
+  return () => {
+    if (pending !== entry || entry.recoveryLease !== lease) return null;
+    return claimStudioRecoveryLease(token);
+  };
+}
+
+export function claimStudioRecoveryLease(token: string): RecoveryLease | null {
+  if (pending && pending.expiresAt <= Date.now()) clearStudioHandoff();
+  if (!pending || pending.token !== token || !pending.recoveryLease) return null;
+  const lease = pending.recoveryLease;
+  delete pending.recoveryLease;
+  window.removeEventListener('pagehide', discardPendingLease);
+  return lease;
 }
 
 export function stageStudioHandoff(token: string, file: File, topic?: StudioTopicSelection | null) {

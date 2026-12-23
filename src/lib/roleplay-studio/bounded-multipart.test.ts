@@ -22,11 +22,31 @@ describe('bounded multipart form decoding', () => {
   });
 
   it('rejects actual bytes even when Content-Length is missing or understated', async () => {
-    const request = formRequest(2048);
-    request.headers.set('content-length', '1');
-    await expect(readBoundedMultipartFormData(request, 1024))
-      .rejects.toBeInstanceOf(MultipartBodyTooLargeError);
-  });
+      const cancel = vi.fn();
+      const request = new Request(url, {
+        method: 'POST',
+        headers: {
+          'content-type': 'multipart/form-data; boundary=b',
+          'content-length': '1',
+        },
+        body: new ReadableStream<Uint8Array>({
+          start(controller) {
+            controller.enqueue(new Uint8Array(2048));
+          },
+          cancel,
+        }),
+        duplex: 'half',
+      } as RequestInit & { duplex: 'half' });
+
+      try {
+        await expect(readBoundedMultipartFormData(request, 1024))
+          .rejects.toBeInstanceOf(MultipartBodyTooLargeError);
+      } finally {
+        // The helper may cancel the stream; a second cancel is a no-op and is
+        // guarded so the test cannot leak an undici stream-body rejection.
+        await request.body?.cancel().catch(() => {});
+      }
+    });
 
   it('rejects and cancels a streaming upload that exceeds the byte cap', async () => {
     const cancel = vi.fn();

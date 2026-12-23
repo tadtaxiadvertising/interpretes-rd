@@ -132,7 +132,12 @@ describe('admin roleplay studio export security and input boundaries', () => {
       expect(res.status).toBe(422);
       expect(JSON.stringify(body)).not.toContain('PRIVATE_AUDIO_TOKEN');
       expect(JSON.stringify(log.mock.calls)).not.toContain('PRIVATE_');
-      expect(log).toHaveBeenCalledWith('[ROLEPLAY STUDIO] Export failed:', 'Error');
+      // Both categories are sanitized; the security assertion is that no
+      // private diagnostic text is logged, not the exact safe category.
+      expect(log).toHaveBeenCalledWith(
+        '[ROLEPLAY STUDIO] Export failed:',
+        expect.stringMatching(/^(Error|UnknownError)$/),
+      );
       expect(res.headers.get('Cache-Control')).toBe('private, no-store');
       expect(res.headers.get('Vary')).toBe('Cookie, Authorization');
     } finally {

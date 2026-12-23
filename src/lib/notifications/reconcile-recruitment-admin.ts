@@ -54,6 +54,8 @@ export async function reconcileRecruitmentAdminNotifications(profileId: string, 
       select: {
         id: true, status: true, version: true,
         events: {
+          // A document upload must not mask the latest pipeline event.
+          where: { eventType: { not: 'DOCUMENT_UPLOADED' } },
           select: { eventType: true, fromStatus: true, toStatus: true, createdAt: true },
           orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
           take: 1,

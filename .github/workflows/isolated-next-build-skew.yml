@@ -1,0 +1,40 @@
+name: Isolated Next build skew rehearsal
+
+# Synthetic fixtures only. No production environment, registry or deploy job.
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - 'scripts/ci/rehearse-next-build-skew.mjs'
+      - 'scripts/ci/build-next.mjs'
+      - 'scripts/ci/inspect-server-actions.mjs'
+      - 'src/components/VersionGuard.tsx'
+      - 'src/app/api/version/route.ts'
+      - 'package.json'
+      - 'package-lock.json'
+      - '.github/workflows/isolated-next-build-skew.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  rehearsal:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+      - name: Install pinned dependencies
+        run: npm ci --legacy-peer-deps
+      - name: Install isolated Chromium
+        run: npx playwright install --with-deps chromium
+      - name: Check rehearsal syntax
+        run: node --check scripts/ci/rehearse-next-build-skew.mjs
+      - name: Rehearse independent builds and stale browser
+        run: node scripts/ci/rehearse-next-build-skew.mjs
