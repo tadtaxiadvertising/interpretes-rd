@@ -212,8 +212,6 @@ browser_version="$(node -p "require('./package-lock.json').packages['node_module
 browser_image="$(docker_local image inspect --format '{{.Id}}' "mcr.microsoft.com/playwright:v$browser_version-noble")"
 [[ "$browser_image" =~ ^sha256:[a-f0-9]{64}$ ]]
 [[ "$(docker_local image inspect --format '{{len .Config.Volumes}}' "$browser_image")" == 0 ]]
-timeout --kill-after=5s 420s docker --host unix:///var/run/docker.sock run --rm --pull=never \
-timeout --kill-after=5s 450s docker --host unix:///var/run/docker.sock run --rm --pull=never \
 timeout --kill-after=5s 720s docker --host unix:///var/run/docker.sock run --rm --pull=never \
  --name "$browser_name" --network "container:$pg_name" --read-only --no-healthcheck \
  --user pwuser --workdir /fixture --shm-size=256m \
@@ -350,7 +348,7 @@ next_frontend_id="$(docker_local inspect --type container --format '{{.Id}}' "$f
 assert_assessment_pending
 echo 'CI browser recovery: replaced private frontend; pending assessment and invitation preserved.'
 assessment_control POST
-submission_control() {
+submission_status_control() {
  docker_local exec "$frontend_name" node -e '
  const method=process.argv[1];
  const headers={apikey:"ci-synthetic-browser-worker-key",authorization:"Bearer ci-synthetic-browser-worker-key"};
@@ -363,7 +361,7 @@ submission_control() {
 qa_ready=false
 for _ in $(seq 1 45); do
  kill -0 "$browser_pid" 2>/dev/null || { wait "$browser_pid"; exit 1; }
- if submission_control GET >/dev/null 2>&1; then qa_ready=true; break; fi
+ if submission_status_control GET >/dev/null 2>&1; then qa_ready=true; break; fi
  sleep 1
 done
 [[ "$qa_ready" == true ]]
