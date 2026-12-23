@@ -488,14 +488,21 @@ qa_id="$(query "SELECT qa_score_id FROM public.roleplay_sessions WHERE id='ci-br
 [[ "$(query "SELECT count(*) FROM public.recruitment_events WHERE application_id='ci-browser-application-own' AND event_type='ROLEPLAY_PASSED' AND from_status='ROLEPLAY_REVIEW' AND to_status='INTERVIEW_PENDING' AND actor_type='admin' AND actor_id='$qa_winner'")" == 1 ]]
 [[ "$(query "SELECT count(*) FROM public.recruitment_events WHERE application_id IN ('ci-browser-application-own','ci-browser-application-other')")" == 2 ]]
 [[ "$(query "SELECT count(*) FROM public.recruitment_applications WHERE id='ci-browser-application-other' AND status='ROLEPLAY_PENDING' AND version=0")" == 1 ]]
-# Verify post-commit recruitment notification delivery to both authorized
-# synthetic profiles. The feed may also contain earlier review milestones.
+# The second admin was provisioned after submission; its real inbox
+# reconciles the audited review milestone before the concurrent evaluation.
+# Require the exact six authorized notices, including that recovery row.
+assert_qa_notifications() {
+ [[ "$(query "SELECT count(*) FROM public.notifications WHERE title='Roleplay pendiente de revisión' AND category='recruitment' AND link='/recruitment'")" == 2 ]]
+ [[ "$(query "SELECT count(DISTINCT user_id) FROM public.notifications WHERE title='Roleplay pendiente de revisión' AND category='recruitment' AND link='/recruitment' AND user_id IN ('11111111-1111-4111-8111-111111111111','22222222-2222-4222-8222-222222222222')")" == 2 ]]
+ [[ "$(query "SELECT count(*) FROM public.notifications WHERE user_id='33333333-3333-4333-8333-333333333333' AND title='Roleplay en revisión' AND category='recruitment' AND link='/candidate'")" == 1 ]]
+ [[ "$(query "SELECT count(*) FROM public.notifications WHERE title='Entrevista pendiente' AND category='recruitment' AND link='/recruitment'")" == 2 ]]
+ [[ "$(query "SELECT count(DISTINCT user_id) FROM public.notifications WHERE title='Entrevista pendiente' AND category='recruitment' AND link='/recruitment' AND user_id IN ('11111111-1111-4111-8111-111111111111','22222222-2222-4222-8222-222222222222')")" == 2 ]]
+ [[ "$(query "SELECT count(*) FROM public.notifications WHERE user_id='33333333-3333-4333-8333-333333333333' AND title='Etapa de entrevista' AND category='recruitment' AND link='/candidate'")" == 1 ]]
+ [[ "$(query "SELECT count(*) FROM public.notifications")" == 6 ]]
+}
 echo "CI administrative QA notification counts: total=$(query "SELECT count(*) FROM public.notifications") admin-interview=$(query "SELECT count(*) FROM public.notifications WHERE title='Entrevista pendiente' AND category='recruitment' AND link='/recruitment'") candidate-interview=$(query "SELECT count(*) FROM public.notifications WHERE user_id='33333333-3333-4333-8333-333333333333' AND title='Etapa de entrevista' AND category='recruitment' AND link='/candidate'")"
-[[ "$(query "SELECT count(*) FROM public.notifications WHERE title='Entrevista pendiente' AND category='recruitment' AND link='/recruitment'")" == 2 ]]
-[[ "$(query "SELECT count(DISTINCT user_id) FROM public.notifications WHERE title='Entrevista pendiente' AND category='recruitment' AND link='/recruitment' AND user_id IN ('11111111-1111-4111-8111-111111111111','22222222-2222-4222-8222-222222222222')")" == 2 ]]
-[[ "$(query "SELECT count(*) FROM public.notifications WHERE user_id='33333333-3333-4333-8333-333333333333' AND title='Etapa de entrevista' AND category='recruitment' AND link='/candidate'")" == 1 ]]
-[[ "$(query "SELECT count(*) FROM public.notifications")" == 5 ]]
-echo 'CI administrative QA notifications: exactly one interview notice for each synthetic admin and candidate.'
+assert_qa_notifications
+echo 'CI administrative QA notifications: exactly one review and interview notice for each synthetic admin and candidate.'
 echo 'CI administrative QA race: one winning evaluator consistent across session, score, rubric and interview transition.'
 trap - ERR
 # Separate already-submitted legacy/exempt candidates. No reuse or reset
@@ -529,8 +536,7 @@ wait_qa_phase 5
 [[ "$(query "SELECT count(*) FROM public.recruitment_events WHERE application_id IN ('ci-browser-application-low','ci-browser-application-critical') AND event_type='ROLEPLAY_SUBMITTED'")" == 2 ]]
 [[ "$(query "SELECT count(*) FROM public.qa_scores")" == 3 ]]
 [[ "$(query "SELECT count(*) FROM public.roleplay_bilingual_opening_reviews")" == 1 ]]
-[[ "$(query "SELECT count(*) FROM public.notifications WHERE title='Entrevista pendiente'")" == 2 ]]
-[[ "$(query "SELECT count(*) FROM public.notifications")" == 5 ]]
+assert_qa_notifications
 [[ "$(query "SELECT count(*) FROM public.recruitment_applications WHERE id='ci-browser-application-own' AND status='INTERVIEW_PENDING' AND version=2")" == 1 ]]
 [[ "$(query "SELECT count(*) FROM public.recruitment_applications WHERE id='ci-browser-application-other' AND status='ROLEPLAY_PENDING' AND version=0")" == 1 ]]
 echo 'CI administrative QA nonpassing: scores 50 and 0, critical flag preserved, both applications unchanged in review, no new interview notices or events.'
