@@ -374,8 +374,18 @@ done
 [[ "$(query "SELECT count(*) FROM public.notifications")" == 2 ]]
 [[ "$(query "SELECT count(*) FROM public.notifications WHERE user_id='00000000-0000-4000-8000-000000000091' AND title='Roleplay pendiente de revisión' AND category='recruitment' AND link='/recruitment'")" == 1 ]]
 [[ "$(query "SELECT count(*) FROM public.notifications WHERE user_id='00000000-0000-4000-8000-000000000092' AND title='Roleplay en revisión' AND category='recruitment' AND link='/candidate'")" == 1 ]]
+qa_submission_control() {
+ docker_local exec "$frontend_name" node -e '
+ const method=process.argv[1];
+ const headers={apikey:"ci-synthetic-browser-worker-key",authorization:"Bearer ci-synthetic-browser-worker-key"};
+ if(method==="POST")headers["content-type"]="application/json";
+ fetch("http://127.0.0.1:18081/__ci_qa_control",{method,headers,
+   ...(method==="POST"?{body:JSON.stringify({phase:"SUBMISSION_PERSISTED"})}:{}),signal:AbortSignal.timeout(2000)})
+   .then(r=>{if(r.status!==200)process.exitCode=1}).catch(()=>{process.exitCode=1});
+ ' "$1"
+}
 echo 'CI browser QA: submission committed and correctly addressed notifications verified before evaluator login.'
-qa_control POST
+qa_submission_control POST
 wait "$browser_pid"
 browser_pid=""
 qa_control() {
