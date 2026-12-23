@@ -467,6 +467,8 @@ query "BEGIN; DROP TRIGGER ci_qa_rollback_fault ON public.recruitment_events; DR
 echo 'CI administrative QA rollback: fault reached after all tentative writes; no partial QA, interview event or notice; submitted audio preserved; trigger removed.'
 qa_control POST 3
 wait_qa_phase 4
+# No command text or values: identify a failing assertion by its line only.
+trap 'printf "CI administrative QA assertion failed at source line %s\n" "$LINENO" >&2' ERR
 # Record only bounded synthetic counts/status, not form values or raw errors.
 echo "CI administrative QA committed state: evaluated=$(query "SELECT count(*) FROM public.roleplay_sessions WHERE id='ci-browser-roleplay-own' AND status='EVALUATED'") scores=$(query "SELECT count(*) FROM public.qa_scores") rubrics=$(query "SELECT count(*) FROM public.roleplay_bilingual_opening_reviews") interview=$(query "SELECT count(*) FROM public.recruitment_applications WHERE id='ci-browser-application-own' AND status='INTERVIEW_PENDING'")"
 qa_winner="$(query "SELECT evaluator_id FROM public.roleplay_sessions WHERE id='ci-browser-roleplay-own' AND status='EVALUATED' AND evaluated_at IS NOT NULL AND review_started_at IS NOT NULL")"
@@ -488,12 +490,14 @@ qa_id="$(query "SELECT qa_score_id FROM public.roleplay_sessions WHERE id='ci-br
 [[ "$(query "SELECT count(*) FROM public.recruitment_applications WHERE id='ci-browser-application-other' AND status='ROLEPLAY_PENDING' AND version=0")" == 1 ]]
 # Verify post-commit recruitment notification delivery to both authorized
 # synthetic profiles. The feed may also contain earlier review milestones.
+echo "CI administrative QA notification counts: total=$(query "SELECT count(*) FROM public.notifications") admin-interview=$(query "SELECT count(*) FROM public.notifications WHERE title='Entrevista pendiente' AND category='recruitment' AND link='/recruitment'") candidate-interview=$(query "SELECT count(*) FROM public.notifications WHERE user_id='33333333-3333-4333-8333-333333333333' AND title='Etapa de entrevista' AND category='recruitment' AND link='/candidate'")"
 [[ "$(query "SELECT count(*) FROM public.notifications WHERE title='Entrevista pendiente' AND category='recruitment' AND link='/recruitment'")" == 2 ]]
 [[ "$(query "SELECT count(DISTINCT user_id) FROM public.notifications WHERE title='Entrevista pendiente' AND category='recruitment' AND link='/recruitment' AND user_id IN ('11111111-1111-4111-8111-111111111111','22222222-2222-4222-8222-222222222222')")" == 2 ]]
 [[ "$(query "SELECT count(*) FROM public.notifications WHERE user_id='33333333-3333-4333-8333-333333333333' AND title='Etapa de entrevista' AND category='recruitment' AND link='/candidate'")" == 1 ]]
 [[ "$(query "SELECT count(*) FROM public.notifications")" == 5 ]]
 echo 'CI administrative QA notifications: exactly one interview notice for each synthetic admin and candidate.'
 echo 'CI administrative QA race: one winning evaluator consistent across session, score, rubric and interview transition.'
+trap - ERR
 # Separate already-submitted legacy/exempt candidates. No reuse or reset
 # of the evaluated required-opening session or the untouched foreign invite.
 docker_local exec -i "$pg_name" psql -X -q -v ON_ERROR_STOP=1 --single-transaction -f - -U postgres -d interpreters_e2e <<'SQL'
