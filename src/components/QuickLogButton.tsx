@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useRef, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { Plus, Clock, Send, Loader2 } from 'lucide-react';
 import { Modal } from './Modal';
@@ -57,6 +57,23 @@ export function QuickLogButton() {
   const pendingRequest = useRef<PendingRequest | null>(null);
 
   const router = useRouter();
+
+  useEffect(() => {
+    try {
+      const raw = window.sessionStorage.getItem(PENDING_REQUEST_STORAGE_KEY);
+      if (!raw) return;
+      const pending = JSON.parse(raw) as Partial<PendingRequest>;
+      if (typeof pending.requestKey !== 'string' || typeof pending.durationSeconds !== 'number' ||
+          !Number.isInteger(pending.durationSeconds) || pending.durationSeconds <= 0) return;
+      pendingRequest.current = { requestKey: pending.requestKey, durationSeconds: pending.durationSeconds };
+      setMinutes(String(Math.floor(pending.durationSeconds / 60)));
+      setSeconds(String(pending.durationSeconds % 60));
+      setNeedsReview(true);
+      setSubmissionError('Hay un intento anterior sin confirmación. Reintenta el mismo registro para recuperar su recibo sin duplicarlo.');
+    } catch {
+      // Storage may be unavailable; the current page still uses the in-memory key.
+    }
+  }, []);
 
   const enteredMinutes = Number(minutes || '0');
   const enteredSeconds = Number(seconds || '0');
@@ -173,8 +190,16 @@ export function QuickLogButton() {
                 Abrir historial de llamadas en otra pestaña
               </a>
               <p className="text-xs text-[var(--text-secondary)]">
-                El mismo intento conserva su clave para evitar duplicados. Si no puedes confirmar el resultado, no inicies otro registro con esa llamada.
+                Se conservaron la duración y la clave originales. Reintentar recupera el recibo de la misma operación; no crea una segunda llamada.
               </p>
+              <button
+                type="button"
+                disabled={isSubmitting}
+                onClick={() => { setNeedsReview(false); setSubmissionError(null); }}
+                className="theme-action-secondary w-full rounded-xl px-3 py-2 text-sm font-semibold"
+              >
+                Reintentar el mismo registro de forma segura
+              </button>
             </div>
           )}
 
