@@ -490,9 +490,13 @@ const fixture=createServer(async(req,res)=>{
       if(req.method==='POST'){
         requireService(req);
         const data=JSON.parse((await bodyBytes(req,8192)).toString());
-        assert.ok(data.expiresIn===120||(qaReleased>=1&&data.expiresIn===3600));
-        const token=data.expiresIn===120?openingPlaybackToken:'ci-synthetic-qa-opening-read';
-        if(data.expiresIn===120)openingReadSigns++;else qaOpeningSigns++;
+        // The production adapter defaults to a one-hour signed URL.
+        // Keep that contract valid for the initial admin review as well as
+        // the later dedicated QA phase; the token remains phase-scoped.
+        assert.equal(data.expiresIn,3600);
+        const isDedicatedQa=qaReleased>=1;
+        const token=isDedicatedQa?'ci-synthetic-qa-opening-read':openingPlaybackToken;
+        if(isDedicatedQa)qaOpeningSigns++;else openingReadSigns++;
         res.writeHead(200).end(JSON.stringify({signedURL:'/object/sign/'+openingBucket+'/'+path+'?token='+token}));return;
       }
       if(req.method==='GET'){
