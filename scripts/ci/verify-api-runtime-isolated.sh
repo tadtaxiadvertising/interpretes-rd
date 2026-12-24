@@ -334,8 +334,8 @@ INSERT INTO public.rbac_users(id,email,name,password,role,"createdAt","updatedAt
 INSERT INTO public.user_profiles(id,email,display_name,role) VALUES
  ('00000000-0000-4000-8000-000000000091','ci-browser-admin@example.test','Synthetic QA Admin','admin'),
  ('00000000-0000-4000-8000-000000000092','ci-browser-candidate@example.test','Synthetic Candidate','candidate');
-# Only synthetic profiles in the isolated database. Keep admin credentials
-# unprovisioned until the existing QA supervisor has verified submission.
+-- Only synthetic profiles in the isolated database. Keep admin credentials
+-- unprovisioned until the existing QA supervisor has verified submission.
 docker_local exec -i "$pg_name" psql -X -q -v ON_ERROR_STOP=1 --single-transaction -f - -U postgres -d interpreters_e2e <<'SQL'
 INSERT INTO public.user_profiles(id,email,display_name,role,onboarding_complete)
  VALUES('11111111-1111-4111-8111-111111111111','ci-browser-qa@example.test','Synthetic QA','admin',true),
