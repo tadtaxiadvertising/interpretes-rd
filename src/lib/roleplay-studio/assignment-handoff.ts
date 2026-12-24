@@ -61,6 +61,31 @@ export function captureStudioRecoveryClaim(token: string): (() => RecoveryLease 
   };
 }
 
+/** Capture the exact media and reservation before asynchronous verification.
+ * Accept at most once, without consuming a newer package that reused the
+ * token. Transfer ownership and remove the pending entry synchronously. */
+export function captureStudioHandoffConsumption(token: string, files: readonly File[], kind: 'zip' | 'wav') {
+  if (pending && pending.expiresAt <= Date.now()) clearStudioHandoff();
+  const entry = pending;
+  if (!entry || entry.token !== token || entry.kind !== kind ||
+      entry.files.length !== files.length || entry.files.some((file,index)=>file !== files[index])) return null;
+  const lease = entry.recoveryLease;
+  const topic = entry.topic ? { ...entry.topic } : null;
+  return () => {
+    if (pending !== entry || entry.recoveryLease !== lease) return null;
+    if (entry.expiresAt <= Date.now()) { clearStudioHandoff(token); return null; }
+    if (entry.topic?.topic !== topic?.topic || entry.topic?.subtopic !== topic?.subtopic) return null;
+    // Remove the lease before clearing so consumption transfers, rather
+    // than releases, the verified recipient's ownership.
+    if (lease) {
+      delete entry.recoveryLease;
+      window.removeEventListener('pagehide', discardPendingLease);
+    }
+    clearStudioHandoff(token);
+    return { lease: lease ?? null, topic };
+  };
+}
+
 export function claimStudioRecoveryLease(token: string): RecoveryLease | null {
   if (pending && pending.expiresAt <= Date.now()) clearStudioHandoff();
   if (!pending || pending.token !== token || !pending.recoveryLease) return null;
