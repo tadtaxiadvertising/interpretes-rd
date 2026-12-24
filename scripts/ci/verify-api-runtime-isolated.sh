@@ -184,7 +184,7 @@ query "INSERT INTO public.rbac_users(id,email,name,password,role,\"createdAt\",\
 # Synthetic recruitment ownership fixtures. No real candidate or invitation.
 docker_local exec -i "$pg_name" psql -X -q -v ON_ERROR_STOP=1 --single-transaction -f - -U postgres -d interpreters_e2e <<'SQL'
 INSERT INTO public.rbac_users(id,email,name,password,role,"createdAt","updatedAt")
- VALUES('ci-browser-candidate-user','ci-browser-candidate-auth@example.test','Synthetic Candidate','$2a$10$abcdefghijklmnopqrstuuVXbUTOOH4bACvrZgQpeM.CiieeH/v02','INTERPRETER',now(),now());
+ VALUES('ci-browser-candidate-user','ci-browser-candidate@example.test','Synthetic Candidate','$2a$10$abcdefghijklmnopqrstuuVXbUTOOH4bACvrZgQpeM.CiieeH/v02','INTERPRETER',now(),now());
 INSERT INTO public.recruitment_candidates(id,name,email) VALUES
  (910001,'Synthetic Candidate','ci-browser-candidate@example.test'),
  (910002,'Other Synthetic Candidate','ci-browser-other@example.test');
@@ -335,13 +335,6 @@ INSERT INTO public.user_profiles(id,email,display_name,role) VALUES
  ('00000000-0000-4000-8000-000000000091','ci-browser-admin@example.test','Synthetic QA Admin','admin'),
  ('00000000-0000-4000-8000-000000000092','ci-browser-candidate@example.test','Synthetic Candidate','candidate');
 SQL
-# Only synthetic profiles in the isolated database. Keep admin credentials
-# unprovisioned until the existing QA supervisor has verified submission.
-docker_local exec -i "$pg_name" psql -X -q -v ON_ERROR_STOP=1 --single-transaction -f - -U postgres -d interpreters_e2e <<'SQL'
-INSERT INTO public.user_profiles(id,email,display_name,role,onboarding_complete)
- VALUES('11111111-1111-4111-8111-111111111111','ci-browser-qa@example.test','Synthetic QA','admin',true),
- ('33333333-3333-4333-8333-333333333333','ci-browser-candidate@example.test','Synthetic Candidate','candidate',true);
-SQL
 # Replace only the synthetic frontend, using the same pinned image and origin.
 # Browser fixture and isolated PostgreSQL stay alive across the interruption.
 prior_frontend_id="$(docker_local inspect --type container --format '{{.Id}}' "$frontend_name")"
@@ -452,6 +445,13 @@ echo 'CI browser conversion: committed READY/COMPLETED with one attempt and grac
 echo 'CI browser QA: submission and its two addressed notifications verified.'
 [[ "$(query "SELECT count(*) FROM public.roleplay_audio_jobs")" == 2 ]]
 query "BEGIN; DELETE FROM public.roleplay_sessions WHERE id IN ('ci-browser-roleplay-own','ci-browser-roleplay-foreign'); DELETE FROM public.recruitment_candidates WHERE id IN (910001,910002); DELETE FROM public.qa_scores WHERE auditor='ci-browser-admin@example.test'; DELETE FROM public.notifications WHERE user_id IN ('00000000-0000-4000-8000-000000000091','00000000-0000-4000-8000-000000000092'); DELETE FROM public.user_profiles WHERE id IN ('00000000-0000-4000-8000-000000000091','00000000-0000-4000-8000-000000000092'); DELETE FROM public.rbac_users WHERE id IN ('ci-browser-user','ci-browser-candidate-user','ci-browser-admin-user'); COMMIT;"
+# Recreate the next phase's profiles only after the prior candidate profile
+# has been removed; public.user_profiles.email is unique in the isolated DB.
+docker_local exec -i "$pg_name" psql -X -q -v ON_ERROR_STOP=1 --single-transaction -f - -U postgres -d interpreters_e2e <<'SQL'
+INSERT INTO public.user_profiles(id,email,display_name,role,onboarding_complete)
+ VALUES('11111111-1111-4111-8111-111111111111','ci-browser-qa@example.test','Synthetic QA','admin',true),
+ ('33333333-3333-4333-8333-333333333333','ci-browser-candidate@example.test','Synthetic Candidate','candidate',true);
+SQL
 [[ "$(query "SELECT count(*) FROM public.recruitment_candidates WHERE id IN (910001,910002)")" == 0 ]]
 [[ "$(query "SELECT count(*) FROM public.recruitment_applications WHERE id IN ('ci-browser-application-own','ci-browser-application-other')")" == 0 ]]
 [[ "$(query "SELECT count(*) FROM public.recruitment_events WHERE application_id IN ('ci-browser-application-own','ci-browser-application-other')")" == 0 ]]
