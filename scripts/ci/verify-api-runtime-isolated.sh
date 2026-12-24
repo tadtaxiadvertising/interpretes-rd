@@ -184,7 +184,7 @@ query "INSERT INTO public.rbac_users(id,email,name,password,role,\"createdAt\",\
 # Synthetic recruitment ownership fixtures. No real candidate or invitation.
 docker_local exec -i "$pg_name" psql -X -q -v ON_ERROR_STOP=1 --single-transaction -f - -U postgres -d interpreters_e2e <<'SQL'
 INSERT INTO public.rbac_users(id,email,name,password,role,"createdAt","updatedAt")
- VALUES('ci-browser-candidate-user','ci-browser-candidate@example.test','Synthetic Candidate','$2a$10$abcdefghijklmnopqrstuuVXbUTOOH4bACvrZgQpeM.CiieeH/v02','INTERPRETER',now(),now());
+ VALUES('ci-browser-candidate-user','ci-browser-candidate-auth@example.test','Synthetic Candidate','$2a$10$abcdefghijklmnopqrstuuVXbUTOOH4bACvrZgQpeM.CiieeH/v02','INTERPRETER',now(),now());
 INSERT INTO public.recruitment_candidates(id,name,email) VALUES
  (910001,'Synthetic Candidate','ci-browser-candidate@example.test'),
  (910002,'Other Synthetic Candidate','ci-browser-other@example.test');
