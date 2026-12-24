@@ -334,6 +334,12 @@ INSERT INTO public.rbac_users(id,email,name,password,role,"createdAt","updatedAt
 INSERT INTO public.user_profiles(id,email,display_name,role) VALUES
  ('00000000-0000-4000-8000-000000000091','ci-browser-admin@example.test','Synthetic QA Admin','admin'),
  ('00000000-0000-4000-8000-000000000092','ci-browser-candidate@example.test','Synthetic Candidate','candidate');
+# Only synthetic profiles in the isolated database. Keep admin credentials
+# unprovisioned until the existing QA supervisor has verified submission.
+docker_local exec -i "$pg_name" psql -X -q -v ON_ERROR_STOP=1 --single-transaction -f - -U postgres -d interpreters_e2e <<'SQL'
+INSERT INTO public.user_profiles(id,email,display_name,role,onboarding_complete)
+ VALUES('11111111-1111-4111-8111-111111111111','ci-browser-qa@example.test','Synthetic QA','admin',true),
+ ('33333333-3333-4333-8333-333333333333','ci-browser-candidate@example.test','Synthetic Candidate','candidate',true);
 SQL
 # Replace only the synthetic frontend, using the same pinned image and origin.
 # Browser fixture and isolated PostgreSQL stay alive across the interruption.
@@ -418,6 +424,7 @@ echo 'CI browser conversion: committed READY/COMPLETED with one attempt and grac
 [[ "$(query "SELECT count(*) FROM public.rbac_users WHERE id='ci-browser-user' AND role='INTERPRETER'")" == 1 ]]
 [[ "$(query "SELECT count(*) FROM public.user_profiles")" == 2 ]]
 [[ "$(query "SELECT count(*) FROM public.rbac_users WHERE id='ci-browser-admin-user' AND role='ADMIN'")" == 1 ]]
+[[ "$(query "SELECT count(*) FROM public.rbac_users WHERE role='ADMIN'")" == 0 ]]
 [[ "$(query "SELECT count(*) FROM public.rbac_users WHERE id='ci-browser-candidate-user' AND role='INTERPRETER'")" == 1 ]]
 [[ "$(query "SELECT count(*) FROM public.roleplay_sessions s JOIN public.roleplay_access a ON a.session_id=s.id WHERE s.id='ci-browser-roleplay-own' AND s.status='EVALUATED' AND s.current_scenario_index=1 AND s.submitted_at IS NOT NULL AND s.evaluator_id='ci-browser-admin-user' AND s.qa_score_id IS NOT NULL AND s.review_started_at>=s.submitted_at AND s.evaluated_at>=s.review_started_at AND a.started_at IS NOT NULL AND a.validated_at>=a.started_at AND a.used_at>=s.submitted_at")" == 1 ]]
 [[ "$(query "SELECT count(*) FROM public.roleplay_sessions s JOIN public.roleplay_access a ON a.session_id=s.id WHERE s.id='ci-browser-roleplay-foreign' AND s.status='INVITED' AND a.started_at IS NULL AND a.validated_at IS NULL AND a.used_at IS NULL")" == 1 ]]
@@ -437,6 +444,11 @@ echo 'CI browser conversion: committed READY/COMPLETED with one attempt and grac
 [[ "$(query "SELECT count(*) FROM public.notifications")" == 4 ]]
 [[ "$(query "SELECT count(*) FROM public.notifications WHERE user_id='00000000-0000-4000-8000-000000000091' AND title IN ('Roleplay pendiente de revisión','Entrevista pendiente') AND category='recruitment' AND link='/recruitment'")" == 2 ]]
 [[ "$(query "SELECT count(*) FROM public.notifications WHERE user_id='00000000-0000-4000-8000-000000000092' AND title IN ('Roleplay en revisión','Etapa de entrevista') AND category='recruitment' AND link='/candidate'")" == 2 ]]
+[[ "$(query "SELECT count(*) FROM public.recruitment_candidates WHERE id IN (910001,910002) AND result_roleplay IS NULL")" == 2 ]]
+[[ "$(query "SELECT count(*) FROM public.notifications")" == 2 ]]
+[[ "$(query "SELECT count(*) FROM public.notifications WHERE user_id='11111111-1111-4111-8111-111111111111' AND title='Roleplay pendiente de revisión' AND category='recruitment' AND link='/recruitment'")" == 1 ]]
+[[ "$(query "SELECT count(*) FROM public.notifications WHERE user_id='33333333-3333-4333-8333-333333333333' AND title='Roleplay en revisión' AND category='recruitment' AND link='/candidate'")" == 1 ]]
+echo 'CI browser QA: submission and its two addressed notifications verified.'
 [[ "$(query "SELECT count(*) FROM public.roleplay_audio_jobs")" == 2 ]]
 query "BEGIN; DELETE FROM public.roleplay_sessions WHERE id IN ('ci-browser-roleplay-own','ci-browser-roleplay-foreign'); DELETE FROM public.recruitment_candidates WHERE id IN (910001,910002); DELETE FROM public.qa_scores WHERE auditor='ci-browser-admin@example.test'; DELETE FROM public.notifications WHERE user_id IN ('00000000-0000-4000-8000-000000000091','00000000-0000-4000-8000-000000000092'); DELETE FROM public.user_profiles WHERE id IN ('00000000-0000-4000-8000-000000000091','00000000-0000-4000-8000-000000000092'); DELETE FROM public.rbac_users WHERE id IN ('ci-browser-user','ci-browser-candidate-user','ci-browser-admin-user'); COMMIT;"
 [[ "$(query "SELECT count(*) FROM public.recruitment_candidates WHERE id IN (910001,910002)")" == 0 ]]
@@ -452,8 +464,7 @@ INSERT INTO public.rbac_users(id,email,name,password,role,"createdAt","updatedAt
  VALUES('ci-browser-qa-user','ci-browser-qa@example.test','Synthetic QA','$2a$10$abcdefghijklmnopqrstuuVXbUTOOH4bACvrZgQpeM.CiieeH/v02','ADMIN',now(),now()),
  ('ci-browser-qa-other-user','ci-browser-qa-other@example.test','Synthetic QA Other','$2a$10$abcdefghijklmnopqrstuuVXbUTOOH4bACvrZgQpeM.CiieeH/v02','ADMIN',now(),now());
 INSERT INTO public.user_profiles(id,email,display_name,role,onboarding_complete)
- VALUES('11111111-1111-4111-8111-111111111111','ci-browser-qa@example.test','Synthetic QA','admin',true),
- ('22222222-2222-4222-8222-222222222222','ci-browser-qa-other@example.test','Synthetic QA Other','admin',true);
+ VALUES('22222222-2222-4222-8222-222222222222','ci-browser-qa-other@example.test','Synthetic QA Other','admin',true);
 SQL
 qa_control POST 1
 wait_qa_phase 2
@@ -507,7 +518,8 @@ wait_qa_phase 3
 [[ "$(query "SELECT count(*) FROM public.recruitment_events WHERE application_id IN ('ci-browser-application-own','ci-browser-application-other')")" == 1 ]]
 [[ "$(query "SELECT count(*) FROM public.recruitment_events WHERE application_id='ci-browser-application-own' AND event_type='ROLEPLAY_SUBMITTED'")" == 1 ]]
 [[ "$(query "SELECT count(*) FROM public.recruitment_applications WHERE id='ci-browser-application-other' AND status='ROLEPLAY_PENDING' AND version=0")" == 1 ]]
-[[ "$(query "SELECT count(*) FROM public.notifications WHERE title='Entrevista pendiente'")" == 0 ]]
+[[ "$(query "SELECT count(*) FROM public.notifications WHERE title='Entrevista pendiente' OR title='Etapa de entrevista'")" == 0 ]]
+[[ "$(query "SELECT count(*) FROM public.notifications")" == 2 ]]
 [[ "$(query "SELECT count(*) FROM public.roleplay_responses WHERE scenario_id='ci-browser-scenario-own' AND audio_status='READY' AND processed_audio_path='$processed_path' AND self_notes='CI synthetic assessment: review complete.'")" == 1 ]]
 [[ "$(query "SELECT count(*) FROM public.roleplay_bilingual_openings WHERE session_id='ci-browser-roleplay-own'")" == 1 ]]
 [[ "$(query "SELECT count(*) FROM public.roleplay_access WHERE session_id='ci-browser-roleplay-own' AND used_at IS NOT NULL")" == 1 ]]
@@ -516,6 +528,8 @@ query "BEGIN; DROP TRIGGER ci_qa_rollback_fault ON public.recruitment_events; DR
 echo 'CI administrative QA rollback: fault reached after all tentative writes; no partial QA, interview event or notice; submitted audio preserved; trigger removed.'
 qa_control POST 3
 wait_qa_phase 4
+# No command text or values: identify a failing assertion by its line only.
+trap 'printf "CI administrative QA assertion failed at source line %s\n" "$LINENO" >&2' ERR
 # Record only bounded synthetic counts/status, not form values or raw errors.
 echo "CI administrative QA committed state: evaluated=$(query "SELECT count(*) FROM public.roleplay_sessions WHERE id='ci-browser-roleplay-own' AND status='EVALUATED'") scores=$(query "SELECT count(*) FROM public.qa_scores") rubrics=$(query "SELECT count(*) FROM public.roleplay_bilingual_opening_reviews") interview=$(query "SELECT count(*) FROM public.recruitment_applications WHERE id='ci-browser-application-own' AND status='INTERVIEW_PENDING'")"
 qa_winner="$(query "SELECT evaluator_id FROM public.roleplay_sessions WHERE id='ci-browser-roleplay-own' AND status='EVALUATED' AND evaluated_at IS NOT NULL AND review_started_at IS NOT NULL")"
@@ -535,12 +549,23 @@ qa_id="$(query "SELECT qa_score_id FROM public.roleplay_sessions WHERE id='ci-br
 [[ "$(query "SELECT count(*) FROM public.recruitment_events WHERE application_id='ci-browser-application-own' AND event_type='ROLEPLAY_PASSED' AND from_status='ROLEPLAY_REVIEW' AND to_status='INTERVIEW_PENDING' AND actor_type='admin' AND actor_id='$qa_winner'")" == 1 ]]
 [[ "$(query "SELECT count(*) FROM public.recruitment_events WHERE application_id IN ('ci-browser-application-own','ci-browser-application-other')")" == 2 ]]
 [[ "$(query "SELECT count(*) FROM public.recruitment_applications WHERE id='ci-browser-application-other' AND status='ROLEPLAY_PENDING' AND version=0")" == 1 ]]
-# Verify post-commit recruitment notification delivery to both authorized
-# synthetic profiles. The feed may also contain earlier review milestones.
-[[ "$(query "SELECT count(*) FROM public.notifications WHERE title='Entrevista pendiente' AND category='recruitment' AND link='/recruitment'")" == 2 ]]
-[[ "$(query "SELECT count(DISTINCT user_id) FROM public.notifications WHERE title='Entrevista pendiente' AND category='recruitment' AND link='/recruitment' AND user_id IN ('11111111-1111-4111-8111-111111111111','22222222-2222-4222-8222-222222222222')")" == 2 ]]
-echo 'CI administrative QA notifications: exactly one interview notice for each synthetic admin.'
+# The second admin was provisioned after submission; its real inbox
+# reconciles the audited review milestone before the concurrent evaluation.
+# Require the exact six authorized notices, including that recovery row.
+assert_qa_notifications() {
+ [[ "$(query "SELECT count(*) FROM public.notifications WHERE title='Roleplay pendiente de revisión' AND category='recruitment' AND link='/recruitment'")" == 2 ]]
+ [[ "$(query "SELECT count(DISTINCT user_id) FROM public.notifications WHERE title='Roleplay pendiente de revisión' AND category='recruitment' AND link='/recruitment' AND user_id IN ('11111111-1111-4111-8111-111111111111','22222222-2222-4222-8222-222222222222')")" == 2 ]]
+ [[ "$(query "SELECT count(*) FROM public.notifications WHERE user_id='33333333-3333-4333-8333-333333333333' AND title='Roleplay en revisión' AND category='recruitment' AND link='/candidate'")" == 1 ]]
+ [[ "$(query "SELECT count(*) FROM public.notifications WHERE title='Entrevista pendiente' AND category='recruitment' AND link='/recruitment'")" == 2 ]]
+ [[ "$(query "SELECT count(DISTINCT user_id) FROM public.notifications WHERE title='Entrevista pendiente' AND category='recruitment' AND link='/recruitment' AND user_id IN ('11111111-1111-4111-8111-111111111111','22222222-2222-4222-8222-222222222222')")" == 2 ]]
+ [[ "$(query "SELECT count(*) FROM public.notifications WHERE user_id='33333333-3333-4333-8333-333333333333' AND title='Etapa de entrevista' AND category='recruitment' AND link='/candidate'")" == 1 ]]
+ [[ "$(query "SELECT count(*) FROM public.notifications")" == 6 ]]
+}
+echo "CI administrative QA notification counts: total=$(query "SELECT count(*) FROM public.notifications") admin-interview=$(query "SELECT count(*) FROM public.notifications WHERE title='Entrevista pendiente' AND category='recruitment' AND link='/recruitment'") candidate-interview=$(query "SELECT count(*) FROM public.notifications WHERE user_id='33333333-3333-4333-8333-333333333333' AND title='Etapa de entrevista' AND category='recruitment' AND link='/candidate'")"
+assert_qa_notifications
+echo 'CI administrative QA notifications: exactly one review and interview notice for each synthetic admin and candidate.'
 echo 'CI administrative QA race: one winning evaluator consistent across session, score, rubric and interview transition.'
+trap - ERR
 # Separate already-submitted legacy/exempt candidates. No reuse or reset
 # of the evaluated required-opening session or the untouched foreign invite.
 docker_local exec -i "$pg_name" psql -X -q -v ON_ERROR_STOP=1 --single-transaction -f - -U postgres -d interpreters_e2e <<'SQL'
@@ -572,7 +597,7 @@ wait_qa_phase 5
 [[ "$(query "SELECT count(*) FROM public.recruitment_events WHERE application_id IN ('ci-browser-application-low','ci-browser-application-critical') AND event_type='ROLEPLAY_SUBMITTED'")" == 2 ]]
 [[ "$(query "SELECT count(*) FROM public.qa_scores")" == 3 ]]
 [[ "$(query "SELECT count(*) FROM public.roleplay_bilingual_opening_reviews")" == 1 ]]
-[[ "$(query "SELECT count(*) FROM public.notifications WHERE title='Entrevista pendiente'")" == 2 ]]
+assert_qa_notifications
 [[ "$(query "SELECT count(*) FROM public.recruitment_applications WHERE id='ci-browser-application-own' AND status='INTERVIEW_PENDING' AND version=2")" == 1 ]]
 [[ "$(query "SELECT count(*) FROM public.recruitment_applications WHERE id='ci-browser-application-other' AND status='ROLEPLAY_PENDING' AND version=0")" == 1 ]]
 echo 'CI administrative QA nonpassing: scores 50 and 0, critical flag preserved, both applications unchanged in review, no new interview notices or events.'
@@ -581,7 +606,7 @@ wait "$browser_pid"
 browser_pid=""
 nonpassing_qa_ids="$(query "SELECT string_agg(qa_score_id::text,',' ORDER BY qa_score_id) FROM public.roleplay_sessions WHERE id IN ('ci-browser-roleplay-low-score','ci-browser-roleplay-critical')")"
 [[ "$nonpassing_qa_ids" =~ ^[0-9]+,[0-9]+$ ]]
-query "BEGIN; DELETE FROM public.roleplay_sessions WHERE id IN ('ci-browser-roleplay-own','ci-browser-roleplay-foreign','ci-browser-roleplay-low-score','ci-browser-roleplay-critical'); DELETE FROM public.qa_scores WHERE id IN ($qa_id,$nonpassing_qa_ids); DELETE FROM public.recruitment_candidates WHERE id IN (910001,910002,910003,910004); DELETE FROM public.notifications WHERE user_id IN ('11111111-1111-4111-8111-111111111111','22222222-2222-4222-8222-222222222222'); DELETE FROM public.user_profiles WHERE id IN ('11111111-1111-4111-8111-111111111111','22222222-2222-4222-8222-222222222222'); DELETE FROM public.rbac_users WHERE id IN ('ci-browser-user','ci-browser-candidate-user','ci-browser-qa-user','ci-browser-qa-other-user'); COMMIT;"
+query "BEGIN; DELETE FROM public.roleplay_sessions WHERE id IN ('ci-browser-roleplay-own','ci-browser-roleplay-foreign','ci-browser-roleplay-low-score','ci-browser-roleplay-critical'); DELETE FROM public.qa_scores WHERE id IN ($qa_id,$nonpassing_qa_ids); DELETE FROM public.recruitment_candidates WHERE id IN (910001,910002,910003,910004); DELETE FROM public.notifications WHERE user_id IN ('11111111-1111-4111-8111-111111111111','22222222-2222-4222-8222-222222222222','33333333-3333-4333-8333-333333333333'); DELETE FROM public.user_profiles WHERE id IN ('11111111-1111-4111-8111-111111111111','22222222-2222-4222-8222-222222222222','33333333-3333-4333-8333-333333333333'); DELETE FROM public.rbac_users WHERE id IN ('ci-browser-user','ci-browser-candidate-user','ci-browser-qa-user','ci-browser-qa-other-user'); COMMIT;"
 [[ "$(query "SELECT count(*) FROM public.qa_scores")" == 0 ]]
 [[ "$(query "SELECT count(*) FROM public.roleplay_bilingual_opening_reviews")" == 0 ]]
 [[ "$(query "SELECT count(*) FROM public.user_profiles")" == 0 ]]

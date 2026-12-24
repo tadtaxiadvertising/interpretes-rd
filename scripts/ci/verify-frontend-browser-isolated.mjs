@@ -1230,6 +1230,9 @@ try{
   assert.equal(await protectedStatus(),403);
   assert.equal(adminSigns,0,'Candidate must never obtain an administrative review signature');
   assert.equal(openingSigns,1);assert.equal(openingUploads,1);assert.equal(openingReadSigns,1);assert.equal(openingReads,1);
+  assert.equal(await protectedStatus(),403);
+  assert.equal(qaOpeningSigns,0,'Candidate must never receive an administrative opening signature');
+  assert.equal(qaMp3Signs,0,'Candidate must never receive an administrative MP3 signature');
   console.log('CI browser submission: five saved criteria, persisted review stage, explicit submission, candidate portal and terminal receipt verified.');
   await page.goto(origin+'/login?ci=media-complete',{waitUntil:'domcontentloaded'});
 
@@ -1468,6 +1471,13 @@ try{
   assert.equal(otherUser.id,qaOtherId);assert.equal(otherUser.role,'ADMIN');
   assert.equal((await session()).user.id,qaId);
   await otherPage.getByRole('heading',{name:'Evaluación de roleplay',exact:true}).waitFor({state:'visible'});
+  // This admin was provisioned after submission. Opening the real inbox must
+  // reconcile the current audited review milestone before either QA commits.
+  await otherPage.getByRole('button',{name:'Notificaciones',exact:true}).click();
+  const otherInbox=otherPage.getByRole('region',{name:'Notificaciones recientes',exact:true});
+  await otherInbox.getByText('Roleplay pendiente de revisión',{exact:true}).waitFor({state:'visible'});
+  await otherPage.keyboard.press('Escape');
+  await otherInbox.waitFor({state:'hidden'});
   const otherForm=otherPage.locator('form').filter({has:otherPage.locator('input[name="protocolScore"]')});
   markQa('refill-valid-forms');
   await Promise.all([fillQaForm(true,qaForm),fillQaForm(true,otherForm)]);
