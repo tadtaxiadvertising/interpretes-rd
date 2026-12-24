@@ -17,6 +17,7 @@ const origin='http://127.0.0.1:18081';
 const origins=new Set([origin,'http://localhost:18081']);
 const email='ci-browser@example.test';
 const candidateEmail='ci-browser-candidate@example.test';
+const adminEmail='ci-browser-admin@example.test';
 const qaEmail='ci-browser-qa@example.test';
 const qaId='ci-browser-qa-user';
 const qaOtherEmail='ci-browser-qa-other@example.test';
@@ -57,7 +58,7 @@ let openingPath, openingBytes, openingSigns=0, openingUploads=0, openingReadSign
 let infoMode='absent', rejectedInfos=0, rejectionReady=0, rejectionReleased=0;
 const workerKey='ci-synthetic-browser-worker-key';
 let conversionReady=false,committed=false,processedPath,processedBytes,workerReads=0,workerWrites=0,mp3Signs=0,mp3Reads=0;
-let assessmentReady=false,assessmentReleased=false;
+let assessmentReady=false,assessmentReleased=false,submissionReady=false,submissionReleased=false,adminSigns=0;
 let loseConfirmationResponse=false, lostConfirmationResponses=0;
 let confirmationActionId, confirmationRequests=0;
 let qaReady=0,qaReleased=0,qaOpeningSigns=0,qaOpeningReads=0,qaMp3Signs=0;
@@ -379,6 +380,16 @@ const fixture=createServer(async(req,res)=>{
   try{
     const url=new URL(req.url,'http://127.0.0.1:18081');
     assert.ok(req.url.startsWith('/')&&!req.url.startsWith('//'));
+    if(url.pathname==='/__ci_submission_control'){
+      requireWorker(req);
+      if(req.method==='GET'){res.writeHead(submissionReady?200:425).end();return;}
+      if(req.method==='POST'){
+        assert.ok(submissionReady&&!submissionReleased&&assessmentReleased);
+        assert.deepEqual(JSON.parse((await bodyBytes(req,1024)).toString()),{phase:'SUBMISSION_PERSISTED'});
+        submissionReleased=true;res.writeHead(200).end();return;
+      }
+      throw Error('Unsupported submission control operation');
+    }
     if(url.pathname==='/__ci_qa_control'){
       requireWorker(req);
       if(req.method==='GET'){
@@ -479,9 +490,13 @@ const fixture=createServer(async(req,res)=>{
       if(req.method==='POST'){
         requireService(req);
         const data=JSON.parse((await bodyBytes(req,8192)).toString());
-        assert.ok(data.expiresIn===120||(qaReleased>=1&&data.expiresIn===3600));
-        const token=data.expiresIn===120?openingPlaybackToken:'ci-synthetic-qa-opening-read';
-        if(data.expiresIn===120)openingReadSigns++;else qaOpeningSigns++;
+        // The server-side decoder signs for 120 seconds; administrative
+        // playback uses the adapter's one-hour default. Accept both contracts
+        // while keeping the signed token scoped to the active review phase.
+        assert.ok(data.expiresIn===120||data.expiresIn===3600);
+        const isDedicatedQa=qaReleased>=1;
+        const token=isDedicatedQa?'ci-synthetic-qa-opening-read':openingPlaybackToken;
+        if(isDedicatedQa)qaOpeningSigns++;else openingReadSigns++;
         res.writeHead(200).end(JSON.stringify({signedURL:'/object/sign/'+openingBucket+'/'+path+'?token='+token}));return;
       }
       if(req.method==='GET'){
@@ -520,7 +535,19 @@ const fixture=createServer(async(req,res)=>{
         assert.equal(relative.slice(playback.length),processedPath);
         assert.equal(url.searchParams.get('token'),playbackToken);
         mp3Reads++;
-        res.writeHead(200,{'content-type':'audio/mpeg','content-length':String(processedBytes.length),'cache-control':'no-store'}).end(processedBytes);return;
+        const headers={'content-type':'audio/mpeg','accept-ranges':'bytes','cache-control':'no-store'};
+        const range=req.headers.range;
+        if(range){
+          const match=/^bytes=(\d+)-(\d*)$/.exec(range);
+          if(!match){res.writeHead(416,{'content-range':'bytes */'+processedBytes.length}).end();return;}
+          const start=Number(match[1]),end=match[2]?Math.min(Number(match[2]),processedBytes.length-1):processedBytes.length-1;
+          if(!Number.isSafeInteger(start)||!Number.isSafeInteger(end)||start>end||start>=processedBytes.length){
+            res.writeHead(416,{'content-range':'bytes */'+processedBytes.length}).end();return;
+          }
+          const bytes=processedBytes.subarray(start,end+1);
+          res.writeHead(206,{...headers,'content-range':'bytes '+start+'-'+end+'/'+processedBytes.length,'content-length':String(bytes.length)}).end(bytes);return;
+        }
+        res.writeHead(200,{...headers,'content-length':String(processedBytes.length)}).end(processedBytes);return;
       }
       if(req.method==='POST'&&relative.startsWith(signing)){
         requireService(req);
@@ -581,7 +608,9 @@ const fixture=createServer(async(req,res)=>{
           if(data.expiresIn===604800)confirmationSigns++;else readSigns++;
         }else{
           assert.equal(path,processedPath);assert.ok(processedBytes);
-          assert.ok(data.expiresIn===3600||(qaReleased>=1&&data.expiresIn===86400));
+          if(data.expiresIn===86400){assert.ok(submissionReleased);adminSigns++;}
+          else{assert.equal(data.expiresIn,3600);mp3Signs++;}
+          assert.ok(data.expiresIn===3600||(submissionReleased&&data.expiresIn===86400));
           if(data.expiresIn===86400)qaMp3Signs++;else mp3Signs++;
         }
         res.writeHead(200).end(JSON.stringify({signedURL:'/object/sign/roleplay-audio/'+path+'?token='+playbackToken}));return;
@@ -592,6 +621,7 @@ const fixture=createServer(async(req,res)=>{
       let body='';
       for await(const chunk of req){body+=chunk.toString();assert.ok(body.length<8192);}
       const data=JSON.parse(body);
+      assert.ok([email,candidateEmail,adminEmail].includes(data.email));
       assert.ok([email,candidateEmail,qaEmail,qaOtherEmail].includes(data.email));
       assert.ok([password,'incorrect-password'].includes(data.password));
       signIns++;
@@ -1197,6 +1227,8 @@ try{
   assert.equal(await page.getByRole('button',{name:'Enviar para Evaluación QA',exact:true}).count(),0);
   assert.equal(await page.getByRole('button',{name:'Comenzar Grabación',exact:true}).count(),0);
   assert.equal(uploadSigns,1);assert.equal(uploads,1);assert.equal(confirmationSigns,1);
+  assert.equal(await protectedStatus(),403);
+  assert.equal(adminSigns,0,'Candidate must never obtain an administrative review signature');
   assert.equal(openingSigns,1);assert.equal(openingUploads,1);assert.equal(openingReadSigns,1);assert.equal(openingReads,1);
   assert.equal(await protectedStatus(),403);
   assert.equal(qaOpeningSigns,0,'Candidate must never receive an administrative opening signature');
@@ -1212,6 +1244,68 @@ try{
   assert.ok(!(await session())?.user?.id);
   assert.equal(signIns,4);
   assert.equal(adminReads,2);
+  // Preserve candidate checks, then authenticate a distinct administrator.
+  submissionReady=true;
+  const submissionDeadline=Date.now()+25000;
+  while(!submissionReleased&&Date.now()<submissionDeadline)await delay(100);
+  assert.equal(submissionReleased,true,'Supervisor did not verify candidate submission');
+  await page.goto(origin+'/login?next='+encodeURIComponent('/admin/roleplays/'+ownSession),{waitUntil:'domcontentloaded'});
+  const adminHydrationDeadline=Date.now()+15000;
+  while(Date.now()<adminHydrationDeadline){
+    await admin.click();
+    if(await page.getByRole('heading',{name:'Portal de Administración',exact:true}).isVisible())break;
+    await delay(200);
+  }
+  await heading('Portal de Administración');
+  await login(password,adminEmail);
+  await page.waitForURL(u=>origins.has(u.origin)&&u.pathname==='/admin/roleplays/'+ownSession,{timeout:20000});
+  await heading('Evaluación de roleplay');
+  const qaSession=await session();
+  assert.equal(qaSession.user.id,'ci-browser-admin-user');
+  assert.equal(qaSession.user.email,adminEmail);
+  assert.equal(qaSession.user.role,'ADMIN');
+  assert.equal((await roleplayCookies()).length,0);
+  const adminDetail=(await read(ownSession,200)).data;
+  assert.equal(adminDetail.status,'SUBMITTED');
+  assert.deepEqual(adminDetail.scenarios[0].expectedKeys,['ci-private-evaluator-key']);
+  assert.deepEqual(adminDetail.scenarios[0].responses[0].selfScore,expectedScore);
+  await page.getByText(notes,{exact:true}).waitFor({state:'visible'});
+  await page.getByText('Respuesta registrada',{exact:true}).waitFor({state:'visible'});
+  await page.getByText('Autoevaluada',{exact:true}).waitFor({state:'visible'});
+  const responsePlayer=page.locator('audio[src="'+mp3Url+'"]');
+  assert.equal(await responsePlayer.count(),1);
+  await responsePlayer.evaluate(a=>{a.pause();a.currentTime=0;});
+  // Native production audio element, not the candidate harness player.
+  await responsePlayer.click();
+  await responsePlayer.evaluate(a=>a.play());
+  await page.waitForFunction(url=>Array.from(document.querySelectorAll('audio')).some(a=>a.currentSrc===url&&a.currentTime>=0.3&&a.error===null),mp3Url);
+  await responsePlayer.evaluate(a=>a.pause());
+  assert.ok(adminSigns>=1);
+  assert.ok(mp3Reads>=2);
+  const fields={protocolScore:9,interpretationScore:8.5,languageScore:8,serviceScore:9.5,technicalScore:7};
+  for(const [name,value] of Object.entries(fields))await page.locator('input[name="'+name+'"]').fill(String(value));
+  const critical=page.getByRole('checkbox',{name:'Flag: Error crítico Detected'});
+  await critical.check();
+  await page.getByText('0.00%',{exact:true}).waitFor({state:'visible'});
+  await critical.uncheck();
+  await page.getByText('85.75%',{exact:true}).waitFor({state:'visible'});
+  await page.locator('textarea[name="comments"]').fill('CI synthetic QA: approved.');
+  await page.getByRole('button',{name:'Enviar evaluación',exact:true}).click();
+  await heading('Ya evaluado');
+  await page.getByText('85.8%',{exact:true}).waitFor({state:'visible'});
+  await page.getByText('Ninguna',{exact:true}).waitFor({state:'visible'});
+  await page.reload({waitUntil:'domcontentloaded'});
+  await heading('Ya evaluado');
+  assert.equal(await page.getByRole('button',{name:'Enviar evaluación',exact:true}).count(),0);
+  const evaluated=(await read(ownSession,200)).data;
+  assert.equal(evaluated.status,'EVALUATED');
+  assert.deepEqual(evaluated.scenarios[0].responses[0].selfScore,expectedScore);
+  assert.equal(evaluated.scenarios[0].responses[0].sourceAudioUrl,mp3Url);
+  await context.clearCookies();
+  assert.equal(await protectedStatus(),401);
+  assert.equal(signIns,5);
+  assert.equal(adminReads,3);
+  console.log('CI browser QA: separate administrator, actual review audio, weighted preview, real QA submission and terminal read-only view verified.');
   console.log('CI browser roleplay entry: anonymous and foreign ownership denied, actual candidate start/resume, private cookie, redacted session and cookie removal verified.');
 
   async function qaBarrier(phase){
@@ -1254,8 +1348,8 @@ try{
   qaActionId=resolveQaActionReference(actionEntries)??undefined;
   assert.ok(qaActionId,'Compiled QA form action reference not available');
   console.log('CI administrative QA: compiled form action reference resolved');
-  const qaSession=await session();
-  assert.equal(qaSession.user.id,qaId);assert.equal(qaSession.user.role,'ADMIN');
+  const secondaryQaSession=await session();
+  assert.equal(secondaryQaSession.user.id,qaId);assert.equal(secondaryQaSession.user.role,'ADMIN');
   await heading('Protocolo de apertura bilingüe');
   await page.getByText(notes,{exact:true}).waitFor({state:'visible'});
   const qaOpening=page.getByLabel('Grabación de apertura bilingüe',{exact:true});
