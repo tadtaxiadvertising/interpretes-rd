@@ -113,10 +113,14 @@ describe('Audio Studio subtitle import lifecycle', () => {
   });
 
   it('ignores a preapproved remote SRT when manual selections change during transfer', async () => {
+    const abortController = new AbortController();
     let resolvePost!: (response: Response) => void;
     const fetcher = vi.fn((_url: string, init?: RequestInit) =>
       init?.method === 'POST'
-        ? new Promise<Response>(resolve => { resolvePost = resolve; })
+        ? new Promise<Response>((resolve, reject) => {
+          resolvePost = resolve;
+          abortController.signal.addEventListener('abort', () => reject(new DOMException('Aborted', 'AbortError')));
+        })
         : Promise.resolve(Response.json({ success: true, data: [{
           id: 'a'.repeat(32), name: 'remote.srt', state: 'done',
           language: 'en', durationSeconds: 60, createdAt: null, folder: null,
@@ -149,6 +153,7 @@ describe('Audio Studio subtitle import lifecycle', () => {
     // The original approval does not permit erasing subsequent local changes.
     fireEvent.click(screen.getByRole('button', { name: 'Limpiar selección SRT' }));
     expect(screen.getByText(/26 turnos disponibles y 0 seleccionados/)).toBeTruthy();
+    abortController.abort();
     await act(async () => {
       resolvePost(Response.json({ success: true, data: {
         content: '1\n00:00:00,000 --> 00:00:05,000\nDoctor: Stale remote',
