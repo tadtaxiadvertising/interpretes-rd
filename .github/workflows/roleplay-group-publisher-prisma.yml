@@ -1,4 +1,5 @@
 name: Isolated group publisher Prisma PostgreSQL
+run-name: 'Isolated group publisher Prisma PostgreSQL | ${{ github.event_name }} | ${{ github.sha }}'
 on:
   pull_request:
     paths:
