@@ -200,16 +200,26 @@ export async function detectAnomalies(): Promise<{
           id: true,
           name: true,
           externalId: true,
-          callSessions: { where: { endedAt: null }, select: { id: true }, take: 1 },
         },
       });
 
       for (const interp of busyInterpreters) {
-        if (interp.callSessions.length === 0) {
-          // Auto-remediate: set to Online since there's no active call
-          await db.$transaction([
-            db.interpreter.update({
-              where: { id: interp.id },
+        // Re-check inside a Serializable transaction: a call could have started
+        // between the findMany above and this update. Serializable isolation
+        // makes the read/write set consistent, so if startCall commits a new
+        // CallSession after this transaction's first read, the commit is
+        // rejected with a serialization error and this interpreter is skipped
+        // (the next detectAnomalies run will re-evaluate it).
+        try {
+          await db.$transaction(async (tx) => {
+            const activeCall = await tx.callSession.findFirst({
+              where: { interpreterId: interp.id, endedAt: null },
+              select: { id: true },
+            });
+            if (activeCall) return;
+
+            await tx.interpreter.update({
+              where: { id: interp.id, realtimeStatus: 'Busy' },
               data: {
                 realtimeStatus: 'Online',
                 statusReason: 'auto_remediated',
@@ -217,8 +227,8 @@ export async function detectAnomalies(): Promise<{
                 lastActivity: now,
               },
               select: { id: true },
-            }),
-            db.interpreterStatusLog.create({
+            });
+            await tx.interpreterStatusLog.create({
               data: {
                 interpreterId: interp.id,
                 previousStatus: 'Busy',
@@ -227,29 +237,32 @@ export async function detectAnomalies(): Promise<{
                 changedBy: 'system',
                 metadata: { source: 'anomaly_detector', autoFix: true },
               },
-            }),
-            ...(await (async () => {
-              const existing = await db.notification.findFirst({
-                where: { title: { contains: interp.name }, type: 'warning', isRead: false },
+            });
+            const existing = await tx.notification.findFirst({
+              where: { title: { contains: interp.name }, type: 'warning', isRead: false },
+            });
+            if (!existing) {
+              await tx.notification.create({
+                data: {
+                  title: `🟡 ${interp.name} estado corregido`,
+                  message: `${interp.name} estaba "Busy" sin llamada activa. Se corrigió automáticamente a "Online".`,
+                  type: 'warning',
+                  isRead: false,
+                  link: '/admin/monitoring',
+                },
               });
-              if (!existing) {
-                return [
-                  db.notification.create({
-                    data: {
-                      title: `🟡 ${interp.name} estado corregido`,
-                      message: `${interp.name} estaba "Busy" sin llamada activa. Se corrigió automáticamente a "Online".`,
-                      type: 'warning',
-                      isRead: false,
-                      link: '/admin/monitoring',
-                    },
-                  }),
-                ];
-              }
-              return [];
-            })()),
-          ]);
-          busyNoCall++;
+            }
+          }, { isolationLevel: 'Serializable' });
+        } catch (error) {
+          // Serialization failure: a concurrent startCall/endCall/presence
+          // write changed the data this transaction read. Skip this
+          // interpreter; it will be re-evaluated on the next detection run.
+          const isSerializationError =
+            error && typeof error === 'object' && 'code' in error &&
+            (error.code === 'P2034' || String(error.code) === '40001');
+          if (!isSerializationError) throw error;
         }
+        busyNoCall++;
       }
 
       // 3. Away for > 2 hours
