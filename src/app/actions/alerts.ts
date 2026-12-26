@@ -92,9 +92,10 @@ export async function dismissAllAlerts(): Promise<ActionResult<null>> {
 }
 
 /**
- * Server-side: Create an alert (used internally by anomaly detectors)
+ * Server-side: Create an alert (used internally by anomaly detectors).
+ * Not exported: only detectAnomalies (which is admin-guarded) may call it.
  */
-export async function createAlert(params: {
+async function createAlert(params: {
   title: string;
   message: string;
   type: AlertSeverity;
