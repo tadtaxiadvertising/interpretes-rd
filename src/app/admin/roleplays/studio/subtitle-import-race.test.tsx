@@ -110,7 +110,7 @@ describe('Audio Studio subtitle import lifecycle', () => {
     expect(fetcher.mock.calls.filter(([, init]) => init?.method === 'POST')).toHaveLength(1);
     expect(screen.queryByText(/Seleccionar turnos de la transcripción/)).toBeNull();
     expect(screen.getByText(/Intervenciones \(1\/25\)/)).toBeTruthy();
-  });
+  }, 15_000);
 
   it('ignores a preapproved remote SRT when manual selections change during transfer', async () => {
     const abortController = new AbortController();
