@@ -12,6 +12,7 @@ vi.mock("@/lib/prisma", () => {
   const interpreter = {
     findMany: vi.fn(),
     update: vi.fn(),
+    updateMany: vi.fn(),
     count: vi.fn(),
   };
   const defaultExport = {
@@ -78,7 +79,7 @@ describe("G11 — detectAnomalies requires admin authorization", () => {
     const result = await detectAnomalies();
     expect(result).toEqual({ offlineLong: 0, busyNoCall: 0, awayLong: 0 });
     expect(mockPrisma.notification.create).not.toHaveBeenCalled();
-    expect(mockPrisma.interpreter.update).not.toHaveBeenCalled();
+    expect(mockPrisma.interpreter.updateMany).not.toHaveBeenCalled();
   });
 
   it("returns zeros and writes nothing when authenticated but not admin", async () => {
@@ -86,7 +87,7 @@ describe("G11 — detectAnomalies requires admin authorization", () => {
     const result = await detectAnomalies();
     expect(result).toEqual({ offlineLong: 0, busyNoCall: 0, awayLong: 0 });
     expect(mockPrisma.notification.create).not.toHaveBeenCalled();
-    expect(mockPrisma.interpreter.update).not.toHaveBeenCalled();
+    expect(mockPrisma.interpreter.updateMany).not.toHaveBeenCalled();
   });
 });
 
@@ -111,24 +112,25 @@ describe("G11 — admin can run detectAnomalies and creates alerts for genuine a
     // Call 1 (offline): none. Call 2 (busy): Ana. Call 3 (away): none.
     mockPrisma.interpreter.findMany
       .mockResolvedValueOnce([]) // offline interpreters
-      .mockResolvedValueOnce([{ id: 8, name: "Ana", externalId: "EXT-008" }]) // busy interpreters
+      .mockResolvedValueOnce([{ id: 8, name: "Ana", externalId: "EXT-008", statusChangedAt: null }]) // busy interpreters
       .mockResolvedValueOnce([]); // away interpreters
     mockPrisma.callSession.findFirst.mockResolvedValue(null); // no active call
-    mockPrisma.interpreter.update.mockResolvedValue({ id: 8 });
+    mockPrisma.interpreter.updateMany.mockResolvedValue({ count: 1 });
     mockPrisma.interpreterStatusLog.create.mockResolvedValue({ id: 1 });
     mockPrisma.notification.findFirst.mockResolvedValue(null);
     mockPrisma.notification.create.mockResolvedValue({ id: "alert-1" });
     mockPrisma.interpreter.count.mockResolvedValue(0);
 
-    await detectAnomalies();
+    const result = await detectAnomalies();
     vi.useRealTimers();
+    expect(result.busyNoCall).toBe(1);
     expect(mockPrisma.callSession.findFirst).toHaveBeenCalledWith({
       where: { interpreterId: 8, endedAt: null },
       select: { id: true },
     });
-    expect(mockPrisma.interpreter.update).toHaveBeenCalledWith(
+    expect(mockPrisma.interpreter.updateMany).toHaveBeenCalledWith(
       expect.objectContaining({
-        where: { id: 8, realtimeStatus: "Busy" },
+        where: { id: 8, status: "Activo", realtimeStatus: "Busy", statusChangedAt: null, callSessions: { none: { endedAt: null } } },
         data: expect.objectContaining({ realtimeStatus: "Online" }),
       })
     );
@@ -150,15 +152,55 @@ describe("G11 — admin can run detectAnomalies and creates alerts for genuine a
     mockPrisma.callSession.findFirst.mockResolvedValue({ id: "call-999" }); // active call exists
     mockPrisma.interpreter.count.mockResolvedValue(0);
 
-    await detectAnomalies();
+    const result = await detectAnomalies();
     vi.useRealTimers();
+    expect(result.busyNoCall).toBe(0);
     expect(mockPrisma.callSession.findFirst).toHaveBeenCalledWith({
       where: { interpreterId: 7, endedAt: null },
       select: { id: true },
     });
-    expect(mockPrisma.interpreter.update).not.toHaveBeenCalled();
+    expect(mockPrisma.interpreter.updateMany).not.toHaveBeenCalled();
     expect(mockPrisma.interpreterStatusLog.create).not.toHaveBeenCalled();
     expect(mockPrisma.notification.create).not.toHaveBeenCalled();
+  });
+});
+
+describe("G11 — only committed corrections are counted", () => {
+  function mockBusyCandidate() {
+    vi.setSystemTime(new Date("2026-12-28T14:00:00Z"));
+    mockPrisma.interpreter.findMany
+      .mockResolvedValueOnce([])
+      .mockResolvedValueOnce([{ id: 9, name: "Synthetic", externalId: "EXT-009", statusChangedAt: new Date("2026-12-28T13:50:00Z") }])
+      .mockResolvedValueOnce([]);
+    mockPrisma.callSession.findFirst.mockResolvedValue(null);
+    mockPrisma.interpreter.count.mockResolvedValue(0);
+  }
+
+  it("skips a candidate whose active status or status snapshot changed", async () => {
+    mockBusyCandidate();
+    mockPrisma.interpreter.updateMany.mockResolvedValueOnce({ count: 0 });
+    try {
+      const result = await detectAnomalies();
+      expect(result.busyNoCall).toBe(0);
+      expect(mockPrisma.interpreter.updateMany).toHaveBeenCalledWith(expect.objectContaining({
+        where: expect.objectContaining({
+          id: 9, status: "Activo", realtimeStatus: "Busy",
+          statusChangedAt: new Date("2026-12-28T13:50:00Z"),
+        }),
+      }));
+      expect(mockPrisma.interpreterStatusLog.create).not.toHaveBeenCalled();
+      expect(mockPrisma.notification.create).not.toHaveBeenCalled();
+    } finally { vi.useRealTimers(); }
+  });
+
+  it.each(["P2034", "40001"])("does not count a rejected transaction (%s)", async (code) => {
+    mockBusyCandidate();
+    mockPrisma.$transaction.mockRejectedValueOnce(Object.assign(new Error("Synthetic conflict"), { code }));
+    try {
+      expect((await detectAnomalies()).busyNoCall).toBe(0);
+      expect(mockPrisma.interpreterStatusLog.create).not.toHaveBeenCalled();
+      expect(mockPrisma.notification.create).not.toHaveBeenCalled();
+    } finally { vi.useRealTimers(); }
   });
 });
 

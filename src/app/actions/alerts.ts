@@ -200,34 +200,38 @@ export async function detectAnomalies(): Promise<{
           id: true,
           name: true,
           externalId: true,
+          statusChangedAt: true,
         },
       });
 
       for (const interp of busyInterpreters) {
-        // Re-check inside a Serializable transaction: a call could have started
-        // between the findMany above and this update. Serializable isolation
-        // makes the read/write set consistent, so if startCall commits a new
-        // CallSession after this transaction's first read, the commit is
-        // rejected with a serialization error and this interpreter is skipped
-        // (the next detectAnomalies run will re-evaluate it).
+        // Recheck the call and the original status snapshot before writing.
+        // Serializable conflicts are skipped and re-evaluated on the next run.
         try {
-          await db.$transaction(async (tx) => {
+          const corrected = await db.$transaction(async (tx) => {
             const activeCall = await tx.callSession.findFirst({
               where: { interpreterId: interp.id, endedAt: null },
               select: { id: true },
             });
-            if (activeCall) return;
+            if (activeCall) return false;
 
-            await tx.interpreter.update({
-              where: { id: interp.id, realtimeStatus: 'Busy' },
+            const updated = await tx.interpreter.updateMany({
+              where: {
+                id: interp.id,
+                status: 'Activo',
+                realtimeStatus: 'Busy',
+                statusChangedAt: interp.statusChangedAt,
+                callSessions: { none: { endedAt: null } },
+              },
               data: {
                 realtimeStatus: 'Online',
                 statusReason: 'auto_remediated',
                 statusChangedAt: now,
                 lastActivity: now,
               },
-              select: { id: true },
             });
+            if (updated.count !== 1) return false;
+
             await tx.interpreterStatusLog.create({
               data: {
                 interpreterId: interp.id,
@@ -252,7 +256,9 @@ export async function detectAnomalies(): Promise<{
                 },
               });
             }
+            return true;
           }, { isolationLevel: 'Serializable' });
+          if (corrected) busyNoCall++;
         } catch (error) {
           // Serialization failure: a concurrent startCall/endCall/presence
           // write changed the data this transaction read. Skip this
@@ -262,7 +268,6 @@ export async function detectAnomalies(): Promise<{
             (error.code === 'P2034' || String(error.code) === '40001');
           if (!isSerializationError) throw error;
         }
-        busyNoCall++;
       }
 
       // 3. Away for > 2 hours
