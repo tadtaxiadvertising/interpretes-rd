@@ -56,7 +56,8 @@ COPY package.json package-lock.json ./
 COPY scripts/ci/assert-build-memory.mjs ./scripts/ci/assert-build-memory.mjs
 RUN node scripts/ci/assert-build-memory.mjs
 RUN npm ci --omit=dev --legacy-peer-deps && \
-    npm cache clean --force
+    npm cache clean --force && \
+    rm -rf /usr/local/lib/node_modules/npm /usr/local/bin/npm /usr/local/bin/npx
 
 COPY --from=builder /app/dist ./dist
 COPY --from=builder /app/node_modules/.prisma ./node_modules/.prisma

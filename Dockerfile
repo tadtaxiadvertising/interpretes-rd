@@ -44,7 +44,9 @@ RUN npm run build
 RUN node scripts/ci/inspect-server-actions.mjs --verify-package . .next/standalone
 
 FROM node:22-alpine AS runner
-RUN apk add --no-cache libc6-compat openssl curl
+RUN apk add --no-cache libc6-compat openssl curl && \
+    apk upgrade --no-cache busybox busybox-binsh ssl_client && \
+    rm -rf /usr/local/lib/node_modules/npm /usr/local/bin/npm /usr/local/bin/npx
 WORKDIR /app
 
 ENV NODE_ENV=production
