@@ -2,13 +2,13 @@
 
 Fecha: 2026-12-28 UTC. Mantener NO_GO.
 
-Worktree existente: rama `codex/recovery-certification-20261227`, checkout bajo `C:/Users/Arismendy/.codex/worktrees/recovery-certification/interpretes-rd`, SHA `aa572e049cdafb2c8df3a2babd8500926037b91d`. Los documentos de `docs/operations/readiness/` son nuevos y siguen sin commit.
+Worktree existente: rama `codex/recovery-certification-20261227`, checkout bajo `C:/Users/Arismendy/.codex/worktrees/recovery-certification/interpretes-rd`, SHA `aa572e049cdafb2c8df3a2babd8500926037b91d`. Los documentos de continuidad se incorporaron en `0fe002214`. En este ciclo están pendientes de commit una ampliación E2E y la actualización de evidencia.
 
 No repetir los cuatro workflows aprobados en el mismo SHA salvo que un cambio los invalide. No volver a consultar pantallas que renderizan valores de entorno. Revisar presencia y configuración con herramientas que redaccionen en origen.
 
 ## Siguiente tarea exacta
 
-Investigar el fallo de E2E de PR #1765 y reconciliar su rama divergente con `main`. La CI del PR falla en `Run isolated end-to-end tests`, aunque los checks separados de Prisma/TypeScript/ESLint y unit/Chromium pasan. Las 40 pruebas locales de handoff/import-race pasaron en la base, no en el head del PR. No confundirlo con `rehearseLegacyAudioTransfer`, un alcance distinto. Luego pasar a #1693 sin añadir una segunda capa de transferencia paralela.
+Concurrencia de reclutamiento verificada y corregida previamente en candidato/main por `3fc54c1`. #1765 permanece obsoleto, abierto y no se modificó. #1693 tiene una falla común de expectativa accesible en su head. El candidato y main pasan 72 pruebas de speaker-review y 62 pruebas de header/navegación/preview/compact-editor. Falta prueba visual responsive en navegador. La prueba E2E ampliada ya pasó servicio, E2E, lint y build. Guardar el cambio y esta actualización del checkpoint en un commit local aislado.
 
 ## Bloqueos que no se deben resolver por atajo
 

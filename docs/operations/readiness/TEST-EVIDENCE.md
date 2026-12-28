@@ -12,6 +12,11 @@ Actualizada: 2026-12-28 UTC.
 | Transferencia de audio legacy aislada | mismo SHA | PASS, 7/7 pruebas | `src/lib/roleplay/legacy-audio-one-shot-transfer.test.ts`. Rehearsal con puertos sintéticos, no adaptador productivo. |
 | Studio handoff e importación concurrente | `aa572e049cdafb2c8df3a2babd8500926037b91d` | PASS, 40/40 pruebas | Local: `assignment-handoff.test.ts` y `NewRoleplayForm.import-race.test.tsx`. El PR #1765 está divergente, así que esto no certifica su head. |
 | CI del PR #1765 | `642d2fe88c585f03ac0e174bfafefdf88f20632a` | FAIL | `gh pr checks 1765`: job `Validate & Test` falla en `Run isolated end-to-end tests`. Prisma/TypeScript/ESLint, Unit tests and local Chromium E2E y chromium-profile pasan. Deploys skipped según congelamiento. |
+| Reclutamiento service | `aa572e0` | PASS, 89/89 pruebas | `src/app/actions/__tests__/recruitment.test.ts`, incluye trim/lowercase, fallos de provisionamiento, ownership, retry acotado, agotamiento y efectos secundarios únicos. |
+| Reclutamiento E2E en PostgreSQL efímero | `aa572e0` + diff E2E local | PASS, archivo 3/3; carreras repetidas 6/6 | PostgreSQL descartable. Dos y tres navegadores simultáneos con mayúsculas/espacios. Cada carrera verificó exactamente 1 candidato, 1 postulación y 1 evento `APPLICATION_CREATED`. El navegador independiente recibió el flujo seguro sin cookie de ownership. Se detuvo el contenedor. El primer intento falló por assets estáticos ausentes del standalone local. Se corrigió el harness y las ejecuciones siguientes pasaron. |
+| PR #1693 CI histórica | `1cf055a2955e30ee4bb44c4fdc4a666a51f13b17` | FAIL, causa común confirmada | Unit and Browser E2E falla 1 de 5,851 tests y CI/CD Pipeline falla la misma prueba. Error: no encuentra el botón accesible `Cerrar sin guardar`. El header de ese head etiqueta la salida como `Salir del escritorio`. |
+| Audio Studio actual, prueba focal | `aa572e0` | PASS, 72/72 | `speaker-review.test.tsx`, cubre viaje edición-finalización y preservación de media/ediciones. |
+| Audio Studio relacionado | `aa572e0` | PASS, 62/62 | `StudioWorkspaceHeader.test.tsx`, `recovery-navigation.test.tsx`, `pair-preview-race.test.tsx` y `compact-editor.test.tsx`. |
 | Prisma validate | mismo SHA | PASS | Esquema válido. |
 | TypeScript | mismo SHA | PASS | Ejecutado después de `npx prisma generate`. La primera ejecución previa a generar el cliente produjo tipos faltantes esperados por instalación con scripts ignorados. |
 | Typecheck de auditoría y scripts | mismo SHA | PASS | `npm run typecheck:audit`, `npm run typecheck:scripts`. |
@@ -21,4 +26,4 @@ Actualizada: 2026-12-28 UTC.
 | Backup/restore real | no aplica | BLOCKED | Solo ensayos sintéticos previos. |
 | Escaneo final de imágenes | no aplica | BLOCKED | No hay digests actuales correlacionados ni reporte íntegro disponible. |
 
-No se modificó código de aplicación. Las únicas modificaciones son documentos de continuidad.
+Sin cambios en código de aplicación. La única modificación funcional es cobertura E2E de concurrencia/normalización en `e2e/recruitment-duplicate-submit.spec.ts`, además de los documentos de continuidad.
