@@ -30,6 +30,7 @@ import { openingAssignmentEnabled, readOpeningRequirement, insertOpeningRequired
 import { requireBilingualOpeningBucket } from '@/lib/roleplay/bilingual-opening-bucket';
 import { ROLEPLAY_PRIVATE_AUDIO_BUCKET, requirePrivateRoleplayAudioBucket } from '@/lib/roleplay/private-audio-bucket-readiness';
 import { makePrivateClinicalReference, privateClinicalObjectPath } from '@/lib/roleplay/private-clinical-reference';
+import { publishBulkRoleplayAssignments } from '@/lib/roleplay/bulk-assignment-transaction';
 
 const db = prisma;
 
@@ -602,96 +603,20 @@ export async function POST(req: NextRequest) {
 
       audioCommitMayHaveStarted = true;
       stage = 'bulk-publication';
-      const bulkResult = await db.$transaction(async (tx) => {
-        // Match the individual candidate path's participant-before-library lock
-        // order. All candidate IDs are sorted, preventing overlapping batches
-        // from taking the same locks in opposite order.
-        if (isCandidateBulk) {
-          for (const candidate of activeInterpreters) {
-            await tx.$queryRaw`SELECT 1 AS locked FROM (SELECT pg_advisory_xact_lock(hashtextextended(${`roleplay:candidate:${candidate.id}`}, 0))) AS acquired_lock`;
-          }
+      const bulkResult = await publishBulkRoleplayAssignments(db, {
+        recipients: activeInterpreters,
+        candidateBulk: isCandidateBulk,
+        scenarios,
+        audioUrls,
+        firstBaseAudioPath,
+        requiresOpening,
+        libraryFingerprint: useLibrary ? rawLibraryFingerprint as string : null,
+      }).catch(error => {
+        if (useLibrary && error instanceof Error && error.message === 'Roleplay library snapshot archived during assignment') {
+          libraryArchivedDuringAssignment = true;
         }
-        if (useLibrary) {
-          const fingerprint = rawLibraryFingerprint as string;
-          // PostgreSQL advisory locks return void; project an integer for Prisma.
-          await tx.$queryRaw`SELECT 1 AS locked FROM (SELECT pg_advisory_xact_lock(hashtextextended(${`roleplay:library:${fingerprint}`}, 0))) AS acquired_lock`;
-          const visibility = await tx.roleplayLibraryArchive.findUnique({
-            where: { fingerprint },
-            select: { archivedAt: true },
-          });
-          if (visibility?.archivedAt) {
-            libraryArchivedDuringAssignment = true;
-            throw new Error('Roleplay library snapshot archived during assignment');
-          }
-        }
-        const created: Array<{ id: string; interpreterId: number | null }> = [];
-        let skippedCount = 0;
-        for (const interpreter of activeInterpreters) {
-          // A transaction-scoped advisory lock serializes bulk and individual
-          // assignments for this interpreter without requiring a schema change.
-          if (!isCandidateBulk) {
-            await tx.$queryRaw`SELECT 1 AS locked FROM (SELECT pg_advisory_xact_lock(hashtextextended(${`roleplay:interpreter:${interpreter.id}`}, 0))) AS acquired_lock`;
-          }
-          const stillActive = isCandidateBulk
-            ? await tx.recruitmentCandidate.findFirst({ where: { id: interpreter.id, ...bulkCandidateEligibilityScope() }, select: { id: true } })
-            : await tx.interpreter.findFirst({ where: { id: interpreter.id, status: 'Activo' }, select: { id: true } });
-          const existing = stillActive ? await tx.roleplaySession.findFirst({
-            where: {
-              ...(isCandidateBulk ? candidateAssignmentScope(interpreter.id) : interpreterAssignmentScope(interpreter.id)),
-              status: { in: blockingAssignmentStatuses(true) },
-            },
-            select: { id: true },
-          }) : { id: 'inactive' };
-          if (!stillActive || existing) {
-            skippedCount++;
-            continue;
-          }
-          const scenarioRows = scenarios.map((scenario, index) => ({
-                  order: index,
-                  title: scenario.title,
-                  baseAudioUrl: audioUrls[index],
-                  durationLimitSec: scenario.durationLimitSec,
-                  scriptPrompt: scenario.scriptPrompt,
-        studioTurn: scenario.studioTurn,
-        studioSpeaker: scenario.studioSpeaker,
-        studioLanguage: scenario.studioLanguage,
-        sourceStartSec: scenario.sourceStartSec,
-        sourceEndSec: scenario.sourceEndSec,
-                  expectedKeys: scenario.expectedKeys ?? [],
-                }));
-          const sessionData = {
-            interpreterId: isCandidateBulk ? null : interpreter.id,
-            recruitmentCandidateId: isCandidateBulk ? interpreter.id : null,
-            baseAudioUrl: audioUrls[0], baseAudioPath: firstBaseAudioPath,
-            status: isCandidateBulk ? 'DRAFT' as const : 'INVITED' as const,
-          };
-          const session = requiresOpening
-            ? await insertOpeningRequiredSession(tx, sessionData)
-            : await tx.roleplaySession.create({
-                data: { ...sessionData, scenarios: { create: scenarioRows } },
-                select: { id: true },
-              });
-          if (requiresOpening) {
-            await tx.roleplaySession.update({
-              where: { id: session.id }, data: { scenarios: { create: scenarioRows } },
-            });
-          }
-          if (isCandidateBulk) {
-            // Same invitation contract as individual candidate creation:
-            // distinct high-entropy access credentials and no email dispatch.
-            await tx.roleplayAccess.create({
-              data: {
-                sessionId: session.id,
-                tokenHash: createHash('sha256').update(randomBytes(32).toString('hex')).digest('hex'),
-                inviteCode: randomBytes(12).toString('hex').toUpperCase(),
-                expiresAt: new Date(Date.now() + 7 * 24 * 60 * 60 * 1000),
-              },
-            });
-          }
-          created.push({ id: session.id, interpreterId: isCandidateBulk ? null : interpreter.id });
-        }
-        return { created, skippedCount };
-      }, isCandidateBulk ? { timeout: 60_000 } : undefined);
+        throw error;
+      });
       stage = 'bulk-post-commit';
       if (bulkResult.created.length === 0) {
         if (uploadedPaths.length > 0 && supabaseAdmin) {
