@@ -44,8 +44,9 @@ test('isolated verifier reads only staged SQL and rolls back its changes', () =>
   for (const filename of drafts) {
     assert.ok(verifier.includes('docs/operations/staged-sql/' + filename));
   }
-  assert.ok(verifier.includes("process.env.CI !== 'true'"));
-  assert.ok(verifier.includes("url.pathname !== '/interpreters_e2e'"));
+  assert.ok(verifier.includes('readRoleplayCreationCiTarget(process.env)'));
+  assert.match(verifier, /new Client\(requireDisposableDatabase\(\)\)/);
+  assert.doesNotMatch(verifier, /connectionString:/);
   assert.ok(verifier.includes("await client.query('ROLLBACK')"));
   assert.ok(verifier.includes('readCallKeyCatalog(client)'));
   assert.ok(verifier.includes("completeState !== 'complete'"));
@@ -148,7 +149,7 @@ test('historical roleplay creation ledger stays immutable and hardening stays st
   assert.match(staged, /created_count IS NOT NULL AND created_count BETWEEN 1 AND 1000/);
   assert.doesNotMatch(staged, /CREATE TABLE/i);
   for (const relative of readdirSync(migrationDir, { recursive: true }).map(String)) {
-    if (!relative.endsWith('migration.sql') || relative === historicalPath) continue;
+    if (!relative.endsWith('migration.sql') || relative.replaceAll('\\', '/') === historicalPath) continue;
     assert.doesNotMatch(readFileSync(resolve(migrationDir, relative), 'utf8'), /roleplay_creation_requests/i);
   }
   const verifier = readFileSync(resolve(root, 'scripts/verify-roleplay-creation-ledger-postgres.ts'), 'utf8');
@@ -217,6 +218,18 @@ test('creation CI target accepts only explicit loopback and allowed parameters',
       connectionTimeoutMillis: 5000, statement_timeout: 15000, query_timeout: 20000,
     });
   }
+  const alternatePort = readRoleplayCreationCiTarget({
+    CI: 'true', CI_DISPOSABLE_PG_PORT: '55435',
+    DATABASE_URL: 'postgresql://postgres:synthetic%40password@127.0.0.1:55435/interpreters_e2e?schema=public&sslmode=disable',
+  });
+  assert.equal(alternatePort.port, 55435);
+  assert.equal(alternatePort.host, '127.0.0.1');
+  const namedDisposable = readRoleplayCreationCiTarget({
+    CI: 'true', CI_DISPOSABLE_PG_PORT: '55435',
+    CI_DISPOSABLE_PG_DATABASE: 'interpreters_e2e_local_abcdef012345',
+    DATABASE_URL: 'postgresql://postgres:synthetic%40password@127.0.0.1:55435/interpreters_e2e_local_abcdef012345',
+  });
+  assert.equal(namedDisposable.database, 'interpreters_e2e_local_abcdef012345');
 });
 
 test('creation CI target rejects overrides, duplicate parameters and non-CI execution', () => {
@@ -241,5 +254,19 @@ test('creation CI target rejects overrides, duplicate parameters and non-CI exec
   }
   for (const env of [{ DATABASE_URL: base }, { CI: 'false', DATABASE_URL: base }, { CI: 'true', NODE_ENV: 'production', DATABASE_URL: base }]) {
     assert.throws(() => readRoleplayCreationCiTarget(env), { message: 'Disposable PostgreSQL CI required.' });
+  }
+  for (const port of ['0', '5432x', '1023', '65536', '-1', '1.5']) {
+    assert.throws(() => readRoleplayCreationCiTarget({
+      CI: 'true', CI_DISPOSABLE_PG_PORT: port, DATABASE_URL: base,
+    }), { message: 'Non-isolated PostgreSQL target rejected.' });
+  }
+  assert.throws(() => readRoleplayCreationCiTarget({
+    CI: 'true', CI_DISPOSABLE_PG_PORT: '55435', DATABASE_URL: base,
+  }), { message: 'Non-isolated PostgreSQL target rejected.' });
+  for (const database of ['production', 'interpreters_e2e_local_other', 'interpreters_e2e_local_abcdef01234']) {
+    assert.throws(() => readRoleplayCreationCiTarget({
+      CI: 'true', CI_DISPOSABLE_PG_DATABASE: database,
+      DATABASE_URL: `postgresql://postgres:synthetic@localhost:5432/${database}`,
+    }), { message: 'Non-isolated PostgreSQL target rejected.' });
   }
 });

@@ -26,6 +26,8 @@ async function exerciseSignalChild(
     execArgv: ['--import', 'tsx'],
     env: {
       CI: 'true', NODE_ENV: 'test', DATABASE_URL: process.env.DATABASE_URL,
+      CI_DISPOSABLE_PG_PORT: process.env.CI_DISPOSABLE_PG_PORT,
+      CI_DISPOSABLE_PG_DATABASE: process.env.CI_DISPOSABLE_PG_DATABASE,
       CI_AUDIO_SIGNAL_DATABASE: database, CI_AUDIO_SIGNAL_OWNER: owner,
     },
     stdio: ['ignore', 'ignore', 'ignore', 'ipc'],
