@@ -2,13 +2,15 @@
 
 Fecha: 2026-12-28 UTC. Mantener NO_GO.
 
-Worktree existente: rama `codex/recovery-certification-20261227`, checkout bajo `C:/Users/Arismendy/.codex/worktrees/recovery-certification/interpretes-rd`, SHA `aa572e049cdafb2c8df3a2babd8500926037b91d`. Los documentos de continuidad se incorporaron en `0fe002214`. En este ciclo están pendientes de commit una ampliación E2E y la actualización de evidencia.
+Worktree existente: rama `codex/recovery-certification-20261227`, checkout bajo `C:/Users/Arismendy/.codex/worktrees/recovery-certification/interpretes-rd`. La base anterior del handoff fue `aa572e049cdafb2c8df3a2babd8500926037b91d`; commits locales anteriores `0fe002214` y `3cd52214d`. Esta continuación agregó commits locales `c86eb9f26` (#1765), `13ae40b28` (#1693) y `35bd67c85` (guards de calendario). SHA final probado de código: `35bd67c85`. Mantener cambios locales aislados.
 
 No repetir los cuatro workflows aprobados en el mismo SHA salvo que un cambio los invalide. No volver a consultar pantallas que renderizan valores de entorno. Revisar presencia y configuración con herramientas que redaccionen en origen.
 
 ## Siguiente tarea exacta
 
-Concurrencia de reclutamiento verificada y corregida previamente en candidato/main por `3fc54c1`. #1765 permanece obsoleto, abierto y no se modificó. #1693 tiene una falla común de expectativa accesible en su head. El candidato y main pasan 72 pruebas de speaker-review y 62 pruebas de header/navegación/preview/compact-editor. Falta prueba visual responsive en navegador. La prueba E2E ampliada ya pasó servicio, E2E, lint y build. Guardar el cambio y esta actualización del checkpoint en un commit local aislado.
+Asignación masiva de roleplays a candidatos elegibles. Inspeccionar el route, servicio, ownership, preflight, transacción y pruebas existentes. Determinar matriz de reintento/concurrencia antes de editar. No crear endpoints paralelos ni ejecutar cambios productivos. Después continuar el inventario de auth #384.
+
+El handoff con token reusado tuvo regresión antes/después y su suite focal pasó 54/54. #1693 protege transiciones, audio, borradores y foco. Nueve suites relacionadas pasaron 189/189. Chromium real pasó a 390/768/1280 en 3/3 con fixtures sintéticos y capturas sanitizadas, sin certificar portal autenticado. La autorización de calendario pasó 4/4 y bloquea Prisma en intentos no autorizados. `npm run lint` pasó con siete warnings ya clasificados. `npm run build` pasó. Los commits anteriores a la actualización documental son `c86eb9f26`, `13ae40b28` y `35bd67c85`. No hubo push ni deploy.
 
 ## Bloqueos que no se deben resolver por atajo
 
