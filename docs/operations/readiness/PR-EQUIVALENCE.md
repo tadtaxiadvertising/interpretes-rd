@@ -2,6 +2,8 @@
 
 Fecha de auditoría: 2026-12-28. Rama local `codex/recovery-certification-20261227`. Base de esta continuación `3cd52214d`.
 
+Estado remoto releído el 2026-12-28 mediante GitHub: #1765 está `open`, `merged=false`, head `642d2fe88c585f03ac0e174bfafefdf88f20632a`; #1693 está `open`, `merged=false`, head `1cf055a2955e30ee4bb44c4fdc4a666a51f13b17`. No se escribieron refs, PR, revisiones ni comentarios remotos.
+
 ## PR #1765 — transferencia de Audio Studio
 
 El head remoto auditado fue `642d2fe88c585f03ac0e174bfafefdf88f20632a`. Los cuatro archivos priorizados tienen blobs distintos frente al candidato, por lo que la similitud de código no se usó como prueba de equivalencia.
