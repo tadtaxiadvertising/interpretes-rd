@@ -23,3 +23,23 @@ QA y revisiones pasaron 86/86, baja/historial 44/44, y menú/roster 10/10. La ev
 No fusionar a main ni desplegar durante incertidumbre de Auto Deploy. No rotar secretos sin mapa de consumidores, clave recuperable y plan de invalidación. No migrar roles/RLS en Supabase. No exportar datos reales ni restaurar en producción. No activar cron o webhooks.
 
 Mantener documentos de este directorio al final de cada ciclo material.
+
+## Actualización 2026-12-28
+
+HEAD local `8d55983c0631ce0b5becbab17017519a73d3617f`. Se conservó el worktree y el freeze. Commits del ciclo anterior `98428cb80`, `69ebc3d85`, `21a7c5e5a`. Commits nuevos `147ac15d5` para el servicio transaccional bulk probado en PostgreSQL y `8d55983c0` para retirar un JWT estático con claim `service_role` de `scripts/check_schema.py`. El script ahora solo acepta loopback y una clave provista por el entorno. No se usó el JWT, no se consultó la API remota y no se rotaron secretos.
+
+La integración bulk pasó en PostgreSQL descartable, cinco repeticiones de tres solicitudes concurrentes por repetición, además de retry, elegibilidad mutable entre operaciones, rollback y ownership candidate/interpreter. La suite focal de la ruta y publisher pasó 111/111. El worker conserva evidencia previa de lease/recovery PostgreSQL sobre código sin cambios. Falta el verificador de la imagen compilada porque su wrapper permite ejecución solo en GitHub-hosted CI.
+
+La build Next.js local y las tres builds Docker del SHA final pasaron. La API final habló con PostgreSQL synthetic y pasó `/health`, `/ready`, `/api/version`. El frontend final pasó `/api/health`, `/api/version`, `/login`. Playwright local de boundaries anónimos y VersionGuard pasó 4/4. Autenticación de proveedor real o aislado sigue bloqueada por ausencia de cuentas/proyectos de test. No usar credenciales de Supabase ni Auth.js de producción.
+
+`npm audit --audit-level=high` reportó cero vulnerabilidades en el lockfile raíz y en el lockfile API. SBOM CycloneDX de dependencias está en el directorio privado descrito en el paquete de revisión. El comando de Docker no ofrece `docker sbom` y no se cargó una herramienta de escaneo remota. Por ello la cobertura de CVE de paquetes OS y el SBOM integral de imagen son BLOCKED.
+
+La suite Vitest completa se interrumpió tras más de 15 minutos sin resumen, después de observar al menos 15 fallos en seis suites ajenas al diff de FFmpeg/exportación/navegación. Registrar como BLOCKED y aislar esas pruebas en el próximo ciclo. No trasladar la evidencia de un SHA previo al SHA actual salvo a rutas que permanecieron idénticas.
+
+Próximas acciones necesarias
+
+1. El propietario debe tratar el JWT histórico retirado como potencialmente comprometido y coordinar invalidación/rotación con un plan de continuidad. No reintroducirlo en repositorio, logs, bundles ni env de prueba.
+2. Ejecutar proveedor Auth.js y Supabase en infraestructura aislada con secretos sintéticos y completar #384 por handler, rol, ownership, revocación y procesos.
+3. Ejecutar el verificador exacto del worker en GitHub-hosted CI y aislar los seis grupos de fallos Vitest hasta obtener un resumen completo.
+4. Completar SBOM de imagen y análisis CVE local/offline que incluya paquetes base.
+5. Completar S21/S22/S23, Auto Deploy externo, backup/restore independiente, identidad productiva, staging aislado y autorización operativa. Mantener NO_GO. Sin push ni deploy.

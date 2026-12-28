@@ -53,6 +53,39 @@ Actualización posterior: QA y revisiones: fórmula decimal y trigger read-back;
 
 Siguiente tarea local: completar el inventario #384 de rutas API y Server Actions restantes con pruebas de credenciales mixtas/ownership donde corresponda. Los gates no productivos pendientes incluyen concurrencia PostgreSQL de asignación masiva y worker; el resto de los bloqueos de datos, política y runtime permanece abierto.
 
+## Certificación integral 2026-12-28
+
+Estado general: **NO_GO**. Worktree existente conservado. HEAD local `8d55983c0631ce0b5becbab17017519a73d3617f`, rama `codex/recovery-certification-20261227`, 13 commits adelante del candidato remoto preservado `aa572e049cdafb2c8df3a2babd8500926037b91d`. Sin push, merge ni despliegue.
+
+### Cambios y control de concurrencia
+
+Los tres commits nuevos del ciclo anterior son `98428cb80` para aislamiento PostgreSQL, `69ebc3d85` para precedencia de credenciales mixtas y `21a7c5e5a` para el inventario de auth/contabilidad. Después se añadieron `147ac15d5`, que extrae la publicación bulk real a `publishBulkRoleplayAssignments` y ordena los locks por ID, y `8d55983c0`, que elimina del árbol actual un JWT estático con claim `service_role` y hace que `scripts/check_schema.py` acepte únicamente loopback y una credencial provista por entorno. La revisión fue solo del archivo y los metadatos del token. No se ejecutó contra Supabase, no se leyó información de intérpretes y no se rotaron credenciales.
+
+La prueba `src/app/api/admin/roleplays/__tests__/bulk-postgres.integration.test.ts` llama al mismo servicio transaccional de la ruta y se ejecutó con PostgreSQL 16.16 sintético. Cinco cohortes probaron tres publicaciones concurrentes con conjuntos parcialmente superpuestos, retry repetido, cero sesiones y accesos duplicados, elegibilidad rechazada/rehabilitada, rollback inducido y aislamiento entre un ID candidato y otro intérprete con igual número. Resultado 1/1 suite PASS, con tres llamadas concurrentes por repetición. Las suites de ruta y publisher pasaron 111/111. La instancia fue `127.0.0.1:55439`, base aleatoria local, sin volumen persistente. Se eliminó el contenedor exacto y se confirmó que el puerto quedó cerrado.
+
+### Worker
+
+Se conserva la evidencia anterior de `verify-roleplay-audio-worker-lease-postgres.ts` contra PostgreSQL real en runner Node/Linux. El código del worker no cambió en estos commits. La imagen final compila FFmpeg y su prueba de build confirma el rechazo por variables ausentes. El verificador exacto de runtime de imagen está restringido deliberadamente a GitHub-hosted CI y no se ejecutó localmente. Crash/recovery de la imagen final sigue pendiente.
+
+### Autenticación y autorización #384
+
+La matriz estática previa permanece parcial. `api-auth.bearer-precedence.test.ts` conserva 7/7. Playwright local contra el frontend final pasó 4/4 entre VersionGuard y los límites anónimos de roleplay. Esto no ejercita login/logout autenticado. Auth.js y Supabase Auth E2E, recuperación de acceso, cuentas deshabilitadas, revocación, roles autenticados, ownership y flujos calendario/roleplay/Audio Studio/QA/Quick Log quedan **BLOCKED** porque no hay proveedores aislados con credenciales sintéticas disponibles. No se usaron proveedores productivos ni se introdujeron bypasses.
+
+### Finanzas
+
+Se reutiliza la evidencia previa de #634 y #643. La verificación staged de idempotencia, RLS, constraints y rollback pasó en PostgreSQL descartable. La conciliación de liquidación concurrente pasó contra PostgreSQL real con el fixture sintético. La clave durable de Quick Log y los escritores dependientes siguen sin activarse. `addManualCall` conserva la política vigente mientras falta decisión formal. No se tocaron bases reales ni registros liquidados.
+
+### Gates y límites observados
+
+- `npx prisma validate`, TypeScript general, `npm run typecheck:scripts`, lint y `npm run build` pasaron antes del cambio Python-only final. La imagen frontend final recompiló el candidato exacto y pasó type/lint Next, 55 páginas y comprobación del conjunto de Server Actions. Lint conserva siete warnings existentes.
+- `npm audit --audit-level=high` pasó con cero vulnerabilidades para el lockfile principal y el de API. Se generaron SBOM CycloneDX de dependencias en almacenamiento local privado. No cubren paquetes Alpine/Debian del sistema. No hay escáner offline de imágenes instalado.
+- La suite Vitest completa no produjo resumen después de más de 15 minutos y se interrumpió. Antes de detenerla reportó fallos en seis suites no modificadas de FFmpeg/exportación/navegación, con al menos 15 tests fallidos observados. No se marca el gate como PASS ni se atribuyen esos fallos a este cambio sin una reproducción aislada. La prueba bulk, suites focales y E2E local sí pasaron.
+- Los tres Dockerfiles se construyeron localmente para este SHA. API `/health`, `/ready` y `/api/version` pasaron con PostgreSQL sintético. Frontend `/api/health`, `/api/version` y `/login` pasaron. No se pudo correr el verificador exacto de imagen worker fuera de su gate GitHub-hosted.
+- El escaneo encontró un JWT estático con claim `service_role` en el archivo preexistente `scripts/check_schema.py`. El commit `8d55983c0` lo retiró del árbol. No se ha comprobado si sigue vigente. Tratarlo como potencialmente comprometido y requerir rotación coordinada del propietario. No se rotó durante este ciclo.
+- NO_GO continúa por secretos, Auto Deploy externo, identidad productiva de contenedores, escaneo runtime, respaldo/restauración independiente, S21/S22/S23, enforcement del ruleset y autorización operativa. No hay staging aislado ni smoke productivo.
+
+Bundles locales sanitizados y prueba independiente se registran en el handoff. No se publican paquetes ni sus contenidos.
+
 ## Continuación 2026-12-28
 
 Se retomó el worktree `codex/recovery-certification-20261227` desde `541dd5f86e62203f9dbd32ce22add2fe8767da18`, limpio. No se recreó ni publicó el worktree.
