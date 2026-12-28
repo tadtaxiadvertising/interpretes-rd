@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { stageStudioHandoff, peekStudioHandoff, clearStudioHandoff, stageLocalWavHandoff, peekLocalWavHandoff, peekStudioHandoffTopic, attachStudioRecoveryLease, claimStudioRecoveryLease, captureStudioRecoveryDiscard, captureStudioRecoveryClaim } from './assignment-handoff';
+import { stageStudioHandoff, peekStudioHandoff, clearStudioHandoff, stageLocalWavHandoff, peekLocalWavHandoff, peekStudioHandoffTopic, attachStudioRecoveryLease, claimStudioRecoveryLease, captureStudioRecoveryDiscard, captureStudioRecoveryClaim, captureStudioHandoffConsumption } from './assignment-handoff';
 const file = () => new File(['x'.repeat(22)], 'roleplay-studio.zip', { type: 'application/zip' });
 afterEach(() => { clearStudioHandoff(); vi.useRealTimers(); });
 describe('ephemeral Studio handoff', () => {
@@ -169,5 +169,68 @@ describe('ephemeral Studio handoff', () => {
     expect(peekStudioHandoff('temporary')).toBeNull();
     expect(() => stageStudioHandoff('invalid/token', file())).toThrow();
     expect(() => stageStudioHandoff('valid', new File(['x'], 'roleplay-studio.zip'))).toThrow();
+  });
+});
+
+describe('exact verified handoff consumption', () => {
+  it('checks token, package kind, File identity and file order before capturing', () => {
+    const manifest = new File(['{}'], 'manifest.json', { type: 'application/json' });
+    const segment = new File(['x'.repeat(48)], 'segment-01.wav', { type: 'audio/wav' });
+    const files = [manifest, segment];
+    stageLocalWavHandoff('exact-wav', files, { topic: 'medical', subtopic: 'pharmacy' });
+
+    expect(captureStudioHandoffConsumption('wrong-token', files, 'wav')).toBeNull();
+    expect(captureStudioHandoffConsumption('exact-wav', files, 'zip')).toBeNull();
+    expect(captureStudioHandoffConsumption('exact-wav', [...files].reverse(), 'wav')).toBeNull();
+    expect(captureStudioHandoffConsumption('exact-wav', [manifest, new File(['x'.repeat(48)], 'segment-01.wav', { type: 'audio/wav' })], 'wav')).toBeNull();
+
+    const consume = captureStudioHandoffConsumption('exact-wav', files, 'wav')!;
+    expect(consume()).toEqual({ lease: null, topic: { topic: 'medical', subtopic: 'pharmacy' } });
+    expect(consume()).toBeNull();
+    expect(peekLocalWavHandoff('exact-wav')).toBeNull();
+  });
+
+  it('does not consume a replacement package that reuses the same token', () => {
+    const original = file();
+    const replacement = file();
+    stageStudioHandoff('reused', original);
+    const consumeOld = captureStudioHandoffConsumption('reused', [original], 'zip')!;
+    clearStudioHandoff('reused');
+    stageStudioHandoff('reused', replacement);
+
+    expect(consumeOld()).toBeNull();
+    expect(peekStudioHandoff('reused')).toBe(replacement);
+    const consumeNew = captureStudioHandoffConsumption('reused', [replacement], 'zip')!;
+    expect(consumeNew()).toEqual({ lease: null, topic: null });
+  });
+
+  it('rejects changed editorial metadata and expiry during verification', () => {
+    vi.useFakeTimers();
+    const prepared = file();
+    stageStudioHandoff('topic', prepared, { topic: 'medical', subtopic: 'pharmacy' });
+    const staleTopic = captureStudioHandoffConsumption('topic', [prepared], 'zip')!;
+    stageStudioHandoff('topic', prepared, { topic: 'finance', subtopic: 'banking' });
+    expect(staleTopic()).toBeNull();
+    expect(peekStudioHandoffTopic('topic')).toEqual({ topic: 'finance', subtopic: 'banking' });
+
+    const consume = captureStudioHandoffConsumption('topic', [prepared], 'zip')!;
+    vi.setSystemTime(Date.now() + 300001);
+    expect(consume()).toBeNull();
+    expect(peekStudioHandoff('topic')).toBeNull();
+  });
+
+  it('transfers the exact recovery lease once without releasing it', () => {
+    const prepared = file();
+    const lease = { commit: vi.fn(() => ({ status: 'saved' as const })), release: vi.fn(async () => {}) };
+    stageStudioHandoff('protected', prepared, { topic: 'medical', subtopic: 'pharmacy' });
+    expect(attachStudioRecoveryLease('protected', lease)).toBe(true);
+    const consume = captureStudioHandoffConsumption('protected', [prepared], 'zip')!;
+    const staleDiscard = captureStudioRecoveryDiscard('protected')!;
+
+    expect(consume()).toEqual({ lease, topic: { topic: 'medical', subtopic: 'pharmacy' } });
+    expect(consume()).toBeNull();
+    expect(staleDiscard()).toBe(false);
+    window.dispatchEvent(new Event('pagehide'));
+    expect(lease.release).not.toHaveBeenCalled();
   });
 });
