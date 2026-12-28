@@ -55,7 +55,7 @@ Siguiente tarea local: completar el inventario #384 de rutas API y Server Action
 
 ## Certificación integral 2026-12-28
 
-Estado general: **NO_GO**. Worktree existente conservado. HEAD local `8d55983c0631ce0b5becbab17017519a73d3617f`, rama `codex/recovery-certification-20261227`, 13 commits adelante del candidato remoto preservado `aa572e049cdafb2c8df3a2babd8500926037b91d`. Sin push, merge ni despliegue.
+Estado general: **NO_GO**. Worktree existente conservado. SHA de código de aplicación certificado localmente `8d55983c0631ce0b5becbab17017519a73d3617f`. Rama `codex/recovery-certification-20261227`, por delante del candidato remoto preservado `aa572e049cdafb2c8df3a2babd8500926037b91d`. Los commits documentales posteriores solo ajustaron la evidencia de este mismo código. Sin push, merge ni despliegue.
 
 ### Cambios y control de concurrencia
 

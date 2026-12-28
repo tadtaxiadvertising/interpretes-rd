@@ -26,7 +26,7 @@ Mantener documentos de este directorio al final de cada ciclo material.
 
 ## Actualización 2026-12-28
 
-HEAD local `8d55983c0631ce0b5becbab17017519a73d3617f`. Se conservó el worktree y el freeze. Commits del ciclo anterior `98428cb80`, `69ebc3d85`, `21a7c5e5a`. Commits nuevos `147ac15d5` para el servicio transaccional bulk probado en PostgreSQL y `8d55983c0` para retirar un JWT estático con claim `service_role` de `scripts/check_schema.py`. El script ahora solo acepta loopback y una clave provista por el entorno. No se usó el JWT, no se consultó la API remota y no se rotaron secretos.
+SHA de código de aplicación certificado localmente `8d55983c0631ce0b5becbab17017519a73d3617f`. Los commits documentales posteriores no tocaron código de aplicación. Se conservó el worktree y el freeze. Commits del ciclo anterior `98428cb80`, `69ebc3d85`, `21a7c5e5a`. Commits nuevos `147ac15d5` para el servicio transaccional bulk probado en PostgreSQL y `8d55983c0` para retirar un JWT estático con claim `service_role` de `scripts/check_schema.py`. El script ahora solo acepta loopback y una clave provista por el entorno. No se usó el JWT, no se consultó la API remota y no se rotaron secretos.
 
 La integración bulk pasó en PostgreSQL descartable, cinco repeticiones de tres solicitudes concurrentes por repetición, además de retry, elegibilidad mutable entre operaciones, rollback y ownership candidate/interpreter. La suite focal de la ruta y publisher pasó 111/111. El worker conserva evidencia previa de lease/recovery PostgreSQL sobre código sin cambios. Falta el verificador de la imagen compilada porque su wrapper permite ejecución solo en GitHub-hosted CI.
 
