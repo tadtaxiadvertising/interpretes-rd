@@ -471,6 +471,54 @@ test.describe('complete isolated editor',()=>{
   }
 });
 
+test.describe('immersive workspace navigation in Chromium', () => {
+  for (const width of [390, 768, 1280]) {
+    test(`preserves edits, pauses audio and returns focus at ${width}px`, async ({ page }, testInfo) => {
+      const pageErrors: string[] = [];
+      page.on('pageerror', error => pageErrors.push(error.message));
+      await page.setViewportSize({ width, height: 900 });
+      await page.addInitScript(() => sessionStorage.setItem('studio-guided-view', 'full'));
+      await page.goto('/editor.html');
+      await page.locator('#studio-audio').setInputFiles({ name: 'synthetic.wav', mimeType: 'audio/wav', buffer: wav() });
+      const player = page.locator('audio').first();
+      await expect.poll(() => player.evaluate(el => (el as HTMLAudioElement).duration)).toBe(10);
+      await page.getByRole('button', { name: /Añadir fragmento/i }).click();
+      await page.getByLabel('Título').fill('Corte de prueba conservado');
+      await page.getByRole('button', { name: 'Modo enfoque', exact: true }).click();
+      await page.getByRole('group', { name: /Perfil de intervención / }).getByRole('button', { name: 'Cliente · EN' }).click();
+      await page.getByRole('button', { name: 'Confirmar y avanzar' }).click();
+      await page.getByRole('button', { name: 'Abrir escritorio de edición' }).focus();
+      await page.keyboard.press('Enter');
+
+      const header = page.getByRole('group', { name: 'Etapas del escritorio' });
+      await expect(header.getByRole('button', { name: 'Salir del escritorio' })).toBeFocused();
+      await page.screenshot({ path: testInfo.outputPath(`workspace-edit-${width}.png`), fullPage: true });
+      await page.keyboard.press('Shift+Tab');
+      await expect(header.getByRole('button', { name: 'Finalizar y exportar' })).toBeFocused();
+      await page.keyboard.press('Shift+Tab');
+      await expect(header.getByRole('button', { name: 'Editar proyecto' })).toBeFocused();
+      await page.keyboard.press('Tab');
+      await expect(header.getByRole('button', { name: 'Finalizar y exportar' })).toBeFocused();
+      await player.evaluate(async el => { const audio = el as HTMLAudioElement; audio.muted = true; await audio.play(); });
+      await expect.poll(() => player.evaluate(el => !(el as HTMLAudioElement).paused)).toBe(true);
+      await page.keyboard.press('Enter');
+      await expect(page.getByRole('heading', { name: 'Preparar paquete del roleplay' })).toBeVisible();
+      await expect.poll(() => player.evaluate(el => (el as HTMLAudioElement).paused)).toBe(true);
+      await expect(player).toBeAttached();
+      await page.screenshot({ path: testInfo.outputPath(`workspace-finish-${width}.png`), fullPage: true });
+
+      await page.getByRole('button', { name: 'Editar proyecto' }).click();
+      await expect(page.getByLabel('Título')).toHaveValue('Corte de prueba conservado');
+      await page.getByRole('button', { name: 'Salir del escritorio' }).click();
+      await expect(page.getByRole('button', { name: 'Abrir escritorio de edición' })).toBeFocused();
+      await expect(page.getByLabel('Título')).toHaveValue('Corte de prueba conservado');
+      await expect(page.getByRole('status', { name: 'Confirmaciones editoriales' })).toContainText('1/1');
+      expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+      expect(pageErrors).toEqual([]);
+    });
+  }
+});
+
 test.describe('guided default editor',()=>{
   for(const width of [390,1280]){
     test('opens guided by default and prepares a reviewed package at '+width+'px',async({page,context})=>{

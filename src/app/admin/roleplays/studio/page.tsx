@@ -2987,6 +2987,7 @@ export default function RoleplayStudioPage() {
     revealGuidedStage('finish');
     stopPreview();
     stopPairPreview();
+    pauseEditorialAudio();
     setWorkspaceTab('finish');
     setFinalizationFocusRequested(true);
   };
@@ -3025,10 +3026,29 @@ export default function RoleplayStudioPage() {
 
   // One visible lock for all guided navigation entry points. The existing
   // recovery guard also covers provider imports and waiting media metadata.
-  const guidedNavigationBlocked = recoveryBlocked || recoveryVerifying;
+  const guidedNavigationBlocked = recoveryBlocked || recoveryVerifying || waitingCombinedMetadata ||
+    happyScribeImporting || happyScribeMediaImporting || busy || draftBusy || analyzingSilences;
   const guidedBlockedReason = recoveryVerifying ? 'Verificando el respaldo local. Espera a que termine para cambiar de etapa.' :
     waitingCombinedMetadata || happyScribeImporting || happyScribeMediaImporting ? 'Importación en curso. Espera a que termine para cambiar de etapa.' :
     busy || draftBusy || analyzingSilences ? 'Operación en curso. Espera a que termine para cambiar de etapa.' : undefined;
+  const changeWorkspaceStage = (stage: 'edit' | 'finish') => {
+    if (guidedNavigationBlocked) return;
+    if (stage === 'finish') {
+      openFinalization();
+      return;
+    }
+    stopPreview();
+    stopPairPreview();
+    pauseEditorialAudio();
+    setWorkspaceTab('edit');
+  };
+  const exitWorkspace = () => {
+    if (guidedNavigationBlocked) return;
+    stopPreview();
+    stopPairPreview();
+    pauseEditorialAudio();
+    setImmersiveMode(false);
+  };
   const studioSteps = [
     { id: 'studio-source', title: '1. Grabación', detail: sourceReady ? 'Grabación lista' : 'Selecciona audio o video', available: true, done: sourceReady },
     { id: reviewCues.length ? 'studio-transcript-review' : 'studio-subtitles', title: '2. Transcripción', detail: reviewCues.length ? 'Turnos para seleccionar' : segments.length ? 'Opcional · continúa con los cortes existentes' : 'Importa subtítulos o usa cortes manuales', available: sourceReady, done: false, optional: true },
@@ -3937,11 +3957,8 @@ export default function RoleplayStudioPage() {
       {audio && duration > 0 && (
         <section id="studio-turns" tabIndex={-1} hidden={!workspaceActive && !guidedEditing && !guidedFinishing} className={`min-w-0 scroll-mt-6 rounded-2xl border border-[var(--border)] bg-[var(--theme-panel)] p-3 sm:p-4 ${workspaceActive ? 'space-y-2 lg:flex lg:h-[calc(100dvh-9rem)] lg:min-h-0 lg:flex-col lg:overflow-y-auto' : 'space-y-3'}`}>
           {workspaceActive && (
-            <StudioWorkspaceHeader stage={workspaceTab} onStageChange={stage => {
-              if (stage === 'finish') openFinalization();
-              else setWorkspaceTab('edit');
-            }}
-              onExit={() => setImmersiveMode(false)} exitRef={workspaceExit}/>
+            <StudioWorkspaceHeader stage={workspaceTab} onStageChange={changeWorkspaceStage}
+              onExit={exitWorkspace} exitRef={workspaceExit} navigationDisabled={guidedNavigationBlocked}/>
           )}
           {!workspaceActive && activeGuideStage === null && (
             <nav aria-label="Accesos rápidos del editor" className="flex flex-wrap gap-2">

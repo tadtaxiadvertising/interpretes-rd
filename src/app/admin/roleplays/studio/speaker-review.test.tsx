@@ -950,9 +950,13 @@ describe('Roleplay Studio waveforms and bilingual speaker editing', () => {
     expect(screen.getByRole('heading', { name: 'Audio Studio' })).toBeTruthy();
     expect(player.closest('[hidden]')).not.toBeNull();
     expect(player.isConnected).toBe(true);
-    expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Cerrar sin guardar' }));
+    expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Salir del escritorio' }));
     chooseProfile('doctor');
+    fireEvent.click(screen.getByRole('button', { name: 'Confirmar y avanzar' }));
+    const confirmedCounts = screen.getByText(/Confirmadas/).parentElement;
+    expect(confirmedCounts?.textContent).toContain('1');
     fireEvent.click(screen.getByRole('button', { name: 'Finalizar y exportar' }));
+    expect(player.pause).toHaveBeenCalled();
     expect(screen.getByRole('heading', { name: 'Preparar paquete del roleplay' })).toBeTruthy();
     expect(screen.queryByRole('navigation', { name: 'Navegador de intervenciones' })).toBeNull();
     expect(screen.queryByRole('searchbox', { name: 'Buscar intervenciones' })).toBeNull();
@@ -966,8 +970,9 @@ describe('Roleplay Studio waveforms and bilingual speaker editing', () => {
     expect(screen.getByRole('button', { name: /Añadir fragmento/i })).toBeTruthy();
     expect(metadata(profileGroup()).role).toBe('doctor');
     expect(metadata(profileGroup()).language).toBe('en');
+    expect(screen.getByText(/Confirmadas/).parentElement?.textContent).toContain('1');
     expect(player.isConnected).toBe(true);
-    fireEvent.click(screen.getByRole('button', { name: 'Cerrar sin guardar' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Salir del escritorio' }));
     expect(player.closest('[hidden]')).toBeNull();
     expect(screen.queryByRole('heading', { name: 'Audio Studio' })).toBeNull();
     expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Abrir escritorio de edición' }));
