@@ -52,3 +52,48 @@ Actualización posterior: #634 se revisó con sus tres caminos. `endCall` y Quic
 Actualización posterior: QA y revisiones: fórmula decimal y trigger read-back; PATCH/DELETE con row lock y protección de QA de roleplay; cola por ProductionLog y cursor. Seis suites pasaron 86/86. Acceso/historial pasó 44/44. Menú/roster pasó 10/10 y no se encontró defecto reproducible. Ninguna de estas pruebas certifica integración autenticada de producción.
 
 Siguiente tarea local: completar el inventario #384 de rutas API y Server Actions restantes con pruebas de credenciales mixtas/ownership donde corresponda. Los gates no productivos pendientes incluyen concurrencia PostgreSQL de asignación masiva y worker; el resto de los bloqueos de datos, política y runtime permanece abierto.
+
+## Continuación 2026-12-28
+
+Se retomó el worktree `codex/recovery-certification-20261227` desde `541dd5f86e62203f9dbd32ce22add2fe8767da18`, limpio. No se recreó ni publicó el worktree.
+
+### Administración de ramas
+
+El supervisor confirmó `main` en `b806cbd91912e715eb9b7d0f2cd694847e0c9fac` y ruleset `30569680 — Interpretes RD - Main protection`, con revisión, checks estrictos y protecciones. Esta es evidencia de configuración, no de enforcement efectivo. El HEAD local sigue sin aparecer en GitHub con 422 y no se considera defecto. No se fusionó main ni se hizo push.
+
+### Autorización e identidad
+
+Se enumeraron 67 Route Handlers y 50 módulos de Server Actions. Se añadieron las pruebas de precedencia para Bearer expirado junto a cookie admin y candidato Bearer junto a cookie admin. `src/lib/api-auth.bearer-precedence.test.ts` pasó 7/7. La matriz de familias, credenciales, rol, ownership, cache y huecos está en `AUTH-IDENTITY-CERTIFICATION-2026-12-28.md`.
+
+Commits nuevos de esta continuación, `98428cb80` para harness PostgreSQL y verificación de concurrencia, `69ebc3d85` para credenciales mixtas y el commit actual de documentación. Se recrearon sólo estos commits inéditos con identidad Git genérica para evitar correo personal en el respaldo local. Los commits previos preservados no se modificaron. No se publicó ninguno.
+
+Hallazgos que mantienen #384 y #679 abiertas:
+
+- `RbacUser` no tiene estado canónico de desactivación. No se agregaron campos ni migraciones.
+- `DELETE /api/v1/users/:id` realiza borrado físico y la relación de titular de `VaultAccount` usa `onDelete: Cascade`. No se invocó.
+- La baja existente por Server Action coordina Supabase Auth y `UserProfile` en pasos separados, con un posible resultado parcial. No se invocó.
+- La matriz exhaustiva por handler y exportación, las pruebas de ownership en cada dominio y la auditoría completa de Cache-Control/Vary siguen pendientes.
+
+### PostgreSQL y verificaciones ejecutadas
+
+Se creó un contenedor temporal de PostgreSQL 16.16 desde la imagen digest-pinned, con sufijo de ejecución, sin volumen persistente y puerto publicado sólo a `127.0.0.1:55435`. El servicio desconocido del puerto anterior no se tocó. El contenedor se validó por ID, etiqueta, base y puerto antes de usarlo.
+
+Se extendió el guard de `scripts/roleplay-creation-ci-target.mjs` para aceptar puerto alternativo explícito y una base con formato local aleatorio. Se mantienen loopback estricto, usuario, base autorizada, query allowlist y rechazo de destinos/overrides. Los procesos hijos del verificador de leases propagan el target aislado.
+
+- `node --test scripts/ci/verify-staged-idempotency.test.mjs` pasó 11/11.
+- `verify-roleplay-creation-ledger-postgres.ts` pasó con base aleatoria, real Prisma y replays/rollback.
+- `verify-roleplay-audio-worker-lease-postgres.ts` pasó en runner Linux aislado con PostgreSQL real. Se verificaron FFmpeg sintético, pérdida de ACK, backoff, fencing, sweeps concurrentes, outbox, notificaciones y recuperación SIGTERM/SIGKILL.
+- `verify-call-submission-idempotency-migration.ts` pasó en PostgreSQL real tras `prisma db push` exclusivamente a la base aleatoria. Probó catalog roundtrip, ownership, RLS, constraints y rollback. Los DDL siguen staged y los writers productivos no cambiaron.
+- Se añadió `verify-reconcile-settlement-race-postgres.ts` y se conectó al workflow aislado. En la base aleatoria se mantuvo una fila bloqueada, la reconciliación llegó al UPDATE bajo aislamiento serializable y una transacción concurrente la liquidó. PostgreSQL rechazó la escritura stale con conflicto serializable. La fila persistió `isSettled=true` y `verifiedMinutes=7`. El fixture sintético se limpió.
+- El primer intento con `prisma db push` incluyó parámetros de URI que Prisma 7 interpretó mal. Se repitió sin query, en el mismo contenedor verificado, y completó. Ninguna instancia externa fue usada.
+- El build local pasó 55 páginas con autenticación fail-closed por ausencia de AUTH_SECRET. `npm run lint` pasó con 7 warnings preexistentes. `npm run typecheck:scripts` pasó. Cinco suites relacionadas pasaron 109/109, incluida la suite de precedencia 7/7. El suite Node staged pasó 11/11.
+
+El verificador exacto de imagen compilada `scripts/ci/verify-worker-runtime-isolated.mjs` y su workflow aún no se ejecutaron. El lease PostgreSQL real es evidencia fuerte de lógica y señales, pero no sustituye el worker de imagen final. La suite real de concurrencia de asignación bulk también sigue pendiente.
+
+### #634, política contable y #643
+
+El guard para el verificador de llamada staged ahora se reutiliza en lugar de entregar un URI crudo a `pg`. El estado de despliegue sigue sin migración productiva ni writers activados. La propuesta para `addManualCall` está en `ADD-MANUAL-CALL-ACCOUNTING-POLICY-2026-12-28.md`. Se preserva su comportamiento hasta decisión contable. La evidencia previa de #643 sigue siendo 29/29 y la reconciliación concurrente con Postgres real no se ejecutó en esta continuación.
+
+### Gates
+
+Estado NO_GO. S21, S22, S23, rotación real, Auto Deploy externo, identidad de imágenes en ejecución, escaneo runtime, backup/restauración y enforcement efectivo del ruleset permanecen bloqueados. No hay deploy ni smoke test productivo. Sigue pendiente preparar y verificar un bundle Git local después de cerrar los commits de esta continuación.
