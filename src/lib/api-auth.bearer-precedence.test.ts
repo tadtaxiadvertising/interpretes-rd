@@ -84,6 +84,23 @@ describe('API Authorization credential precedence', () => {
     expect(m.interpreter).not.toHaveBeenCalled();
   });
 
+  it('fails closed when verified Bearer identity resolution throws before business queries', async () => {
+    m.getUser.mockResolvedValueOnce({
+      data: { user: { id: 'auth-interpreter', email: 'interpreter@example.test' } },
+      error: null,
+    });
+    m.profile.mockRejectedValueOnce(new Error('synthetic identity lookup failure'));
+
+    const result = await guardApiAuth(request('Bearer valid-token'), 'admin');
+
+    expect(result?.status).toBe(401);
+    expect(await result?.json()).toMatchObject({ success: false, code: 'UNAUTHORIZED' });
+    expect(m.getCurrentActor).not.toHaveBeenCalled();
+    expect(m.profile).toHaveBeenCalledOnce();
+    expect(m.candidate).not.toHaveBeenCalled();
+    expect(m.interpreter).not.toHaveBeenCalled();
+  });
+
   it('rejects a malformed explicit Authorization header without cookie fallback', async () => {
     expect(await resolveApiActor(request('Basic not-a-bearer-token'))).toBeNull();
     expect(m.getUser).not.toHaveBeenCalled();
