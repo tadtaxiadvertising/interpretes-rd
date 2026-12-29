@@ -80,7 +80,7 @@ export function verifyStagedStudioSource(db:Pick<Pool,'query'>,storage:Storage,p
 // Server-side factory only. Never return this client or a signed URL to the browser.
 export function createStudioSourceStorage(signal?:AbortSignal,env:Env=process.env){
   const projectUrl=env.NEXT_PUBLIC_SUPABASE_URL||env.SUPABASE_URL;
-  const key=env.SUPABASE_SERVICE_ROLE_KEY;
+  const key=env.SUPABASE_SECRET_KEY||env.SUPABASE_SERVICE_ROLE_KEY;
   if(!projectUrl||!key)throw new TranscriptionError('studio_source_unavailable');
   const storage=createClient(projectUrl,key,{auth:{persistSession:false,autoRefreshToken:false},global:{fetch:(input,init)=>{
     const signals=[AbortSignal.timeout(30_000)];if(signal)signals.push(signal);if(init?.signal)signals.push(init.signal);

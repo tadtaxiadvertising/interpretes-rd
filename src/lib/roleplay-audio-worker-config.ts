@@ -1,10 +1,9 @@
 export const REQUIRED_WORKER_ENV_VARS = [
   'DATABASE_URL',
   'NEXT_PUBLIC_SUPABASE_URL',
-  'SUPABASE_SERVICE_ROLE_KEY',
 ] as const;
 
-export type RequiredWorkerEnvVar = (typeof REQUIRED_WORKER_ENV_VARS)[number];
+export type RequiredWorkerEnvVar = (typeof REQUIRED_WORKER_ENV_VARS)[number] | 'SUPABASE_SERVICE_ROLE_KEY';
 
 /**
  * Fail fast when the worker cannot possibly process jobs. Without this check a
@@ -14,5 +13,9 @@ export type RequiredWorkerEnvVar = (typeof REQUIRED_WORKER_ENV_VARS)[number];
 export function findMissingWorkerEnvVars(
   env: Record<string, string | undefined> = process.env,
 ): RequiredWorkerEnvVar[] {
-  return REQUIRED_WORKER_ENV_VARS.filter((name) => !env[name]?.trim());
+  const missing = REQUIRED_WORKER_ENV_VARS.filter((name) => !env[name]?.trim());
+  if (!env.SUPABASE_SECRET_KEY?.trim() && !env.SUPABASE_SERVICE_ROLE_KEY?.trim()) {
+    return [...missing, 'SUPABASE_SERVICE_ROLE_KEY'];
+  }
+  return missing;
 }

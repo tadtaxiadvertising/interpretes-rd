@@ -29,4 +29,14 @@ describe('findMissingWorkerEnvVars', () => {
       }),
     ).toEqual([]);
   });
+
+  it('accepts the current Supabase secret-key environment name', () => {
+    expect(
+      findMissingWorkerEnvVars({
+        DATABASE_URL: 'postgresql://user:pass@host:6543/postgres',
+        NEXT_PUBLIC_SUPABASE_URL: 'https://project.supabase.co',
+        SUPABASE_SECRET_KEY: 'sb_secret_synthetic_only',
+      }),
+    ).toEqual([]);
+  });
 });

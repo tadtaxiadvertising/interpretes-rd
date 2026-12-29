@@ -32,7 +32,8 @@ describe('experimental scoped Storage transport',()=>{
     expect(f.request).toHaveBeenCalledOnce();
     const [url,init]=f.request.mock.calls[0];
     expect(url).toBe(origin+'/storage/v1/object/roleplay-audio-private/'+f.path);
-    expect(init).toMatchObject({method:'POST',redirect:'error',cache:'no-store',headers:{'x-upsert':'false',apikey:f.config.serviceRoleKey,Authorization:'Bearer '+f.config.serviceRoleKey}});
+    expect(init).toMatchObject({method:'POST',redirect:'error',cache:'no-store',headers:{'x-upsert':'false',apikey:f.config.serviceRoleKey}});
+    expect((init as RequestInit).headers).not.toHaveProperty('Authorization');
     expect(init?.signal).toBeInstanceOf(AbortSignal);
     const form=init?.body as FormData;
     expect(form.get('cacheControl')).toBe('0');

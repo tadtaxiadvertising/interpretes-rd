@@ -24,7 +24,7 @@ async function main() {
   const apply = args[0] === '--apply';
   const direct = normalizeDirectDatabaseUrl(process.env.DIRECT_URL);
   const url = process.env.NEXT_PUBLIC_SUPABASE_URL || process.env.SUPABASE_URL;
-  const key = process.env.SUPABASE_SERVICE_ROLE_KEY;
+  const key = process.env.SUPABASE_SECRET_KEY || process.env.SUPABASE_SERVICE_ROLE_KEY;
   if (!url || !key || !matchesHostedOpeningProject(url, direct)) throw new Error('Storage and database project mismatch.');
   const caPem = readFileSync(join(process.cwd(), 'certs', 'prod-ca-2021.crt'), 'utf8');
   const config = createDatabasePoolConfig(direct, caPem);

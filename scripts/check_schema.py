@@ -33,7 +33,7 @@ def local_rest_url(raw_url: str) -> str:
 
 def main() -> int:
     raw_url = os.environ.get("SCHEMA_CHECK_URL", "")
-    token = os.environ.get("SUPABASE_SERVICE_ROLE_KEY", "")
+    token = os.environ.get("SUPABASE_SECRET_KEY") or os.environ.get("SUPABASE_SERVICE_ROLE_KEY", "")
     if not raw_url or not token:
         print("SCHEMA_CHECK_URL and SUPABASE_SERVICE_ROLE_KEY are required", file=sys.stderr)
         return 2
@@ -45,7 +45,6 @@ def main() -> int:
 
     request = urllib.request.Request(url, headers={
         "apikey": token,
-        "Authorization": f"Bearer {token}",
         "Prefer": "count=exact",
     })
     try:

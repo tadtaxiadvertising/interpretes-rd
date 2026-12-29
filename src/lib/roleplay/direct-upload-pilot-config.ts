@@ -31,7 +31,7 @@ export function readDirectUploadPilotConfig(env: Environment) {
     { label: 'NEXT_PUBLIC_SUPABASE_URL', present: present(env.NEXT_PUBLIC_SUPABASE_URL) },
     { label: 'NEXT_PUBLIC_SUPABASE_ANON_KEY', present: present(env.NEXT_PUBLIC_SUPABASE_ANON_KEY) },
     { label: 'URL de Storage del servidor (NEXT_PUBLIC_SUPABASE_URL o SUPABASE_URL)', present: present(env.NEXT_PUBLIC_SUPABASE_URL || env.SUPABASE_URL) },
-    { label: 'SUPABASE_SERVICE_ROLE_KEY', present: present(env.SUPABASE_SERVICE_ROLE_KEY) },
+    { label: 'SUPABASE_SERVER_SECRET_KEY', present: present(env.SUPABASE_SECRET_KEY || env.SUPABASE_SERVICE_ROLE_KEY) },
     { label: 'FRONTEND_ORIGIN', present: present(env.FRONTEND_ORIGIN) },
   ];
   const directStagesConfigured = DIRECT_UPLOAD_FORM_FLAGS.every(flag => env[flag] === 'true');
