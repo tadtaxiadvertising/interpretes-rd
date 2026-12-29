@@ -2,7 +2,8 @@
 # Build TypeScript once; the final image contains only production dependencies.
 # GitHub Actions validates this same image; no production audio is used in CI.
 FROM node:22-alpine AS builder
-RUN apk add --no-cache ca-certificates openssl
+RUN apk add --no-cache ca-certificates openssl && \
+    apk upgrade --no-cache busybox busybox-binsh ssl_client
 WORKDIR /app
 
 COPY package.json package-lock.json ./
@@ -43,7 +44,8 @@ COPY scripts/ci/worker-build-identity.mjs ./dist/worker-build-identity.mjs
 RUN node --input-type=module -e "import {writeFileSync,readFileSync} from 'node:fs'; import {createHash} from 'node:crypto'; const raw=process.env.GIT_SHA||''; const buildId=raw.length===40&&!/[^a-fA-F0-9]/.test(raw)?raw.toLowerCase():null; const bundleSha256=createHash('sha256').update(readFileSync('dist/roleplay-audio-worker.mjs')).digest('hex'); writeFileSync('dist/build-revision.json',JSON.stringify({buildId,bundleSha256}));"
 
 FROM node:22-alpine AS runner
-RUN apk add --no-cache ca-certificates openssl
+RUN apk add --no-cache ca-certificates openssl && \
+    apk upgrade --no-cache busybox busybox-binsh ssl_client
 WORKDIR /app
 
 # Use npm's frozen production dependency graph, rather than copying all
