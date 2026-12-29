@@ -32,4 +32,15 @@ describe('production runtime images', () => {
     const runner = dockerfile.split('FROM node:22-alpine AS runner')[1];
     expect(runner).toContain('apk upgrade --no-cache busybox busybox-binsh ssl_client');
   });
+
+  it('upgrades patched Alpine BusyBox packages in each frontend build stage', () => {
+    const stages = [...dockerfiles.frontend.matchAll(/^FROM\s+.+?\s+AS\s+(\w+)\s*$/gm)];
+    for (const stageName of ['deps', 'builder']) {
+      const stage = stages.findIndex((match) => match[1] === stageName);
+      expect(stage, `${stageName} stage exists`).toBeGreaterThanOrEqual(0);
+      const start = stages[stage]?.index ?? 0;
+      const end = stages[stage + 1]?.index ?? dockerfiles.frontend.length;
+      expect(dockerfiles.frontend.slice(start, end)).toContain('apk upgrade --no-cache busybox busybox-binsh ssl_client');
+    }
+  });
 });

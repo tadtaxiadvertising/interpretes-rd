@@ -4,7 +4,8 @@
 # ============================================================
 
 FROM node:22-alpine AS deps
-RUN apk add --no-cache libc6-compat openssl
+RUN apk add --no-cache libc6-compat openssl && \
+    apk upgrade --no-cache busybox busybox-binsh ssl_client
 RUN npm install --global npm@12.2.3
 WORKDIR /app
 
@@ -16,7 +17,8 @@ COPY prisma ./prisma/
 RUN npm ci --legacy-peer-deps
 
 FROM node:22-alpine AS builder
-RUN apk add --no-cache openssl
+RUN apk add --no-cache openssl && \
+    apk upgrade --no-cache busybox busybox-binsh ssl_client
 WORKDIR /app
 
 COPY --from=deps /app/node_modules ./node_modules
