@@ -50,3 +50,22 @@ Actualizada: 2026-12-28 UTC.
 | Retirada del JWT estático en diagnóstico | `8d55983c0` | PASS, estático/local | Se comprobó que la búsqueda de patrones conocidos no encuentra JWT/private keys en el árbol actual y que `check_schema.py` rechaza host externo y acepta solo URL loopback. El token histórico no se usó ni se validó contra proveedor. Debe tratarse como potencialmente comprometido y rotarse mediante coordinación del propietario. |
 
 Versiones de la sesión: Node `v22.20.0`, npm `11.14.1`, Playwright `1.64.1`, Vitest `5.1.0`, Next.js `15.5.29`, Prisma `7.10.1`. Commits de aplicación locales independientes: `c86eb9f26`, `13ae40b28`, `35bd67c85`. `git diff --check` pasó antes de commits. Los documentos de continuidad todavía se actualizan después del último build, por lo que los gates de aplicación corresponden al SHA `35bd67c85`; no hubo cambios de aplicación posteriores.
+
+## Actualización 2026-12-28 — certificación final local
+
+El código de aplicación quedó fijado en `fdd5c5b1f4da26ecd79b65ed15012c4a89b16bea`, rama aislada `codex/recovery-certification-20261227`. No hubo push, merge, publicación ni despliegue. Los artefactos privados permanecen bajo `C:\Users\Arismendy\.codex\worktrees\interpretes-rd-image-final-20261228` y el informe del incidente de credenciales bajo `C:\Users\Arismendy\.codex\worktrees\interpretes-rd-secret-scan-20261228`.
+
+| Gate | Resultado | Evidencia |
+|---|---|---|
+| Seis suites Vitest que fallaban | PASS, 39/39 | La reproducción aislada atribuyó fallas FFmpeg/export a `ffmpeg-static` sin `ffmpeg.exe` en la instalación local; `npm rebuild ffmpeg-static` reparó solo `node_modules`, sin cambios de manifiesto. Dos pruebas de audio grupal fallaban por fixture no verificado y pasaron en el rerun. Las seis suites pasaron serialmente. |
+| Suite Vitest completa | PASS, 640 archivos y 6,164 pruebas | 8 archivos y 24 pruebas omitidas por guards existentes. JSON y log privados en `interpretes-rd-vitest-final2-20261228`. |
+| Lint | PASS con 7 warnings | Cero errores. Warnings existentes de hooks/accesibilidad, no introducidos en este cambio. |
+| Build Next.js | PASS | SHA de código `fdd5c5b1…`, Next 15.5.29 y Prisma 7.10.1. |
+| Imágenes Docker locales | PASS build y smoke frontend/API | IDs y datos completos en `FINAL-IMAGE-CERTIFICATION.md`. Imagen frontend 508,203,901 B, API 787,519,524 B, worker 2,375,570,668 B. Sin npm/npx en runtimes. API `/health`, `/ready`, `/api/version` pasaron con PostgreSQL sintético. Frontend `/login`, `/api/health`, `/api/version` pasaron. |
+| SBOM y CVE de imágenes | BLOCKED para release | Trivy reportó cero hallazgos en frontend/API y 231 en worker, incluidos 1 crítico y 11 altos. No hay versiones corregidas publicadas en el índice usado para esos hallazgos. Inventario completo privado. |
+| Escaneo de secretos | Parcial, bloqueo de release | Historial Git, worktree, contexto limpio e imágenes finales escaneados. No hubo coincidencia de regla JWT en contexto limpio ni runtime final. Persisten candidatos heurísticos genéricos que requieren revisión. El escaneo completo del `/app` del builder frontend se detuvo por duración; `.next` frontend, `src`/`dist` API-worker y los runtimes sí se cubrieron. El informe de incidente es privado. No se validó ni rotó ninguna credencial. |
+| Worker runtime aislado | BLOCKED | El verificador final exige el runner GitHub-hosted con sus guardas exactas. No se intentó eludirlas. |
+| Auth #384 y E2E con proveedor | PARTIAL/BLOCKED | Las pruebas de middleware y handlers existentes pasan, pero faltan matriz exhaustiva por endpoint/acción y E2E con proveedores/cuentas aislados. No se usaron credenciales productivas. |
+| #634, #643 y #679 | Parcial, sin cambios financieros | Pruebas mock y verificaciones sintéticas no sustituyen idempotencia durable en producción, decisión contable de `addManualCall`, reconciliación real ni política coordinada de desactivación. No hubo escrituras financieras ni DDL productivo. |
+
+Mantener `NO_GO`. Los bloqueos principales son CVE crítico/alto del worker, potencial exposición histórica que requiere coordinación de rotación, huecos de auth/proveedor y worker runtime CI. No habilitar deploys, migraciones ni rotaciones desde este checkpoint.

@@ -35,3 +35,11 @@ Estos SBOMs cubren dependencias npm. No enumeran Alpine/Debian del sistema opera
 - No se verificó autenticación real, proveedor Supabase, comunicación funcional completa entre frontend/API/worker, ni persistencia de la aplicación completa. No se usaron credenciales productivas.
 
 El tamaño observado del worker es elevado, unos 2.38 GB. No se midió el pico de CPU/RAM del BuildKit con granularidad suficiente para certificar presupuesto de host. Los builds se hicieron en Docker Desktop local con límite visible de memoria de 11.63 GiB, nunca en el VPS productivo.
+
+## Recertificación local posterior — 2026-12-28
+
+La certificación histórica anterior se conserva como registro de lo que se sabía entonces. Se reconstruyeron las tres imágenes desde el archivo Git limpio del SHA de aplicación `fdd5c5b1f4da26ecd79b65ed15012c4a89b16bea`. IDs, versiones, hashes CycloneDX, smoke y limitaciones de escaneo constan en el informe privado `C:\Users\Arismendy\.codex\worktrees\interpretes-rd-image-final-20261228\FINAL-IMAGE-CERTIFICATION.md`.
+
+Trivy con base de vulnerabilidades actualizada el 2026-12-28 reportó 0 CVE en frontend, 0 en API y 231 en worker (1 crítico, 11 altos, 110 medios, 97 bajos y 12 desconocidos). Los findings del worker carecen de versión corregida en el índice descargado. Resultado de release `NO_GO`.
+
+Gitleaks cubrió historial Git, worktree, contexto limpio, runtimes finales y artefactos de builder indicados en el informe privado. El escaneo total del `/app` del builder frontend se interrumpió por tiempo. No se afirma certificación integral de ese árbol ni del cache opaque de BuildKit. La revisión no validó la credencial histórica ni ejecutó rotación. Mantener el informe de incidente, inventarios y SBOM fuera del repositorio.

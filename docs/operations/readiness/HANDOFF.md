@@ -43,3 +43,13 @@ Próximas acciones necesarias
 3. Ejecutar el verificador exacto del worker en GitHub-hosted CI y aislar los seis grupos de fallos Vitest hasta obtener un resumen completo.
 4. Completar SBOM de imagen y análisis CVE local/offline que incluya paquetes base.
 5. Completar S21/S22/S23, Auto Deploy externo, backup/restore independiente, identidad productiva, staging aislado y autorización operativa. Mantener NO_GO. Sin push ni deploy.
+
+## Checkpoint 2026-12-28 — NO_GO
+
+Rama aislada `codex/recovery-certification-20261227`. Código de aplicación probado y usado para las imágenes: `fdd5c5b1f4da26ecd79b65ed15012c4a89b16bea`. Suite completa Vitest PASS (640 archivos, 6,164 pruebas; 8 archivos/24 pruebas omitidas por guards existentes), lint PASS con 7 warnings, build PASS. Las seis suites que fallaban aisladamente pasaron 39/39 después de reparar la instalación local de `ffmpeg-static`; no hubo cambio de lockfile.
+
+Se construyeron y probaron localmente las imágenes frontend/API/worker. Los IDs, SBOM, escaneo CVE, hallazgos Gitleaks y límites están en el informe privado `C:\Users\Arismendy\.codex\worktrees\interpretes-rd-image-final-20261228\FINAL-IMAGE-CERTIFICATION.md`. Bloqueador concreto: worker conserva 1 CVE crítico y 11 altos según Trivy, además de los hallazgos de severidad menor. El verificador de runtime exacto del worker sigue limitado a CI GitHub-hosted.
+
+El escaneo del historial encontró candidatos de credenciales; el informe privado y la secuencia de rotación están en `C:\Users\Arismendy\.codex\worktrees\interpretes-rd-secret-scan-20261228\incident-report-private.md`. Ninguna credencial se validó o rotó. No se imprimen valores en documentación del repositorio. Auth #384 permanece parcial y falta E2E de proveedores aislados. #634/#643/#679 no habilitan escrituras financieras ni decisiones de política.
+
+No push, merge, publicación, deploy, DDL, escrituras de datos productivos ni rotación. No rehabilitar workflows congelados. No marcar `READY_FOR_CONTROLLED_RELEASE` mientras persistan los bloqueos anteriores.
