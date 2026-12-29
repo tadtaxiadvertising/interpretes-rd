@@ -8,6 +8,7 @@ on:
       - 'src/lib/recruitment/__tests__/candidate-global-search*.ts'
       - '.github/workflows/recruitment-search-postgres.yml'
       - 'prisma/schema.prisma'
+      - 'package.json'
       - 'package-lock.json'
 
 permissions:
