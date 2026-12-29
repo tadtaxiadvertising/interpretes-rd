@@ -16,7 +16,7 @@ describe('production runtime images', () => {
       ? 'FROM node:22-alpine AS runner'
       : component === 'api'
         ? 'FROM node:22-alpine AS runner'
-        : 'FROM node:22-bookworm-slim AS runner';
+        : 'FROM node:22-alpine AS runner';
     const runner = dockerfile.split(runnerMarker)[1];
     expect(runner, `${component} runner stage is present`).toBeTruthy();
     expect(runner).toContain(removeBuildPackageManager);
@@ -27,8 +27,8 @@ describe('production runtime images', () => {
     expect(runner).toMatch(/CMD\s+\["node"/);
   });
 
-  it.each(['Dockerfile', 'Dockerfile.api'] as const)('%s upgrades patched Alpine BusyBox packages in the runner', (file) => {
-    const dockerfile = dockerfiles[file === 'Dockerfile' ? 'frontend' : 'api'];
+  it.each(['Dockerfile', 'Dockerfile.api', 'Dockerfile.worker'] as const)('%s upgrades patched Alpine BusyBox packages in the runner', (file) => {
+    const dockerfile = dockerfiles[file === 'Dockerfile' ? 'frontend' : file === 'Dockerfile.api' ? 'api' : 'worker'];
     const runner = dockerfile.split('FROM node:22-alpine AS runner')[1];
     expect(runner).toContain('apk upgrade --no-cache busybox busybox-binsh ssl_client');
   });
