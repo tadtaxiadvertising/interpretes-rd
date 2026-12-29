@@ -56,7 +56,7 @@ def rest(url, method="GET", data=None, params=None):
         else:
             raise ValueError(f"Unsupported: {method}")
     if r.status_code >= 400:
-        log(f"  ⚠️ API {r.status_code}: {r.text[:150]}")
+        log(f"  ⚠️ API request failed (HTTP {r.status_code})")
         return None
     if r.text.strip() and r.status_code != 204:
         return r.json()
