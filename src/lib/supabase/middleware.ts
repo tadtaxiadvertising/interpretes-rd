@@ -80,7 +80,8 @@ export async function updateSession(request: NextRequest): Promise<UpdateSession
     || process.env.SUPABASE_URL?.trim();
   // ANON KEY FIX: real key from Supabase Dashboard
     // Falls back to env var
-    const supabaseAnonKey = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY?.trim()
+    const supabaseAnonKey = process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY?.trim()
+      || process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY?.trim()
       || process.env.SUPABASE_ANON_KEY?.trim();
 
   if (!supabaseUrl || !supabaseAnonKey) {

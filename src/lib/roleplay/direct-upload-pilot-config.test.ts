@@ -46,4 +46,17 @@ describe('direct upload configuration inventory', () => {
     expect(result.activationAuthorized).toBe(false);
     expect(JSON.stringify(result)).not.toContain('synthetic-');
   });
+
+  it('accepts the publishable key name while keeping upload activation blocked', () => {
+    const result = readDirectUploadPilotConfig({
+      ...enabled,
+      NEXT_PUBLIC_SUPABASE_URL: 'synthetic-url',
+      NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY: 'sb_publishable_synthetic',
+      SUPABASE_SECRET_KEY: 'sb_secret_synthetic',
+      FRONTEND_ORIGIN: 'synthetic-origin',
+    });
+    expect(result.environmentValuesPresent).toBe(true);
+    expect(result.activationAuthorized).toBe(false);
+    expect(JSON.stringify(result)).not.toContain('synthetic-');
+  });
 });

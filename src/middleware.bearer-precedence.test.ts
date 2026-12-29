@@ -74,6 +74,15 @@ describe('Edge API gate credential precedence', () => {
     expect(m.getUser).toHaveBeenCalledWith('verified-token');
   });
 
+  it('uses the new public publishable key for explicit Bearer verification', async () => {
+    vi.stubEnv('NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY', 'sb_publishable_synthetic');
+    vi.stubEnv('NEXT_PUBLIC_SUPABASE_ANON_KEY', '');
+    m.getUser.mockResolvedValueOnce({ data: { user: { id: 'verified-user' } }, error: null });
+    const response = await middleware(request('Bearer verified-token'));
+    expect(response.status).toBe(200);
+    expect(m.createClient.mock.calls[0]?.[1]).toBe('sb_publishable_synthetic');
+  });
+
   it('does not refresh an unrelated Supabase browser cookie on an explicitly Bearer-authenticated API request', async () => {
     m.getUser.mockResolvedValueOnce({
       data: { user: { id: 'verified-bearer-user' } },

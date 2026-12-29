@@ -41,14 +41,15 @@ function getSupabasePublicConfig() {
   // (common in Easypanel/Docker runtime where NEXT_PUBLIC_ vars may not be set).
   const url = process.env['NEXT_PUBLIC_SUPABASE_URL']?.trim()
     || process.env['SUPABASE_URL']?.trim();
-  const key = process.env['NEXT_PUBLIC_SUPABASE_ANON_KEY']?.trim()
+  const key = process.env['NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY']?.trim()
+    || process.env['NEXT_PUBLIC_SUPABASE_ANON_KEY']?.trim()
     || process.env['SUPABASE_ANON_KEY']?.trim();
 
   if (!url || !key) {
     // Diagnostic logging for Easypanel/VPS debugging
     console.error('🔴 [SUPABASE_CONFIG] Missing required environment variables:');
     console.error(`   NEXT_PUBLIC_SUPABASE_URL / SUPABASE_URL: ${url ? 'SET' : 'MISSING'}`);
-    console.error(`   NEXT_PUBLIC_SUPABASE_ANON_KEY / SUPABASE_ANON_KEY: ${key ? 'SET' : 'MISSING'}`);
+    console.error(`   NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY / legacy anon key: ${key ? 'SET' : 'MISSING'}`);
     console.error('   Process cwd:', process.cwd());
     console.error('   Available env keys:', Object.keys(process.env).filter(k => k.includes('SUPABASE')).join(', ') || 'NONE');
 
@@ -78,7 +79,7 @@ export async function createClient() {
     // Return a client that won't work for cookie-based auth but won't crash the build
     return createServerClient(
       process.env.NEXT_PUBLIC_SUPABASE_URL || '',
-      process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY || '',
+      process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY || process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY || '',
       {
         cookies: {
           getAll() {

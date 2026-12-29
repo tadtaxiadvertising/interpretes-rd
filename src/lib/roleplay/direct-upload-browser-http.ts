@@ -25,7 +25,7 @@ export function createConfiguredRoleplayUploadController(files:readonly File[], 
   const assignment=directInterpreterAssignment.parse(input);
   if(assignment.scenarios.length!==files.length) throw new Error('ROLEPLAY_UPLOAD_PLAN_INVALID');
   const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
-  const key = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
+  const key = process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY || process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
   if (!url || !key) throw new Error('ROLEPLAY_UPLOAD_CONFIG_UNAVAILABLE');
   return createRoleplayUploadController(files,{
     reserve:(requestKey,declarations,signal)=>command('reserve',{requestKey,declarations,assignment},signal),

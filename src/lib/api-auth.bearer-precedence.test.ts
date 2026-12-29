@@ -67,6 +67,14 @@ describe('API Authorization credential precedence', () => {
     expect(m.getUser).not.toHaveBeenCalled();
   });
 
+  it('uses the new public publishable key for explicit Bearer verification', async () => {
+    vi.stubEnv('NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY', 'sb_publishable_synthetic');
+    vi.stubEnv('NEXT_PUBLIC_SUPABASE_ANON_KEY', '');
+    m.getUser.mockResolvedValueOnce({ data: { user: { id: 'auth-interpreter', email: 'interpreter@example.test' } }, error: null });
+    expect((await resolveApiActor(request('Bearer verified-token')))?.userId).toBe('auth-interpreter');
+    expect(m.createClient.mock.calls[0]?.[1]).toBe('sb_publishable_synthetic');
+  });
+
   it('rejects an invalid Bearer token rather than falling back to an admin cookie', async () => {
     expect(await resolveApiActor(request('Bearer invalid-token'))).toBeNull();
     expect(m.getUser).toHaveBeenCalledWith('invalid-token');
