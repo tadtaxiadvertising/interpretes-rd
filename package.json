@@ -3,6 +3,13 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
+  "allowScripts": {
+    "@prisma/engines": true,
+    "esbuild": true,
+    "ffmpeg-static": true,
+    "prisma": true,
+    "unrs-resolver": true
+  },
   "scripts": {
     "dev": "next dev -p 3001",
     "build": "prisma generate && node scripts/ci/build-next.mjs",

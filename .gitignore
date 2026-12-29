@@ -5,6 +5,7 @@
 node_modules/
 .codex-test-repro-20261228/
 tools/roleplay-studio-desktop/__pycache__/
+scripts/ci/__pycache__/
 /.pnp
 .pnp.*
 .yarn/*
