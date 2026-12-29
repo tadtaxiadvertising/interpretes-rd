@@ -1,14 +1,25 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync, mkdtempSync, writeFileSync, mkdirSync, rmSync, chmodSync } from 'node:fs';
+import { readFileSync, mkdtempSync, writeFileSync, mkdirSync, rmSync, chmodSync, existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { resolve, join } from 'node:path';
+import { resolve, join, dirname } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { verifiedImageReference, verifyPublicationImageIdentity, createPublicationReceipt } from './verify-published-image-digest.mjs';
 import { validatePublicBuildInputs } from './validate-public-build-inputs.mjs';
 
-const workflow = readFileSync('.github/workflows/prepare-offhost-image.yml', 'utf8');
-const script = readFileSync('scripts/ci/build-image-offhost.sh', 'utf8');
+const gitBash = 'C:\\Program Files\\Git\\bin\\bash.exe';
+const bash = process.platform === 'win32' && existsSync(gitBash) ? gitBash : 'bash';
+const shellPath = bash === gitBash
+  ? spawnSync(bash, ['-c', 'cygpath -pu "$PATH"'], { encoding: 'utf8' }).stdout.trim()
+  : (process.env.PATH ?? '');
+const readText = path => readFileSync(path, 'utf8').replace(/\r\n/g, '\n');
+const workflow = readText('.github/workflows/prepare-offhost-image.yml');
+const script = readText('scripts/ci/build-image-offhost.sh');
+const toBashPath = value => {
+  if (bash === 'bash') return value;
+  const result = spawnSync(bash, ['-c', 'cygpath -u "$1"', 'path-convert', value], { encoding: 'utf8' });
+  return result.status === 0 ? result.stdout.trim() : value;
+};
 
 test('off-host builds can only be manually requested, never pushed or scheduled', () => {
   assert.match(workflow, /^on:\n  workflow_dispatch:/m);
@@ -49,8 +60,8 @@ test('builder enforces GitHub-hosted runner and precise SHA before Docker work',
   assert.ok(sourceGuard >= 0 && refGuard > sourceGuard && dockerBuild > refGuard);
   assert.match(script, /github-hosted/);
   assert.match(script, /sha-\$\{GITHUB_SHA,,\}/);
-  const result = spawnSync('bash', ['scripts/ci/build-image-offhost.sh', 'frontend'], {
-    env: { PATH: process.env.PATH ?? '', GITHUB_ACTIONS: 'true',
+  const result = spawnSync(bash, ['scripts/ci/build-image-offhost.sh', 'frontend'], {
+    env: { PATH: shellPath, GITHUB_ACTIONS: 'true',
       RUNNER_ENVIRONMENT: 'self-hosted', GITHUB_REF: 'refs/heads/main',
       GITHUB_SHA: 'a'.repeat(40), GITHUB_REPOSITORY: 'test/example' },
     encoding: 'utf8',
@@ -124,9 +135,9 @@ test('public build input format rejects private keys, malformed JWTs and embedde
   }
   assert.equal(validatePublicBuildInputs({...env,NEXT_PUBLIC_APP_ROLE:'role\n'}), 'INVALID_PUBLIC_APP_ROLE');
   assert.ok(script.indexOf('node scripts/ci/validate-public-build-inputs.mjs') < script.indexOf('node scripts/ci/verify-offhost-release-gate.mjs'));
-  const denied = spawnSync('bash', ['scripts/ci/build-image-offhost.sh', 'frontend'], {
+  const denied = spawnSync(bash, ['scripts/ci/build-image-offhost.sh', 'frontend'], {
     env: { ...env, NEXT_PUBLIC_SUPABASE_ANON_KEY:syntheticSecretKey,
-      PATH: process.env.PATH ?? '', GITHUB_ACTIONS:'true', RUNNER_ENVIRONMENT:'github-hosted',
+      PATH: shellPath, GITHUB_ACTIONS:'true', RUNNER_ENVIRONMENT:'github-hosted',
       GITHUB_REF:'refs/heads/main', GITHUB_SHA:'a'.repeat(40), GITHUB_REPOSITORY:'test/example' },
     encoding:'utf8', timeout:5000,
   });
@@ -138,15 +149,16 @@ test('public build input format rejects private keys, malformed JWTs and embedde
 test('checkout guard rejects modified, staged, untracked, ignored and wrong-revision contexts without paths', () => {
   const root = mkdtempSync(join(tmpdir(), 'offhost-checkout-fixture-'));
   const guard = resolve('scripts/ci/verify-offhost-checkout.sh');
-  const env = { PATH: process.env.PATH ?? '', HOME: root, GIT_CONFIG_NOSYSTEM: '1',
-    GIT_CONFIG_GLOBAL: '/dev/null', LC_ALL: 'C' };
+  const gitEnv = { PATH: process.env.PATH ?? '', HOME: root, GIT_CONFIG_NOSYSTEM: '1',
+    GIT_CONFIG_GLOBAL: process.platform === 'win32' ? 'NUL' : '/dev/null', LC_ALL: 'C' };
+  const shellEnv = { ...gitEnv, PATH: shellPath, HOME: toBashPath(root) };
   const git = (...args) => {
-    const r = spawnSync('git', args, { cwd: root, env, encoding: 'utf8', timeout: 5000 });
+    const r = spawnSync('git', args, { cwd: root, env: gitEnv, encoding: 'utf8', timeout: 5000 });
     assert.equal(r.status, 0, 'Synthetic fixture Git command failed');
     return r.stdout.trim();
   };
-  const run = (sha, cwd = root) => spawnSync('bash', [guard, sha], {
-    cwd, env, encoding: 'utf8', timeout: 5000,
+  const run = (sha, cwd = root) => spawnSync(bash, [guard, sha], {
+    cwd, env: shellEnv, encoding: 'utf8', timeout: 5000,
   });
   const denied = (r, code) => {
     assert.equal(r.status, 78);
@@ -201,8 +213,8 @@ test('both manual jobs require recovery approval for the exact SHA before checko
     assert.ok(body);
     const shell = body.split('\n').map(line => line.slice(10)).join('\n');
     for (const [value, expected] of [['true', 0], ['false', 78], ['', 78], ['TRUE', 78], ['synthetic-private-value', 78]]) {
-      const r = spawnSync('bash', ['-c', shell], {
-        env: { PATH: process.env.PATH ?? '', OFFHOST_RECOVERY_APPROVED: value }, encoding: 'utf8', timeout: 5000,
+      const r = spawnSync(bash, ['-c', shell], {
+        env: { PATH: shellPath, OFFHOST_RECOVERY_APPROVED: value }, encoding: 'utf8', timeout: 5000,
       });
       assert.equal(r.status, expected);
       assert.doesNotMatch(r.stdout + r.stderr, /synthetic-private-value/);
@@ -261,8 +273,8 @@ test('publication checks exact image identity before registry authentication and
 });
 
 test('every worker image build path verifies the same image offline before reporting success', () => {
-  const main = readFileSync('.github/workflows/deploy.yml', 'utf8');
-  const smoke = readFileSync('.github/workflows/worker-image-smoke.yml', 'utf8');
+  const main = readText('.github/workflows/deploy.yml');
+  const smoke = readText('.github/workflows/worker-image-smoke.yml');
   for (const [source, tag] of [[main, 'ci'], [smoke, 'smoke']]) {
     const build = source.indexOf('--tag roleplay-audio-worker:' + tag);
     const verify = source.indexOf('bash scripts/ci/verify-worker-image-offline.sh roleplay-audio-worker:' + tag + ' "$GITHUB_SHA"');
@@ -279,12 +291,14 @@ test('offline worker image verifier rejects invalid arguments and any failed Doc
   const record = join(dir, 'arguments.json');
   const docker = join(dir, 'docker');
   try {
-    writeFileSync(docker, '#!' + process.execPath + '\n' +
+    writeFileSync(docker, '#!/usr/bin/env node\n' +
       'require("node:fs").writeFileSync(process.env.RECORD,JSON.stringify(process.argv.slice(2)));' +
       'process.exit(Number(process.env.FIXTURE_STATUS));\n');
     chmodSync(docker, 0o700);
-    const run = (args, status) => spawnSync('bash', [verifier, ...args], {
-      env: { PATH: dir + ':' + process.env.PATH, RECORD: record, FIXTURE_STATUS: String(status) },
+    const fixturePath = toBashPath(dir);
+    const nodePath = toBashPath(dirname(process.execPath));
+    const run = (args, status) => spawnSync(bash, [verifier, ...args], {
+      env: { PATH: `${fixturePath}:${nodePath}:/usr/bin:/bin`, RECORD: record, FIXTURE_STATUS: String(status) },
       encoding: 'utf8', timeout: 5000,
     });
     for (const args of [[], ['--privileged', 'a'.repeat(40)], ['worker:ci', 'bad-sha']]) {
