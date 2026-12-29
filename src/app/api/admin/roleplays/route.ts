@@ -31,7 +31,7 @@ import { requireBilingualOpeningBucket } from '@/lib/roleplay/bilingual-opening-
 import { ROLEPLAY_PRIVATE_AUDIO_BUCKET, requirePrivateRoleplayAudioBucket } from '@/lib/roleplay/private-audio-bucket-readiness';
 import { makePrivateClinicalReference, privateClinicalObjectPath } from '@/lib/roleplay/private-clinical-reference';
 import { publishBulkRoleplayAssignments } from '@/lib/roleplay/bulk-assignment-transaction';
-import { getSupabaseServiceRoleKey } from '@/lib/supabase/admin';
+import { getSupabaseServiceRoleKey, SupabaseAdminUnavailableError } from '@/lib/supabase/admin';
 
 const db = prisma;
 
@@ -908,6 +908,12 @@ export async function POST(req: NextRequest) {
       } catch {
         console.error('Roleplay pre-commit audio cleanup failed');
       }
+    }
+    if (error instanceof SupabaseAdminUnavailableError) {
+      return privateRoleplayJson(
+        { success: false, error: 'Storage is not configured' },
+        { status: 503, headers: { 'Cache-Control': 'private, no-store', 'X-Request-Id': requestId } },
+      );
     }
     // Post-transaction orphan reconciliation remains read-only-first and
     // age-gated; see issue #408.

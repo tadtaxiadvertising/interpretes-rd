@@ -27,6 +27,7 @@ export async function verifyRoleplayCandidateUniqueness(
   second: Client,
   makeDisconnectWriter: () => Client,
   makeLostAckWriter: (port: number) => Client,
+  onPhase: (phase: string) => void = () => undefined,
 ) {
   const identity = async (db: Client) => (await db.query<{ name: string; clean: boolean }>(
     "SELECT current_database() AS name, to_regclass('public.roleplay_sessions') IS NULL AND to_regtype('public.\"RoleplayStatus\"') IS NULL AS clean"
@@ -92,6 +93,7 @@ export async function verifyRoleplayCandidateUniqueness(
     check(await verdict(second) === 'absent', 'Expected absent index before runner rehearsal');
     // Terminate only a newly created, explicitly identified CI backend.
     // The existing observer and fixture writer must remain usable.
+    onPhase('before-commit backend termination');
     const disconnectWriter = makeDisconnectWriter();
     // pg may emit an asynchronous error as well as rejecting the query.
     // Attach before connect; the actual runner outcome is asserted below.
@@ -161,7 +163,11 @@ export async function verifyRoleplayCandidateUniqueness(
     // Real loss of server response AFTER submission: forward COMMIT to the
     // local disposable server, suppress its response, independently observe
     // durable DDL, then sever the socket. No artificial query rejection.
-    const proxy = await startCiCommitResponseProxy(a.name);
+    onPhase('lost-commit-acknowledgement proxy');
+    const proxy = await startCiCommitResponseProxy(
+      a.name,
+      Number(process.env.CI_DISPOSABLE_PG_PORT ?? '5432'),
+    );
     let lostAckWriter: Client | undefined;
     let durableObserved = false;
     let actualRejection = false;
@@ -234,6 +240,7 @@ export async function verifyRoleplayCandidateUniqueness(
     await first.query('DROP INDEX public.roleplay_candidate_active_session_key');
     console.log('Reviewed migration runner verified: real withheld COMMIT response over loopback TCP, independently observed durable DDL and actual driver rejection.');
 
+    onPhase('reviewed transaction boundary cases');
     for (const mode of ['before-commit', 'rollback-tag', 'lost-ack', 'success'] as const) {
       let observedBoundary = false;
       let observedRollbackTag = false;
@@ -295,6 +302,7 @@ export async function verifyRoleplayCandidateUniqueness(
       // starts without an index. Never do this as production reconciliation.
       if (mode === 'lost-ack') await first.query('DROP INDEX public.roleplay_candidate_active_session_key');
     }
+    onPhase('candidate index catalog evidence');
     // Same-name impostors must not pass the catalog check. All DDL below
     // is rolled back in the disposable fixture; never repair production this way.
     await first.query('BEGIN');
@@ -318,6 +326,7 @@ export async function verifyRoleplayCandidateUniqueness(
     check(await verdict(second) === 'shape-match', 'Correct index evidence not restored');
     console.log('Candidate index catalog evidence verified: independent predicate, absent/durable outcomes and six same-name impostors rejected.');
 
+    onPhase('candidate migration history');
     // A history row is not proof of execution. Exercise only synthetic
     // metadata in this disposable database and roll back the entire fixture.
     check(await readCandidateMigrationHistory(second) === 'table-absent',
@@ -378,6 +387,7 @@ export async function verifyRoleplayCandidateUniqueness(
     check(await verdict(second) === 'shape-match', 'History rehearsal changed candidate index');
     console.log('Candidate migration history evidence verified on disposable PostgreSQL.');
 
+    onPhase('candidate recovery snapshot');
     // Rehearse the combined recovery inspection on the independent observer.
     // The helper owns a read-only snapshot and never grants action authority.
     const inspect = (dbName = a.name, sql = migration, predicate = expectedPredicate) =>
@@ -448,6 +458,7 @@ export async function verifyRoleplayCandidateUniqueness(
     await first.query(migration);
     console.log('Reviewed migration runner verified: shared transaction code, lock held before commit, late SQL error rollback, rejected real ROLLBACK command tag, simulated lost acknowledgement after durable COMMIT, and committed DDL visibility.');
 
+    onPhase('active-session uniqueness');
     // Every included status conflicts with a new active session; terminal
     // history and unassigned sessions must remain compatible.
     for (const [i, status] of active.entries()) {

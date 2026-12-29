@@ -1,13 +1,14 @@
 import { createServer, createConnection, type Socket } from 'node:net';
 
 /**
- * Single-connection, loopback-only fault injector for the existing disposable
- * PostgreSQL 16 CI service. Never use with TLS, production or shared databases.
+ * Single-connection, loopback-only fault injector for a disposable PostgreSQL
+ * CI service. Never use with TLS, production or shared databases.
  * It forwards opaque bytes; it does not parse, log or retain payloads.
  */
-export async function startCiCommitResponseProxy(databaseName: string) {
+export async function startCiCommitResponseProxy(databaseName: string, upstreamPort = 5432) {
   if (process.env.CI !== 'true' || process.env.NODE_ENV === 'production' ||
-      !/^rp_upload_ci_[0-9a-f]{12}$/.test(databaseName)) {
+      !/^rp_upload_ci_[0-9a-f]{12}$/.test(databaseName) ||
+      !Number.isInteger(upstreamPort) || upstreamPort < 1024 || upstreamPort > 65535) {
     throw new Error('Disposable local CI database required for response fault injection');
   }
   let accepted = false;
@@ -23,7 +24,7 @@ export async function startCiCommitResponseProxy(databaseName: string) {
     if (accepted) { client.destroy(); return; }
     accepted = true;
     downstream = client;
-    const target = createConnection({ host: '127.0.0.1', port: 5432 });
+    const target = createConnection({ host: '127.0.0.1', port: upstreamPort });
     upstream = target;
     client.on('error', disconnect);
     target.on('error', disconnect);

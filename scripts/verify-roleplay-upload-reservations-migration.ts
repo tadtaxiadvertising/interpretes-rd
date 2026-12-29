@@ -3,6 +3,7 @@ import { randomBytes, randomUUID } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { Client } from 'pg';
+import { readRoleplayCreationCiTarget } from './roleplay-creation-ci-target.mjs';
 import { readDirectLedgerPermissions } from '../src/lib/roleplay/direct-upload-ledger-permissions';
 import { classifyRoleplayReservationCatalog, readRoleplayReservationCatalog } from './roleplay-upload-reservation-schema-catalog';
 import { verifyFinalEvidencePostgres } from './verify-roleplay-final-evidence-postgres';
@@ -16,17 +17,9 @@ import { verifyRoleplayCandidateUniqueness } from './verify-roleplay-candidate-u
 // Never run against production, a shared DB or a remote hostname.
 function isolatedCiUrl(): URL {
   const raw = process.env.DATABASE_URL;
-  if (!raw || process.env.CI !== 'true' || process.env.NODE_ENV === 'production') {
-    throw new Error('Disposable PostgreSQL CI required.');
-  }
-  const url = new URL(raw);
-  if (!['postgres:', 'postgresql:'].includes(url.protocol) ||
-      !['localhost', '127.0.0.1'].includes(url.hostname) ||
-      url.pathname !== '/interpreters_e2e' ||
-      url.username !== 'postgres' || url.port !== '5432') {
-    throw new Error('Non-isolated PostgreSQL target rejected.');
-  }
-  return url;
+  readRoleplayCreationCiTarget(process.env);
+  if (!raw) throw new Error('Disposable PostgreSQL CI required.');
+  return new URL(raw);
 }
 
 type Row = {
@@ -38,6 +31,7 @@ const clip = [{
   sha256: 'a'.repeat(64),
   path: 'staging/roleplay/00000000-0000-4000-8000-000000000001/0.mp3',
 }];
+let safeVerificationPhase = 'startup';
 
 function row(overrides: Partial<Row> = {}): Row {
   const created = new Date();
@@ -98,6 +92,7 @@ async function main(): Promise<void> {
     second = new Client({ connectionString: temp.toString() });
     await first.connect();
     await second.connect();
+    safeVerificationPhase = 'roleplay candidate uniqueness';
     await verifyRoleplayCandidateUniqueness(first, second, () => new Client({
       connectionString: temp.toString(),
       application_name: 'ci_migration_disconnect_' + randomUUID(),
@@ -116,9 +111,11 @@ async function main(): Promise<void> {
         connectionTimeoutMillis: 5000,
         query_timeout: 15000,
       });
-    });
+    }, (phase) => { safeVerificationPhase = 'roleplay candidate uniqueness / ' + phase; });
+    safeVerificationPhase = 'atomic rollout verification';
     await verifyRoleplayAtomicRollout(first);
 
+    safeVerificationPhase = 'upload reservation catalog';
     const sql = await readFile(resolve(
       process.cwd(), 'docs/operations/staged-sql/roleplay-upload-reservations.sql',
     ), 'utf8');
@@ -203,6 +200,7 @@ async function main(): Promise<void> {
     }
 
     // Actual two-connection race: only one insert may win for one actor/key.
+    safeVerificationPhase = 'reservation concurrency and rollback';
     const a = row();
     const b = row({ actor: a.actor, key: a.key, hash: a.hash });
     const attempts = await Promise.allSettled([
@@ -239,6 +237,7 @@ async function main(): Promise<void> {
     await first.query(
       'CREATE TABLE ci_roleplay_publication_sessions (id TEXT PRIMARY KEY)',
     );
+    safeVerificationPhase = 'publication and final claims';
     const publish = [
       "UPDATE public.roleplay_upload_reservations SET status='PUBLISHED',",
       'published_session_ids=$3::text[]',
@@ -363,6 +362,7 @@ async function main(): Promise<void> {
     if(retained.rowCount!==1) throw new Error('Final write claim was lost with reservation');
     console.log('Durable final write claim verified: concurrent admission, no replay writes, immutable claim, retained tombstone.');
 
+    safeVerificationPhase = 'runtime ledger permissions';
     // Exercise the exact runtime permission query on the disposable database.
     await first.query('BEGIN READ ONLY');
     try {
@@ -450,6 +450,7 @@ async function main(): Promise<void> {
     if(last.filter(result=>result.status==='fulfilled').length!==1 ||
        last.some(result=>result.status==='rejected' && result.reason?.code!=='23514')) throw new Error('Quota race overspent');
     console.log('Persistent upload quota: zero by default, duplicate rollback, no delete refund and concurrent admission verified.');
+    safeVerificationPhase = 'synthetic storage metadata';
     // Synthetic metadata table ONLY in this randomly named disposable DB.
     // Never create/modify the provider's actual storage schema.
     await first.query(`
@@ -546,6 +547,7 @@ async function main(): Promise<void> {
         throw new Error('Audit omitted released tombstone');
     }finally{await first.query('ROLLBACK');}
     console.log('Unused capacity verified: disabled default, irreversible signing intent, retained historical charges, exactly-once release and observed object protection.');
+    safeVerificationPhase = 'rollout readiness diagnostics';
     // Synthetic bucket metadata, never the provider's own schema.
     await first.query(`
       CREATE TABLE storage.buckets(id text,name text,public boolean,file_size_limit bigint,allowed_mime_types text[]);
@@ -585,8 +587,15 @@ async function main(): Promise<void> {
   console.log('Roleplay reservation SQL validated on disposable PostgreSQL: constraints, RLS, concurrent deduplication, atomic publication receipt, expiration, rollback and database cleanup.');
 }
 
-void main().catch(() => {
+void main().catch((error: unknown) => {
   // Deliberately never print provider/database error payloads or credentials.
-  console.error('Isolated Roleplay reservation SQL verification failed.');
+  console.error('Isolated Roleplay reservation SQL verification failed at phase: ' + safeVerificationPhase + '.');
+  if (process.env.CI_SAFE_SYNTHETIC_DIAGNOSTICS === 'true') {
+    const code = error && typeof error === 'object' && 'code' in error &&
+      typeof (error as { code?: unknown }).code === 'string'
+      ? (error as { code: string }).code : null;
+    if (code) console.error('Synthetic PostgreSQL SQLSTATE: ' + code + '.');
+    else if (error instanceof Error) console.error('Synthetic assertion: ' + error.message);
+  }
   process.exitCode = 1;
 });

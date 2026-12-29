@@ -1,6 +1,6 @@
 # Matriz de certificación PostgreSQL 17 — preparación local
 
-Estado: preparada; ejecución bloqueada hasta disponer de una instancia PostgreSQL 17.6 descartable. No usar `DIRECT_URL` de Supabase/Easypanel. Las pruebas deben usar datos sintéticos y terminar con rollback o destrucción de la instancia.
+Estado: harnesses Quick Log e idempotencia, schema staged y Roleplay upload-reservation ejecutados contra una instancia local descartable PostgreSQL 17.12, con servidor efectivo verificado por `server_version_num=170012`. La producción observada es 17.6, por lo que la diferencia de patch level queda documentada. Las pruebas usaron datos sintéticos y limpiaron sus fixtures/esquema. Nunca usar `DIRECT_URL` de Supabase/Easypanel.
 
 ## Contrato del esquema productivo observado
 
@@ -14,12 +14,13 @@ La migración de asignaciones versionada requiere `btree_gist` y define `assignm
 
 | Área | Verificación aislada requerida | Criterio de aceptación | Estado |
 |---|---|---|---|
-| Prisma y migraciones | `prisma validate`/`generate` y despliegue de migraciones sobre DB vacía PG17.6 | Sin drift, errores de catálogo ni cambios destructivos | BLOCKED |
+| Prisma y migraciones | `prisma db push` sobre DB vacía local PG17.12 y verificador staged de idempotencia | Sync de schema y catálogo staged `complete → partial → absent`; DDL reversible por rollback | PASS LOCAL 17.12 |
 | Asignaciones masivas | crear, reclamar en concurrencia, reintentar y revertir una asignación sintética | Un propietario efectivo; retry idempotente; no fuga entre intérpretes | BLOCKED |
-| Quick Log | crear una llamada sobre periodos abiertos/cerrados, subminuto y error entre escrituras | Mantener la contabilidad vigente de cada ruta; periodo liquidado no cambia; rollback sin asiento parcial | BLOCKED |
-| Idempotencia durable | aplicar ambos SQL staged; replay, payload distinto, clave simultánea desde dos conexiones, pérdida de respuesta | Exactamente un bundle contable por clave/owner; mismo payload devuelve el resultado original; conflicto distinto; rollback atómico | BLOCKED |
-| Transacciones Serializable | carreras de llamada/ledger y escritura paralela | Conflicto serializable acotado y seguro; sin duplicados ni éxito parcial | BLOCKED |
-| Constraints y ownership | CHECK de fuente/digest, FKs individuales y compuesta, RLS sin policy cliente | Insert inválido y referencia cruzada rechazados; catálogo clasifica `complete`; tras rollback clasifica `absent` | BLOCKED |
+| Quick Log | escritura sintética de cuatro partes, fallo tras sesión, tras actualizar ProductionLog y antes del mapping | Una transacción revierte todo; minutos, llamadas, ledger y log quedan sin cambio en fallos | PASS LOCAL 17.12 |
+| Idempotencia durable | replay, payload cambiado, keys/identidades separadas, carrera de dos conexiones, pérdida de respuesta y nuevo pool | Un bundle por clave/owner; replay devuelve sesión persistida; SQLSTATE ajeno 23505 no se trata como replay | PASS LOCAL 17.12 |
+| Transacciones Serializable | carrera real con dos conexiones PostgreSQL | Se observó SQLSTATE 40001, reintento acotado y un único bundle contabilizado | PASS LOCAL 17.12 |
+| Constraints y ownership | CHECKs, FKs individuales/compuesta, RLS sin policy cliente | Catálogo `complete → partial → absent`; ownership cruzado y constraints inválidos rechazados | PASS LOCAL 17.12 |
+| Roleplay audio / Storage references | Reservation migration, interrupted rollout/rollback, snapshot de referencias con synthetic objects y targeted transfer/integrity/signed-read/auth tests | References preserved; copy/integrity/auth logic checked with synthetic fixtures; no production object read or move | PASS LOCAL SYNTHETIC |
 | Reconciliación financiera | competir pago/reconciliación, replay y rollback | Sin doble pago; estado y totales coherentes; errores revertidos | BLOCKED |
 | Nóminas | liquidar periodo sintético y competir con Quick Log/ajuste/revocación | Datos liquidados inmutables según regla vigente; reintento estable | BLOCKED |
 | Worker | arranque, claim de trabajo, expiración/reclaim y fallo/reinicio | Claim único, recuperación durable, sin doble procesamiento ni pérdida de ownership | BLOCKED |
@@ -63,3 +64,13 @@ Antes de incorporarlo se requiere validar con Prisma 7.10.1 y PG17.6; revisar si
 ## Gates independientes
 
 La matriz requiere una instancia PostgreSQL 17.6 desechable, pruebas de dos conexiones para carreras, fixtures financieros sintéticos y evidencia de CI versionada. La compatibilidad de Prisma no certifica el worker; mocks de proveedores Auth no certifican E2E externo. No hay autorización para aplicar DDL, hacer escrituras o desplegar en producción.
+
+### Ejecución local reportada
+
+- PostgreSQL 17.12 se ejecutó desde una instalación local existente en un cluster temporal independiente de loopback. El servicio Windows configurado permaneció detenido y sin cambios.
+- `scripts/verify-call-submission-idempotency-migration.ts` pasó tras preparar el schema base con `prisma db push`; validó checks, ownership, RLS y rollback.
+- `scripts/verify-quick-log-idempotency-postgres.ts` pasó contra tablas PostgreSQL reales con adapter `pg` aislado, fixtures sintéticos y limpieza. Observó un SQLSTATE `40001`; el escritor reintentó y persistió exactamente una llamada, un log, un ledger y un mapping. El response-loss se simuló en el límite de respuesta de aplicación después del COMMIT, y el replay se recuperó con un Pool nuevo.
+- `scripts/verify-roleplay-upload-reservations-migration.ts` pasó contra PG17.12. La prueba usa metadata sintética y verifica constraints, RLS, concurrencia, rollback, retención y readiness. No lee archivos de Storage productivo ni certifica una copia real de objetos.
+- `scripts/verify-audio-reference-snapshot-postgres.ts` pasó en una DB temporal separada, con paginación, concurrencia de snapshot, guard read-only, integridad de referencias y limpieza. Siete suites enfocadas de transferencia, igualdad de bytes, binding de evidencia, URLs firmadas, autorización, reintentos y recorrido de objetos pasaron 58/58 con fixtures sintéticos.
+- Se corrigió el proxy de prueba de pérdida de ACK, antes fijado a puerto 5432, para usar el puerto de loopback previamente validado por `readRoleplayCreationCiTarget`. La migración privada no se aplicó a buckets reales ni se verificó una copia real de bytes desde Storage productivo.
+- No se probaron contra PG17.12 reconciliación financiera, nóminas, worker ni recuperación de trabajos. La matriz no les asigna PASS.
