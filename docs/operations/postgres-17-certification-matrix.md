@@ -21,7 +21,7 @@ Estado: preparada; ejecución bloqueada hasta disponer de una instancia PostgreS
 
 ## Writer Quick Log aislado
 
-El contrato puro `src/lib/call-submission-idempotency.ts` valida UUIDv4, calcula la huella versionada y clasifica replay/conflicto. No lee ni escribe la tabla, y no debe conectarse a una ruta mientras el catálogo de producción reporte `absent`. El writer certificado deberá insertar `CallSession`, `ProductionLog`, `CallProductionEntry` y el mapping en una sola transacción Serializable. Ante colisión de unique key, debe dejar que la transacción revierta y después leer el mapping en una transacción nueva. No debe inventar una clave en el servidor por cada reintento. Sin PG17.6 descartable, las pruebas de carrera reales quedan pendientes.
+El contrato puro `src/lib/call-submission-idempotency.ts` valida UUIDv4, calcula la huella versionada y clasifica replay/conflicto. `src/lib/isolated-quick-log-writer.ts` implementa ahora el flujo detrás de un adaptador SERIALIZABLE, sin imports desde las rutas activas. Las pruebas sintéticas cubren creación/mapping atómicos por contrato, replay, payload conflictivo, unique race observado después del rollback y conflicto serializable sin mapping. El adaptador certificado deberá insertar `CallSession`, `ProductionLog`, `CallProductionEntry` y el mapping en una sola transacción real. No inventa una clave en el servidor por cada reintento. Las carreras de dos conexiones siguen pendientes hasta tener PG17.6 descartable.
 
 ### Modelo Prisma propuesto, todavía no incorporado
 
