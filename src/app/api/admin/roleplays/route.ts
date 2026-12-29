@@ -31,6 +31,7 @@ import { requireBilingualOpeningBucket } from '@/lib/roleplay/bilingual-opening-
 import { ROLEPLAY_PRIVATE_AUDIO_BUCKET, requirePrivateRoleplayAudioBucket } from '@/lib/roleplay/private-audio-bucket-readiness';
 import { makePrivateClinicalReference, privateClinicalObjectPath } from '@/lib/roleplay/private-clinical-reference';
 import { publishBulkRoleplayAssignments } from '@/lib/roleplay/bulk-assignment-transaction';
+import { getSupabaseServiceRoleKey } from '@/lib/supabase/admin';
 
 const db = prisma;
 
@@ -340,7 +341,7 @@ export async function POST(req: NextRequest) {
         }, { status: 409 });
       }
       const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL || process.env.SUPABASE_URL;
-      const serviceRoleKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
+      const serviceRoleKey = getSupabaseServiceRoleKey();
       if (!supabaseUrl || !serviceRoleKey) {
         return privateRoleplayJson({ success: false, error: 'Storage is not configured' }, { status: 503 });
       }
@@ -411,7 +412,7 @@ export async function POST(req: NextRequest) {
       // This does not prove object policy isolation; rollout still requires it.
       try {
         const url = process.env.NEXT_PUBLIC_SUPABASE_URL || process.env.SUPABASE_URL;
-        const key = process.env.SUPABASE_SERVICE_ROLE_KEY;
+        const key = getSupabaseServiceRoleKey();
         if (!url || !key) throw new Error();
         const { createClient } = await import('@supabase/supabase-js');
         const storage = supabaseAdmin ?? createClient(url, key, { auth: { persistSession: false } });
@@ -562,7 +563,7 @@ export async function POST(req: NextRequest) {
       const audioUrls: string[] = [...sourceAudioUrls];
       if (!useLibrary) {
       const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL;
-      const serviceRoleKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
+      const serviceRoleKey = getSupabaseServiceRoleKey();
       if (!supabaseUrl || !serviceRoleKey) {
         return privateRoleplayJson({ success: false, error: 'Storage is not configured' }, { status: 503 });
       }
@@ -655,7 +656,7 @@ export async function POST(req: NextRequest) {
 
     if (!useLibrary) {
     const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL;
-    const serviceRoleKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
+    const serviceRoleKey = getSupabaseServiceRoleKey();
     if (!supabaseUrl || !serviceRoleKey) {
       return privateRoleplayJson({ success: false, error: 'Storage is not configured' }, { status: 503 });
     }

@@ -4,6 +4,7 @@ import { createClient } from '@supabase/supabase-js';
 import { directInterpreterAssignment } from './direct-upload-interpreter-assignment';
 import { createRoleplayUploadController } from './direct-upload-browser-resume';
 import { ROLEPLAY_PRIVATE_AUDIO_BUCKET } from './private-audio-bucket-readiness';
+import { resolveSupabasePublicKey } from '@/lib/supabase/public-key';
 
 async function command(path:'reserve'|'verify'|'publish'|'consolidate', body:unknown, signal?:AbortSignal) {
   const timeout = AbortSignal.timeout(path === 'publish' || path === 'consolidate' ? 110_000 : 60_000);
@@ -25,8 +26,9 @@ export function createConfiguredRoleplayUploadController(files:readonly File[], 
   const assignment=directInterpreterAssignment.parse(input);
   if(assignment.scenarios.length!==files.length) throw new Error('ROLEPLAY_UPLOAD_PLAN_INVALID');
   const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
-  const key = process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY || process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
-  if (!url || !key) throw new Error('ROLEPLAY_UPLOAD_CONFIG_UNAVAILABLE');
+  const keyResult = resolveSupabasePublicKey(process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY, process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY);
+  if (!url || !keyResult.ok) throw new Error('ROLEPLAY_UPLOAD_CONFIG_UNAVAILABLE');
+  const key = keyResult.key;
   return createRoleplayUploadController(files,{
     reserve:(requestKey,declarations,signal)=>command('reserve',{requestKey,declarations,assignment},signal),
     inspect:(requestKey,order,signal)=>command('verify',{requestKey,order,mode:'inspect'},signal),

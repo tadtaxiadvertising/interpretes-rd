@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { resolveSupabasePublicKey } from "@/lib/supabase/public-key";
 
 /**
  * STRICT ENVIRONMENT VALIDATION
@@ -13,7 +14,7 @@ const envSchema = z.object({
   DIRECT_URL: z.string().startsWith("postgresql://").optional(),
   NODE_ENV: z.enum(["development", "production", "test"]).default("production"),
 }).refine(
-  (value) => Boolean(value.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY?.trim() || value.NEXT_PUBLIC_SUPABASE_ANON_KEY?.trim()),
+  (value) => resolveSupabasePublicKey(value.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY, value.NEXT_PUBLIC_SUPABASE_ANON_KEY).ok,
   { message: "A Supabase publishable key is required", path: ["NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY"] },
 );
 

@@ -1,4 +1,6 @@
 type Environment = Readonly<Record<string, string | undefined>>;
+import { resolveSupabasePublicKey } from '@/lib/supabase/public-key';
+import { resolveSupabaseServerKey } from '@/lib/supabase/admin';
 
 export const OPENING_ASSIGNMENT_FLAGS = [
   'ROLEPLAY_BILINGUAL_OPENING_API_ENABLED',
@@ -27,11 +29,13 @@ export function readDirectUploadPilotConfig(env: Environment) {
     name, configured: env[name] === 'true',
   }));
   const present = (value: string | undefined) => Boolean(value?.trim());
+  const publicKey = resolveSupabasePublicKey(env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY, env.NEXT_PUBLIC_SUPABASE_ANON_KEY);
+  const serverKey = resolveSupabaseServerKey(env);
   const requirements = [
     { label: 'NEXT_PUBLIC_SUPABASE_URL', present: present(env.NEXT_PUBLIC_SUPABASE_URL) },
-    { label: 'SUPABASE_PUBLISHABLE_KEY', present: present(env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY || env.NEXT_PUBLIC_SUPABASE_ANON_KEY) },
+    { label: 'SUPABASE_PUBLISHABLE_KEY', present: publicKey.ok },
     { label: 'URL de Storage del servidor (NEXT_PUBLIC_SUPABASE_URL o SUPABASE_URL)', present: present(env.NEXT_PUBLIC_SUPABASE_URL || env.SUPABASE_URL) },
-    { label: 'SUPABASE_SERVER_SECRET_KEY', present: present(env.SUPABASE_SECRET_KEY || env.SUPABASE_SERVICE_ROLE_KEY) },
+    { label: 'SUPABASE_SERVER_SECRET_KEY', present: serverKey.ok },
     { label: 'FRONTEND_ORIGIN', present: present(env.FRONTEND_ORIGIN) },
   ];
   const directStagesConfigured = DIRECT_UPLOAD_FORM_FLAGS.every(flag => env[flag] === 'true');

@@ -171,3 +171,11 @@ describe('RBAC authorization never trusts a legacy email-only session', () => {
     });
   });
 });
+
+describe('Auth.js secret separation', () => {
+  it('configures Auth.js with AUTH_SECRET and never derives it from ENCRYPTION_KEY', () => {
+    const config = mocks.config as { secret?: string } | null;
+    expect(config?.secret).toMatch(/^[a-f0-9]{64}$/);
+    expect(config?.secret).not.toBe(process.env.ENCRYPTION_KEY);
+  });
+});

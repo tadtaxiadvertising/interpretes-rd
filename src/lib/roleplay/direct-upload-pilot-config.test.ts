@@ -3,6 +3,7 @@ import { DIRECT_UPLOAD_FORM_FLAGS, OPENING_ASSIGNMENT_FLAGS, readDirectUploadPil
 
 const flags = [...OPENING_ASSIGNMENT_FLAGS, ...DIRECT_UPLOAD_FORM_FLAGS];
 const enabled = Object.fromEntries(flags.map(name => [name, 'true']));
+const syntheticSecretKey = ['sb', 'secret', 'synthetic_long_value'].join('_');
 describe('direct upload configuration inventory', () => {
   it.each(flags)('requires exact true for %s without enabling any flags', flag => {
     const result = readDirectUploadPilotConfig({ ...enabled, [flag]: 'TRUE' });
@@ -52,7 +53,7 @@ describe('direct upload configuration inventory', () => {
       ...enabled,
       NEXT_PUBLIC_SUPABASE_URL: 'synthetic-url',
       NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY: 'sb_publishable_synthetic',
-      SUPABASE_SECRET_KEY: 'sb_secret_synthetic',
+      SUPABASE_SECRET_KEY: syntheticSecretKey,
       FRONTEND_ORIGIN: 'synthetic-origin',
     });
     expect(result.environmentValuesPresent).toBe(true);

@@ -1,3 +1,5 @@
+import { resolveSupabaseServerKey } from '@/lib/supabase/server-key';
+
 export const REQUIRED_WORKER_ENV_VARS = [
   'DATABASE_URL',
   'NEXT_PUBLIC_SUPABASE_URL',
@@ -14,7 +16,7 @@ export function findMissingWorkerEnvVars(
   env: Record<string, string | undefined> = process.env,
 ): RequiredWorkerEnvVar[] {
   const missing = REQUIRED_WORKER_ENV_VARS.filter((name) => !env[name]?.trim());
-  if (!env.SUPABASE_SECRET_KEY?.trim() && !env.SUPABASE_SERVICE_ROLE_KEY?.trim()) {
+  if (!resolveSupabaseServerKey(env).ok) {
     return [...missing, 'SUPABASE_SERVICE_ROLE_KEY'];
   }
   return missing;

@@ -28,7 +28,11 @@
     "anomaly:detect": "tsx scripts/detect-anomalies.ts",
     "audit:onboarding": "tsx scripts/audit-onboarding.ts",
     "typecheck:audit": "tsc --noEmit -p tsconfig.audit.json",
-    "typecheck:scripts": "tsc --noEmit -p tsconfig.scripts.json"
+    "typecheck:scripts": "tsc --noEmit -p tsconfig.scripts.json",
+    "security:scan-staged": "node scripts/security/scan-secrets.mjs staged",
+    "security:scan-range": "node scripts/security/scan-secrets.mjs range",
+    "security:scan-self-test": "node scripts/security/gitleaks-self-test.mjs",
+    "security:install-hook": "node scripts/security/install-gitleaks-hook.mjs"
   },
   "dependencies": {
     "@hookform/resolvers": "^5.2.2",

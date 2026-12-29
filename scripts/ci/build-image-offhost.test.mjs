@@ -115,7 +115,8 @@ test('public build input format rejects private keys, malformed JWTs and embedde
     Buffer.from(JSON.stringify({role})).toString('base64url') + '.' + Buffer.alloc(32, 1).toString('base64url');
   assert.equal(validatePublicBuildInputs(env), 'APPROVED_FORMAT');
   assert.equal(validatePublicBuildInputs({...env,NEXT_PUBLIC_SUPABASE_ANON_KEY:jwt('anon')}), 'APPROVED_FORMAT');
-  for (const key of ['sb_secret_syntheticFixture123456', jwt('service_role'), jwt('authenticated'), 'invalid', env.NEXT_PUBLIC_SUPABASE_ANON_KEY+'\n']) {
+  const syntheticSecretKey = ['sb', 'secret', 'x'.repeat(24)].join('_');
+  for (const key of [syntheticSecretKey, jwt('service_role'), jwt('authenticated'), 'invalid', env.NEXT_PUBLIC_SUPABASE_ANON_KEY+'\n']) {
     assert.equal(validatePublicBuildInputs({...env,NEXT_PUBLIC_SUPABASE_ANON_KEY:key}), 'INVALID_PUBLIC_SUPABASE_KEY');
   }
   for (const url of ['http://api.example.invalid','https://user:fixture-secret@api.example.invalid','https://api.example.invalid/?token=fixture-secret','https://api.example.invalid/private','https://api.example.invalid/\n']) {
@@ -124,7 +125,7 @@ test('public build input format rejects private keys, malformed JWTs and embedde
   assert.equal(validatePublicBuildInputs({...env,NEXT_PUBLIC_APP_ROLE:'role\n'}), 'INVALID_PUBLIC_APP_ROLE');
   assert.ok(script.indexOf('node scripts/ci/validate-public-build-inputs.mjs') < script.indexOf('node scripts/ci/verify-offhost-release-gate.mjs'));
   const denied = spawnSync('bash', ['scripts/ci/build-image-offhost.sh', 'frontend'], {
-    env: { ...env, NEXT_PUBLIC_SUPABASE_ANON_KEY:'sb_secret_syntheticFixture123456',
+    env: { ...env, NEXT_PUBLIC_SUPABASE_ANON_KEY:syntheticSecretKey,
       PATH: process.env.PATH ?? '', GITHUB_ACTIONS:'true', RUNNER_ENVIRONMENT:'github-hosted',
       GITHUB_REF:'refs/heads/main', GITHUB_SHA:'a'.repeat(40), GITHUB_REPOSITORY:'test/example' },
     encoding:'utf8', timeout:5000,

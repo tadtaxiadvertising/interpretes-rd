@@ -1,0 +1,61 @@
+# Secret scanning
+
+This repository uses Gitleaks `v8.30.1` with the versioned `.gitleaks.toml` rules. The default Gitleaks rules stay enabled. A targeted rule also recognizes Supabase `sb_secret_` API keys. There are no path-wide or file-type allowlists. One rule-scoped exception identifies the exact unusable placeholder briefly committed in `.env.example` during migration. Its match, path, and commit must all agree. It does not apply to any actual secret or historical JWT finding.
+
+## Install Gitleaks
+
+Install the pinned Go module with:
+
+```sh
+go install github.com/zricethezav/gitleaks/v8@v8.30.1
+```
+
+Verify the installed binary version in build metadata:
+
+```sh
+go version -m "$(command -v gitleaks)"
+```
+
+On PowerShell, use `go version -m "$env:USERPROFILE\go\bin\gitleaks.exe"`.
+
+## Local commands
+
+Scan newly added staged lines before a commit. Removed historical placeholders do not block cleanup:
+
+```sh
+npm run security:scan-staged
+```
+
+Scan a commit range without printing detected values:
+
+```sh
+npm run security:scan-range -- origin/main..HEAD
+```
+
+Run synthetic detection and redaction tests:
+
+```sh
+npm run security:scan-self-test
+```
+
+The commands fail closed if Gitleaks is missing. Finding output is redacted by Gitleaks and passed through with 100 percent redaction.
+
+## Install the pre-commit hook
+
+From the repository root, run:
+
+```sh
+npm run security:install-hook
+```
+
+The installer sets the local Git `core.hooksPath` to `.githooks`. The hook calls the staged scanner through Node.js and works with Git for Windows and POSIX Git shells. It refuses to replace a different configured hooks path. Installing a hook is a local choice and is not performed by CI.
+
+## CI behavior
+
+`.github/workflows/secret-scan.yml` installs the pinned Gitleaks module, verifies its Go build metadata, runs synthetic tests, then scans only commits introduced by the push or pull request. `contents: read` is the only GitHub permission. It does not read repository secrets, contact Supabase, or run deployment operations.
+
+The commit-range scan intentionally does not rescan old history on every change. Historical exposures remain documented in the private incident report and still require credential revocation. No exclusions are used to suppress those records or to skip tests, `.env` files, JWTs, or configuration files. New findings fail CI.
+
+## GitHub platform controls
+
+Repository-level Secret Scanning and Push Protection require GitHub security settings access. The available integration did not return `security_and_analysis`, so this document does not claim either control is enabled. A repository owner must inspect **Settings → Code security and analysis** and enable Secret Scanning and Push Protection if the plan permits them.

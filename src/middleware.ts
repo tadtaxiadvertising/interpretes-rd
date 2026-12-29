@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server';
 import type { NextRequest } from 'next/server';
 import { isPublicApiPath } from '@/lib/security/public-api-path';
 import { addCorsVary, trustedCorsOrigin } from '@/lib/security/cors-origin';
+import { resolveSupabasePublicKey } from '@/lib/supabase/public-key';
 
 /**
  * UNIFIED MIDDLEWARE — INTÉRPRETES RD
@@ -68,15 +69,15 @@ function extractBearer(req: NextRequest): string | null {
 async function verifySupabaseAccessToken(token: string): Promise<boolean> {
   const url =
     process.env.NEXT_PUBLIC_SUPABASE_URL?.trim() || process.env.SUPABASE_URL?.trim();
-  const key =
-    process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY?.trim() ||
-    process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY?.trim() ||
-    process.env.SUPABASE_ANON_KEY?.trim();
-  if (!url || !key) return false;
+  const key = resolveSupabasePublicKey(
+    process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY,
+    process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY?.trim() || process.env.SUPABASE_ANON_KEY?.trim(),
+  );
+  if (!url || !key.ok) return false;
 
   try {
     const { createClient } = await import('@supabase/supabase-js');
-    const supabase = createClient(url, key, {
+    const supabase = createClient(url, key.key, {
       auth: { persistSession: false, autoRefreshToken: false },
     });
     const { data, error } = await supabase.auth.getUser(token);
@@ -151,7 +152,10 @@ export async function middleware(req: NextRequest) {
 
   const HAS_SUPABASE_ENV = !!(
     (process.env.NEXT_PUBLIC_SUPABASE_URL?.trim() || process.env.SUPABASE_URL?.trim()) &&
-    (process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY?.trim() || process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY?.trim() || process.env.SUPABASE_ANON_KEY?.trim())
+    resolveSupabasePublicKey(
+      process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY,
+      process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY?.trim() || process.env.SUPABASE_ANON_KEY?.trim(),
+    ).ok
   );
 
   // Do not contact Supabase solely because a route is protected. Requests with
