@@ -2,6 +2,16 @@
 
 Estado: preparada; ejecución bloqueada hasta disponer de una instancia PostgreSQL 17.6 descartable. No usar `DIRECT_URL` de Supabase/Easypanel. Las pruebas deben usar datos sintéticos y terminar con rollback o destrucción de la instancia.
 
+## Contrato del esquema productivo observado
+
+Evidencia administrativa read-only del supervisor indica PostgreSQL 17.6 y ausencia de `public.call_submission_keys`. `call_production_entries` tiene siete columnas, PK en `call_session_id`, checks no negativos de minutos/llamadas, y no tiene FKs declaradas. La consulta agregada reportó cero filas. Esto no acredita consistencia funcional ni justifica backfill.
+
+La migración versionada `20261111090000_call_production_ledger` coincide con esas columnas, checks y ausencia de FKs; el comentario declara ledger append-only y sin backfill histórico. No se agregará FK automáticamente. Antes de proponer relaciones se debe estudiar borrado/retención de `CallSession`, `Interpreter` y `ProductionLog`, propiedad del intérprete, fecha de producción, conciliación y preservación de historial. Hasta entonces estos aspectos quedan como riesgos de integridad pendientes.
+
+Los predicados locales examinados para fixtures son exactos: `unique_active_call` es único parcial por `call_sessions.interpreter_id WHERE ended_at IS NULL`; `unique_manual_log_per_day` es único parcial por `(production_logs.interpreter_id, date) WHERE status = 'Manual'`. Los otros índices/constraints reportados por el supervisor son PKs, unicidad de `payroll_records.reconciliation_hash` y unicidad de `(interpreter_id, period_start, period_end)`. Las pruebas no deben recrear índices con predicados distintos ni duplicar estas garantías.
+
+La migración de asignaciones versionada requiere `btree_gist` y define `assignments_no_overlap` como exclusion constraint sobre intérprete, cuenta y rangos de fechas semiabiertos, usando `daterange(starts_at, COALESCE(ends_at + 1, 'infinity'::date), '[)')`. La matriz conserva extensión y constraint. La prueba PG17 debe verificar disponibilidad/versión efectiva de la extensión y el rechazo de solapamiento en el fixture descartable. No trasladar ni eliminar la extensión.
+
 | Área | Verificación aislada requerida | Criterio de aceptación | Estado |
 |---|---|---|---|
 | Prisma y migraciones | `prisma validate`/`generate` y despliegue de migraciones sobre DB vacía PG17.6 | Sin drift, errores de catálogo ni cambios destructivos | BLOCKED |
