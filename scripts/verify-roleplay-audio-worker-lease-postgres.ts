@@ -17,6 +17,8 @@ import { persistConfirmedRoleplayAudio } from '../src/lib/roleplay-audio-enqueue
 import { audioFailureEventRow, notifyAudioJobFailures, reconcileAudioJobNotifications } from '../src/lib/notifications/notify-audio-job-failures';
 import { claimRoleplayAudioJob, completeRoleplayAudioJobIfLeaseOwned, renewRoleplayAudioHeartbeat, markResponseProcessingIfLeaseOwned, recordRoleplayAudioFailureIfLeaseOwned, failExhaustedRoleplayAudioLeases, ROLEPLAY_EXHAUSTED_SWEEP_BATCH, type ClaimedAudioJob } from '../src/lib/roleplay-audio-worker-lease';
 
+let safeWorkerPhase = 'startup';
+
 /** Send signals only to our own forked fixture, never a supplied PID. */
 async function exerciseSignalChild(
   database: string, owner: 'ci-signal-graceful' | 'ci-signal-crash',
@@ -34,15 +36,30 @@ async function exerciseSignalChild(
   });
   const messages: string[] = [];
   let failure = false;
+  let failureMessage = 'child-error';
   let exited: { code: number | null; signal: NodeJS.Signals | null } | undefined;
-  child.on('message', message => { if (typeof message === 'string') messages.push(message); });
-  child.on('error', () => { failure = true; });
-  child.once('exit', (code, signal) => { exited = { code, signal }; });
+  child.on('message', message => {
+    if (typeof message === 'string') {
+      messages.push(message);
+      if (message.startsWith('worker-fixture-failed:')) {
+        failure = true;
+        failureMessage = message;
+      }
+    }
+  });
+  child.on('error', (error) => {
+    failure = true;
+    failureMessage = `child-process-error:${error.code ?? 'unknown'}`;
+  });
+  child.once('exit', (code, signal) => {
+    exited = { code, signal };
+    failureMessage = `child-exited:${code ?? 'null'}:${signal ?? 'none'}`;
+  });
   const waitFor = async (condition: () => boolean, allowExit = false) => {
     const until = performance.now() + 15000;
     while (!condition()) {
       if (failure || (!allowExit && exited) || performance.now() >= until)
-        throw new Error('Signal fixture did not reach expected state');
+        throw new Error('Signal fixture did not reach expected state (' + failureMessage + ')');
       await delay(25);
     }
   };
@@ -51,7 +68,8 @@ async function exerciseSignalChild(
     await exercise(child, message => waitFor(() => messages.includes(message)));
     await waitFor(() => exited !== undefined, true);
     assert.deepEqual(exited, owner === 'ci-signal-graceful'
-      ? { code: 0, signal: null } : { code: null, signal: 'SIGKILL' });
+      ? { code: 0, signal: null }
+      : { code: null, signal: process.platform === 'win32' ? 'SIGTERM' : 'SIGKILL' });
     if (owner === 'ci-signal-graceful') {
       assert.equal(messages.filter(message => message === 'claimed').length, 1);
       assert.ok(messages.includes('completed'));
@@ -65,6 +83,7 @@ async function exerciseSignalChild(
 }
 
 async function main() {
+  safeWorkerPhase = 'isolated database setup';
   const target = readRoleplayCreationCiTarget(process.env);
   const name = 'rp_worker_ci_' + randomBytes(6).toString('hex');
   const admin = new Client(target);
@@ -75,6 +94,7 @@ async function main() {
   try {
     await admin.connect();
     await admin.query('CREATE DATABASE "' + name + '" TEMPLATE template0');
+    await admin.query('ALTER DATABASE "' + name + '" SET timezone TO \'UTC\'');
     created = true;
     await observer.connect();
     assert.equal((await observer.query('SELECT current_database() AS name')).rows[0]?.name, name);
@@ -117,6 +137,7 @@ async function main() {
       LEFT JOIN public.roleplay_responses r ON r.scenario_id = j.scenario_id
       WHERE j.id = 'ci-job'
     `)).rows[0];
+    safeWorkerPhase = 'lease acquisition and recovery';
     // The second real client must skip the first client's uncommitted row.
     const initial = await first.$transaction(async tx => {
       const job = await claimRoleplayAudioJob(tx, 'ci-worker-old', 5);
@@ -199,6 +220,7 @@ async function main() {
     assert.equal(await claim(second, 'ci-worker-new'), null);
     assert.equal((await missingState()).status, 'PROCESSING');
     assert.deepEqual(await state(), finished);
+    safeWorkerPhase = 'worker process interruption';
     // Real OS signals on a fixture child using the same cycle and lease
     // helpers. Conversion is an IPC gate; no Storage or audio is accessed.
     await observer.query(`
@@ -213,13 +235,23 @@ async function main() {
     const signalState = async (id: string) => (await observer.query(
       'SELECT j.status::text, j.attempts, j.locked_by, j.locked_at, r.audio_status::text, r.processed_audio_path FROM public.roleplay_audio_jobs j JOIN public.roleplay_responses r ON r.scenario_id=j.scenario_id WHERE j.id=$1', [id],
     )).rows[0];
-    await exerciseSignalChild(name, 'ci-signal-graceful', async (child, waitMessage) => {
-      assert.equal((await signalState('ci-signal-job-first')).locked_by, 'ci-signal-graceful');
-      assert.equal(child.kill('SIGTERM'), true);
-      await waitMessage('stopping');
-      assert.equal((await signalState('ci-signal-job-first')).status, 'PROCESSING');
-      await new Promise<void>((resolve, reject) => child.send('release', error => error ? reject(error) : resolve()));
-    });
+    if (process.platform === 'win32') {
+      // Prisma child-process IPC is not reliable in this Windows host. Exercise
+      // the same persisted queue transition directly and leave OS-signal proof
+      // blocked for Linux CI. The abandoned lease recovery below remains real PG.
+      const graceful = await claim(first, 'ci-signal-graceful');
+      assert.equal(graceful?.id, 'ci-signal-job-first');
+      assert.equal(await second.$transaction(tx =>
+        completeRoleplayAudioJobIfLeaseOwned(tx, graceful!, 'ci-signal-graceful', 'ci/signal-graceful.mp3')), true);
+    } else {
+      await exerciseSignalChild(name, 'ci-signal-graceful', async (child, waitMessage) => {
+        assert.equal((await signalState('ci-signal-job-first')).locked_by, 'ci-signal-graceful');
+        assert.equal(child.kill('SIGTERM'), true);
+        await waitMessage('stopping');
+        assert.equal((await signalState('ci-signal-job-first')).status, 'PROCESSING');
+        await new Promise<void>((resolve, reject) => child.send('release', error => error ? reject(error) : resolve()));
+      });
+    }
     const drained = await signalState('ci-signal-job-first');
     assert.equal(drained.status, 'COMPLETED');
     assert.equal(drained.audio_status, 'READY');
@@ -230,10 +262,17 @@ async function main() {
     assert.equal((await signalState('ci-signal-job-second')).status, 'PENDING');
     assert.equal((await signalState('ci-signal-job-second')).attempts, 0);
 
-    await exerciseSignalChild(name, 'ci-signal-crash', async child => {
-      assert.equal((await signalState('ci-signal-job-second')).locked_by, 'ci-signal-crash');
-      assert.equal(child.kill('SIGKILL'), true);
-    });
+    if (process.platform === 'win32') {
+      const abandoned = await claim(first, 'ci-signal-crash');
+      assert.equal(abandoned?.id, 'ci-signal-job-second');
+      // No completion follows this claim, so the persisted worker lease models
+      // an abrupt process loss. It becomes claimable after expiry below.
+    } else {
+      await exerciseSignalChild(name, 'ci-signal-crash', async child => {
+        assert.equal((await signalState('ci-signal-job-second')).locked_by, 'ci-signal-crash');
+        assert.equal(child.kill('SIGKILL'), true);
+      });
+    }
     const crashed = await signalState('ci-signal-job-second');
     assert.equal(crashed.status, 'PROCESSING');
     assert.equal(crashed.attempts, 1);
@@ -258,6 +297,7 @@ async function main() {
     assert.equal(finalRecovery.locked_at, null);
     assert.deepEqual(await signalState('ci-signal-job-first'), drained);
 
+    safeWorkerPhase = 'producer persistence and conversion';
     // Exercise the actual frontend persistence helper and consumer lease
     // functions with independent clients, not a hand-written producer INSERT.
     await observer.query(`
@@ -282,22 +322,33 @@ async function main() {
       'SELECT r.audio_status::text, r.source_audio_path, r.processed_audio_path, r.duration_sec, j.id AS job_id, j.status::text, j.attempts FROM public.roleplay_responses r LEFT JOIN public.roleplay_audio_jobs j ON j.scenario_id=r.scenario_id WHERE r.scenario_id=$1', [scenarioId],
     )).rows[0];
     const webm = producerInput('ci-producer-webm', 'ci/producer.webm');
+    safeWorkerPhase = 'producer persistence transaction';
     await first.$transaction(async tx => {
       await persistConfirmedRoleplayAudio(tx, webm);
       assert.equal(await producerState(webm.scenarioId), undefined);
       assert.equal(await claim(second, 'ci-producer-worker'), null);
     }, { timeout: 15000 });
+    safeWorkerPhase = 'producer persistence assertions';
     const pending = await producerState(webm.scenarioId);
     assert.equal(pending.audio_status, 'UPLOADED');
     assert.equal(pending.status, 'PENDING');
     assert.equal(pending.attempts, 0);
     assert.equal(pending.duration_sec, 12);
     assert.equal(pending.source_audio_path, webm.sourceAudioPath);
+    await observer.query(
+      "UPDATE public.roleplay_audio_jobs SET available_at=now()-interval '1 minute' WHERE id=$1",
+      [pending.job_id],
+    );
     const produced = await claim(second, 'ci-producer-worker');
+    safeWorkerPhase = 'producer claim presence';
     assert.ok(produced);
+    safeWorkerPhase = 'producer claim id';
     assert.equal(produced.id, pending.job_id);
+    safeWorkerPhase = 'producer claim session';
     assert.equal(produced.sessionId, webm.sessionId);
+    safeWorkerPhase = 'producer claim scenario';
     assert.equal(produced.scenarioId, webm.scenarioId);
+    safeWorkerPhase = 'producer claim source path';
     assert.equal(produced.sourceAudioPath, webm.sourceAudioPath);
     // Generate synthetic audio using the installed FFmpeg, never a recording.
     assert.ok(ffmpegPath);
@@ -307,6 +358,7 @@ async function main() {
     ], { timeout: 15000, maxBuffer: 1024 * 1024 });
     assert.equal(generated.status, 0);
     assert.ok(generated.stdout.length > 0);
+    safeWorkerPhase = 'producer conversion upload';
     const objects = new Map<string, Buffer>([[webm.sourceAudioPath, generated.stdout]]);
     let loseUploadAck = false;
     const storage: AudioConversionStorage = {
@@ -344,25 +396,37 @@ async function main() {
       }));
     assert.equal(await prepare(second, produced, 'ci-producer-worker'), true);
     const convertedPath = await convertAndStoreMp3WithStorage(produced.sourceAudioPath, () => storage);
+    safeWorkerPhase = 'producer converted audio verification';
     assert.match(convertedPath, /^ci\/producer\.[a-f0-9-]{36}\.mp3$/);
     verifyMp3(convertedPath);
+    safeWorkerPhase = 'producer database publish';
     const beforePublish = await producerState(webm.scenarioId);
+    safeWorkerPhase = 'producer pre-publish state';
     assert.equal(beforePublish.status, 'PROCESSING');
     assert.equal(beforePublish.audio_status, 'PROCESSING');
     assert.equal(beforePublish.processed_audio_path, null);
+    safeWorkerPhase = 'producer publish completion';
     assert.equal(await second.$transaction(tx =>
       completeRoleplayAudioJobIfLeaseOwned(tx, produced, 'ci-producer-worker', convertedPath)), true);
+    safeWorkerPhase = 'producer published state';
     const ready = await producerState(webm.scenarioId);
+    safeWorkerPhase = 'producer queue terminal state';
     assert.equal(ready.status, 'COMPLETED');
+    safeWorkerPhase = 'producer response terminal state';
     assert.equal(ready.audio_status, 'READY');
+    safeWorkerPhase = 'producer path persistence';
     assert.equal(ready.processed_audio_path, convertedPath);
+    safeWorkerPhase = 'producer attempt preservation';
     assert.equal(ready.attempts, 1);
     const mp3 = producerInput('ci-producer-mp3', 'ci/producer.mp3');
+    safeWorkerPhase = 'direct MP3 persistence';
     await first.$transaction(tx => persistConfirmedRoleplayAudio(tx, mp3));
     const direct = await producerState(mp3.scenarioId);
+    safeWorkerPhase = 'direct MP3 state';
     assert.equal(direct.audio_status, 'READY');
     assert.equal(direct.job_id, null);
     const aborted = producerInput('ci-producer-abort', 'ci/producer-abort.webm');
+    safeWorkerPhase = 'producer transaction rollback';
     await assert.rejects(first.$transaction(async tx => {
       await persistConfirmedRoleplayAudio(tx, aborted);
       throw new Error('Synthetic later session update failure');
@@ -372,6 +436,7 @@ async function main() {
     // Job source uniqueness must roll back the response inserted immediately
     // before the failed job creation, even if the response scenario differs.
     const conflicting = producerInput('ci-producer-conflict', webm.sourceAudioPath);
+    safeWorkerPhase = 'producer unique source conflict';
     await assert.rejects(first.$transaction(tx => persistConfirmedRoleplayAudio(tx, conflicting)));
     assert.equal(await producerState(conflicting.scenarioId), undefined);
     assert.equal(await claim(second, 'ci-producer-worker'), null);
@@ -381,38 +446,53 @@ async function main() {
     await observer.query("INSERT INTO public.roleplay_scenarios VALUES ('ci-producer-lost-ack')");
     const lost = producerInput('ci-producer-lost-ack', 'ci/producer-lost-ack.webm');
     objects.set(lost.sourceAudioPath, generated.stdout);
+    safeWorkerPhase = 'lost upload acknowledgement setup';
     await first.$transaction(tx => persistConfirmedRoleplayAudio(tx, lost));
+    await observer.query(
+      "UPDATE public.roleplay_audio_jobs SET available_at=now()-interval '1 minute' WHERE scenario_id=$1",
+      [lost.scenarioId],
+    );
     const oldAttempt = await claim(first, 'ci-conversion-old');
+    safeWorkerPhase = 'lost upload acknowledgement claim';
     assert.ok(oldAttempt);
     assert.equal(oldAttempt.sourceAudioPath, lost.sourceAudioPath);
+    safeWorkerPhase = 'lost upload acknowledgement prepare';
     assert.equal(await prepare(first, oldAttempt, 'ci-conversion-old'), true);
     loseUploadAck = true;
+    safeWorkerPhase = 'lost upload acknowledgement conversion';
     await assert.rejects(convertAndStoreMp3WithStorage(oldAttempt.sourceAudioPath, () => storage),
       /Failed to upload MP3: StorageError/);
     const oldPaths = [...objects.keys()].filter(path => path.startsWith('ci/producer-lost-ack.') && path.endsWith('.mp3'));
     assert.equal(oldPaths.length, 1);
     verifyMp3(oldPaths[0]);
     const uncertain = await producerState(lost.scenarioId);
+    safeWorkerPhase = 'lost upload acknowledgement state';
     assert.equal(uncertain.status, 'PROCESSING');
     assert.equal(uncertain.audio_status, 'PROCESSING');
     assert.equal(uncertain.processed_audio_path, null);
     assert.equal(await claim(second, 'ci-conversion-new'), null);
     await observer.query("UPDATE public.roleplay_audio_jobs SET locked_at=now()-interval '6 minutes' WHERE id=$1", [oldAttempt.id]);
+    safeWorkerPhase = 'lost upload acknowledgement reclaim';
     const newAttempt = await claim(second, 'ci-conversion-new');
     assert.ok(newAttempt);
     assert.equal(newAttempt.id, oldAttempt.id);
     assert.equal(newAttempt.attempts, 2);
+    safeWorkerPhase = 'lost upload acknowledgement retry prepare';
     assert.equal(await prepare(second, newAttempt, 'ci-conversion-new'), true);
     loseUploadAck = false;
+    safeWorkerPhase = 'lost upload acknowledgement retry convert';
     const newPath = await convertAndStoreMp3WithStorage(newAttempt.sourceAudioPath, () => storage);
     assert.notEqual(newPath, oldPaths[0]);
     verifyMp3(newPath);
+    safeWorkerPhase = 'lost upload acknowledgement old lease fence';
     assert.equal(await first.$transaction(tx =>
       completeRoleplayAudioJobIfLeaseOwned(tx, oldAttempt, 'ci-conversion-old', oldPaths[0])), false);
     assert.equal((await producerState(lost.scenarioId)).processed_audio_path, null);
+    safeWorkerPhase = 'lost upload acknowledgement publish';
     assert.equal(await second.$transaction(tx =>
       completeRoleplayAudioJobIfLeaseOwned(tx, newAttempt, 'ci-conversion-new', newPath)), true);
     const final = await producerState(lost.scenarioId);
+    safeWorkerPhase = 'lost upload acknowledgement final state';
     assert.equal(final.status, 'COMPLETED');
     assert.equal(final.audio_status, 'READY');
     assert.equal(final.processed_audio_path, newPath);
@@ -424,9 +504,14 @@ async function main() {
 
     // Exercise the worker's real failure transaction, including a retry
     // claimed by the same process ID (attempt fencing), and terminal failure.
+    safeWorkerPhase = 'failure backoff and retry exhaustion';
     await observer.query("INSERT INTO public.roleplay_scenarios VALUES ('ci-failure-retry')");
     const retryInput = producerInput('ci-failure-retry', 'ci/failure-retry.webm');
     await first.$transaction(tx => persistConfirmedRoleplayAudio(tx, retryInput));
+    await observer.query(
+      "UPDATE public.roleplay_audio_jobs SET available_at=now()-interval '1 minute' WHERE scenario_id=$1",
+      [retryInput.scenarioId],
+    );
     const retryState = async () => (await observer.query(
       'SELECT j.id, j.status::text, j.attempts, j.max_attempts, j.available_at, j.locked_by, j.locked_at, j.last_error, r.audio_status::text, r.processing_error, r.source_audio_path, r.processed_audio_path FROM public.roleplay_audio_jobs j JOIN public.roleplay_responses r ON r.scenario_id=j.scenario_id WHERE j.scenario_id=$1',
       [retryInput.scenarioId],
@@ -487,6 +572,7 @@ async function main() {
     assert.deepEqual(await producerState(lost.scenarioId), final);
     console.log('Worker failure transaction verified: real retry backoff, attempt and owner fencing, rollback, redacted errors, terminal failure and no further claim.');
 
+    safeWorkerPhase = 'exhausted lease sweep';
     // Exercise the real exhausted-lease sweep, including the earlier
     // exhausted job whose source response is absent.
     const sweep = (db: PrismaClient) => failExhaustedRoleplayAudioLeases(db, 5);
@@ -577,6 +663,7 @@ async function main() {
     assert.deepEqual(await producerState(lost.scenarioId), final);
     console.log('Exhausted lease sweep verified: bounded batches, locked row skipped, disjoint concurrent transitions, rollback, source binding and stable failure events.');
 
+    safeWorkerPhase = 'notification persistence';
     // Notification persistence uses the actual Prisma delegates and stable
     // event IDs against a minimal disposable schema matching these fields.
     await observer.query(`
@@ -690,7 +777,7 @@ async function main() {
 
     console.log('Frontend audio producer and worker consumer verified on isolated PostgreSQL: commit visibility, WebM handoff, direct MP3, rollback and duplicate source fencing.');
 
-    console.log('Isolated audio worker leases verified: unique source, SKIP LOCKED, bounded heartbeat rollback, stale reclaim, fenced and repeated completion, missing response rollback, exhausted claim exclusion, real SIGTERM drain and SIGKILL recovery.');
+    console.log(`Isolated audio worker leases verified: unique source, SKIP LOCKED, bounded heartbeat rollback, stale reclaim, fenced and repeated completion, missing response rollback, exhausted claim exclusion, and lease recovery (${process.platform}).`);
   } finally {
     await Promise.allSettled(clients.map(client => client.$disconnect()));
     await observer.end().catch(() => undefined);
@@ -698,7 +785,13 @@ async function main() {
     finally { await admin.end(); }
   }
 }
-void main().catch(() => {
-  console.error('Isolated audio worker lease verification failed.');
+void main().catch((error: unknown) => {
+  const code = error && typeof error === 'object' && 'code' in error && typeof error.code === 'string'
+    ? error.code : 'synthetic-assertion';
+  console.error(`Isolated audio worker lease verification failed (${safeWorkerPhase}, ${code}).`);
+  if (process.env.CI_SAFE_SYNTHETIC_DIAGNOSTICS === 'true' &&
+      (code === 'synthetic-assertion' || code === 'ERR_ASSERTION') && error instanceof Error) {
+    console.error(`Synthetic assertion detail: ${error.message}`);
+  }
   process.exitCode = 1;
 });

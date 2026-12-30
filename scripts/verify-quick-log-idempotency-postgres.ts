@@ -7,6 +7,7 @@ import { Pool, type PoolClient } from 'pg';
 import { readRoleplayCreationCiTarget } from './roleplay-creation-ci-target.mjs';
 import {
   QuickLogIdempotencyConflictError,
+  QuickLogIdempotencyRetryableError,
   writeQuickLogIdempotently,
   type QuickLogIdempotencyAdapter,
   type QuickLogIdempotencyTransaction,
@@ -318,6 +319,42 @@ async function main() {
     sessions: 1, logs: 1, ledger: 1, mappings: 1, minutes: 3, calls: 1,
   });
 
+  const conflictingRaceInterpreterId = await createInterpreter();
+  const conflictingRaceKey = randomUUID();
+  const conflictingRacePayload: QuickLogSubmission = {
+    interpreterId: conflictingRaceInterpreterId, source: 'quick_log_api', durationSeconds: 180,
+  };
+  const conflictingRaceAdapter = new RealPgQuickLogAdapter(pool, undefined, undefined, barrierForTwo());
+  const conflictingRace = await Promise.allSettled([
+    writeQuickLogIdempotently(conflictingRaceAdapter, conflictingRaceKey, conflictingRacePayload),
+    writeQuickLogIdempotently(conflictingRaceAdapter, conflictingRaceKey, {
+      ...conflictingRacePayload, durationSeconds: 181,
+    }),
+  ]);
+  check(conflictingRace.filter(result => result.status === 'fulfilled').length === 1,
+    'concurrent conflicting payload has one durable winner');
+  check(conflictingRace.some(result => result.status === 'rejected' &&
+    result.reason instanceof QuickLogIdempotencyConflictError),
+  'concurrent losing payload is rejected as a conflict');
+  assert.deepEqual(await counts(conflictingRaceInterpreterId), {
+    sessions: 1, logs: 1, ledger: 1, mappings: 1, minutes: 3, calls: 1,
+  });
+
+  let exhaustedAttempts = 0;
+  const exhaustedAdapter: QuickLogIdempotencyAdapter = {
+    async transactionSerializable() {
+      exhaustedAttempts += 1;
+      const error = new Error('Synthetic serialization conflict') as Error & { code: string };
+      error.code = 'P2034';
+      throw error;
+    },
+    async findMappingAfterRollback() { return null; },
+    async hasExpectedCallSessionAfterRollback() { return false; },
+  };
+  await assert.rejects(writeQuickLogIdempotently(exhaustedAdapter, randomUUID(), payload),
+    QuickLogIdempotencyRetryableError);
+  assert.equal(exhaustedAttempts, 3);
+
   const restartInterpreterId = await createInterpreter();
   const restartPayload: QuickLogSubmission = {
     interpreterId: restartInterpreterId, source: 'quick_log_api', durationSeconds: 61,
@@ -357,7 +394,7 @@ async function main() {
     await restartedPool.end();
     stagedSchemaInstalled = false;
   }
-  console.log('Quick Log idempotency PostgreSQL integration passed on the disposable server.');
+  console.log('Quick Log PostgreSQL integration passed, including a fresh Pool, conflicting concurrent payload, bounded retry contract, rollback and durable replay.');
   console.log(`Observed SQLSTATE 40001 count: ${serializationFailures}.`);
   console.log(`Observed idempotency primary-key races: ${keyUniqueConflicts}.`);
 }
