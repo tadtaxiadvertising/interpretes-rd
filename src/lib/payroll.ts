@@ -3,6 +3,7 @@ import prisma from './prisma';
 const db = prisma;
 
 import { calculateFullPayroll } from '@/services/PayrollService';
+import { assertPayrollPeriodEligible } from './payroll/assert-payroll-period-eligible';
 
 interface PayrollInput {
   interpreterId: number;
@@ -26,6 +27,7 @@ export async function createPayrollRecord(
   periodEnd: Date
 ) {
   return db.$transaction(async tx => {
+    await assertPayrollPeriodEligible(tx, interpreterId, periodStart, periodEnd);
     const calculation = await calculateFullPayroll(interpreterId, periodStart, periodEnd, tx);
     return tx.payrollRecord.create({
       data: {

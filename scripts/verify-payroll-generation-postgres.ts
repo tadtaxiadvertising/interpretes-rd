@@ -88,8 +88,87 @@ async function main() {
     payrollIds.push(explicitPayroll.id);
     assert.equal(explicitPayroll.totalMinutes, 37);
     await assert.rejects(createPayrollRecord(explicitInterpreterId, explicitStart, explicitEnd),
-      error => (error as { code?: string }).code === 'P2002');
+      /Overlapping payroll period requires administrative review/);
     assert.equal(await prisma.payrollRecord.count({ where: { interpreterId: explicitInterpreterId } }), 1);
+
+    // Payroll windows are inclusive calendar-date ranges. Overlapping,
+    // contained and identical pending windows fail closed. Next-day adjacent
+    // windows and disjoint windows remain available.
+    const periodInterpreterId = await createInterpreter();
+    await makeLog(periodInterpreterId, '2026-01-03', 7);
+    await makeLog(periodInterpreterId, '2026-01-11', 11);
+    const firstWindow = await createPayrollRecord(
+      periodInterpreterId, new Date('2026-01-01T00:00:00.000Z'), new Date('2026-01-10T00:00:00.000Z'));
+    payrollIds.push(firstWindow.id);
+    assert.equal(firstWindow.totalMinutes, 7);
+    await assert.rejects(createPayrollRecord(
+      periodInterpreterId, new Date('2026-01-05T00:00:00.000Z'), new Date('2026-01-15T00:00:00.000Z')),
+    /Overlapping payroll period requires administrative review/);
+    await assert.rejects(createPayrollRecord(
+      periodInterpreterId, new Date('2026-01-03T00:00:00.000Z'), new Date('2026-01-07T00:00:00.000Z')),
+    /Overlapping payroll period requires administrative review/);
+    const adjacentWindow = await createPayrollRecord(
+      periodInterpreterId, new Date('2026-01-11T00:00:00.000Z'), new Date('2026-01-15T00:00:00.000Z'));
+    payrollIds.push(adjacentWindow.id);
+    assert.equal(adjacentWindow.totalMinutes, 11);
+    const disjointWindow = await createPayrollRecord(
+      periodInterpreterId, new Date('2026-01-16T00:00:00.000Z'), new Date('2026-01-20T00:00:00.000Z'));
+    payrollIds.push(disjointWindow.id);
+    assert.equal(disjointWindow.totalMinutes, 0);
+
+    const overlappingRaceInterpreterId = await createInterpreter();
+    await makeLog(overlappingRaceInterpreterId, '2026-03-15', 31);
+    const overlappingRace = await Promise.allSettled([
+      createPayrollRecord(overlappingRaceInterpreterId, new Date('2026-03-10T00:00:00.000Z'), new Date('2026-03-20T00:00:00.000Z')),
+      createPayrollRecord(overlappingRaceInterpreterId, new Date('2026-03-12T00:00:00.000Z'), new Date('2026-03-18T00:00:00.000Z')),
+    ]);
+    assert.equal(overlappingRace.filter(result => result.status === 'fulfilled').length, 1);
+    for (const result of overlappingRace) if (result.status === 'fulfilled') payrollIds.push(result.value.id);
+    assert.equal(await prisma.payrollRecord.count({ where: { interpreterId: overlappingRaceInterpreterId } }), 1);
+
+    // The API scheduled writer and the manual Server Action service race over
+    // the same production date. A single pending payroll can be committed.
+    const crossChannelInterpreterId = await createInterpreter();
+    await makeLog(crossChannelInterpreterId, '2026-09-10', 29);
+    const crossChannel = await Promise.allSettled([
+      generateUnprocessedPayroll(crossChannelInterpreterId),
+      createPayrollRecord(crossChannelInterpreterId, new Date('2026-09-01T00:00:00.000Z'), new Date('2026-09-15T00:00:00.000Z')),
+    ]);
+    for (const result of crossChannel) {
+      if (result.status === 'fulfilled' && result.value) payrollIds.push(result.value.id);
+    }
+    assert.equal(crossChannel.filter(result => result.status === 'fulfilled').length, 1);
+    assert.equal(await prisma.payrollRecord.count({ where: { interpreterId: crossChannelInterpreterId } }), 1);
+
+    const paidOverlapInterpreterId = await createInterpreter();
+    await makeLog(paidOverlapInterpreterId, '2026-04-06', 17);
+    const paidWindow = await prisma.payrollRecord.create({
+      data: {
+        interpreterId: paidOverlapInterpreterId,
+        periodStart: new Date('2026-04-01T00:00:00.000Z'),
+        periodEnd: new Date('2026-04-10T00:00:00.000Z'),
+        totalMinutes: 17, grossTotal: 17, netTotal: 17, status: 'PAID', paidAt: new Date(),
+      }, select: { id: true },
+    });
+    payrollIds.push(paidWindow.id);
+    await assert.rejects(createPayrollRecord(
+      paidOverlapInterpreterId, new Date('2026-04-05T00:00:00.000Z'), new Date('2026-04-15T00:00:00.000Z')),
+    /Overlapping payroll period requires administrative review/);
+
+    // Linked or settled work is excluded from scheduled generation and blocks
+    // a new manual period instead of being counted into a second record.
+    const protectedInterpreterId = await createInterpreter();
+    const linkedId = await makeLog(protectedInterpreterId, '2026-02-03', 19);
+    const settledId = await makeLog(protectedInterpreterId, '2026-02-04', 23);
+    const existingLinkedPayroll = await createPayrollRecord(
+      protectedInterpreterId, new Date('2026-02-01T00:00:00.000Z'), new Date('2026-02-03T00:00:00.000Z'));
+    payrollIds.push(existingLinkedPayroll.id);
+    await prisma.productionLog.update({ where: { id: linkedId }, data: { payrollRecordId: existingLinkedPayroll.id } });
+    await prisma.productionLog.update({ where: { id: settledId }, data: { isSettled: true } });
+    await assert.rejects(createPayrollRecord(
+      protectedInterpreterId, new Date('2026-02-01T00:00:00.000Z'), new Date('2026-02-04T00:00:00.000Z')),
+    /linked or settled production requiring review/);
+    assert.equal(await generateUnprocessedPayroll(protectedInterpreterId), null);
 
     const actionRaceInterpreterId = await createInterpreter();
     await makeLog(actionRaceInterpreterId, '2026-07-09', 29);
@@ -123,7 +202,7 @@ async function main() {
     const rollbackLog = await prisma.productionLog.findUnique({ where: { id: rollbackLogId }, select: { status: true } });
     assert.equal(rollbackLog?.status, 'PENDING');
 
-    console.log('PostgreSQL 17 generation integration passed: fresh in-transaction source values, exact unprocessed log set, same-period race with one commit, and rollback after failed production claim.');
+    console.log('PostgreSQL 17 generation integration passed: exact unprocessed log set, overlapping and contained periods blocked, adjacent/disjoint periods allowed, linked/settled production excluded, same-period race with one commit, and rollback after failed production claim.');
   } finally {
     if (triggerInstalled) {
       await observer.query(`DROP TRIGGER IF EXISTS ${triggerName} ON public.production_logs`).catch(() => undefined);

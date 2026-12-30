@@ -1,6 +1,7 @@
 import crypto from 'node:crypto';
 import prisma from '@/lib/prisma';
 import { calculateFullPayroll } from '@/services/PayrollService';
+import { assertPayrollPeriodEligible } from './assert-payroll-period-eligible';
 
 /**
  * Generate one legacy scheduled payroll from the exact unprocessed log set
@@ -9,7 +10,12 @@ import { calculateFullPayroll } from '@/services/PayrollService';
 export async function generateUnprocessedPayroll(interpreterId: number) {
   return prisma.$transaction(async tx => {
     const logs = await tx.productionLog.findMany({
-      where: { interpreterId, status: { not: 'PROCESSED' } },
+      where: {
+        interpreterId,
+        status: { not: 'PROCESSED' },
+        isSettled: false,
+        payrollRecordId: null,
+      },
       select: { id: true, date: true },
       orderBy: [{ date: 'asc' }, { id: 'asc' }],
     });
@@ -18,6 +24,7 @@ export async function generateUnprocessedPayroll(interpreterId: number) {
     const periodStart = logs[0]!.date;
     const periodEnd = logs[logs.length - 1]!.date;
     const logIds = logs.map(log => log.id);
+    await assertPayrollPeriodEligible(tx, interpreterId, periodStart, periodEnd);
     const calculation = await calculateFullPayroll(
       interpreterId, periodStart, periodEnd, tx, logIds,
     );
@@ -44,7 +51,10 @@ export async function generateUnprocessedPayroll(interpreterId: number) {
     });
 
     const claimed = await tx.productionLog.updateMany({
-      where: { id: { in: logIds }, interpreterId, status: { not: 'PROCESSED' } },
+      where: {
+        id: { in: logIds }, interpreterId, status: { not: 'PROCESSED' },
+        isSettled: false, payrollRecordId: null,
+      },
       data: { status: 'PROCESSED' },
     });
     if (claimed.count !== logIds.length) {
