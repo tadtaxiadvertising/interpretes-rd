@@ -1,7 +1,10 @@
 // @vitest-environment node
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-const mocks = vi.hoisted(() => ({ transaction: vi.fn(), create: vi.fn(), calculate: vi.fn() }));
+const mocks = vi.hoisted(() => ({
+  transaction: vi.fn(), create: vi.fn(), calculate: vi.fn(),
+  productionFindFirst: vi.fn(), payrollFindFirst: vi.fn(),
+}));
 vi.mock('@/lib/prisma', () => ({ default: { $transaction: mocks.transaction } }));
 vi.mock('@/services/PayrollService', () => ({ calculateFullPayroll: mocks.calculate }));
 
@@ -11,8 +14,11 @@ describe('createPayrollRecord transaction consistency', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     mocks.transaction.mockImplementation(async (work: (tx: unknown) => Promise<unknown>) => work({
-      payrollRecord: { create: mocks.create },
+      productionLog: { findFirst: mocks.productionFindFirst },
+      payrollRecord: { create: mocks.create, findFirst: mocks.payrollFindFirst },
     }));
+    mocks.productionFindFirst.mockResolvedValue(null);
+    mocks.payrollFindFirst.mockResolvedValue(null);
     mocks.calculate.mockResolvedValue({
       totalMinutes: 41, grossTotal: 41, qualityBonus: 0, incentivesTotal: 0,
       penalidades: 0, transferDeduction: 0, netTotal: 41,
@@ -27,6 +33,14 @@ describe('createPayrollRecord transaction consistency', () => {
     expect(mocks.transaction).toHaveBeenCalledWith(expect.any(Function), { isolationLevel: 'Serializable' });
     const tx = expect.any(Object);
     expect(mocks.calculate).toHaveBeenCalledWith(17, start, end, tx);
+    expect(mocks.productionFindFirst).toHaveBeenCalledWith({
+      where: { interpreterId: 17, date: { gte: start, lte: end }, OR: [{ payrollRecordId: { not: null } }, { isSettled: true }] },
+      select: { id: true },
+    });
+    expect(mocks.payrollFindFirst).toHaveBeenCalledWith({
+      where: { interpreterId: 17, periodStart: { lte: end }, periodEnd: { gte: start } },
+      select: { id: true },
+    });
     expect(mocks.create).toHaveBeenCalledWith({
       data: {
         interpreterId: 17,

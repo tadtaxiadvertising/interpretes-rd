@@ -4,6 +4,8 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 const mocks = vi.hoisted(() => ({
   transaction: vi.fn(),
   findMany: vi.fn(),
+  findFirst: vi.fn(),
+  payrollFindFirst: vi.fn(),
   create: vi.fn(),
   updateMany: vi.fn(),
   calculate: vi.fn(),
@@ -18,9 +20,11 @@ describe('generateUnprocessedPayroll transaction boundary', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     mocks.transaction.mockImplementation(async (work: (tx: unknown) => Promise<unknown>) => work({
-      productionLog: { findMany: mocks.findMany, updateMany: mocks.updateMany },
-      payrollRecord: { create: mocks.create },
+      productionLog: { findMany: mocks.findMany, findFirst: mocks.findFirst, updateMany: mocks.updateMany },
+      payrollRecord: { create: mocks.create, findFirst: mocks.payrollFindFirst },
     }));
+    mocks.findFirst.mockResolvedValue(null);
+    mocks.payrollFindFirst.mockResolvedValue(null);
     mocks.findMany.mockResolvedValue([
       { id: 31, date: new Date('2026-12-02T00:00:00.000Z') },
       { id: 33, date: new Date('2026-12-04T00:00:00.000Z') },
@@ -44,7 +48,10 @@ describe('generateUnprocessedPayroll transaction boundary', () => {
       [31, 33],
     );
     expect(mocks.updateMany).toHaveBeenCalledWith({
-      where: { id: { in: [31, 33] }, interpreterId: 7, status: { not: 'PROCESSED' } },
+      where: {
+        id: { in: [31, 33] }, interpreterId: 7, status: { not: 'PROCESSED' },
+        isSettled: false, payrollRecordId: null,
+      },
       data: { status: 'PROCESSED' },
     });
   });
