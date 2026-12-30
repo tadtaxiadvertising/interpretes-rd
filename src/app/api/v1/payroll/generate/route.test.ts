@@ -7,6 +7,7 @@ const mocks = vi.hoisted(() => ({
   productionFindMany: vi.fn(),
   transaction: vi.fn(),
   guard: vi.fn(),
+  generateUnprocessed: vi.fn(),
 }));
 
 vi.mock('@/lib/prisma', () => ({
@@ -19,6 +20,9 @@ vi.mock('@/lib/prisma', () => ({
 vi.mock('@/lib/api-auth', () => ({ guardApiAuth: mocks.guard }));
 vi.mock('@/services/PayrollService', () => ({
   calculateFullPayroll: vi.fn(),
+}));
+vi.mock('@/lib/payroll/generate-unprocessed-payroll', () => ({
+  generateUnprocessedPayroll: mocks.generateUnprocessed,
 }));
 vi.mock('@/lib/security/private-admin-response', () => ({
   privateAdminJson: (body: unknown, options?: ResponseInit) => Response.json(body, options),
@@ -41,6 +45,7 @@ describe('legacy payroll calendar — route guards', () => {
     mocks.guard.mockResolvedValue(null);
     mocks.findFirst.mockResolvedValue(null);
     mocks.findMany.mockResolvedValue([]);
+    mocks.generateUnprocessed.mockResolvedValue(null);
   });
 
   afterEach(() => {
