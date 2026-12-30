@@ -386,7 +386,7 @@ async function main() {
     const prepare = (db: PrismaClient, job: ClaimedAudioJob, owner: string) => db.$transaction(tx =>
       markResponseProcessingIfLeaseOwned({
         renewOwnedLease: async () => (await tx.roleplayAudioJob.updateMany({
-          where: { id: job.id, status: 'PROCESSING', lockedBy: owner },
+          where: { id: job.id, status: 'PROCESSING', lockedBy: owner, attempts: job.attempts },
           data: { lockedAt: new Date() },
         })).count === 1,
         markResponseProcessing: async () => (await tx.roleplayResponse.updateMany({
