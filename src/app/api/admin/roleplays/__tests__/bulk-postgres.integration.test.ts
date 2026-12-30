@@ -50,6 +50,26 @@ describe('bulk roleplay publication against isolated PostgreSQL', () => {
         expect(await prisma.roleplaySession.count({ where: { recruitmentCandidateId: { in: cohort } } })).toBe(3);
       }
 
+      const duplicateSelectionId = await createCandidate(`${tag}-duplicate-selection`);
+      candidateIds.push(duplicateSelectionId);
+      const duplicateSelection = await publish([duplicateSelectionId, duplicateSelectionId]);
+      expect(duplicateSelection.created).toHaveLength(1);
+      expect(duplicateSelection.skippedCount).toBe(1);
+      expect(await prisma.roleplaySession.count({ where: { recruitmentCandidateId: duplicateSelectionId } })).toBe(1);
+
+      const historyId = await createCandidate(`${tag}-history`);
+      candidateIds.push(historyId);
+      const originalAssignment = await publish([historyId]);
+      expect(originalAssignment.created).toHaveLength(1);
+      await prisma.roleplaySession.update({ where: { id: originalAssignment.created[0]!.id }, data: { status: 'SUBMITTED' } });
+      const replacementAssignment = await publish([historyId]);
+      expect(replacementAssignment.created).toHaveLength(0);
+      expect(replacementAssignment.skippedCount).toBe(1);
+      const history = await prisma.roleplaySession.findMany({
+        where: { recruitmentCandidateId: historyId }, select: { status: true },
+      });
+      expect(history).toEqual([{ status: 'SUBMITTED' }]);
+
       const eligibilityId = await createCandidate(`${tag}-eligibility`);
       candidateIds.push(eligibilityId);
       await prisma.recruitmentApplication.update({ where: { candidateId: eligibilityId }, data: { status: 'REJECTED' } });
