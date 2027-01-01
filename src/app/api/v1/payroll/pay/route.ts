@@ -5,6 +5,7 @@ import { guardApiAuth } from '@/lib/api-auth';
 import { privateAdminJson, privateAdminResponse } from '@/lib/security/private-admin-response';
 import { notifyPayrollMilestone } from '@/lib/notifications/notify-payroll';
 import { safeServerErrorCategory } from '@/lib/security/safe-server-error';
+import { isApprovedPayrollStatus, isPaidPayrollStatus } from '@/lib/payroll-validation';
 
 export async function PATCH(request: Request) {
   try {
@@ -15,28 +16,38 @@ export async function PATCH(request: Request) {
 
     // Check if payroll record exists and is in APPROVED state
     const payroll = await prisma.payrollRecord.findUnique({
-      where: { id: payrollRecordId }
+      where: { id: payrollRecordId },
+      select: { id: true, status: true, paidAt: true, interpreter: { select: { metodoPago: true } } },
     });
 
     if (!payroll) {
       return privateAdminJson({ success: false, error: 'Payroll record not found' }, { status: 404 });
     }
 
-    if (payroll.status !== 'APPROVED') {
+    if (isPaidPayrollStatus(payroll.status) || payroll.paidAt) {
+      return privateAdminJson({ error: 'Payroll record has already been paid.' }, { status: 409 });
+    }
+
+    if (!isApprovedPayrollStatus(payroll.status)) {
       return privateAdminJson(
-        { error: `Cannot mark as PAID. Payroll record is in ${payroll.status} state, must be APPROVED.` },
+        { error: 'Payroll record must be approved before payment.' },
         { status: 403 }
       );
     }
 
     // Atomic claim to avoid races/double payment.
+    const paidAt = new Date();
+    const method = (payroll.interpreter?.metodoPago || 'Unknown')
+      .replace(/[^a-zA-Z0-9]/g, '').slice(0, 12).toUpperCase() || 'UNKNOWN';
+    const reconciliationHash = `PAY-${payrollRecordId.slice(0, 12)}-${method}-${transactionReference}`;
     const claim = await prisma.payrollRecord.updateMany({
-      where: { id: payrollRecordId, status: 'APPROVED' },
+      where: { id: payrollRecordId, status: payroll.status, paidAt: null },
       data: {
-        status: 'PAID',
+        status: 'Paid',
         transactionReference,
-        paidAt: new Date(),
-        paymentDate: new Date()
+        paidAt,
+        paymentDate: paidAt,
+        reconciliationHash,
       }
     });
 

@@ -76,15 +76,70 @@ test.describe('Public recruitment · candidate submission', () => {
       await client.connect();
       try {
         const result = await client.query(
-          'SELECT COUNT(*)::int AS count FROM recruitment_candidates WHERE email = $1',
+          `SELECT COUNT(DISTINCT c.id)::int AS candidates,
+                  COUNT(DISTINCT a.id)::int AS applications,
+                  COUNT(DISTINCT e.id) FILTER (WHERE e.event_type = 'APPLICATION_CREATED')::int AS created_events
+             FROM public.recruitment_candidates c
+             LEFT JOIN public.recruitment_applications a ON a.candidate_id = c.id
+             LEFT JOIN public.recruitment_events e ON e.application_id = a.id
+            WHERE c.email = $1`,
           [CONCURRENT_EMAIL],
         );
-        expect(result.rows[0]?.count).toBe(1);
+        expect(result.rows[0]).toEqual({ candidates: 1, applications: 1, created_events: 1 });
       } finally {
         await client.end();
       }
     } finally {
       await Promise.all([first.close(), second.close()]);
+    }
+  });
+  test('three browsers concurrently normalize the same email without duplicate candidates', async ({ browser }) => {
+    const pages = await Promise.all([browser.newPage(), browser.newPage(), browser.newPage()]);
+    const pageErrors: string[] = [];
+    for (const page of pages) page.on('pageerror', (error) => pageErrors.push(String(error)));
+    const emailVariants = [` ${CONCURRENT_EMAIL.toUpperCase()} `, CONCURRENT_EMAIL, CONCURRENT_EMAIL.toUpperCase()];
+
+    try {
+      await Promise.all(pages.map((page) => page.goto('/postular')));
+      await Promise.all(pages.map(async (page, index) => {
+        await page.getByPlaceholder('Nombre completo').fill(`E2E Concurrent Applicant ${index + 1}`);
+        await page.getByPlaceholder('Correo electrónico').fill(emailVariants[index]!);
+        await page.getByPlaceholder('Teléfono (Ej: +123456789)').fill('+18095550000');
+        await page.getByRole('combobox', { name: 'Provincia de residencia' }).selectOption('Santiago');
+        await page.getByLabel('Nivel de inglés').selectOption('B2');
+        await page.getByLabel('Velocidad de descarga (Mbps)').fill('25');
+        await page.getByRole('textbox', { name: /Enlace del certificado EFSET/ }).fill(`https://www.efset.org/cert/${RUN_ID}`);
+      }));
+      await Promise.all(pages.map((page) => page.getByRole('button', { name: 'Enviar Postulación' }).click()));
+
+      await expect.poll(async () => Promise.all(pages.map(async (page) =>
+        (await page.getByRole('heading', { name: SUCCESS_HEADING }).count()) > 0 ||
+        (await page.getByText(RESUME_INFO_TEXT, { exact: true }).count()) > 0
+      ))).toEqual([true, true, true]);
+      for (const page of pages) await expect(page.getByText(ERROR_TEXT)).toHaveCount(0);
+      expect(pageErrors, `uncaught page errors: ${pageErrors.join(' | ')}`).toEqual([]);
+
+      const databaseUrl = process.env.E2E_DATABASE_URL;
+      if (!databaseUrl) throw new Error('E2E_DATABASE_URL is required for the duplicate-candidate assertion');
+      const client = new Client({ connectionString: databaseUrl });
+      await client.connect();
+      try {
+        const result = await client.query(
+          `SELECT COUNT(DISTINCT c.id)::int AS candidates,
+                  COUNT(DISTINCT a.id)::int AS applications,
+                  COUNT(DISTINCT e.id) FILTER (WHERE e.event_type = 'APPLICATION_CREATED')::int AS created_events
+             FROM public.recruitment_candidates c
+             LEFT JOIN public.recruitment_applications a ON a.candidate_id = c.id
+             LEFT JOIN public.recruitment_events e ON e.application_id = a.id
+            WHERE c.email = $1`,
+          [CONCURRENT_EMAIL],
+        );
+        expect(result.rows[0]).toEqual({ candidates: 1, applications: 1, created_events: 1 });
+      } finally {
+        await client.end();
+      }
+    } finally {
+      await Promise.all(pages.map((page) => page.close()));
     }
   });
   test('a repeat submission from a separate browser is safe and prompts sign-in', async ({

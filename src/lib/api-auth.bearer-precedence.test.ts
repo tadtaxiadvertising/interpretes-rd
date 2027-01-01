@@ -67,10 +67,46 @@ describe('API Authorization credential precedence', () => {
     expect(m.getUser).not.toHaveBeenCalled();
   });
 
+  it('uses the new public publishable key for explicit Bearer verification', async () => {
+    vi.stubEnv('NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY', 'sb_publishable_synthetic');
+    vi.stubEnv('NEXT_PUBLIC_SUPABASE_ANON_KEY', '');
+    m.getUser.mockResolvedValueOnce({ data: { user: { id: 'auth-interpreter', email: 'interpreter@example.test' } }, error: null });
+    expect((await resolveApiActor(request('Bearer verified-token')))?.userId).toBe('auth-interpreter');
+    expect(m.createClient.mock.calls[0]?.[1]).toBe('sb_publishable_synthetic');
+  });
+
   it('rejects an invalid Bearer token rather than falling back to an admin cookie', async () => {
     expect(await resolveApiActor(request('Bearer invalid-token'))).toBeNull();
     expect(m.getUser).toHaveBeenCalledWith('invalid-token');
     expect(m.getCurrentActor).not.toHaveBeenCalled();
+  });
+
+  it('rejects an expired Bearer with an admin cookie before business identity queries', async () => {
+    m.getUser.mockResolvedValueOnce({ data: { user: null }, error: { message: 'Expired token' } });
+    const result = await guardApiAuth(request('Bearer expired-token'), 'admin');
+    expect(result?.status).toBe(401);
+    expect(m.getUser).toHaveBeenCalledWith('expired-token');
+    expect(m.getCurrentActor).not.toHaveBeenCalled();
+    expect(m.profile).not.toHaveBeenCalled();
+    expect(m.candidate).not.toHaveBeenCalled();
+    expect(m.interpreter).not.toHaveBeenCalled();
+  });
+
+  it('fails closed when verified Bearer identity resolution throws before business queries', async () => {
+    m.getUser.mockResolvedValueOnce({
+      data: { user: { id: 'auth-interpreter', email: 'interpreter@example.test' } },
+      error: null,
+    });
+    m.profile.mockRejectedValueOnce(new Error('synthetic identity lookup failure'));
+
+    const result = await guardApiAuth(request('Bearer valid-token'), 'admin');
+
+    expect(result?.status).toBe(401);
+    expect(await result?.json()).toMatchObject({ success: false, code: 'UNAUTHORIZED' });
+    expect(m.getCurrentActor).not.toHaveBeenCalled();
+    expect(m.profile).toHaveBeenCalledOnce();
+    expect(m.candidate).not.toHaveBeenCalled();
+    expect(m.interpreter).not.toHaveBeenCalled();
   });
 
   it('rejects a malformed explicit Authorization header without cookie fallback', async () => {
@@ -92,6 +128,30 @@ describe('API Authorization credential precedence', () => {
       profileId: 'auth-interpreter',
     });
     expect(m.getCurrentActor).not.toHaveBeenCalled();
+  });
+
+  it('does not let a candidate Bearer borrow an unrelated admin cookie', async () => {
+    m.getUser.mockResolvedValueOnce({
+      data: { user: { id: 'auth-candidate', email: 'candidate@example.test' } }, error: null,
+    });
+    m.profile.mockResolvedValueOnce({
+      id: 'auth-candidate', role: 'interpreter', interpreterId: null,
+      email: 'candidate@example.test',
+    });
+    m.candidate.mockResolvedValueOnce({ id: 71, applications: [] });
+
+    const result = await guardApiAuth(request('Bearer candidate-token'), 'admin');
+    expect(result?.status).toBe(403);
+    expect(await result?.json()).toMatchObject({ success: false, code: 'FORBIDDEN' });
+    expect(m.getCurrentActor).not.toHaveBeenCalled();
+    expect(m.profile).toHaveBeenCalledOnce();
+    expect(m.candidate).toHaveBeenCalledOnce();
+    // This email lookup resolves identity. No cookie actor or resource
+    // business query is called after the role guard rejects the candidate.
+    expect(m.interpreter).toHaveBeenCalledWith({
+      where: { emailCorporativo: 'candidate@example.test' },
+      select: { id: true },
+    });
   });
 
   it('returns 401, not an admin authorization, for invalid Bearer with a valid admin cookie', async () => {

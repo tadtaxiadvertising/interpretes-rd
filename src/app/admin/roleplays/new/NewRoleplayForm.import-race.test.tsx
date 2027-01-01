@@ -275,6 +275,60 @@ describe('Admin roleplay import concurrency', () => {
     expect(fetcher).not.toHaveBeenCalled();
   });
 
+  it('rejects a verified ZIP after the same token is restaged with a different package', async () => {
+    const token = 'restaged-transfer';
+    const original = new File(['a'.repeat(22)], 'roleplay-studio.zip', { type: 'application/zip' });
+    const replacement = new File(['b'.repeat(22)], 'roleplay-studio.zip', { type: 'application/zip' });
+    const audio = new File(['ID3'], 'segment-01.mp3', { type: 'audio/mpeg' });
+    stageStudioHandoff(token, original);
+    let finish!: (files: File[]) => void;
+    vi.mocked(extractStudioZip).mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+    vi.mocked(prepareRoleplayManifestImport).mockResolvedValueOnce([{
+      title: 'Paquete antiguo', baseAudioFile: audio, durationLimitSec: 120,
+      scriptPrompt: '', sha256: 'a'.repeat(64),
+    }]);
+
+    render(<NewRoleplayForm interpreters={[]} candidates={[]} studioTransfer={token} />);
+    const draftId = screen.getByTestId('draft-scenario').getAttribute('data-draft-id');
+    expect(screen.getByRole('button', { name: 'Interrumpir verificación' })).toBeTruthy();
+    clearStudioHandoff(token);
+    stageStudioHandoff(token, replacement);
+
+    await act(async () => { finish([audio]); });
+
+    expect(screen.getByText(/El paquete temporal caducó o cambió durante la verificación/)).toBeTruthy();
+    expect(screen.queryByText('Paquete antiguo')).toBeNull();
+    expect(screen.getByTestId('draft-scenario').getAttribute('data-draft-id')).toBe(draftId);
+    expect(peekStudioHandoff(token)).toBe(replacement);
+    expect(URL.revokeObjectURL).toHaveBeenCalledWith('blob:validated-mp3');
+  });
+  it('preserves the handoff and releases partial previews when preview allocation fails', async () => {
+    const token = 'preview-allocation-failure';
+    const zip = new File(['x'.repeat(22)], 'roleplay-studio.zip', { type: 'application/zip' });
+    const audio = new File(['ID3'], 'segment-01.mp3', { type: 'audio/mpeg' });
+    stageStudioHandoff(token, zip);
+    vi.mocked(extractStudioZip).mockResolvedValueOnce([audio]);
+    vi.mocked(prepareRoleplayManifestImport).mockResolvedValueOnce([
+      { title: 'Primer escenario', baseAudioFile: audio, durationLimitSec: 120, scriptPrompt: '', sha256: 'a'.repeat(64) },
+      { title: 'Segundo escenario', baseAudioFile: audio, durationLimitSec: 120, scriptPrompt: '', sha256: 'b'.repeat(64) },
+    ]);
+    vi.mocked(URL.createObjectURL).mockReturnValueOnce('blob:first-preview').mockImplementationOnce(() => {
+      throw new Error('Preview allocation failed');
+    });
+    const fetcher = vi.fn();
+    vi.stubGlobal('fetch', fetcher);
+
+    render(<NewRoleplayForm interpreters={[]} candidates={[]} studioTransfer={token} />);
+    const draftId = screen.getByTestId('draft-scenario').getAttribute('data-draft-id');
+    await act(async () => { await Promise.resolve(); await Promise.resolve(); });
+
+    expect(screen.getByText('Preview allocation failed')).toBeTruthy();
+    expect(screen.getByTestId('draft-scenario').getAttribute('data-draft-id')).toBe(draftId);
+    expect(screen.queryByText('Primer escenario')).toBeNull();
+    expect(peekStudioHandoff(token)).toBe(zip);
+    expect(URL.revokeObjectURL).toHaveBeenCalledWith('blob:first-preview');
+    expect(fetcher).not.toHaveBeenCalled();
+  });
   it('imports local WAV cuts without a ZIP reader or automatic publication', async () => {
     const manifest = new File(['{}'], 'manifest.json', { type: 'application/json' });
     const audio = new File(['x'.repeat(48)], 'segment-01.wav', { type: 'audio/wav' });

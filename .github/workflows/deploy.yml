@@ -181,6 +181,13 @@ jobs:
       - name: Verify dedicated API PostgreSQL trust policy
         run: npx vitest run src/lib/security/backend-database-tls.test.ts
 
+      # Error-handler tests import the generated Prisma runtime classes.
+      - name: Prisma Validate
+        run: npx prisma validate
+
+      - name: Prisma Generate
+        run: npx prisma generate
+
       - name: Verify private Express error handling and logs
         run: npx vitest run src/lib/security/backend-safe-error-logs.test.ts
 
@@ -224,12 +231,6 @@ jobs:
           (cd interpreters-api && npm audit --package-lock-only --omit=dev --json) > "$RUNNER_TEMP/npm-audit-api-runtime.json" || true
           node scripts/ci/evaluate-dependency-audit.mjs "$RUNNER_TEMP/npm-audit-api-runtime.json" || audit_failed=1
           exit "$audit_failed"
-
-      - name: Prisma Validate
-        run: npx prisma validate
-
-      - name: Prisma Generate
-        run: npx prisma generate
 
       - name: Prepare isolated E2E database
         run: npx prisma db push

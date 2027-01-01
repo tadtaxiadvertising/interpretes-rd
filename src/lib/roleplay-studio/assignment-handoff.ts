@@ -61,6 +61,28 @@ export function captureStudioRecoveryClaim(token: string): (() => RecoveryLease 
   };
 }
 
+/** Capture the exact package and reservation before async verification.
+ * Consumes once only if token, File identities/order, kind, topic, expiry,
+ * and reservation are still the captured values. */
+export function captureStudioHandoffConsumption(token: string, files: readonly File[], kind: 'zip' | 'wav') {
+  if (pending && pending.expiresAt <= Date.now()) clearStudioHandoff();
+  const entry = pending;
+  if (!entry || entry.token !== token || entry.kind !== kind ||
+      entry.files.length !== files.length || entry.files.some((file, index) => file !== files[index])) return null;
+  const lease = entry.recoveryLease;
+  const topic = entry.topic ? { ...entry.topic } : null;
+  return () => {
+    if (pending !== entry || entry.recoveryLease !== lease) return null;
+    if (entry.expiresAt <= Date.now()) { clearStudioHandoff(token); return null; }
+    if (entry.topic?.topic !== topic?.topic || entry.topic?.subtopic !== topic?.subtopic) return null;
+    if (lease) {
+      delete entry.recoveryLease;
+      window.removeEventListener('pagehide', discardPendingLease);
+    }
+    clearStudioHandoff(token);
+    return { lease: lease ?? null, topic };
+  };
+}
 export function claimStudioRecoveryLease(token: string): RecoveryLease | null {
   if (pending && pending.expiresAt <= Date.now()) clearStudioHandoff();
   if (!pending || pending.token !== token || !pending.recoveryLease) return null;

@@ -1,6 +1,7 @@
 import 'server-only';
 import { createHash } from 'node:crypto';
 import { createClient } from '@supabase/supabase-js';
+import { getSupabaseServiceRoleKey } from '@/lib/supabase/admin';
 import { prepareRoleplayDirectUploadBatch, ROLEPLAY_DIRECT_UPLOAD_MAX_FILE_BYTES, type PreparedRoleplayUpload } from './direct-upload-contract';
 import { privateClinicalObjectPath, makePrivateClinicalReference } from './private-clinical-reference';
 import { getAdminRoleplayAudioExtension } from './admin-audio-extension';
@@ -89,8 +90,9 @@ export function createFinalClinicalStoragePort(storage: Storage, projectUrl: str
  * Each SDK request is bounded, including the final non-overwriting upload. */
 export function createConfiguredFinalClinicalStoragePort(requestSignal?: AbortSignal): FinalObjectPort {
   const projectUrl = process.env.NEXT_PUBLIC_SUPABASE_URL || process.env.SUPABASE_URL;
-  const key = process.env.SUPABASE_SERVICE_ROLE_KEY;
-  if (!projectUrl || !key) throw new Error('FINAL_STORAGE_UNAVAILABLE');
+  if (!projectUrl) throw new Error('FINAL_STORAGE_UNAVAILABLE');
+  let key: string;
+  try { key = getSupabaseServiceRoleKey(); } catch { throw new Error('FINAL_STORAGE_UNAVAILABLE'); }
   const storage = createClient(projectUrl, key, {
     auth: { persistSession: false, autoRefreshToken: false },
     global: { fetch: (input, init) => {

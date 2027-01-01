@@ -24,10 +24,11 @@ describe('reviewed migration transaction boundaries', () => {
     expect(actual).toContain('CREATE UNIQUE INDEX IF NOT EXISTS roleplay_candidate_active_session_key');
   });
 
-  it('rejects altered bytes, inline commits, aliases, unreviewed files and mismatched path/content', () => {
+  it('accepts CRLF checkouts while rejecting altered SQL, inline commits, aliases and unreviewed files', () => {
     const entry = reviewedMigrationSources[0];
     const source = readFileSync(entry.path, 'utf8');
-    for (const changed of [source + '\n', source + 'COMMIT; SELECT 1;', 'BEGIN;\n' + source + '\nCOMMIT;', source.replace(/\n/g,'\r\n')]) {
+    expect(prepareReviewedMigrationSql(entry.path, source.replace(/\n/g, '\r\n'))).toBe(source);
+    for (const changed of [source + '\n', source + 'COMMIT; SELECT 1;', 'BEGIN;\n' + source + '\nCOMMIT;']) {
       expect(() => prepareReviewedMigrationSql(entry.path, changed)).toThrow(MigrationSourceReviewError);
     }
     expect(() => prepareReviewedMigrationSql('scripts/migrations/unreviewed.sql', source)).toThrow(MigrationSourceReviewError);

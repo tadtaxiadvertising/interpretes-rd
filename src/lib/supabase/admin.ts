@@ -1,4 +1,6 @@
 import { createClient } from '@supabase/supabase-js';
+import { resolveSupabaseServerKey } from './server-key';
+export { resolveSupabaseServerKey, type SupabaseServerKeyResolution } from './server-key';
 
 // Load environment variables if they are not already set (e.g. running in standalone Next.js server locally).
 // Uses dynamic require() to avoid Edge Runtime warnings since this file is imported by middleware.ts.
@@ -71,38 +73,33 @@ let _serviceKeyWarningLogged = false;
 /**
  * Resolves the Supabase service-role / secret key.
  *
- * REQUIRED: `SUPABASE_SERVICE_ROLE_KEY` or `SUPABASE_SERVICE_KEY` must be
- * set as runtime environment variables. No hardcoded fallback is provided.
+ * REQUIRED: `SUPABASE_SECRET_KEY`, `SUPABASE_SERVICE_ROLE_KEY`, or
+ * `SUPABASE_SERVICE_KEY` must be set as runtime environment variables. No
+ * hardcoded fallback is provided.
  *
  * Priority:
- *   1. `SUPABASE_SERVICE_ROLE_KEY` env (legacy JWT `eyJ…` OR new-format `sb_secret_…`).
- *   2. `SUPABASE_SERVICE_KEY` env (same accepted formats).
+ *   1. `SUPABASE_SECRET_KEY` env (new `sb_secret_…` key).
+ *   2. `SUPABASE_SERVICE_ROLE_KEY` env (legacy `service_role` JWT).
+ *   3. `SUPABASE_SERVICE_KEY` env (compatibility alias).
  */
 export function getSupabaseServiceRoleKey(): string {
-  const value1 = process.env.SUPABASE_SERVICE_ROLE_KEY?.trim();
-  const value2 = process.env.SUPABASE_SERVICE_KEY?.trim();
-  const envKey = value1 || value2;
-
-  // Accept any non-empty value: legacy JWTs (`eyJ…`) and the modern
-  // `sb_secret_…` format are both valid Supabase secret keys.
-  if (envKey) return envKey;
-
-  // Also check globalThis just in case it's in a weird context
-  if (typeof globalThis !== 'undefined' && (globalThis as any).process?.env?.SUPABASE_SERVICE_ROLE_KEY) {
-     const globalKey = ((globalThis as any).process.env.SUPABASE_SERVICE_ROLE_KEY as string).trim();
-     if (globalKey) return globalKey;
-  }
+  const resolved = resolveSupabaseServerKey();
+  if (resolved.ok) return resolved.key;
 
   // NO HARDCODED FALLBACK — throw to force runtime configuration.
   if (!_serviceKeyWarningLogged) {
     _serviceKeyWarningLogged = true;
     console.error(
-      '🔴 [SUPABASE_ADMIN] SUPABASE_SERVICE_ROLE_KEY is not set in runtime environment. ' +
-      'Service-role operations are UNAVAILABLE. Set SUPABASE_SERVICE_ROLE_KEY (or SUPABASE_SERVICE_KEY) ' +
+      `🔴 [SUPABASE_ADMIN] Supabase server key configuration is ${resolved.reason}. ` +
+      'Service-role operations are UNAVAILABLE. Set SUPABASE_SECRET_KEY, SUPABASE_SERVICE_ROLE_KEY, or SUPABASE_SERVICE_KEY ' +
       'in Easypanel env vars. The hardcoded fallback was REMOVED for security.'
     );
   }
-  throw new SupabaseAdminUnavailableError();
+  throw new SupabaseAdminUnavailableError(
+    resolved.reason === 'invalid'
+      ? 'Admin operation unavailable: SUPABASE_SECRET_KEY has an invalid format.'
+      : undefined,
+  );
 }
 
 // ---------------------------------------------------------------------------

@@ -72,7 +72,27 @@ export const globalErrorHandler = (
   }
 
   // ── 3. PRISMA KNOWN REQUEST ERRORS ──────────────────────
-  if (err instanceof Prisma.PrismaClientKnownRequestError) {
+  // instanceof fails when multiple Prisma copies exist (monorepo nested deps).
+  // Keep instanceof as primary check; add a fallback verifying name + code pattern
+  // so Prisma-known errors are classified correctly regardless of which copy
+  // instantiated them. This does not weaken classification: both name and code
+  // pattern must match, and status mapping still depends on the exact code.
+  const isPrismaKnownRequestError = (e: unknown): e is Prisma.PrismaClientKnownRequestError => {
+    if (e instanceof Prisma.PrismaClientKnownRequestError) return true;
+    // Fallback for monorepo with multiple Prisma copies (nested dependencies):
+    // instanceof fails when the error was created by a different @prisma/client
+    // copy than the one imported here. Require BOTH the Prisma error class name
+    // AND a well-defined Prisma error code pattern so arbitrary objects are never
+    // misclassified as Prisma errors. Status mapping still depends on the exact code.
+    return (
+      e != null &&
+      typeof e === 'object' &&
+      (e as { name?: string; code?: string }).name === 'PrismaClientKnownRequestError' &&
+      /^P\d{4}$/.test((e as { code?: string }).code ?? '')
+    );
+  };
+
+  if (isPrismaKnownRequestError(err)) {
     logInternal(req, 'PRISMA_REQUEST', err.code === 'P2002' ? 409 : err.code === 'P2025' ? 404 : 400);
 
     if (err.code === 'P2002') {
@@ -110,7 +130,19 @@ export const globalErrorHandler = (
   }
 
   // ── 4. PRISMA VALIDATION ERRORS ─────────────────────────
-  if (err instanceof Prisma.PrismaClientValidationError) {
+  // instanceof fails when multiple Prisma copies exist (monorepo nested deps).
+  // Fallback requires both the Prisma error class name AND a well-defined code.
+  const isPrismaValidationError = (e: unknown): e is Prisma.PrismaClientValidationError => {
+    if (e instanceof Prisma.PrismaClientValidationError) return true;
+    return (
+      e != null &&
+      typeof e === 'object' &&
+      (e as { name?: string; code?: string }).name === 'PrismaClientValidationError' &&
+      /^P\d{4}$/.test((e as { code?: string }).code ?? '')
+    );
+  };
+
+  if (isPrismaValidationError(err)) {
     logInternal(req, 'PRISMA_VALIDATION', 400);
 
     res.status(400).json({
@@ -125,7 +157,19 @@ export const globalErrorHandler = (
 
   // ── 5. PRISMA INITIALIZATION ERRORS ─────────────────────
   // Indicates the DB is unreachable or credentials are wrong.
-  if (err instanceof Prisma.PrismaClientInitializationError) {
+  // instanceof fails when multiple Prisma copies exist (monorepo nested deps).
+  // Fallback requires both the Prisma error class name AND a well-defined code.
+  const isPrismaInitializationError = (e: unknown): e is Prisma.PrismaClientInitializationError => {
+    if (e instanceof Prisma.PrismaClientInitializationError) return true;
+    return (
+      e != null &&
+      typeof e === 'object' &&
+      (e as { name?: string; code?: string }).name === 'PrismaClientInitializationError' &&
+      /^P\d{4}$/.test((e as { code?: string }).code ?? '')
+    );
+  };
+
+  if (isPrismaInitializationError(err)) {
     logInternal(req, 'PRISMA_INITIALIZATION', 503);
 
     res.status(503).json({

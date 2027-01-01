@@ -1,4 +1,5 @@
 import { createServerClient } from '@supabase/ssr';
+import { resolveSupabasePublicKey } from './public-key';
 
 // Load environment variables if they are not already set (e.g. running in standalone Next.js server locally).
 // Uses dynamic require() to avoid Edge Runtime warnings.
@@ -41,21 +42,23 @@ function getSupabasePublicConfig() {
   // (common in Easypanel/Docker runtime where NEXT_PUBLIC_ vars may not be set).
   const url = process.env['NEXT_PUBLIC_SUPABASE_URL']?.trim()
     || process.env['SUPABASE_URL']?.trim();
-  const key = process.env['NEXT_PUBLIC_SUPABASE_ANON_KEY']?.trim()
-    || process.env['SUPABASE_ANON_KEY']?.trim();
+  const keyResult = resolveSupabasePublicKey(
+    process.env['NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY'],
+    process.env['NEXT_PUBLIC_SUPABASE_ANON_KEY']?.trim() || process.env['SUPABASE_ANON_KEY']?.trim(),
+  );
 
-  if (!url || !key) {
+  if (!url || !keyResult.ok) {
     // Diagnostic logging for Easypanel/VPS debugging
     console.error('🔴 [SUPABASE_CONFIG] Missing required environment variables:');
     console.error(`   NEXT_PUBLIC_SUPABASE_URL / SUPABASE_URL: ${url ? 'SET' : 'MISSING'}`);
-    console.error(`   NEXT_PUBLIC_SUPABASE_ANON_KEY / SUPABASE_ANON_KEY: ${key ? 'SET' : 'MISSING'}`);
+    console.error(`   NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY / legacy anon key: ${keyResult.ok ? 'SET' : keyResult.reason.toUpperCase()}`);
     console.error('   Process cwd:', process.cwd());
     console.error('   Available env keys:', Object.keys(process.env).filter(k => k.includes('SUPABASE')).join(', ') || 'NONE');
 
     throw new Error(SUPABASE_CONFIG_ERROR);
   }
 
-  return { url, key };
+  return { url, key: keyResult.key };
 }
 
 export function isSupabaseConfigError(error: unknown): boolean {
@@ -76,9 +79,13 @@ export async function createClient() {
     // This prevents the build error when auth is used from Client Components
     console.warn('[SUPABASE] createClient called on client side; using minimal client without cookie support');
     // Return a client that won't work for cookie-based auth but won't crash the build
+    const keyResult = resolveSupabasePublicKey(
+      process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY,
+      process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY,
+    );
     return createServerClient(
       process.env.NEXT_PUBLIC_SUPABASE_URL || '',
-      process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY || '',
+      keyResult.ok ? keyResult.key : '',
       {
         cookies: {
           getAll() {

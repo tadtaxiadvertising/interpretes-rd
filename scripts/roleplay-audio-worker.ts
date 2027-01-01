@@ -54,7 +54,7 @@ async function processJob(job: ClaimedAudioJob): Promise<void> {
       markResponseProcessingIfLeaseOwned({
         renewOwnedLease: async () => {
           const renewed = await tx.roleplayAudioJob.updateMany({
-            where: { id: job.id, status: 'PROCESSING', lockedBy: workerId },
+            where: { id: job.id, status: 'PROCESSING', lockedBy: workerId, attempts: job.attempts },
             data: { lockedAt: new Date() },
           });
           return renewed.count === 1;

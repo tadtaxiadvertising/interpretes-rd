@@ -70,9 +70,14 @@ export async function generatePayrollPeriod(
         }
       } catch (err: unknown) {
         // A concurrent request may have inserted the unique period record
-        // after our lookup. Treat that race as an idempotent no-op.
+        // after our lookup. Confirm the exact interpreter and period before
+        // treating P2002 as an idempotent no-op. Other unique conflicts fail.
         if (err && typeof err === 'object' && 'code' in err && err.code === 'P2002') {
-          continue;
+          const periodWinner = await db.payrollRecord.findFirst({
+            where: { interpreterId: interpreter.id, periodStart, periodEnd },
+            select: { id: true },
+          });
+          if (periodWinner) continue;
         }
         failureCount++;
         // Prisma errors can contain connection strings and payroll details.

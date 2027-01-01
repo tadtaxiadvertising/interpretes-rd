@@ -39,11 +39,15 @@ export class MigrationCommitUncertainError extends Error {
  */
 export function prepareReviewedMigrationSql(path: string, source: string): string {
   const entry = reviewedMigrationSources.find(item => item.path === path);
-  if (!entry || createHash('sha256').update(source, 'utf8').digest('hex') !== entry.sha256) {
+  // Git may check out these reviewed files with CRLF on Windows. Normalize
+  // line endings only, then hash the canonical LF bytes recorded in the
+  // manifest. All SQL content and ordering remain byte-for-byte reviewed.
+  const canonicalSource = source.replace(/\r\n/g, '\n');
+  if (!entry || createHash('sha256').update(canonicalSource, 'utf8').digest('hex') !== entry.sha256) {
     throw new MigrationSourceReviewError();
   }
-  if (!entry.wrapped) return source;
-  const lines = source.split('\n');
+  if (!entry.wrapped) return canonicalSource;
+  const lines = canonicalSource.split('\n');
   const first = lines.findIndex(line => line.trim() && !line.trim().startsWith('--'));
   let last = lines.length - 1;
   while (last >= 0 && lines[last].trim() === '') last--;

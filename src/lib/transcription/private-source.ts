@@ -1,6 +1,7 @@
 import 'server-only';
 import {createHash} from 'node:crypto';
 import {createClient} from '@supabase/supabase-js';
+import {resolveSupabaseServerKey} from '@/lib/supabase/admin';
 import type {Pool} from 'pg';
 import {TranscriptionError} from './groq';
 
@@ -80,8 +81,9 @@ export function verifyStagedStudioSource(db:Pick<Pool,'query'>,storage:Storage,p
 // Server-side factory only. Never return this client or a signed URL to the browser.
 export function createStudioSourceStorage(signal?:AbortSignal,env:Env=process.env){
   const projectUrl=env.NEXT_PUBLIC_SUPABASE_URL||env.SUPABASE_URL;
-  const key=env.SUPABASE_SERVICE_ROLE_KEY;
-  if(!projectUrl||!key)throw new TranscriptionError('studio_source_unavailable');
+  const keyResult=resolveSupabaseServerKey(env);
+  if(!projectUrl||!keyResult.ok)throw new TranscriptionError('studio_source_unavailable');
+  const key=keyResult.key;
   const storage=createClient(projectUrl,key,{auth:{persistSession:false,autoRefreshToken:false},global:{fetch:(input,init)=>{
     const signals=[AbortSignal.timeout(30_000)];if(signal)signals.push(signal);if(init?.signal)signals.push(init.signal);
     return fetch(input,{...init,signal:AbortSignal.any(signals),redirect:'error'});

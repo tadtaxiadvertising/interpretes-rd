@@ -1081,7 +1081,7 @@ async function deleteAudio(path: string) {
     const { createClient } = await import('@supabase/supabase-js');
     const supabaseAdmin = createClient(
       process.env.NEXT_PUBLIC_SUPABASE_URL!,
-      process.env.SUPABASE_SERVICE_ROLE_KEY!,
+      (await import('@/lib/supabase/admin')).getSupabaseServiceRoleKey(),
       { auth: { persistSession: false } }
     );
     await supabaseAdmin.storage.from('roleplay-audio').remove([path]);

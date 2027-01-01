@@ -7,6 +7,15 @@ import StudioWorkspaceHeader from './StudioWorkspaceHeader';
 afterEach(cleanup);
 
 describe('workspace stage navigation', () => {
+  it('disables stage and exit controls during a protected operation', () => {
+    const exitRef = createRef<HTMLButtonElement>();
+    render(<StudioWorkspaceHeader stage="edit" onStageChange={vi.fn()} onExit={vi.fn()} exitRef={exitRef} navigationDisabled/>);
+    const group = within(screen.getByRole('group', { name: 'Etapas del escritorio' }));
+    expect(group.getByRole('button', { name: 'Editar proyecto' })).toHaveProperty('disabled', true);
+    expect(group.getByRole('button', { name: 'Finalizar y exportar' })).toHaveProperty('disabled', true);
+    expect(group.getByRole('button', { name: 'Salir del escritorio' })).toHaveProperty('disabled', true);
+  });
+
   it('changes the pressed stage without invoking exit or other actions', () => {
     const exitRef = createRef<HTMLButtonElement>();
     const exit = vi.fn();
@@ -31,7 +40,7 @@ describe('workspace stage navigation', () => {
     fireEvent.click(edit);
     expect(change).toHaveBeenLastCalledWith('edit');
     expect(exit).not.toHaveBeenCalled();
-    const exitButton = group.getByRole('button', { name: 'Cerrar sin guardar' });
+    const exitButton = group.getByRole('button', { name: 'Salir del escritorio' });
     expect(exitRef.current).toBe(exitButton);
     exitRef.current?.focus();
     expect(document.activeElement).toBe(exitButton);

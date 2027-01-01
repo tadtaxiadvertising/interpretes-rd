@@ -4,7 +4,9 @@
 # ============================================================
 
 FROM node:22-alpine AS deps
-RUN apk add --no-cache libc6-compat openssl
+RUN apk add --no-cache libc6-compat openssl && \
+    apk upgrade --no-cache busybox busybox-binsh ssl_client
+RUN npm install --global npm@12.2.3
 WORKDIR /app
 
 COPY package.json package-lock.json ./
@@ -14,14 +16,16 @@ RUN node scripts/ci/assert-build-memory.mjs
 COPY prisma ./prisma/
 RUN npm ci --legacy-peer-deps
 
-FROM node:22 AS builder
-RUN apt-get update && apt-get install -y openssl
+FROM node:22-alpine AS builder
+RUN apk add --no-cache openssl && \
+    apk upgrade --no-cache busybox busybox-binsh ssl_client
 WORKDIR /app
 
 COPY --from=deps /app/node_modules ./node_modules
 COPY . .
+RUN rm -rf /usr/local/lib/node_modules/npm /usr/local/bin/npm /usr/local/bin/npx
 
-RUN npx prisma generate
+RUN ./node_modules/.bin/prisma generate
 
 ARG NEXT_PUBLIC_SUPABASE_URL
 ARG NEXT_PUBLIC_SUPABASE_ANON_KEY
@@ -38,13 +42,15 @@ ENV NODE_ENV=production
 ENV NODE_OPTIONS="--max-old-space-size=2048"
 
 RUN node scripts/ci/assert-build-memory.mjs
-RUN npm run build
+RUN node scripts/ci/build-next.mjs
 # Apply the CI-validated check to every Docker build, including Easypanel.
 # Compare only this build and its standalone artifact; never log keys.
 RUN node scripts/ci/inspect-server-actions.mjs --verify-package . .next/standalone
 
 FROM node:22-alpine AS runner
-RUN apk add --no-cache libc6-compat openssl curl
+RUN apk add --no-cache libc6-compat openssl curl && \
+    apk upgrade --no-cache busybox busybox-binsh ssl_client && \
+    rm -rf /usr/local/lib/node_modules/npm /usr/local/bin/npm /usr/local/bin/npx
 WORKDIR /app
 
 ENV NODE_ENV=production

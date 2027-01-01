@@ -171,7 +171,8 @@ describe('admin runtime diagnostic', () => {
     const html = await view();
     expect(html).toContain('Banderas de subida directa configuradas');
     expect(html).toContain('Ver requisitos de configuración');
-    expect(html).toContain('SUPABASE_SERVICE_ROLE_KEY');
+    expect(html).not.toContain('SUPABASE_SERVICE_ROLE_KEY');
+    expect(html).not.toContain('SUPABASE_SECRET_KEY');
     expect(html).not.toContain('synthetic-');
     expect(html).toContain('No verifica las credenciales');
     expect(mocks.readiness).not.toHaveBeenCalled();

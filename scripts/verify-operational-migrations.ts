@@ -50,6 +50,18 @@ async function ownershipFixtureSnapshot(client: Client) {
   return JSON.stringify(result.rows[0].snapshot);
 }
 
+async function expectSqlState(client: Client, label: string, sql: string, params: unknown[], expected: string) {
+  await client.query('SAVEPOINT assignment_case');
+  let actual: string | undefined;
+  try { await client.query(sql, params); }
+  catch (error) { actual = (error as { code?: string }).code; }
+  finally {
+    await client.query('ROLLBACK TO SAVEPOINT assignment_case');
+    await client.query('RELEASE SAVEPOINT assignment_case');
+  }
+  if (actual !== expected) throw new Error(`Assignment fixture ${label} expected SQLSTATE ${expected}.`);
+}
+
 async function main() {
   const client = new Client({ connectionString });
   await client.connect();
@@ -103,11 +115,13 @@ async function main() {
     // ownership column. Negative IDs avoid advancing the CI database sequences.
     await client.query(`
       INSERT INTO public.interpreters (id, external_id, name, tariff_per_minute)
-      VALUES (-19401, '__ci_ownership_interpreter', '__ci_ownership_interpreter', 0.25);
+      VALUES (-19401, '__ci_ownership_interpreter', '__ci_ownership_interpreter', 0.25),
+             (-19402, '__ci_assignment_interpreter', '__ci_assignment_interpreter', 0.25);
       INSERT INTO public.accounts (id, name, description) VALUES
         (-19401, '__ci_legacy_account_a', 'legacy client A'),
         (-19402, '__ci_legacy_account_b', 'legacy client B'),
-        (-19403, '__ci_legacy_unassigned', 'ownership remains unknown');
+        (-19403, '__ci_legacy_unassigned', 'ownership remains unknown'),
+        (-19404, '__ci_assignment_account', 'assignment fixture only');
       INSERT INTO public.interpreter_account_rates (id, interpreter_id, account_id, tariff_per_hour) VALUES
         (-19401, -19401, -19401, 11.25),
         (-19402, -19401, -19402, 22.50),
@@ -354,6 +368,47 @@ async function main() {
     if (!assignmentConstraint.rowCount) {
       throw new Error('Interpreter assignment overlap exclusion constraint is missing.');
     }
+    const assignmentDefinition = await client.query<{ definition: string }>(
+      `SELECT pg_get_constraintdef(oid) AS definition FROM pg_constraint
+       WHERE conrelid='public.interpreter_account_assignments'::regclass
+         AND conname='assignments_no_overlap'`,
+    );
+    const normalizedDefinition = (assignmentDefinition.rows[0]?.definition ?? '').replace(/\s+/g, ' ').toLowerCase();
+    for (const fragment of [
+      'exclude using gist', 'interpreter_id with =', 'account_id with =',
+      "coalesce((ends_at + 1), 'infinity'::date)", "'[)'::text",
+    ]) {
+      if (!normalizedDefinition.includes(fragment)) {
+        throw new Error('Assignment exclusion constraint does not match the verified inclusive-date definition.');
+      }
+    }
+    await client.query(`
+      INSERT INTO public.interpreter_account_assignments
+        (id, interpreter_id, account_id, starts_at, ends_at) VALUES
+        (-19411, -19401, -19401, '2027-01-01', '2027-01-10'),
+        (-19412, -19401, -19401, '2027-01-11', '2027-01-20'),
+        (-19413, -19401, -19401, '2027-01-21', NULL),
+        (-19414, -19401, -19402, '2027-01-01', '2027-01-31'),
+        (-19415, -19402, -19404, '2027-01-01', '2027-01-31')
+    `);
+    await expectSqlState(client, 'inclusive overlap',
+      `INSERT INTO public.interpreter_account_assignments
+       (interpreter_id,account_id,starts_at,ends_at) VALUES (-19401,-19401,'2027-01-10','2027-01-12')`, [], '23P01');
+    await expectSqlState(client, 'open range overlap',
+      `INSERT INTO public.interpreter_account_assignments
+       (interpreter_id,account_id,starts_at,ends_at) VALUES (-19401,-19401,'2028-01-01','2028-01-02')`, [], '23P01');
+    await expectSqlState(client, 'invalid date order',
+      `INSERT INTO public.interpreter_account_assignments
+       (interpreter_id,account_id,starts_at,ends_at) VALUES (-19401,-19401,'2027-03-02','2027-03-01')`, [], '23514');
+    await expectSqlState(client, 'interpreter deletion restriction',
+      'DELETE FROM public.interpreters WHERE id=-19402', [], '23503');
+    await expectSqlState(client, 'account deletion restriction',
+      'DELETE FROM public.accounts WHERE id=-19404', [], '23503');
+    const assignmentCount = await client.query<{ count: number }>(
+      `SELECT count(*)::int AS count FROM public.interpreter_account_assignments WHERE id BETWEEN -19415 AND -19411`,
+    );
+    if (assignmentCount.rows[0]?.count !== 5) throw new Error('Assignment fixture lost independent account/interpreter rows.');
+    console.log('Synthetic account assignments preserve inclusive adjacent boundaries, reject overlap/open-range conflicts and invalid dates, and retain referenced identities.');
 
     const reportConstraints = await client.query(
       `SELECT conname FROM pg_constraint

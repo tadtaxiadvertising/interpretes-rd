@@ -1,0 +1,21 @@
+title = "Interpretes RD secret scanning"
+
+[extend]
+useDefault = true
+
+[[rules]]
+id = "supabase-secret-api-key"
+description = "Supabase server secret API key"
+regex = '''sb\x5fsecret\x5f[A-Za-z0-9_-]{20,}'''
+keywords = ["sb", "secret"]
+entropy = 3.0
+
+# This one historical hit is an unusable template placeholder from the
+# transition commit. All three matching conditions are intentionally exact.
+[[rules.allowlists]]
+description = "Unusable .env.example placeholder from the key-compatibility commit"
+condition = "AND"
+regexTarget = "match"
+regexes = ['''sb\x5fsecret\x5fsynthetic-placeholder''']
+paths = ['''(^|/)\.env\.example$''']
+commits = ["4221718203970b2662b36c6e302e15dc6fc33ded"]

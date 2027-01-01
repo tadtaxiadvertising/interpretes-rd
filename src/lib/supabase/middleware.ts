@@ -1,6 +1,7 @@
 import { createServerClient } from '@supabase/ssr';
 import { NextResponse, type NextRequest } from 'next/server';
 import { safeServerErrorCategory } from '@/lib/security/safe-server-error';
+import { resolveSupabasePublicKey } from './public-key';
 
 type UpdateSessionResult = {
   response: NextResponse;
@@ -78,12 +79,12 @@ export async function updateSession(request: NextRequest): Promise<UpdateSession
   // Fallback to non-public variants (common in Easypanel runtime).
   const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL?.trim()
     || process.env.SUPABASE_URL?.trim();
-  // ANON KEY FIX: real key from Supabase Dashboard
-    // Falls back to env var
-    const supabaseAnonKey = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY?.trim()
-      || process.env.SUPABASE_ANON_KEY?.trim();
+  const publicKey = resolveSupabasePublicKey(
+    process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY,
+    process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY?.trim() || process.env.SUPABASE_ANON_KEY?.trim(),
+  );
 
-  if (!supabaseUrl || !supabaseAnonKey) {
+  if (!supabaseUrl || !publicKey.ok) {
     console.error(
       '⚠️ MIDDLEWARE: Missing Supabase URL or ANON_KEY (tried NEXT_PUBLIC_* and fallback SUPABASE_*). ' +
       'Auth middleware is disabled. Set these as runtime env vars in Easypanel.'
@@ -95,7 +96,7 @@ export async function updateSession(request: NextRequest): Promise<UpdateSession
 
   const supabase = createServerClient(
     supabaseUrl,
-    supabaseAnonKey,
+    publicKey.key,
     {
       global: {
         fetch: middlewareFetch,

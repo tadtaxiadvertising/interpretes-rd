@@ -5,6 +5,7 @@ import prisma from '@/lib/prisma';
 import { resolveUserRoleByEmail } from '@/lib/admin-identity';
 import { getCurrentActor, type CurrentActor } from '@/lib/auth/current-actor';
 import type { UserRole } from '@/lib/types';
+import { resolveSupabasePublicKey } from '@/lib/supabase/public-key';
 
 /**
  * API AUTHENTICATION / AUTHORIZATION LAYER
@@ -42,9 +43,11 @@ export class ApiAuthError extends Error {
 
 function getSupabaseAnonConfig() {
   const url = process.env.NEXT_PUBLIC_SUPABASE_URL?.trim() || process.env.SUPABASE_URL?.trim();
-  const key =
-    process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY?.trim() || process.env.SUPABASE_ANON_KEY?.trim();
-  return { url, key };
+  const key = resolveSupabasePublicKey(
+    process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY,
+    process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY?.trim() || process.env.SUPABASE_ANON_KEY?.trim(),
+  );
+  return { url, key: key.ok ? key.key : null };
 }
 
 export function extractBearerToken(req: Request): string | null {
