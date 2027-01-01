@@ -90,6 +90,55 @@ describe('legacy CSV import administrative privacy and supported input', () => {
     }));
   });
 
+  it('never applies creation defaults to an existing interpreter on a minimal CSV row', async () => {
+    const response = await POST(request('interpreters', csv('ID,Name\nI-1,Updated Interpreter\n')));
+    expect(response.status).toBe(200);
+    expect(await response.json()).toMatchObject({ successCount: 1, errorCount: 0 });
+    expect(m.upsert).toHaveBeenCalledTimes(1);
+    expect(m.upsert).toHaveBeenCalledWith({
+      where: { externalId: 'I-1' },
+      update: { name: 'Updated Interpreter' },
+      create: expect.objectContaining({
+        externalId: 'I-1', name: 'Updated Interpreter', status: 'Activo',
+        tariffPerMinute: 0.15, languageA: 'Español', languageB: 'Inglés',
+        documentosCompleto: false, monthlyGoal: 2000,
+        paymentFrequency: 'Monthly', paymentDay: '1',
+      }),
+    });
+  });
+
+  it('preserves status, campaign and tariff when optional cells are blank', async () => {
+    const response = await POST(request('interpreters', csv('ID,Name,Status,Campaign,Tariff\nI-1,Updated Interpreter, , , \n')));
+    expect(await response.json()).toMatchObject({ successCount: 1, errorCount: 0 });
+    expect(m.upsert.mock.calls[0][0].update).toEqual({ name: 'Updated Interpreter' });
+  });
+
+  it('updates only explicitly supplied supported fields, never payroll or profile defaults', async () => {
+    const response = await POST(request('interpreters', csv('ID,Name,Status,Campaign,Tariff,paymentFrequency,monthlyGoal,documentosCompleto,languageA\nI-1,Updated Interpreter,Training,New Campaign,0.25,Weekly,100,false,French\n')));
+    expect(await response.json()).toMatchObject({ successCount: 1, errorCount: 0 });
+    expect(m.upsert.mock.calls[0][0].update).toEqual({
+      name: 'Updated Interpreter', status: 'Training', campaign: 'New Campaign', tariffPerMinute: 0.25,
+    });
+  });
+
+  it('preserves the lower-case header aliases for explicit changes', async () => {
+    const response = await POST(request('interpreters', csv('externalId,name,status,campaign,tariffPerMinute\nI-1,Updated Interpreter,Inactivo,New Campaign,0.2\n')));
+    expect(await response.json()).toMatchObject({ successCount: 1, errorCount: 0 });
+    expect(m.upsert.mock.calls[0][0].update).toEqual({
+      name: 'Updated Interpreter', status: 'Inactivo', campaign: 'New Campaign', tariffPerMinute: 0.2,
+    });
+  });
+
+  it.each([
+    'I-1,Updated Interpreter,Unknown,0.25',
+    'I-1,Updated Interpreter,Activo,0',
+    'I-1,Updated Interpreter,Activo,invalid',
+  ])('rejects an invalid explicitly supplied status or tariff before upsert', async (row) => {
+    const response = await POST(request('interpreters', csv('ID,Name,Status,Tariff\n' + row + '\n')));
+    expect(await response.json()).toMatchObject({ successCount: 0, errorCount: 1 });
+    expect(m.upsert).not.toHaveBeenCalled();
+  });
+
   it('preserves a successful production import and its private response contract', async () => {
     const response = await POST(request('production', csv(production)));
     expect(response.status).toBe(200);
