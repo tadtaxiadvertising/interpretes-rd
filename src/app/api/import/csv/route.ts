@@ -3,9 +3,20 @@ import { privateAdminJson, privateAdminResponse } from '@/lib/security/private-a
 import { safeServerErrorCategory } from '@/lib/security/safe-server-error';
 import prisma from '@/lib/prisma';
 import { guardApiAuth } from '@/lib/api-auth';
+import {
+  MultipartBodyTooLargeError,
+  MultipartBodyIdleTimeoutError,
+  readBoundedMultipartFormData,
+} from '@/lib/roleplay-studio/bounded-multipart';
 
 export const dynamic = 'force-dynamic';
 export const runtime = 'nodejs';
+
+// Align the file/row budget with the existing bounded production CSV chunks.
+const MAX_CSV_BYTES = 2 * 1024 * 1024;
+const MAX_CSV_ROWS = 500;
+const MAX_MULTIPART_BYTES = MAX_CSV_BYTES + 64 * 1024;
+const MULTIPART_IDLE_TIMEOUT_MS = 15_000;
 
 const db = prisma;
 import { 
@@ -89,7 +100,19 @@ export async function POST(req: NextRequest) {
     const denied = await guardApiAuth(req, 'admin');
     if (denied) return privateAdminResponse(denied);
 
-    const formData = await req.formData();
+    let formData: FormData;
+    try {
+      // Limit actual bytes, not just the caller-controlled Content-Length.
+      formData = await readBoundedMultipartFormData(req, MAX_MULTIPART_BYTES, MULTIPART_IDLE_TIMEOUT_MS);
+    } catch (error) {
+      if (error instanceof MultipartBodyTooLargeError) {
+        return privateAdminJson({ error: 'Import request too large' }, { status: 413 });
+      }
+      if (error instanceof MultipartBodyIdleTimeoutError) {
+        return privateAdminJson({ error: 'Import upload timed out' }, { status: 408 });
+      }
+      return privateAdminJson({ error: 'Invalid import request' }, { status: 400 });
+    }
     const file = formData.get('file');
     const type = formData.get('type');
 
@@ -102,19 +125,30 @@ export async function POST(req: NextRequest) {
       return privateAdminJson({ error: 'No valid file uploaded' }, { status: 400 });
     }
 
+    if (file.size > MAX_CSV_BYTES) {
+      return privateAdminJson({ error: 'CSV file too large' }, { status: 413 });
+    }
+
     const bytes = await file.arrayBuffer();
-    const buffer = Buffer.from(bytes);
-    const stream = Readable.from(buffer);
-    
+    const stream = Readable.from([Buffer.from(bytes)]);
+    const parser = stream.pipe(csv({ maxRowBytes: MAX_CSV_BYTES }));
     const results: Record<string, string>[] = [];
-    
-    await new Promise((resolve, reject) => {
-      stream
-        .pipe(csv())
-        .on('data', (data) => results.push(data))
-        .on('end', resolve)
-        .on('error', reject);
-    });
+
+    // Complete bounded parsing before any DB operation. An oversized file
+    // must never import its first 500 rows and then report a rejection.
+    try {
+      for await (const row of parser) {
+        if (results.length >= MAX_CSV_ROWS) {
+          return privateAdminJson({ error: 'CSV row limit exceeded' }, { status: 413 });
+        }
+        results.push(row as Record<string, string>);
+      }
+    } catch {
+      return privateAdminJson({ error: 'Invalid CSV file' }, { status: 400 });
+    } finally {
+      parser.destroy();
+      stream.destroy();
+    }
 
     let successCount = 0;
     let errorCount = 0;

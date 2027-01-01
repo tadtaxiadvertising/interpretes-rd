@@ -60,6 +60,7 @@ describe('legacy CSV import administrative privacy and supported input', () => {
     const response = await POST(req);
     expect(m.guard).toHaveBeenCalledWith(req, 'admin');
     expect(parse).not.toHaveBeenCalled();
+    expect(req.bodyUsed).toBe(false);
     expectNoDatabase();
     expect(response.status).toBe(status);
     expect(await response.json()).toEqual({ error: 'Denied' });
@@ -75,6 +76,63 @@ describe('legacy CSV import administrative privacy and supported input', () => {
 
   it.each([null, 'not a file', new Blob([])])('rejects absent, text or empty file', async (file) => {
     const response = await POST(request('interpreters', file));
+    expect(response.status).toBe(400);
+    expectPrivate(response);
+    expectNoDatabase();
+  });
+
+  it.each(['interpreters', 'production'])('rejects an oversized file for %s before any DB operations', async (type) => {
+    const req = request(type, new Blob([new Uint8Array(2 * 1024 * 1024 + 1)]));
+    const response = await POST(req);
+    expect(response.status).toBe(413);
+    expectPrivate(response);
+    expectNoDatabase();
+  });
+
+  it.each([undefined, '1'])('enforces the actual multipart byte cap with Content-Length %j', async (length) => {
+    const req = request('interpreters', new Blob([new Uint8Array(2 * 1024 * 1024 + 64 * 1024 + 1)]));
+    if (length === undefined) req.headers.delete('Content-Length');
+    else req.headers.set('Content-Length', length);
+    const response = await POST(req);
+    expect(response.status).toBe(413);
+    expectPrivate(response);
+    expectNoDatabase();
+  });
+
+  it.each(['interpreters', 'production'])('rejects all rows before DB access when %s exceeds 500 records', async (type) => {
+    const input = type === 'interpreters'
+      ? 'ID,Name\n' + Array.from({ length: 501 }, (_, i) => 'I-' + i + ',Synthetic Interpreter\n').join('')
+      : 'InterpreterID,Date,Minutes\n' + 'I-1,2026-12-01,10\n'.repeat(501);
+    const response = await POST(request(type, csv(input)));
+    expect(response.status).toBe(413);
+    expectPrivate(response);
+    expectNoDatabase();
+  });
+
+  it('accepts exactly 500 valid CSV records', async () => {
+    const input = 'ID,Name\n' + Array.from({ length: 500 }, (_, i) => 'I-' + i + ',Synthetic Interpreter\n').join('');
+    const response = await POST(request('interpreters', csv(input)));
+    expect(response.status).toBe(200);
+    expectPrivate(response);
+    expect(await response.json()).toMatchObject({ successCount: 500, errorCount: 0 });
+    expect(m.upsert).toHaveBeenCalledTimes(500);
+  });
+
+  it('counts logical CSV records rather than physical lines inside quoted cells', async () => {
+    const input = 'ID,Name\nI-1,"Synthetic\nInterpreter"\n';
+    const response = await POST(request('interpreters', csv(input)));
+    expect(response.status).toBe(200);
+    expect(await response.json()).toMatchObject({ successCount: 1, errorCount: 0 });
+    expect(m.upsert).toHaveBeenCalledOnce();
+  });
+
+  it('returns a private 400 for malformed multipart without DB access', async () => {
+    const req = new NextRequest('https://interpretes.example/api/import/csv', {
+      method: 'POST',
+      headers: { 'content-type': 'multipart/form-data; boundary=missing' },
+      body: 'Synthetic malformed multipart',
+    });
+    const response = await POST(req);
     expect(response.status).toBe(400);
     expectPrivate(response);
     expectNoDatabase();
