@@ -94,6 +94,7 @@ describe('financial administrative API private error boundaries', () => {
     expect(prisma.payrollRecord.findUnique).not.toHaveBeenCalled();
     expect(prisma.systemConfig.findMany).not.toHaveBeenCalled();
     expect(prisma.systemConfig.upsert).not.toHaveBeenCalled();
+    expect(prisma.$transaction).not.toHaveBeenCalled();
   });
 
   it.each([
@@ -101,7 +102,16 @@ describe('financial administrative API private error boundaries', () => {
     ['payment', pay, () => vi.mocked(prisma.payrollRecord.findUnique).mockRejectedValueOnce(privateProviderError()), 'Internal Server Error'],
     ['verification', verify, () => vi.mocked(prisma.payrollRecord.findUnique).mockRejectedValueOnce(privateProviderError()), 'Internal server error'],
     ['incentives read', incentivesGet, () => vi.mocked(prisma.systemConfig.findMany).mockRejectedValueOnce(privateProviderError()), 'Failed to fetch incentive config'],
-    ['incentives update', incentivesPost, () => vi.mocked(prisma.systemConfig.upsert).mockRejectedValueOnce(privateProviderError()), 'Failed to save incentive config'],
+    ['incentives update', incentivesPost, () => {
+      // The route now uses an interactive transaction. Exercise the actual
+      // callback and inject the provider failure at its transactional upsert.
+      vi.mocked(prisma.$transaction).mockImplementationOnce(async (callback: unknown) => {
+        if (typeof callback !== 'function') throw new Error('Expected interactive transaction');
+        return callback({ systemConfig: prisma.systemConfig });
+      });
+      vi.mocked(prisma.systemConfig.upsert).mockRejectedValueOnce(privateProviderError());
+    }, 'Failed to save incentive config'],
+    ['incentives transaction', incentivesPost, () => vi.mocked(prisma.$transaction).mockRejectedValueOnce(privateProviderError()), 'Failed to save incentive config'],
   ])('redacts provider exceptions on %s', async (_name, run, fail, fallback) => {
     fail();
     const log = vi.spyOn(console, 'error').mockImplementation(() => {});
@@ -112,6 +122,14 @@ describe('financial administrative API private error boundaries', () => {
       expect(await response.json()).toEqual({ success: false, error: fallback });
       expect(JSON.stringify(log.mock.calls)).not.toMatch(secrets);
       expect(log).toHaveBeenCalledWith(expect.any(String), 'Error');
+      if (_name === 'incentives update') {
+        expect(prisma.$transaction).toHaveBeenCalledTimes(1);
+        expect(prisma.systemConfig.upsert).toHaveBeenCalledTimes(1);
+      }
+      if (_name === 'incentives transaction') {
+        expect(prisma.$transaction).toHaveBeenCalledTimes(1);
+        expect(prisma.systemConfig.upsert).not.toHaveBeenCalled();
+      }
     } finally { log.mockRestore(); }
   });
 

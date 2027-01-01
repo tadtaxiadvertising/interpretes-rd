@@ -76,43 +76,56 @@ export async function POST(request: Request) {
 
     const { tiers } = await parseJsonBody(request, IncentiveConfigSchema);
 
-    // Upsert cada par hours/bonus en SystemConfig
-    const results = [];
-
-    for (const tier of tiers) {
-      const hoursKey = `tier${tier.tierNumber}_hours`;
-      const bonusKey = `tier${tier.tierNumber}_bonus`;
-
-      // Upsert hours
-      const hoursRecord = await db.systemConfig.upsert({
-        where: { key: hoursKey },
-        update: {
-          value: String(tier.hours),
-          description: `Minimum hours for tier ${tier.tierNumber} incentive`,
-        },
-        create: {
-          key: hoursKey,
-          value: String(tier.hours),
-          description: `Minimum hours for tier ${tier.tierNumber} incentive`,
-        },
-      });
-
-      // Upsert bonus
-      const bonusRecord = await db.systemConfig.upsert({
-        where: { key: bonusKey },
-        update: {
-          value: String(tier.bonus),
-          description: `Bonus amount (RD$) for tier ${tier.tierNumber}`,
-        },
-        create: {
-          key: bonusKey,
-          value: String(tier.bonus),
-          description: `Bonus amount (RD$) for tier ${tier.tierNumber}`,
-        },
-      });
-
-      results.push({ hoursRecord, bonusRecord });
+    // A repeated tier is ambiguous, even if both entries happen to agree.
+    // Reject it before creating any transactional writes.
+    if (new Set(tiers.map(tier => tier.tierNumber)).size !== tiers.length) {
+      return privateAdminJson({ success: false, error: 'Duplicate incentive tier' }, { status: 400 });
     }
+
+    // Save every hours/bonus pair in one transaction. Use a stable lock
+    // order for concurrent requests, but preserve the caller's result order.
+    const orderedTiers = [...tiers].sort((a, b) => a.tierNumber - b.tierNumber);
+    const results = await db.$transaction(async (tx) => {
+      const saved = new Map<number, {
+        hoursRecord: Awaited<ReturnType<typeof tx.systemConfig.upsert>>;
+        bonusRecord: Awaited<ReturnType<typeof tx.systemConfig.upsert>>;
+      }>();
+      for (const tier of orderedTiers) {
+        const hoursKey = `tier${tier.tierNumber}_hours`;
+        const bonusKey = `tier${tier.tierNumber}_bonus`;
+  
+        // Upsert hours
+        const hoursRecord = await tx.systemConfig.upsert({
+          where: { key: hoursKey },
+          update: {
+            value: String(tier.hours),
+            description: `Minimum hours for tier ${tier.tierNumber} incentive`,
+          },
+          create: {
+            key: hoursKey,
+            value: String(tier.hours),
+            description: `Minimum hours for tier ${tier.tierNumber} incentive`,
+          },
+        });
+  
+        // Upsert bonus
+        const bonusRecord = await tx.systemConfig.upsert({
+          where: { key: bonusKey },
+          update: {
+            value: String(tier.bonus),
+            description: `Bonus amount (RD$) for tier ${tier.tierNumber}`,
+          },
+          create: {
+            key: bonusKey,
+            value: String(tier.bonus),
+            description: `Bonus amount (RD$) for tier ${tier.tierNumber}`,
+          },
+        });
+  
+        saved.set(tier.tierNumber, { hoursRecord, bonusRecord });
+      }
+      return tiers.map(tier => saved.get(tier.tierNumber)!);
+    });
 
     return privateAdminJson({
       success: true,
