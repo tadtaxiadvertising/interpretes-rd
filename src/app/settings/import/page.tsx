@@ -43,7 +43,7 @@ export default function ImportPage() {
             <div>
               <h4 className="text-lg font-bold text-[var(--foreground)]">Recomendaciones de importación</h4>
               <p className="text-sm text-[var(--text-secondary)] mt-2 max-w-2xl">
-                Usa los encabezados indicados y archivos con codificación UTF-8. Los intérpretes existentes se actualizan; los nuevos se crean. Los registros de producción <strong>se añaden</strong>: revisa los resultados antes de repetir una importación.
+                Usa los encabezados indicados y archivos con codificación UTF-8. Los intérpretes existentes se actualizan solo con el nombre y los campos admitidos que se indiquen (estado, campaña y tarifa); las celdas opcionales vacías conservan sus valores actuales. Los nuevos se crean con los valores predeterminados cuando corresponde. Los registros de producción <strong>se añaden</strong>: revisa los resultados antes de repetir una importación.
               </p>
               <div className="mt-6 flex flex-wrap gap-3">
                 <span className="text-[10px] font-bold bg-[var(--theme-surface-muted)] text-[var(--text-secondary)] px-2 py-1 rounded-md border border-[var(--border)] uppercase">Codificación UTF-8</span>

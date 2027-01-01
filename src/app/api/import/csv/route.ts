@@ -55,17 +55,29 @@ export async function POST(req: NextRequest) {
     if (type === 'interpreters') {
       for (const [rowIndex, row] of results.entries()) {
         try {
+          // Creation defaults must never overwrite an existing interpreter.
+          // Blank optional CSV cells mean "not supplied", not "reset".
+          const status = row.Status?.trim() || row.status?.trim();
+          const campaign = row.Campaign?.trim() || row.campaign?.trim();
+          const tariff = row.Tariff?.trim() || row.tariffPerMinute?.trim();
           const validated = InterpreterSchema.parse({
             externalId: row.ID || row.externalId,
             name: row.Name || row.name,
-            status: row.Status || row.status || 'Activo',
-            campaign: row.Campaign || row.campaign,
-            tariffPerMinute: parseFloat(row.Tariff || row.tariffPerMinute || '0.15'),
+            status: status || 'Activo',
+            campaign,
+            tariffPerMinute: parseFloat(tariff || '0.15'),
           });
 
+          // Keep a single upsert; select only explicitly supported update
+          // fields instead of spreading creation defaults into an update.
           await db.interpreter.upsert({
             where: { externalId: validated.externalId },
-            update: validated,
+            update: {
+              name: validated.name,
+              ...(status ? { status: validated.status } : {}),
+              ...(campaign ? { campaign: validated.campaign } : {}),
+              ...(tariff ? { tariffPerMinute: validated.tariffPerMinute } : {}),
+            },
             create: validated,
           });
           successCount++;
