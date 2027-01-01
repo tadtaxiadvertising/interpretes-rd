@@ -10,6 +10,7 @@ const db = prisma;
 
 /** Estructura de un tier de incentivos leÃ­do desde SystemConfig */
 interface IncentiveTier {
+  tierNumber: number;
   minHours: number;
   bonus: number; // Decimal amount stored as number for calc
 }
@@ -84,35 +85,62 @@ export async function getIncentiveTiers(
   // Agrupa por nÃºmero de tier
   const tierMap = new Map<number, Partial<IncentiveTier>>();
 
+  // Validate the complete stored value, including decimal/exponent forms
+  // produced by String(number) in the dedicated configuration writer.
+  // Bounds match IncentiveTierSchema; never silently truncate or default.
+  const parseValue = (value: string, max: number): number => {
+    const raw = value.trim();
+    if (!/^(?:\d+(?:\.\d+)?|\.\d+)(?:[eE][+-]?\d+)?$/.test(raw)) {
+      throw new Error('Invalid incentive configuration');
+    }
+    const number = Number(raw);
+    if (!Number.isFinite(number) || number < 0 || number > max ||
+        (number === 0 && /[1-9]/.test(raw.split(/[eE]/)[0]))) {
+      throw new Error('Invalid incentive configuration');
+    }
+    return number;
+  };
+
   for (const config of configs) {
     const match = config.key.match(/^tier(\d+)_(hours|bonus)$/);
     if (!match) continue;
 
-    const tierNum = parseInt(match[1], 10);
-    const field = match[2]; // 'hours' or 'bonus'
-
-    if (!tierMap.has(tierNum)) {
-      tierMap.set(tierNum, {});
+    const tierNumber = Number(match[1]);
+    if (!Number.isSafeInteger(tierNumber) || tierNumber < 1 || tierNumber > 20 ||
+        String(tierNumber) !== match[1]) {
+      throw new Error('Invalid incentive configuration');
     }
-
-    const tier = tierMap.get(tierNum)!;
-    if (field === 'hours') {
-      tier.minHours = parseInt(config.value, 10);
-    } else if (field === 'bonus') {
-      tier.bonus = parseFloat(config.value);
+    const tier = tierMap.get(tierNumber) ?? { tierNumber };
+    if (match[2] === 'hours') {
+      if (tier.minHours !== undefined) throw new Error('Invalid incentive configuration');
+      tier.minHours = parseValue(config.value, 10000);
+    } else {
+      if (tier.bonus !== undefined) throw new Error('Invalid incentive configuration');
+      tier.bonus = parseValue(config.value, 1000000);
     }
+    tierMap.set(tierNumber, tier);
   }
 
-  // Filtra tiers completos y ordena descendente por horas para matching
   const tiers: IncentiveTier[] = [];
-  for (const [, partial] of tierMap) {
-    if (partial.minHours != null && partial.bonus != null) {
-      tiers.push({ minHours: partial.minHours, bonus: partial.bonus });
+  for (const [tierNumber, partial] of tierMap) {
+    if (partial.minHours === undefined || partial.bonus === undefined) {
+      // A missing pair is not an intentional zero bonus.
+      throw new Error('Invalid incentive configuration');
     }
+    tiers.push({ tierNumber, minHours: partial.minHours, bonus: partial.bonus });
   }
 
-  // Orden descendente: el tier mÃ¡s alto primero para que matchee el mejor bono
-  tiers.sort((a, b) => b.minHours - a.minHours);
+  // Preserve the highest qualifying hours rule. Equal thresholds with
+  // different bonuses are ambiguous and require administrative review.
+  const thresholdBonuses = new Map<number, number>();
+  for (const tier of tiers) {
+    const previous = thresholdBonuses.get(tier.minHours);
+    if (previous !== undefined && previous !== tier.bonus) {
+      throw new Error('Invalid incentive configuration');
+    }
+    thresholdBonuses.set(tier.minHours, tier.bonus);
+  }
+  tiers.sort((a, b) => b.minHours - a.minHours || a.tierNumber - b.tierNumber);
 
   return tiers;
 }
@@ -165,17 +193,17 @@ export async function calculateIncentive(
   totalHours: number,
   client: Prisma.TransactionClient = db
 ): Promise<IncentiveResult> {
+  if (!Number.isFinite(totalHours) || totalHours < 0) {
+    throw new Error('Invalid incentive hours');
+  }
   const tiers = await getIncentiveTiers(client);
 
   // Busca el tier mÃ¡s alto alcanzado (ya estÃ¡n ordenados descendente)
   for (const tier of tiers) {
     if (totalHours >= tier.minHours) {
-      // Reconstruir el key para saber cuÃ¡l tier matcheÃ³
-      const tierIndex = tiers.indexOf(tier);
-      const tierName = `tier${tiers.length - tierIndex}`;
       return {
         totalIncentive: tier.bonus,
-        matchedTier: tierName,
+        matchedTier: `tier${tier.tierNumber}`,
       };
     }
   }
