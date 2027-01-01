@@ -10,8 +10,7 @@ export const runtime = 'nodejs';
 const db = prisma;
 import { 
   InterpreterSchema, 
-  ProductionLogSchema, 
-  parsePercentage
+  ProductionLogSchema
 } from '@/lib/validators';
 import csv from 'csv-parser';
 import { Readable } from 'stream';
@@ -23,6 +22,49 @@ function identityCell(primary: string | undefined, alias: string | undefined): s
   const second = alias?.trim();
   if (first && second && first !== second) throw new Error('Conflicting interpreter references');
   return first || second || undefined;
+}
+
+// Validate the entire numeric cell before converting it. Optional blank
+// cells retain the existing create/update semantics; supplied invalid cells
+// are row errors, not defaults. Compare both aliases after numeric parsing.
+function numericCell(
+  primary: string | undefined,
+  alias: string | undefined,
+  parse: (value: string) => number,
+): number | undefined {
+  const first = primary?.trim();
+  const second = alias?.trim();
+  const a = first ? parse(first) : undefined;
+  const b = second ? parse(second) : undefined;
+  if (a !== undefined && b !== undefined && a !== b) {
+    throw new Error('Conflicting numeric values');
+  }
+  return a ?? b;
+}
+
+function parseCount(value: string): number {
+  if (!/^\d+$/.test(value)) throw new Error('Invalid count');
+  const number = Number(value);
+  // PostgreSQL Int, not a floating-point or partially parsed quantity.
+  if (!Number.isSafeInteger(number) || number > 2147483647) throw new Error('Count out of range');
+  return number;
+}
+
+function parseTariff(value: string): number {
+  if (!/^(?:\d+(?:\.\d{1,2})?|\.\d{1,2})$/.test(value)) throw new Error('Invalid tariff');
+  const number = Number(value);
+  // Match Decimal(10, 2); reject rounding or overflow rather than silently
+  // changing the submitted financial amount.
+  if (!Number.isFinite(number) || number <= 0 || number > 99999999.99) throw new Error('Tariff out of range');
+  return number;
+}
+
+function parseAdherence(value: string): number {
+  const raw = value.endsWith('%') ? value.slice(0, -1).trim() : value;
+  if (!/^(?:\d+(?:\.\d{1,2})?|\.\d{1,2})$/.test(raw)) throw new Error('Invalid adherence');
+  const number = Number(raw);
+  if (!Number.isFinite(number) || number > 100) throw new Error('Adherence out of range');
+  return number;
 }
 
 export async function POST(req: NextRequest) {
@@ -68,13 +110,13 @@ export async function POST(req: NextRequest) {
           // Blank optional CSV cells mean "not supplied", not "reset".
           const status = row.Status?.trim() || row.status?.trim();
           const campaign = row.Campaign?.trim() || row.campaign?.trim();
-          const tariff = row.Tariff?.trim() || row.tariffPerMinute?.trim();
+          const tariff = numericCell(row.Tariff, row.tariffPerMinute, parseTariff);
           const validated = InterpreterSchema.parse({
             externalId: row.ID || row.externalId,
             name: row.Name || row.name,
             status: status || 'Activo',
             campaign,
-            tariffPerMinute: parseFloat(tariff || '0.15'),
+            tariffPerMinute: tariff ?? 0.15,
           });
 
           // Keep a single upsert; select only explicitly supported update
@@ -85,7 +127,7 @@ export async function POST(req: NextRequest) {
               name: validated.name,
               ...(status ? { status: validated.status } : {}),
               ...(campaign ? { campaign: validated.campaign } : {}),
-              ...(tariff ? { tariffPerMinute: validated.tariffPerMinute } : {}),
+              ...(tariff !== undefined ? { tariffPerMinute: validated.tariffPerMinute } : {}),
             },
             create: validated,
           });
@@ -151,9 +193,9 @@ export async function POST(req: NextRequest) {
           const validated = ProductionLogSchema.parse({
             interpreterId: interpreter.id,
             date: new Date(row.Date || row.date),
-            interpretedMinutes: parseInt(row.Minutes || row.interpretedMinutes || '0'),
-            callsAttended: parseInt(row.Calls || row.callsAttended || '0'),
-            adherence: parsePercentage(row.Adherence || row.adherence),
+            interpretedMinutes: numericCell(row.Minutes, row.interpretedMinutes, parseCount) ?? 0,
+            callsAttended: numericCell(row.Calls, row.callsAttended, parseCount) ?? 0,
+            adherence: numericCell(row.Adherence, row.adherence, parseAdherence) ?? null,
             campaign: row.Campaign || row.campaign,
             accountId: accountId
           });
