@@ -67,6 +67,23 @@ function parseAdherence(value: string): number {
   return number;
 }
 
+// ProductionLog.date is a calendar DATE, not an instant in the user's
+// timezone. Require an unambiguous ISO day and reject JS date normalization.
+function productionDate(primary: string | undefined, alias: string | undefined): Date {
+  const first = primary?.trim();
+  const second = alias?.trim();
+  if (first && second && first !== second) throw new Error('Conflicting production dates');
+  const value = first || second;
+  if (!value || !/^\d{4}-\d{2}-\d{2}$/.test(value) || value.startsWith('0000-')) {
+    throw new Error('Invalid production calendar date');
+  }
+  const date = new Date(value + 'T00:00:00.000Z');
+  if (!Number.isFinite(date.getTime()) || date.toISOString().slice(0, 10) !== value) {
+    throw new Error('Invalid production calendar date');
+  }
+  return date;
+}
+
 export async function POST(req: NextRequest) {
   try {
     const denied = await guardApiAuth(req, 'admin');
@@ -150,6 +167,7 @@ export async function POST(req: NextRequest) {
 
       for (const [rowIndex, row] of results.entries()) {
         try {
+          const date = productionDate(row.Date, row.date);
           const externalId = identityCell(row.InterpreterID, row.ID);
           const name = identityCell(row.Interpreter, row.Name);
           if (!externalId && !name) throw new Error('Missing interpreter reference');
@@ -192,7 +210,7 @@ export async function POST(req: NextRequest) {
 
           const validated = ProductionLogSchema.parse({
             interpreterId: interpreter.id,
-            date: new Date(row.Date || row.date),
+            date,
             interpretedMinutes: numericCell(row.Minutes, row.interpretedMinutes, parseCount) ?? 0,
             callsAttended: numericCell(row.Calls, row.callsAttended, parseCount) ?? 0,
             adherence: numericCell(row.Adherence, row.adherence, parseAdherence) ?? null,

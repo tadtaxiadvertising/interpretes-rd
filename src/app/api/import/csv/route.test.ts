@@ -371,6 +371,68 @@ describe('legacy CSV import administrative privacy and supported input', () => {
     expect(m.create).not.toHaveBeenCalled();
   });
 
+  it.each([
+    '2024-02-29', '2000-02-29', '2026-12-31', '2027-01-01',
+  ])('stores the exact valid calendar day %s at UTC midnight', async (date) => {
+    const response = await POST(request('production', csv('InterpreterID,Date,Minutes\nI-1,' + date + ',10\n')));
+    expect(await response.json()).toMatchObject({ successCount: 1, errorCount: 0 });
+    expect(m.create).toHaveBeenCalledWith({ data: expect.objectContaining({
+      date: new Date(date + 'T00:00:00.000Z'),
+    }) });
+  });
+
+  it.each([
+    '', ' ', '2026-02-29', '1900-02-29', '2026-02-30', '2026-04-31',
+    '2026-13-01', '2026-00-10', '2026-12-00', '2026-12-32',
+    '2026-2-03', '01/02/2026', '2026/02/01', '2026-02-01T23:00:00-04:00',
+    '2026-02-01T00:00:00Z', '46000', '0000-01-01', '2026-01-01junk',
+  ])('rejects invalid or ambiguous date %j before interpreter lookup or write', async (date) => {
+    const response = await POST(request('production', csv('InterpreterID,Date,Minutes\nI-1,' + date + ',10\n')));
+    expectPrivate(response);
+    expect(await response.json()).toMatchObject({ successCount: 0, errorCount: 1 });
+    expect(m.findUnique).not.toHaveBeenCalled();
+    expect(m.findMany).not.toHaveBeenCalled();
+    expect(m.create).not.toHaveBeenCalled();
+  });
+
+  it('rejects a row without a date column', async () => {
+    const response = await POST(request('production', csv('InterpreterID,Minutes\nI-1,10\n')));
+    expect(await response.json()).toMatchObject({ successCount: 0, errorCount: 1 });
+    expect(m.create).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['Date,date', '2026-12-01,2026-12-02'],
+    ['Date,date', '2026-12-01,invalid'],
+  ])('rejects contradictory date aliases %s %s', async (headers, values) => {
+    const response = await POST(request('production', csv('InterpreterID,' + headers + ',Minutes\nI-1,' + values + ',10\n')));
+    expect(await response.json()).toMatchObject({ successCount: 0, errorCount: 1 });
+    expect(m.findUnique).not.toHaveBeenCalled();
+    expect(m.create).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['date', '2026-12-01'],
+    ['Date,date', ' ,2026-12-01'],
+    ['Date,date', ' 2026-12-01 ,2026-12-01'],
+  ])('accepts an unambiguous date alias %s %s', async (headers, values) => {
+    const response = await POST(request('production', csv('InterpreterID,' + headers + ',Minutes\nI-1,' + values + ',10\n')));
+    expect(await response.json()).toMatchObject({ successCount: 1, errorCount: 0 });
+    expect(m.create).toHaveBeenCalledWith({ data: expect.objectContaining({
+      date: new Date('2026-12-01T00:00:00.000Z'),
+    }) });
+  });
+
+  it('keeps valid rows importable without rolling invalid dates into the next month', async () => {
+    const input = 'InterpreterID,Date,Minutes\nI-1,2026-02-30,10\nI-1,2026-03-01,20\n';
+    const response = await POST(request('production', csv(input)));
+    expect(await response.json()).toEqual({ success: true, successCount: 1, errorCount: 1, errors: ['Row 1: Verify values and references'] });
+    expect(m.create).toHaveBeenCalledOnce();
+    expect(m.create).toHaveBeenCalledWith({ data: expect.objectContaining({
+      date: new Date('2026-03-01T00:00:00.000Z'), interpretedMinutes: 20,
+    }) });
+  });
+
   it('preserves partial counts and data-row numbers without database diagnostics', async () => {
     m.upsert.mockRejectedValueOnce(new Error(diagnostic));
     const response = await POST(request('interpreters', csv(directory + 'I-2,Other Interpreter,Activo,0.15\n')));
