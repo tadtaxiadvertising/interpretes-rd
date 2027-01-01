@@ -1,0 +1,3 @@
+# Reviewed synthetic Quick Log request UUIDs; exact historical fingerprints only.
+68ba07d267e53e1a138aa1b8eb279c9819cafcc4:src/lib/isolated-quick-log-writer.test.ts:generic-api-key:15
+2334e6b49097ae0fba05d9531d28bed2c41ef1c5:src/lib/isolated-quick-log-writer.test.ts:generic-api-key:145

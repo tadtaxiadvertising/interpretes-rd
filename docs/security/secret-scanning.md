@@ -2,6 +2,8 @@
 
 This repository uses Gitleaks `v8.30.1` with the versioned `.gitleaks.toml` rules. The default Gitleaks rules stay enabled. A targeted rule also recognizes Supabase `sb_secret_` API keys. There are no path-wide or file-type allowlists. One rule-scoped exception identifies the exact unusable placeholder briefly committed in `.env.example` during migration. Its match, path, and commit must all agree. It does not apply to any actual secret or historical JWT finding.
 
+Two separately reviewed historical findings are listed by exact fingerprint in `.gitleaksignore`. GitHub Actions run 53069737114, job 164334185080, reported `generic-api-key` at line 15 of commit `68ba07d267e53e1a138aa1b8eb279c9819cafcc4` and line 145 of commit `2334e6b49097ae0fba05d9531d28bed2c41ef1c5`, both in `src/lib/isolated-quick-log-writer.test.ts`. Review of the original lines and their call sites established that these are synthetic request UUIDs (`key` and `otherKey`) for the isolated idempotency adapter, not authentication credentials. The exception matches the exact historical commit, path, rule and line; it does not disable the rule or ignore the file. The self-test checks the exact two fingerprints and verifies that a new commit with the same synthetic UUID at the same path and line still fails the scan. No real historical credential findings are waived.
+
 ## Install Gitleaks
 
 Install the pinned Go module with:
@@ -54,7 +56,7 @@ The installer sets the local Git `core.hooksPath` to `.githooks`. The hook calls
 
 `.github/workflows/secret-scan.yml` installs the pinned Gitleaks module, verifies its Go build metadata, runs synthetic tests, then scans only commits introduced by the push or pull request. `contents: read` is the only GitHub permission. It does not read repository secrets, contact Supabase, or run deployment operations.
 
-The commit-range scan intentionally does not rescan old history on every change. Historical exposures remain documented in the private incident report and still require credential revocation. No exclusions are used to suppress those records or to skip tests, `.env` files, JWTs, or configuration files. New findings fail CI.
+The commit-range scan intentionally does not rescan old history on every change. Historical exposures remain documented in the private incident report and still require credential revocation. No exclusions are used to suppress those records or to skip whole test files, `.env` files, JWTs, or configuration files. New findings fail CI.
 
 ## GitHub platform controls
 
