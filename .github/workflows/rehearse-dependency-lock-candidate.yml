@@ -1,0 +1,69 @@
+name: Isolated dependency lockfile proposal
+
+on:
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  propose:
+    if: ${{ github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'codex/hosted-certification-f6012c199' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout exact candidate
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Generate targeted lockfile proposal without lifecycle scripts
+        shell: bash
+        run: |
+          set -euo pipefail
+          node --version
+          npm --version
+          npm update js-yaml ws --package-lock-only --ignore-scripts --legacy-peer-deps --no-audit --no-fund --registry=https://registry.npmjs.org
+          git diff --exit-code -- package.json interpreters-api/package.json interpreters-api/package-lock.json
+          node --input-type=module <<'NODE'
+          import { readFileSync } from 'node:fs';
+          import { execFileSync } from 'node:child_process';
+          import assert from 'node:assert/strict';
+          const old = JSON.parse(execFileSync('git', ['show', 'HEAD:package-lock.json'], {encoding:'utf8'}));
+          const next = JSON.parse(readFileSync('package-lock.json', 'utf8'));
+          const names = Object.keys({...old.packages, ...next.packages});
+          const changed = names.filter(n => JSON.stringify(old.packages[n]) !== JSON.stringify(next.packages[n]));
+          assert.ok(changed.length > 0, 'Expected dependency changes');
+          for (const path of changed) {
+            assert.match(path, /(?:^|\/)node_modules\/(js-yaml|ws)$/, 'Unexpected transitive change: ' + path);
+            const entry = next.packages[path];
+            assert.ok(entry, 'Unexpected package removal');
+            assert.match(entry.resolved, /^https:\/\/registry\.npmjs\.org\//);
+            assert.match(entry.integrity, /^sha512-/);
+            console.log(path + ': ' + old.packages[path]?.version + ' -> ' + entry.version);
+          }
+          for (const [name, minimum] of [['js-yaml', [4,3,3]], ['ws', [8,23,4]]]) {
+            const found = Object.entries(next.packages).filter(([p]) => p === 'node_modules/' + name || p.endsWith('/node_modules/' + name));
+            assert.ok(found.length);
+            for (const [p, e] of found) {
+              const m = /^(\d+)\.(\d+)\.(\d+)$/.exec(e.version);
+              assert.ok(m, p + ': unexpected version');
+              const v = m.slice(1).map(Number);
+              assert.equal(v[0], minimum[0], p + ': major version changed');
+              assert.ok(v[1] > minimum[1] || (v[1] === minimum[1] && v[2] >= minimum[2]), p + ': below target');
+            }
+          }
+          assert.deepEqual({...next,packages:undefined}, {...old,packages:undefined});
+          NODE
+          test "$(git diff --name-only)" = package-lock.json
+          npm audit --package-lock-only --json --registry=https://registry.npmjs.org > "$RUNNER_TEMP/ird-lock-audit.json" || true
+          node scripts/ci/evaluate-dependency-audit.mjs "$RUNNER_TEMP/ird-lock-audit.json"
+          test "$(git diff --numstat -- package-lock.json | awk '{print $1+$2}')" -le 100
+          echo 'IRD_LOCKFILE_PATCH_BEGIN'
+          git diff --no-ext-diff -- package-lock.json
+          echo 'IRD_LOCKFILE_PATCH_END'
