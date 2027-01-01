@@ -1,4 +1,6 @@
-import { NextRequest, NextResponse } from 'next/server';
+import type { NextRequest } from 'next/server';
+import { privateAdminJson, privateAdminResponse } from '@/lib/security/private-admin-response';
+import { safeServerErrorCategory } from '@/lib/security/safe-server-error';
 import prisma from '@/lib/prisma';
 import { guardApiAuth } from '@/lib/api-auth';
 
@@ -9,10 +11,7 @@ const db = prisma;
 import { 
   InterpreterSchema, 
   ProductionLogSchema, 
-  QAScoreSchema,
-  parsePercentage,
-  parseDecimal,
-  parseTime
+  parsePercentage
 } from '@/lib/validators';
 import csv from 'csv-parser';
 import { Readable } from 'stream';
@@ -20,14 +19,19 @@ import { Readable } from 'stream';
 export async function POST(req: NextRequest) {
   try {
     const denied = await guardApiAuth(req, 'admin');
-    if (denied) return denied;
+    if (denied) return privateAdminResponse(denied);
 
     const formData = await req.formData();
-    const file = formData.get('file') as File;
-    const type = formData.get('type') as string; // 'interpreters' | 'production' | 'qa'
+    const file = formData.get('file');
+    const type = formData.get('type');
+
+    // Only the two implemented import contracts may reach the parser or DB.
+    if (type !== 'interpreters' && type !== 'production') {
+      return privateAdminJson({ error: 'Unsupported import type' }, { status: 400 });
+    }
     
-    if (!file) {
-      return NextResponse.json({ error: 'No file uploaded' }, { status: 400 });
+    if (!file || typeof file === 'string' || file.size === 0) {
+      return privateAdminJson({ error: 'No valid file uploaded' }, { status: 400 });
     }
 
     const bytes = await file.arrayBuffer();
@@ -49,7 +53,7 @@ export async function POST(req: NextRequest) {
     const errors: string[] = [];
 
     if (type === 'interpreters') {
-      for (const row of results) {
+      for (const [rowIndex, row] of results.entries()) {
         try {
           const validated = InterpreterSchema.parse({
             externalId: row.ID || row.externalId,
@@ -65,10 +69,10 @@ export async function POST(req: NextRequest) {
             create: validated,
           });
           successCount++;
-        } catch (e: unknown) {
-          const message = e instanceof Error ? e.message : 'Unknown error';
+        } catch {
           errorCount++;
-          errors.push(`Row ${results.indexOf(row) + 1}: ${message}`);
+          // Keep row numbers useful without returning Prisma diagnostics or input values.
+          if (errors.length < 10) errors.push(`Row ${rowIndex + 1}: Verify values and references`);
         }
       }
     } else if (type === 'production') {
@@ -76,7 +80,7 @@ export async function POST(req: NextRequest) {
       const accounts = await db.account.findMany();
       const accountMap = new Map(accounts.map((a: { name: string; id: number }) => [a.name.toLowerCase(), a.id]));
 
-      for (const row of results) {
+      for (const [rowIndex, row] of results.entries()) {
         try {
           // Find interpreter by externalId or Name
           const interpreter = await db.interpreter.findFirst({
@@ -106,15 +110,15 @@ export async function POST(req: NextRequest) {
 
           await db.productionLog.create({ data: validated });
           successCount++;
-        } catch (e: unknown) {
-          const message = e instanceof Error ? e.message : 'Unknown error';
+        } catch {
           errorCount++;
-          errors.push(`Row ${results.indexOf(row) + 1}: ${message}`);
+          // Keep row numbers useful without returning Prisma diagnostics or input values.
+          if (errors.length < 10) errors.push(`Row ${rowIndex + 1}: Verify values and references`);
         }
       }
     }
 
-    return NextResponse.json({ 
+    return privateAdminJson({ 
       success: true, 
       successCount, 
       errorCount, 
@@ -122,8 +126,7 @@ export async function POST(req: NextRequest) {
     });
 
   } catch (error: unknown) {
-    const message = error instanceof Error ? error.message : 'Internal Server Error';
-    console.error('Import error:', message);
-    return NextResponse.json({ error: message }, { status: 500 });
+    console.error('Import error:', safeServerErrorCategory(error));
+    return privateAdminJson({ error: 'Internal Server Error' }, { status: 500 });
   }
 }
