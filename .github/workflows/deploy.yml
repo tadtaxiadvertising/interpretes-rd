@@ -235,6 +235,11 @@ jobs:
       - name: Prepare isolated E2E database
         run: npx prisma db push
 
+      - name: Verify incentive configuration atomicity (isolated PostgreSQL)
+        env:
+          CI_INCENTIVE_CONFIG_POSTGRES: 'true'
+        run: npx vitest run src/app/api/config/incentives/route-postgres.integration.test.ts
+
       # The operator audit SQL is executed against this disposable Postgres,
       # with rollback-only synthetic fixtures and no production credentials.
       - name: Verify call reconciliation SQL on isolated PostgreSQL
