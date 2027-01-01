@@ -38,7 +38,7 @@ Run synthetic detection and redaction tests:
 npm run security:scan-self-test
 ```
 
-The commands fail closed if Gitleaks is missing. Finding output is redacted by Gitleaks and passed through with 100 percent redaction.
+The commands fail closed if Gitleaks is missing. Finding output is redacted by Gitleaks and passed through with 100 percent redaction. Range scans also emit validated rule, file, commit and line metadata on failure. The temporary JSON report is removed and never uploaded or printed; failure to obtain metadata never clears a failing scan.
 
 ## Install the pre-commit hook
 

@@ -1,5 +1,5 @@
 import { spawnSync } from 'node:child_process';
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { copyFileSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 
@@ -67,12 +67,16 @@ try {
   git('add', 'follow-up.txt');
   git('commit', '-qm', 'second introduced change');
   const head = git('rev-parse', 'HEAD');
-  const historyScan = spawnSync(gitleaks, [
-    'git', '--log-opts', `${base}..${head}`, '--config', config,
-    '--redact=100', '--no-banner', '--exit-code', '1', historyRoot,
+  // Exercise the real range wrapper, including its metadata-only diagnostic.
+  copyFileSync(config, join(historyRoot, '.gitleaks.toml'));
+  const historyScan = spawnSync(process.execPath, [
+    resolve('scripts/security/scan-secrets.mjs'), 'range', `${base}..${head}`,
   ], { cwd: historyRoot, encoding: 'utf8', maxBuffer: 1024 * 1024, windowsHide: true });
   const output = `${historyScan.stdout || ''}${historyScan.stderr || ''}`;
-  if (historyScan.error || historyScan.status !== 1 || output.includes(supabaseFixture)) {
+  const introduced = git('rev-parse', 'HEAD^');
+  const expectedMetadata = JSON.stringify({ rule: 'supabase-secret-api-key', file: 'introduced.txt', commit: introduced, line: 1 });
+  if (historyScan.error || historyScan.status !== 1 || output.includes(supabaseFixture) ||
+      !output.includes('Secret finding metadata: ' + expectedMetadata)) {
     process.stderr.write('Gitleaks did not safely detect and redact a key introduced across a multi-commit range.\n');
     process.exitCode = 1;
   }
