@@ -11,6 +11,15 @@ type ReconcileRaceOutcome =
   | { ok: true; value: Awaited<ReturnType<typeof reconcileProductionMinutes>> }
   | { ok: false; error: unknown };
 
+// Attach both handlers synchronously, before releasing the competing row lock.
+// Node may otherwise terminate on an expected rejection before it is awaited.
+function observeReconciliation(logId: number, minutes: number): Promise<ReconcileRaceOutcome> {
+  return reconcileProductionMinutes(logId, minutes).then(
+    value => ({ ok: true as const, value }),
+    error => ({ ok: false as const, error }),
+  );
+}
+
 async function main() {
   const target = readRoleplayCreationCiTarget(process.env);
   const observer = new Client(target);
@@ -24,7 +33,7 @@ async function main() {
   const racedLogIds: number[] = [];
   const paymentClients: PrismaClient[] = [];
   let locked = false;
-  let reconciliation: Promise<unknown> | undefined;
+  let reconciliation: Promise<ReconcileRaceOutcome> | undefined;
 
   try {
     await observer.connect();
@@ -59,7 +68,7 @@ async function main() {
 
     // The reconciliation's serializable snapshot reads the pending row, then
     // blocks at its conditional update behind this test-owned row lock.
-    reconciliation = reconcileProductionMinutes(logId, 47);
+    reconciliation = observeReconciliation(logId, 47);
     const deadline = Date.now() + 3_000;
     let waiting = false;
     while (Date.now() < deadline) {
@@ -85,14 +94,14 @@ async function main() {
     await observer.query('COMMIT');
     locked = false;
 
-    let outcome: unknown;
-    try {
-      outcome = await reconciliation;
-    } catch (error) {
-      const code = (error as { code?: unknown } | null)?.code;
+    const outcome = await reconciliation;
+    if (outcome.ok) {
+      assert.ok(outcome.value.kind === 'SETTLED' || outcome.value.kind === 'CONFLICT',
+        'Concurrent settlement must prevent reconciliation');
+    } else {
+      const code = (outcome.error as { code?: unknown } | null)?.code;
       assert.equal(code, 'P2034', 'Expected Prisma serializable conflict after concurrent settlement');
     }
-    assert.notDeepEqual(outcome, { kind: 'UPDATED' });
 
     const persisted = await prisma.productionLog.findUnique({
       where: { id: logId },
@@ -274,11 +283,10 @@ async function main() {
       });
       racedPayrollIds.push(racedPayroll.id);
       await observer.query('BEGIN');
+      locked = true;
       await observer.query('SELECT id FROM public.payroll_records WHERE id=$1 FOR UPDATE', [racedPayroll.id]);
-      const concurrentReconcile: Promise<ReconcileRaceOutcome> = reconcileProductionMinutes(racedLog.id, 44).then(
-        value => ({ ok: true as const, value }),
-        error => ({ ok: false as const, error }),
-      );
+      const concurrentReconcile: Promise<ReconcileRaceOutcome> = observeReconciliation(racedLog.id, 44);
+      reconciliation = concurrentReconcile;
       const deadline = Date.now() + 3000;
       let waiting = false;
       while (Date.now() < deadline) {
@@ -303,6 +311,7 @@ async function main() {
         );
       }
       await observer.query('COMMIT');
+      locked = false;
       const raceOutcome: ReconcileRaceOutcome = await concurrentReconcile;
       assert.equal(raceOutcome.ok, false);
       const unchangedLog = await prisma.productionLog.findUnique({

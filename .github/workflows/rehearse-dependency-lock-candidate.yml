@@ -11,7 +11,7 @@ jobs:
   propose:
     if: ${{ github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'codex/hosted-certification-f6012c199' }}
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 15
     steps:
       - name: Checkout exact candidate
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
@@ -28,39 +28,47 @@ jobs:
           set -euo pipefail
           node --version
           npm --version
-          npm update js-yaml ws --package-lock-only --ignore-scripts --legacy-peer-deps --no-audit --no-fund --registry=https://registry.npmjs.org
-          git diff --exit-code -- package.json interpreters-api/package.json interpreters-api/package-lock.json
-          node --input-type=module <<'NODE'
-          import { readFileSync } from 'node:fs';
-          import { execFileSync } from 'node:child_process';
+          # Generate exact registry lock entries in a clean, isolated npm project.
+          # Do not let npm update normalize or alter unrelated root packages.
+          scratch="$(mktemp -d)"
+          trap 'rm -rf "$scratch"' EXIT
+          printf '%s\n' '{"name":"ird-target-lock-proposal","version":"1.0.0","private":true,"dependencies":{"ws":"8.23.4"},"devDependencies":{"js-yaml":"4.3.3"}}' > "$scratch/package.json"
+          (cd "$scratch" && npm install --package-lock-only --ignore-scripts --legacy-peer-deps --no-audit --no-fund --registry=https://registry.npmjs.org)
+          node --input-type=module - "$scratch/package-lock.json" <<'NODE'
+          import { readFileSync, writeFileSync } from 'node:fs';
           import assert from 'node:assert/strict';
-          const old = JSON.parse(execFileSync('git', ['show', 'HEAD:package-lock.json'], {encoding:'utf8'}));
-          const next = JSON.parse(readFileSync('package-lock.json', 'utf8'));
-          const names = Object.keys({...old.packages, ...next.packages});
-          const changed = names.filter(n => JSON.stringify(old.packages[n]) !== JSON.stringify(next.packages[n]));
-          assert.ok(changed.length > 0, 'Expected dependency changes');
-          for (const path of changed) {
-            assert.match(path, /(?:^|\/)node_modules\/(js-yaml|ws)$/, 'Unexpected transitive change: ' + path);
-            const entry = next.packages[path];
-            assert.ok(entry, 'Unexpected package removal');
-            assert.match(entry.resolved, /^https:\/\/registry\.npmjs\.org\//);
-            assert.match(entry.integrity, /^sha512-/);
-            console.log(path + ': ' + old.packages[path]?.version + ' -> ' + entry.version);
+          const file = 'package-lock.json';
+          const raw = readFileSync(file, 'utf8');
+          const old = JSON.parse(raw);
+          const generated = JSON.parse(readFileSync(process.argv[2], 'utf8'));
+          assert.equal(raw, JSON.stringify(old,null,2) + '\n');
+          assert.equal(old.lockfileVersion, 3);
+          assert.equal(generated.lockfileVersion, 3);
+          const targets = [['js-yaml','4.3.3'], ['ws','8.23.4']];
+          const next = structuredClone(old);
+          const graphFields = ['dependencies','optionalDependencies','peerDependencies','peerDependenciesMeta','bin','engines','os','cpu','libc','dev','optional','devOptional','hasInstallScript','inBundle','link'];
+          for (const [name,version] of targets) {
+            const path = 'node_modules/' + name;
+            const matching = Object.keys(old.packages).filter(p => p === path || p.endsWith('/' + path));
+            assert.deepEqual(matching, [path], 'Unexpected duplicate dependency: ' + name);
+            const previous = old.packages[path], entry = generated.packages[path];
+            assert.ok(previous && entry);
+            assert.equal(entry.version, version);
+            assert.equal(entry.resolved, 'https://registry.npmjs.org/' + name + '/-/' + name + '-' + version + '.tgz');
+            assert.match(entry.integrity, /^sha512-[A-Za-z0-9+/]{86}==$/);
+            for (const key of graphFields) assert.deepEqual(entry[key], previous[key], name + ': changed graph field ' + key);
+            next.packages[path] = entry;
+            console.log(path + ': ' + previous.version + ' -> ' + entry.version);
           }
-          for (const [name, minimum] of [['js-yaml', [4,3,3]], ['ws', [8,23,4]]]) {
-            const found = Object.entries(next.packages).filter(([p]) => p === 'node_modules/' + name || p.endsWith('/node_modules/' + name));
-            assert.ok(found.length);
-            for (const [p, e] of found) {
-              const m = /^(\d+)\.(\d+)\.(\d+)$/.exec(e.version);
-              assert.ok(m, p + ': unexpected version');
-              const v = m.slice(1).map(Number);
-              assert.equal(v[0], minimum[0], p + ': major version changed');
-              assert.ok(v[1] > minimum[1] || (v[1] === minimum[1] && v[2] >= minimum[2]), p + ': below target');
-            }
-          }
-          assert.deepEqual({...next,packages:undefined}, {...old,packages:undefined});
+          const changed = Object.keys(old.packages).filter(p => JSON.stringify(old.packages[p]) !== JSON.stringify(next.packages[p]));
+          assert.deepEqual(changed.sort(), targets.map(([name])=>'node_modules/'+name).sort());
+          writeFileSync(file, JSON.stringify(next,null,2) + '\n');
           NODE
+          git diff --exit-code -- package.json interpreters-api/package.json interpreters-api/package-lock.json
           test "$(git diff --name-only)" = package-lock.json
+          before="$(sha256sum package-lock.json)"
+          npm ci --ignore-scripts --legacy-peer-deps --no-audit --no-fund --registry=https://registry.npmjs.org
+          test "$before" = "$(sha256sum package-lock.json)"
           npm audit --package-lock-only --json --registry=https://registry.npmjs.org > "$RUNNER_TEMP/ird-lock-audit.json" || true
           node scripts/ci/evaluate-dependency-audit.mjs "$RUNNER_TEMP/ird-lock-audit.json"
           test "$(git diff --numstat -- package-lock.json | awk '{print $1+$2}')" -le 100
