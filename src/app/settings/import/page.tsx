@@ -32,7 +32,7 @@ export default function ImportPage() {
         <CSVImporter 
           type="production"
           title="Registros de producción"
-          description="Importa registros diarios. Columnas: Date, Interpreter, Minutes, Adherence."
+          description="Importa registros diarios. Usa InterpreterID (ID externo) o un nombre exacto y único en Interpreter. Si incluyes ambos, deben coincidir. Columnas: Date, Minutes, Adherence."
         />
 
         <div className="lg:col-span-2 p-5 sm:p-8 rounded-3xl border border-[var(--border)] bg-[var(--theme-panel)]">

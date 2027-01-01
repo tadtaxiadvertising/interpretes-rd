@@ -5,14 +5,15 @@ import { NextRequest } from 'next/server';
 const m = vi.hoisted(() => ({
   guard: vi.fn(),
   upsert: vi.fn(),
-  findFirst: vi.fn(),
+  findUnique: vi.fn(),
+  findMany: vi.fn(),
   accounts: vi.fn(),
   create: vi.fn(),
 }));
 vi.mock('@/lib/api-auth', () => ({ guardApiAuth: m.guard }));
 vi.mock('@/lib/prisma', () => ({
   default: {
-    interpreter: { upsert: m.upsert, findFirst: m.findFirst },
+    interpreter: { upsert: m.upsert, findUnique: m.findUnique, findMany: m.findMany },
     account: { findMany: m.accounts },
     productionLog: { create: m.create },
   },
@@ -38,7 +39,7 @@ function expectPrivate(response: Response) {
   for (const field of ['authorization', 'cookie', 'origin']) expect(vary).toContain(field);
 }
 function expectNoDatabase() {
-  for (const mock of [m.upsert, m.findFirst, m.accounts, m.create]) expect(mock).not.toHaveBeenCalled();
+  for (const mock of [m.upsert, m.findUnique, m.findMany, m.accounts, m.create]) expect(mock).not.toHaveBeenCalled();
 }
 
 describe('legacy CSV import administrative privacy and supported input', () => {
@@ -46,7 +47,8 @@ describe('legacy CSV import administrative privacy and supported input', () => {
     vi.resetAllMocks();
     m.guard.mockResolvedValue(null);
     m.upsert.mockResolvedValue({});
-    m.findFirst.mockResolvedValue({ id: 7 });
+    m.findUnique.mockResolvedValue({ id: 7, name: 'Synthetic Interpreter' });
+    m.findMany.mockResolvedValue([{ id: 7, name: 'Synthetic Interpreter' }]);
     m.accounts.mockResolvedValue([]);
     m.create.mockResolvedValue({});
   });
@@ -147,6 +149,83 @@ describe('legacy CSV import administrative privacy and supported input', () => {
     expect(m.create).toHaveBeenCalledWith({ data: expect.objectContaining({
       interpreterId: 7, interpretedMinutes: 10, callsAttended: 2,
     }) });
+  });
+
+  it('resolves an explicit ID using the unique key, without name fallback', async () => {
+    const response = await POST(request('production', csv(production)));
+    expect(await response.json()).toMatchObject({ successCount: 1, errorCount: 0 });
+    expect(m.findUnique).toHaveBeenCalledWith({
+      where: { externalId: 'I-1' }, select: { id: true, name: true },
+    });
+    expect(m.findMany).not.toHaveBeenCalled();
+    expect(m.create).toHaveBeenCalledOnce();
+  });
+
+  it('accepts a matching ID and name including surrounding CSV whitespace', async () => {
+    const input = 'InterpreterID,Interpreter,Date,Minutes\n I-1 , Synthetic Interpreter ,2026-12-01,10\n';
+    const response = await POST(request('production', csv(input)));
+    expect(await response.json()).toMatchObject({ successCount: 1, errorCount: 0 });
+    expect(m.findMany).not.toHaveBeenCalled();
+    expect(m.create).toHaveBeenCalledWith({ data: expect.objectContaining({ interpreterId: 7 }) });
+  });
+
+  it('rejects a known ID with a conflicting name before creating production', async () => {
+    const input = 'InterpreterID,Interpreter,Date,Minutes\nI-1,Other Interpreter,2026-12-01,10\n';
+    const response = await POST(request('production', csv(input)));
+    expect(await response.json()).toMatchObject({ successCount: 0, errorCount: 1 });
+    expect(m.findMany).not.toHaveBeenCalled();
+    expect(m.create).not.toHaveBeenCalled();
+  });
+
+  it('never falls back to a valid name when an explicit ID is unknown', async () => {
+    m.findUnique.mockResolvedValueOnce(null);
+    const input = 'InterpreterID,Interpreter,Date,Minutes\nUnknown,Synthetic Interpreter,2026-12-01,10\n';
+    const response = await POST(request('production', csv(input)));
+    expect(await response.json()).toMatchObject({ successCount: 0, errorCount: 1 });
+    expect(m.findMany).not.toHaveBeenCalled();
+    expect(m.create).not.toHaveBeenCalled();
+  });
+
+  it('accepts a name-only row with exactly one matching interpreter', async () => {
+    const input = 'Interpreter,Date,Minutes\nSynthetic Interpreter,2026-12-01,10\n';
+    const response = await POST(request('production', csv(input)));
+    expect(await response.json()).toMatchObject({ successCount: 1, errorCount: 0 });
+    expect(m.findUnique).not.toHaveBeenCalled();
+    expect(m.findMany).toHaveBeenCalledWith({
+      where: { name: 'Synthetic Interpreter' }, select: { id: true, name: true }, take: 2,
+    });
+    expect(m.create).toHaveBeenCalledWith({ data: expect.objectContaining({ interpreterId: 7 }) });
+  });
+
+  it.each([0, 2])('rejects name-only rows with %i matches', async (count) => {
+    m.findMany.mockResolvedValueOnce(Array.from({ length: count }, (_, i) => ({
+      id: 7 + i, name: 'Synthetic Interpreter',
+    })));
+    const input = 'Interpreter,Date,Minutes\nSynthetic Interpreter,2026-12-01,10\n';
+    const response = await POST(request('production', csv(input)));
+    expect(await response.json()).toMatchObject({ successCount: 0, errorCount: 1 });
+    expect(m.findUnique).not.toHaveBeenCalled();
+    expect(m.create).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    'InterpreterID,Interpreter,Date,Minutes\n , ,2026-12-01,10\n',
+    'InterpreterID,ID,Date,Minutes\nI-1,I-2,2026-12-01,10\n',
+    'Interpreter,Name,Date,Minutes\nSynthetic Interpreter,Other Interpreter,2026-12-01,10\n',
+  ])('rejects missing or contradictory identity cells before any interpreter query', async (input) => {
+    const response = await POST(request('production', csv(input)));
+    expect(await response.json()).toMatchObject({ successCount: 0, errorCount: 1 });
+    expect(m.findUnique).not.toHaveBeenCalled();
+    expect(m.findMany).not.toHaveBeenCalled();
+    expect(m.create).not.toHaveBeenCalled();
+  });
+
+  it('accepts consistent legacy aliases without duplicating a production write', async () => {
+    const input = 'InterpreterID,ID,Interpreter,Name,Date,Minutes\nI-1,I-1,Synthetic Interpreter,Synthetic Interpreter,2026-12-01,10\n';
+    const response = await POST(request('production', csv(input)));
+    expect(await response.json()).toMatchObject({ successCount: 1, errorCount: 0 });
+    expect(m.findUnique).toHaveBeenCalledOnce();
+    expect(m.create).toHaveBeenCalledOnce();
   });
 
   it('preserves partial counts and data-row numbers without database diagnostics', async () => {

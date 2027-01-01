@@ -16,6 +16,15 @@ import {
 import csv from 'csv-parser';
 import { Readable } from 'stream';
 
+// Aliases describe the same identity. Reject conflicting nonblank values
+// instead of silently preferring the first CSV column.
+function identityCell(primary: string | undefined, alias: string | undefined): string | undefined {
+  const first = primary?.trim();
+  const second = alias?.trim();
+  if (first && second && first !== second) throw new Error('Conflicting interpreter references');
+  return first || second || undefined;
+}
+
 export async function POST(req: NextRequest) {
   try {
     const denied = await guardApiAuth(req, 'admin');
@@ -94,17 +103,32 @@ export async function POST(req: NextRequest) {
 
       for (const [rowIndex, row] of results.entries()) {
         try {
-          // Find interpreter by externalId or Name
-          const interpreter = await db.interpreter.findFirst({
-            where: { 
-              OR: [
-                { externalId: row.InterpreterID || row.ID },
-                { name: row.Interpreter || row.Name }
-              ]
-            }
-          });
+          const externalId = identityCell(row.InterpreterID, row.ID);
+          const name = identityCell(row.Interpreter, row.Name);
+          if (!externalId && !name) throw new Error('Missing interpreter reference');
 
-          if (!interpreter) throw new Error(`Interpreter not found: ${row.InterpreterID || row.Interpreter}`);
+          // An explicit external ID is authoritative. An unknown ID must
+          // never fall back to a name; a supplied name must agree with it.
+          let interpreter: { id: number; name: string } | null;
+          if (externalId) {
+            interpreter = await db.interpreter.findUnique({
+              where: { externalId },
+              select: { id: true, name: true },
+            });
+            if (!interpreter || (name && interpreter.name.trim() !== name)) {
+              throw new Error('Interpreter reference does not match');
+            }
+          } else {
+            // Names are not unique. Read at most two matches and reject
+            // ambiguity rather than attributing financial data arbitrarily.
+            const matches = await db.interpreter.findMany({
+              where: { name },
+              select: { id: true, name: true },
+              take: 2,
+            });
+            if (matches.length !== 1) throw new Error('Interpreter name is not unique');
+            interpreter = matches[0];
+          }
 
           // Try to match account
           const accountName = row.Account || row.account;
