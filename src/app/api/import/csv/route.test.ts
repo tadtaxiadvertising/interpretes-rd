@@ -60,6 +60,7 @@ describe('legacy CSV import administrative privacy and supported input', () => {
     const response = await POST(req);
     expect(m.guard).toHaveBeenCalledWith(req, 'admin');
     expect(parse).not.toHaveBeenCalled();
+    expect(req.bodyUsed).toBe(false);
     expectNoDatabase();
     expect(response.status).toBe(status);
     expect(await response.json()).toEqual({ error: 'Denied' });
@@ -75,6 +76,63 @@ describe('legacy CSV import administrative privacy and supported input', () => {
 
   it.each([null, 'not a file', new Blob([])])('rejects absent, text or empty file', async (file) => {
     const response = await POST(request('interpreters', file));
+    expect(response.status).toBe(400);
+    expectPrivate(response);
+    expectNoDatabase();
+  });
+
+  it.each(['interpreters', 'production'])('rejects an oversized file for %s before any DB operations', async (type) => {
+    const req = request(type, new Blob([new Uint8Array(2 * 1024 * 1024 + 1)]));
+    const response = await POST(req);
+    expect(response.status).toBe(413);
+    expectPrivate(response);
+    expectNoDatabase();
+  });
+
+  it.each([undefined, '1'])('enforces the actual multipart byte cap with Content-Length %j', async (length) => {
+    const req = request('interpreters', new Blob([new Uint8Array(2 * 1024 * 1024 + 64 * 1024 + 1)]));
+    if (length === undefined) req.headers.delete('Content-Length');
+    else req.headers.set('Content-Length', length);
+    const response = await POST(req);
+    expect(response.status).toBe(413);
+    expectPrivate(response);
+    expectNoDatabase();
+  });
+
+  it.each(['interpreters', 'production'])('rejects all rows before DB access when %s exceeds 500 records', async (type) => {
+    const input = type === 'interpreters'
+      ? 'ID,Name\n' + Array.from({ length: 501 }, (_, i) => 'I-' + i + ',Synthetic Interpreter\n').join('')
+      : 'InterpreterID,Date,Minutes\n' + 'I-1,2026-12-01,10\n'.repeat(501);
+    const response = await POST(request(type, csv(input)));
+    expect(response.status).toBe(413);
+    expectPrivate(response);
+    expectNoDatabase();
+  });
+
+  it('accepts exactly 500 valid CSV records', async () => {
+    const input = 'ID,Name\n' + Array.from({ length: 500 }, (_, i) => 'I-' + i + ',Synthetic Interpreter\n').join('');
+    const response = await POST(request('interpreters', csv(input)));
+    expect(response.status).toBe(200);
+    expectPrivate(response);
+    expect(await response.json()).toMatchObject({ successCount: 500, errorCount: 0 });
+    expect(m.upsert).toHaveBeenCalledTimes(500);
+  });
+
+  it('counts logical CSV records rather than physical lines inside quoted cells', async () => {
+    const input = 'ID,Name\nI-1,"Synthetic\nInterpreter"\n';
+    const response = await POST(request('interpreters', csv(input)));
+    expect(response.status).toBe(200);
+    expect(await response.json()).toMatchObject({ successCount: 1, errorCount: 0 });
+    expect(m.upsert).toHaveBeenCalledOnce();
+  });
+
+  it('returns a private 400 for malformed multipart without DB access', async () => {
+    const req = new NextRequest('https://interpretes.example/api/import/csv', {
+      method: 'POST',
+      headers: { 'content-type': 'multipart/form-data; boundary=missing' },
+      body: 'Synthetic malformed multipart',
+    });
+    const response = await POST(req);
     expect(response.status).toBe(400);
     expectPrivate(response);
     expectNoDatabase();
@@ -295,6 +353,142 @@ describe('legacy CSV import administrative privacy and supported input', () => {
     expect(await response.json()).toEqual({ success: true, successCount: 1, errorCount: 1, errors: ['Row 1: Verify values and references'] });
     expect(m.create).toHaveBeenCalledOnce();
     expect(m.create).toHaveBeenCalledWith({ data: expect.objectContaining({ accountId: 23, interpretedMinutes: 20 }) });
+  });
+
+  it.each(['0.15USD', '0.155', '1e-2', '0x10', '100000000', 'NaN', 'Infinity', '0,15'])(
+    'rejects malformed or unrepresentable tariff %j without upsert', async (tariff) => {
+      const input = 'ID,Name,Tariff\nI-1,Synthetic Interpreter,"' + tariff + '"\n';
+      const response = await POST(request('interpreters', csv(input)));
+      expect(await response.json()).toMatchObject({ successCount: 0, errorCount: 1 });
+      expect(m.upsert).not.toHaveBeenCalled();
+    },
+  );
+
+  it.each(['0.01', '.15', '99999999.99'])('accepts a representable positive tariff %j', async (tariff) => {
+    const response = await POST(request('interpreters', csv('ID,Name,Tariff\nI-1,Synthetic Interpreter,' + tariff + '\n')));
+    expect(await response.json()).toMatchObject({ successCount: 1, errorCount: 0 });
+    expect(m.upsert).toHaveBeenCalledWith(expect.objectContaining({
+      update: { name: 'Synthetic Interpreter', tariffPerMinute: Number(tariff) },
+    }));
+  });
+
+  it('accepts numerically equivalent tariff aliases', async () => {
+    const response = await POST(request('interpreters', csv('ID,Name,Tariff,tariffPerMinute\nI-1,Synthetic Interpreter,0.2,0.20\n')));
+    expect(await response.json()).toMatchObject({ successCount: 1, errorCount: 0 });
+    expect(m.upsert).toHaveBeenCalledOnce();
+  });
+
+  it.each(['0.25', '0.20USD'])('rejects a conflicting or invalid tariff alias %j', async (alias) => {
+    const response = await POST(request('interpreters', csv('ID,Name,Tariff,tariffPerMinute\nI-1,Synthetic Interpreter,0.2,' + alias + '\n')));
+    expect(await response.json()).toMatchObject({ successCount: 0, errorCount: 1 });
+    expect(m.upsert).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['Minutes', '12abc'], ['Minutes', '1.5'], ['Minutes', '-1'],
+    ['Minutes', '1e3'], ['Minutes', '2147483648'], ['Minutes', '1,000'],
+    ['Calls', '2calls'], ['Calls', '2.5'], ['Calls', '0x10'],
+    ['Calls', '2147483648'], ['Adherence', '90oops'], ['Adherence', '90%%'],
+    ['Adherence', '101%'], ['Adherence', '99.999'], ['Adherence', '-1'],
+    ['Adherence', 'NaN'],
+  ])('rejects malformed or out-of-range %s cell %j before production write', async (field, value) => {
+    const input = 'InterpreterID,Date,' + field + '\nI-1,2026-12-01,"' + value + '"\n';
+    const response = await POST(request('production', csv(input)));
+    expectPrivate(response);
+    expect(await response.json()).toMatchObject({ successCount: 0, errorCount: 1 });
+    expect(m.create).not.toHaveBeenCalled();
+  });
+
+  it('preserves zero quantities and null adherence for omitted or blank cells', async () => {
+    const input = 'InterpreterID,Date,Minutes,Calls,Adherence\nI-1,2026-12-01, , , \n';
+    const response = await POST(request('production', csv(input)));
+    expect(await response.json()).toMatchObject({ successCount: 1, errorCount: 0 });
+    expect(m.create).toHaveBeenCalledWith({ data: expect.objectContaining({
+      interpretedMinutes: 0, callsAttended: 0, adherence: null,
+    }) });
+  });
+
+  it('accepts complete quantities, percentage and numerically equivalent aliases', async () => {
+    const input = 'InterpreterID,Date,Minutes,interpretedMinutes,Calls,callsAttended,Adherence,adherence\nI-1,2026-12-01,0012,12,0,00, 98.50% ,98.5\n';
+    const response = await POST(request('production', csv(input)));
+    expect(await response.json()).toMatchObject({ successCount: 1, errorCount: 0 });
+    expect(m.create).toHaveBeenCalledWith({ data: expect.objectContaining({
+      interpretedMinutes: 12, callsAttended: 0, adherence: 98.5,
+    }) });
+  });
+
+  it.each([
+    ['Minutes,interpretedMinutes', '12,13'],
+    ['Calls,callsAttended', '0,1'],
+    ['Adherence,adherence', '98%,99'],
+    ['Minutes,interpretedMinutes', '12,12abc'],
+  ])('rejects contradictory or invalid production aliases %s', async (headers, values) => {
+    const input = 'InterpreterID,Date,' + headers + '\nI-1,2026-12-01,' + values + '\n';
+    const response = await POST(request('production', csv(input)));
+    expect(await response.json()).toMatchObject({ successCount: 0, errorCount: 1 });
+    expect(m.create).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    '2024-02-29', '2000-02-29', '2026-12-31', '2027-01-01',
+  ])('stores the exact valid calendar day %s at UTC midnight', async (date) => {
+    const response = await POST(request('production', csv('InterpreterID,Date,Minutes\nI-1,' + date + ',10\n')));
+    expect(await response.json()).toMatchObject({ successCount: 1, errorCount: 0 });
+    expect(m.create).toHaveBeenCalledWith({ data: expect.objectContaining({
+      date: new Date(date + 'T00:00:00.000Z'),
+    }) });
+  });
+
+  it.each([
+    '', ' ', '2026-02-29', '1900-02-29', '2026-02-30', '2026-04-31',
+    '2026-13-01', '2026-00-10', '2026-12-00', '2026-12-32',
+    '2026-2-03', '01/02/2026', '2026/02/01', '2026-02-01T23:00:00-04:00',
+    '2026-02-01T00:00:00Z', '46000', '0000-01-01', '2026-01-01junk',
+  ])('rejects invalid or ambiguous date %j before interpreter lookup or write', async (date) => {
+    const response = await POST(request('production', csv('InterpreterID,Date,Minutes\nI-1,' + date + ',10\n')));
+    expectPrivate(response);
+    expect(await response.json()).toMatchObject({ successCount: 0, errorCount: 1 });
+    expect(m.findUnique).not.toHaveBeenCalled();
+    expect(m.findMany).not.toHaveBeenCalled();
+    expect(m.create).not.toHaveBeenCalled();
+  });
+
+  it('rejects a row without a date column', async () => {
+    const response = await POST(request('production', csv('InterpreterID,Minutes\nI-1,10\n')));
+    expect(await response.json()).toMatchObject({ successCount: 0, errorCount: 1 });
+    expect(m.create).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['Date,date', '2026-12-01,2026-12-02'],
+    ['Date,date', '2026-12-01,invalid'],
+  ])('rejects contradictory date aliases %s %s', async (headers, values) => {
+    const response = await POST(request('production', csv('InterpreterID,' + headers + ',Minutes\nI-1,' + values + ',10\n')));
+    expect(await response.json()).toMatchObject({ successCount: 0, errorCount: 1 });
+    expect(m.findUnique).not.toHaveBeenCalled();
+    expect(m.create).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['date', '2026-12-01'],
+    ['Date,date', ' ,2026-12-01'],
+    ['Date,date', ' 2026-12-01 ,2026-12-01'],
+  ])('accepts an unambiguous date alias %s %s', async (headers, values) => {
+    const response = await POST(request('production', csv('InterpreterID,' + headers + ',Minutes\nI-1,' + values + ',10\n')));
+    expect(await response.json()).toMatchObject({ successCount: 1, errorCount: 0 });
+    expect(m.create).toHaveBeenCalledWith({ data: expect.objectContaining({
+      date: new Date('2026-12-01T00:00:00.000Z'),
+    }) });
+  });
+
+  it('keeps valid rows importable without rolling invalid dates into the next month', async () => {
+    const input = 'InterpreterID,Date,Minutes\nI-1,2026-02-30,10\nI-1,2026-03-01,20\n';
+    const response = await POST(request('production', csv(input)));
+    expect(await response.json()).toEqual({ success: true, successCount: 1, errorCount: 1, errors: ['Row 1: Verify values and references'] });
+    expect(m.create).toHaveBeenCalledOnce();
+    expect(m.create).toHaveBeenCalledWith({ data: expect.objectContaining({
+      date: new Date('2026-03-01T00:00:00.000Z'), interpretedMinutes: 20,
+    }) });
   });
 
   it('preserves partial counts and data-row numbers without database diagnostics', async () => {
