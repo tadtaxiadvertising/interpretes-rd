@@ -7,6 +7,10 @@ import prisma from '../src/lib/prisma';
 import { readRoleplayCreationCiTarget } from './roleplay-creation-ci-target.mjs';
 import { reconcileProductionMinutes } from '../src/lib/payroll/reconcile-production-minutes';
 
+type ReconcileRaceOutcome =
+  | { ok: true; value: Awaited<ReturnType<typeof reconcileProductionMinutes>> }
+  | { ok: false; error: unknown };
+
 async function main() {
   const target = readRoleplayCreationCiTarget(process.env);
   const observer = new Client(target);
@@ -244,7 +248,7 @@ async function main() {
       { date: '2027-01-05', start: '2027-01-01', end: '2027-01-15', status: 'Approved' },
       { date: '2027-01-20', start: '2027-01-16', end: '2027-01-31', status: 'Paid' },
     ]) {
-      const racedLog = await prisma.productionLog.create({
+      const racedLog: { id: number } = await prisma.productionLog.create({
         data: {
           interpreterId,
           date: new Date(`${transition.date}T00:00:00.000Z`),
@@ -271,7 +275,7 @@ async function main() {
       racedPayrollIds.push(racedPayroll.id);
       await observer.query('BEGIN');
       await observer.query('SELECT id FROM public.payroll_records WHERE id=$1 FOR UPDATE', [racedPayroll.id]);
-      const concurrentReconcile = reconcileProductionMinutes(racedLog.id, 44).then(
+      const concurrentReconcile: Promise<ReconcileRaceOutcome> = reconcileProductionMinutes(racedLog.id, 44).then(
         value => ({ ok: true as const, value }),
         error => ({ ok: false as const, error }),
       );
@@ -299,7 +303,7 @@ async function main() {
         );
       }
       await observer.query('COMMIT');
-      const raceOutcome = await concurrentReconcile;
+      const raceOutcome: ReconcileRaceOutcome = await concurrentReconcile;
       assert.equal(raceOutcome.ok, false);
       const unchangedLog = await prisma.productionLog.findUnique({
         where: { id: racedLog.id }, select: { verifiedMinutes: true, interpretedMinutes: true, callsAttended: true },

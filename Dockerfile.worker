@@ -24,6 +24,7 @@ COPY src/lib/roleplay-audio-worker-errors.ts src/lib/roleplay-audio-worker-polli
 # The standalone worker shares notification projection without importing Next.js.
 COPY src/lib/notifications/notify-audio-job-failures.ts src/lib/notifications/notification-event-row.ts src/lib/notifications/safe-notification-link.ts ./src/lib/notifications/
 COPY src/lib/security/safe-server-error.ts ./src/lib/security/
+COPY src/lib/supabase/server-key.ts src/lib/supabase/admin.ts ./src/lib/supabase/
 COPY scripts/roleplay-audio-worker.ts ./scripts/roleplay-audio-worker.ts
 
 # tsx depends on esbuild; only the builder uses either development tool.
@@ -69,7 +70,7 @@ COPY certs/prod-ca-2021.crt ./certs/prod-ca-2021.crt
 RUN test ! -e node_modules/.bin/tsx && \
     test ! -e node_modules/.bin/vitest && \
     node -e "const p=require('ffmpeg-static'); if(!p)process.exit(1); require('node:child_process').execFileSync(p,['-version'],{stdio:'ignore'});" && \
-    node -e "const cp=require('node:child_process');const r=cp.spawnSync(process.execPath,['dist/roleplay-audio-worker.mjs'],{env:{...process.env,DATABASE_URL:'',NEXT_PUBLIC_SUPABASE_URL:'',SUPABASE_SERVICE_ROLE_KEY:''},encoding:'utf8',timeout:15000});if(r.status!==1||!r.stderr.includes('Missing required environment variables:'))process.exit(1);"
+    node -e "const cp=require('node:child_process');const r=cp.spawnSync(process.execPath,['dist/roleplay-audio-worker.mjs'],{env:{...process.env,DATABASE_URL:'',NEXT_PUBLIC_SUPABASE_URL:'',SUPABASE_SECRET_KEY:'',SUPABASE_SERVICE_ROLE_KEY:'',SUPABASE_SERVICE_KEY:''},encoding:'utf8',timeout:15000});if(r.status!==1||!r.stderr.includes('Missing required environment variables:'))process.exit(1);"
 
 ENV NODE_ENV=production
 ENV NODE_OPTIONS="--max-old-space-size=256"

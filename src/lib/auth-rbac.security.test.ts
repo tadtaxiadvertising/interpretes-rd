@@ -173,9 +173,28 @@ describe('RBAC authorization never trusts a legacy email-only session', () => {
 });
 
 describe('Auth.js secret separation', () => {
-  it('configures Auth.js with AUTH_SECRET and never derives it from ENCRYPTION_KEY', () => {
-    const config = mocks.config as { secret?: string } | null;
-    expect(config?.secret).toMatch(/^[a-f0-9]{64}$/);
-    expect(config?.secret).not.toBe(process.env.ENCRYPTION_KEY);
+  it('configures Auth.js with AUTH_SECRET and never derives it from ENCRYPTION_KEY', async () => {
+    const explicitAuth = 'auth-test-only';
+    const encryptionFixture = 'e'.repeat(64);
+    const previousAuth = process.env.AUTH_SECRET;
+    const previousEncryption = process.env.ENCRYPTION_KEY;
+    const previousConfig = mocks.config;
+    try {
+      process.env.AUTH_SECRET = explicitAuth;
+      process.env.ENCRYPTION_KEY = encryptionFixture;
+      vi.resetModules();
+      mocks.config = null;
+      await import('./auth-rbac');
+      const config = mocks.config as { secret?: string } | null;
+      expect(config?.secret).toBe(explicitAuth);
+      expect(config?.secret).not.toBe(encryptionFixture);
+    } finally {
+      if (previousAuth === undefined) delete process.env.AUTH_SECRET;
+      else process.env.AUTH_SECRET = previousAuth;
+      if (previousEncryption === undefined) delete process.env.ENCRYPTION_KEY;
+      else process.env.ENCRYPTION_KEY = previousEncryption;
+      mocks.config = previousConfig;
+      vi.resetModules();
+    }
   });
 });

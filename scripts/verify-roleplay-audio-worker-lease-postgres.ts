@@ -49,7 +49,8 @@ async function exerciseSignalChild(
   });
   child.on('error', (error) => {
     failure = true;
-    failureMessage = `child-process-error:${error.code ?? 'unknown'}`;
+    const code = 'code' in error && typeof error.code === 'string' ? error.code : 'unknown';
+    failureMessage = `child-process-error:${code}`;
   });
   child.once('exit', (code, signal) => {
     exited = { code, signal };
