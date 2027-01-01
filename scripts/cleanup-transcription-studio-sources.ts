@@ -15,7 +15,7 @@ async function main(){
   if(apply&&!cleanupAllowed(process.env))throw Error('cleanup_blocked');
   const direct=normalizeDirectDatabaseUrl(process.env.DIRECT_URL);
   const url=process.env.NEXT_PUBLIC_SUPABASE_URL||process.env.SUPABASE_URL;
-  const key=process.env.SUPABASE_SERVICE_ROLE_KEY;
+  const key=process.env.SUPABASE_SECRET_KEY||process.env.SUPABASE_SERVICE_ROLE_KEY;
   if(!url||!key||!matchesHostedOpeningProject(url,direct))throw Error('project_mismatch');
   const config=createDatabasePoolConfig(direct,readFileSync(join(process.cwd(),'certs','prod-ca-2021.crt'),'utf8'));
   const client=new Client({connectionString:config.connectionString,ssl:config.ssl,connectionTimeoutMillis:10000,statement_timeout:10000,query_timeout:10000,application_name:'interpretes-transcription-cleanup'});

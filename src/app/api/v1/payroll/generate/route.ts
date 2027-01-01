@@ -1,6 +1,5 @@
 import prisma from '@/lib/prisma';
-import crypto from 'crypto';
-import { calculateFullPayroll } from '@/services/PayrollService';
+import { generateUnprocessedPayroll } from '@/lib/payroll/generate-unprocessed-payroll';
 import { PayrollGenerateSchema } from '@/lib/api-schemas';
 import { apiError, parseJsonBody } from '@/lib/api-responses';
 import { guardApiAuth } from '@/lib/api-auth';
@@ -60,70 +59,9 @@ export async function POST(request: Request) {
 
     // Process each interpreter atomically
     for (const interpreter of interpreters) {
-      // Find all unprocessed logs
-      const unprocessedLogs = await prisma.productionLog.findMany({
-        where: {
-          interpreterId: interpreter.id,
-          status: { not: 'PROCESSED' }
-        }
-      });
-
-      if (unprocessedLogs.length === 0) continue;
-
-      // Calculate using unified PayrollService
-      const periodStartLogs = new Date(Math.min(...unprocessedLogs.map((l: { date: Date }) => l.date.getTime())));
-      const periodEndLogs = new Date(Math.max(...unprocessedLogs.map((l: { date: Date }) => l.date.getTime())));
-      
-      const calculation = await calculateFullPayroll(interpreter.id, periodStartLogs, periodEndLogs);
-
-      const periodStart = periodStartLogs;
-      const periodEnd = periodEndLogs;
-
-      // Unique reconciliation hash (stable: no Date.now())
-          const reconciliationHash = crypto
-            .createHash('sha256')
-            .update(`${interpreter.id}-${periodStart.toISOString()}-${periodEnd.toISOString()}`)
-            .digest('hex');
-
-          try {
-            // Atomic transaction with serializable isolation to prevent race conditions
-            const result = await prisma.$transaction(
-              async (tx: any) => {
-                const payroll = await tx.payrollRecord.create({
-                  data: {
-                    interpreterId: interpreter.id,
-                    periodStart,
-                    periodEnd,
-                    totalMinutes: calculation.totalMinutes,
-                    verifiedMinutes: calculation.totalMinutes,
-                    grossTotal: calculation.grossTotal,
-                    qualityBonus: calculation.qualityBonus,
-                    incentivesTotal: calculation.incentivesTotal,
-                    penalidades: calculation.penalidades,
-                    transferDeduction: calculation.transferDeduction,
-                    netTotal: calculation.netTotal,
-                    status: 'PENDING',
-                    reconciliationHash,
-                  },
-                });
-
-                // Mark logs as processed
-                await tx.productionLog.updateMany({
-                  where: {
-                    id: { in: unprocessedLogs.map((l: { id: number }) => l.id) },
-                  },
-                  data: {
-                    status: 'PROCESSED',
-                  },
-                });
-
-                return payroll;
-              },
-              {
-                isolationLevel: 'Serializable',
-              }
-            );
-        
+      try {
+        const result = await generateUnprocessedPayroll(interpreter.id);
+        if (!result) continue;
         results.push({ interpreterId: interpreter.id, payrollId: result.id, status: 'Success' });
       } catch (err) {
         // The per-interpreter response is public to the authenticated caller:

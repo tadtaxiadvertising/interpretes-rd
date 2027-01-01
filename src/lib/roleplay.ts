@@ -1,4 +1,5 @@
 import { createClient } from '@supabase/supabase-js';
+import { getSupabaseServiceRoleKey } from '@/lib/supabase/admin';
 import { randomUUID } from 'crypto';
 import { ROLEPLAY_RESPONSE_MAX_DURATION_SEC } from '@/lib/roleplay-limits';
 import { BILINGUAL_OPENING_BUCKET, isCanonicalBilingualOpeningPath } from '@/lib/roleplay/bilingual-opening';
@@ -14,7 +15,7 @@ let supabaseAdmin: ReturnType<typeof createClient> | null = null;
 
 function getSupabaseAdmin() {
   const url = process.env.NEXT_PUBLIC_SUPABASE_URL || process.env.SUPABASE_URL;
-  const key = process.env.SUPABASE_SERVICE_ROLE_KEY;
+  const key = getSupabaseServiceRoleKey();
 
   if (!url || !key) {
     throw new Error('Supabase configuration missing for Roleplay');

@@ -12,6 +12,7 @@ import { isRoleplayDirectUploadRequestKey } from '@/lib/roleplay/direct-upload-r
 import { reserveAndSignDirectUpload } from '@/lib/roleplay/direct-upload-signing';
 
 import { directInterpreterAssignment } from '@/lib/roleplay/direct-upload-interpreter-assignment';
+import { getSupabaseServiceRoleKey } from '@/lib/supabase/admin';
 
 export const runtime = 'nodejs';
 const MAX_COMMAND_BYTES = 1024 * 1024;
@@ -74,7 +75,7 @@ export async function POST(req: NextRequest) {
     const command = await readCommand(req);
     if (!command) return fail(400, 'Declaración de archivos inválida.');
     const url = process.env.NEXT_PUBLIC_SUPABASE_URL || process.env.SUPABASE_URL;
-    const key = process.env.SUPABASE_SERVICE_ROLE_KEY;
+    const key = getSupabaseServiceRoleKey();
     if (!url || !key) return fail(503, 'Almacenamiento no disponible.');
     const storage = createClient(url, key, {
       auth: { persistSession: false, autoRefreshToken: false },

@@ -191,7 +191,8 @@ export async function calculateFullPayroll(
   interpreterId: number,
   periodStart: Date,
   periodEnd: Date,
-  client: Prisma.TransactionClient = db
+  client: Prisma.TransactionClient = db,
+  productionLogIds?: number[],
 ): Promise<PayrollCalculationResult> {
   // 1. Obtener intérprete con sus metadatos financieros
   const interpreter = await client.interpreter.findUnique({
@@ -221,6 +222,7 @@ export async function calculateFullPayroll(
     where: {
       interpreterId,
       date: { gte: periodStart, lte: periodEnd },
+      ...(productionLogIds ? { id: { in: productionLogIds } } : {}),
     },
     select: { interpretedMinutes: true, verifiedMinutes: true },
   }) as ProductionLogRecord[];

@@ -92,9 +92,10 @@ export async function dismissAllAlerts(): Promise<ActionResult<null>> {
 }
 
 /**
- * Server-side: Create an alert (used internally by anomaly detectors)
+ * Server-side: Create an alert (used internally by anomaly detectors).
+ * Not exported: only detectAnomalies (which is admin-guarded) may call it.
  */
-export async function createAlert(params: {
+async function createAlert(params: {
   title: string;
   message: string;
   type: AlertSeverity;
@@ -199,25 +200,39 @@ export async function detectAnomalies(): Promise<{
           id: true,
           name: true,
           externalId: true,
-          callSessions: { where: { endedAt: null }, select: { id: true }, take: 1 },
+          statusChangedAt: true,
         },
       });
 
       for (const interp of busyInterpreters) {
-        if (interp.callSessions.length === 0) {
-          // Auto-remediate: set to Online since there's no active call
-          await db.$transaction([
-            db.interpreter.update({
-              where: { id: interp.id },
+        // Recheck the call and the original status snapshot before writing.
+        // Serializable conflicts are skipped and re-evaluated on the next run.
+        try {
+          const corrected = await db.$transaction(async (tx) => {
+            const activeCall = await tx.callSession.findFirst({
+              where: { interpreterId: interp.id, endedAt: null },
+              select: { id: true },
+            });
+            if (activeCall) return false;
+
+            const updated = await tx.interpreter.updateMany({
+              where: {
+                id: interp.id,
+                status: 'Activo',
+                realtimeStatus: 'Busy',
+                statusChangedAt: interp.statusChangedAt,
+                callSessions: { none: { endedAt: null } },
+              },
               data: {
                 realtimeStatus: 'Online',
                 statusReason: 'auto_remediated',
                 statusChangedAt: now,
                 lastActivity: now,
               },
-              select: { id: true },
-            }),
-            db.interpreterStatusLog.create({
+            });
+            if (updated.count !== 1) return false;
+
+            await tx.interpreterStatusLog.create({
               data: {
                 interpreterId: interp.id,
                 previousStatus: 'Busy',
@@ -226,28 +241,32 @@ export async function detectAnomalies(): Promise<{
                 changedBy: 'system',
                 metadata: { source: 'anomaly_detector', autoFix: true },
               },
-            }),
-            ...(await (async () => {
-              const existing = await db.notification.findFirst({
-                where: { title: { contains: interp.name }, type: 'warning', isRead: false },
+            });
+            const existing = await tx.notification.findFirst({
+              where: { title: { contains: interp.name }, type: 'warning', isRead: false },
+            });
+            if (!existing) {
+              await tx.notification.create({
+                data: {
+                  title: `🟡 ${interp.name} estado corregido`,
+                  message: `${interp.name} estaba "Busy" sin llamada activa. Se corrigió automáticamente a "Online".`,
+                  type: 'warning',
+                  isRead: false,
+                  link: '/admin/monitoring',
+                },
               });
-              if (!existing) {
-                return [
-                  db.notification.create({
-                    data: {
-                      title: `🟡 ${interp.name} estado corregido`,
-                      message: `${interp.name} estaba "Busy" sin llamada activa. Se corrigió automáticamente a "Online".`,
-                      type: 'warning',
-                      isRead: false,
-                      link: '/admin/monitoring',
-                    },
-                  }),
-                ];
-              }
-              return [];
-            })()),
-          ]);
-          busyNoCall++;
+            }
+            return true;
+          }, { isolationLevel: 'Serializable' });
+          if (corrected) busyNoCall++;
+        } catch (error) {
+          // Serialization failure: a concurrent startCall/endCall/presence
+          // write changed the data this transaction read. Skip this
+          // interpreter; it will be re-evaluated on the next detection run.
+          const isSerializationError =
+            error && typeof error === 'object' && 'code' in error &&
+            (error.code === 'P2034' || String(error.code) === '40001');
+          if (!isSerializationError) throw error;
         }
       }
 

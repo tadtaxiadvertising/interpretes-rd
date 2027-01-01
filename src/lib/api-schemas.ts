@@ -111,7 +111,8 @@ export const RecruitmentCandidatePatchSchema = RecruitmentCandidateSchema.partia
 
 export const PayrollPaySchema = z.object({
   payrollRecordId: z.string().trim().min(1),
-  transactionReference: z.string().trim().min(1, 'transactionReference is required for marking payment as PAID').max(255),
+  transactionReference: z.string().trim().min(4).max(100)
+    .regex(/^[a-zA-Z0-9][a-zA-Z0-9._/-]*$/),
 });
 
 export const PayrollVerifySchema = z.discriminatedUnion('action', [

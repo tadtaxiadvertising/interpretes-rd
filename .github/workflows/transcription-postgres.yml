@@ -8,6 +8,8 @@ on:
       - 'src/lib/transcription/**'
       - 'scripts/ci/verify-transcription-postgres.sh'
       - '.github/workflows/transcription-postgres.yml'
+      - 'package.json'
+      - 'package-lock.json'
   workflow_dispatch:
 
 permissions:

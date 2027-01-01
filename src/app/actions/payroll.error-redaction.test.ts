@@ -95,13 +95,31 @@ describe('generatePayrollPeriod safe error boundary', () => {
     expect(m.interpreterFindMany).not.toHaveBeenCalled();
   });
 
-  it('keeps expected P2002 unique races idempotent and does not log them', async () => {
+  it('treats only an exact interpreter-period row as an idempotent P2002 race', async () => {
+    m.payrollFindFirst.mockResolvedValueOnce(null).mockResolvedValueOnce({ id: 'payroll-winner' });
     m.createPayrollRecord.mockRejectedValueOnce({ code: 'P2002' });
     const error = vi.spyOn(console, 'error').mockImplementation(() => {});
     try {
       const res = await generatePayrollPeriod();
       expect(res.success).toBe(true);
+      expect(m.payrollFindFirst).toHaveBeenCalledTimes(2);
       expect(error).not.toHaveBeenCalled();
+    } finally {
+      error.mockRestore();
+    }
+  });
+
+  it('does not accept an unrelated P2002 when the requested period row is absent', async () => {
+    m.payrollFindFirst.mockResolvedValueOnce(null).mockResolvedValueOnce(null);
+    m.createPayrollRecord.mockRejectedValueOnce({ code: 'P2002', meta: { target: ['reconciliation_hash'] } });
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+    try {
+      const res = await generatePayrollPeriod();
+      expect(res.success).toBe(false);
+      expect(res.code).toBe('INTERNAL_ERROR');
+      expect(res.error).toContain('0 registros creados y 1 fallidos');
+      expect(m.payrollFindFirst).toHaveBeenCalledTimes(2);
+      expect(error).toHaveBeenCalledWith('[PAYROLL] Generation failed:', 'UnknownError');
     } finally {
       error.mockRestore();
     }

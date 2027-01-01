@@ -29,7 +29,9 @@ export function createGroupAudioStoragePort(
     if(planned.objects.reduce((sum,item)=>sum+item.sizeBytes,0)>ROLEPLAY_DIRECT_UPLOAD_MAX_TOTAL_BYTES) throw fail();
   }catch{throw fail();}
   const objects=new Map(planned.objects.map(item=>[item.path,item]));
-  const headers={apikey:config.serviceRoleKey,Authorization:'Bearer '+config.serviceRoleKey};
+  // Server secret keys are API keys, not Auth JWTs. Keep privileged access
+  // on the API-key channel and never mint a synthetic Bearer identity.
+  const headers={apikey:config.serviceRoleKey};
   const endpoint=(path:string,read:boolean)=>origin.origin+'/storage/v1/object/'+(read?'authenticated/':'') +ROLEPLAY_PRIVATE_AUDIO_BUCKET+'/'+path;
   const signalFor=(signal:AbortSignal)=>AbortSignal.any([signal,AbortSignal.timeout(60_000)]);
   const cancel=async(response:Response)=>{try{await response.body?.cancel();}catch{/* preserve failure */}};

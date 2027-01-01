@@ -5,6 +5,7 @@ export interface RoleplayAudioLeaseJob {
   id: string;
   scenarioId: string;
   sourceAudioPath: string;
+  attempts: number;
 }
 
 interface LeaseGuardCallbacks {
@@ -90,7 +91,7 @@ export async function completeRoleplayAudioJobIfLeaseOwned(
   processedAudioPath: string,
 ): Promise<boolean> {
   const completed = await tx.roleplayAudioJob.updateMany({
-    where: { id: job.id, status: 'PROCESSING', lockedBy: workerId },
+    where: { id: job.id, status: 'PROCESSING', lockedBy: workerId, attempts: job.attempts },
     data: {
       status: 'COMPLETED',
       completedAt: new Date(),
@@ -130,7 +131,7 @@ export async function renewRoleplayAudioHeartbeat(
     await tx.$executeRaw`SET LOCAL lock_timeout = '2s'`;
     await tx.$executeRaw`SET LOCAL statement_timeout = '5s'`;
     const renewed = await tx.roleplayAudioJob.updateMany({
-      where: { id: job.id, status: 'PROCESSING', lockedBy: workerId },
+      where: { id: job.id, status: 'PROCESSING', lockedBy: workerId, attempts: job.attempts },
       data: { lockedAt: new Date() },
     });
     return renewed.count === 1;

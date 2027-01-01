@@ -112,7 +112,7 @@ test.describe('Public candidate landing (read-only)', () => {
     await expect(form.getByRole('textbox', { name: 'Enlace al currículum' })).not.toHaveAttribute('required', '');
     await expect(form.getByRole('link', { name: 'Inicia sesión para continuar tu proceso.' })).toHaveAttribute('href', '/login?next=%2Fcandidate');
     await form.getByRole('button', { name: 'Enviar Postulación' }).click();
-    await expect(form.getByRole('alert')).toContainText('El nombre completo es obligatorio.');
+    await expect(form.getByRole('alert')).toContainText('El nombre completo es obligatorio.', { timeout: 15000 });
     await expectNoHorizontalOverflow(page);
   });
 

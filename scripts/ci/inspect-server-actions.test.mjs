@@ -95,14 +95,14 @@ function assertNativeBuildGate(dockerfile) {
   const lines = dockerfile.split(/\r?\n/).map(line => line.trim());
   const builder = lines.findIndex(line => /^FROM\s+\S+\s+AS\s+builder$/i.test(line));
   const runner = lines.findIndex(line => /^FROM\s+\S+\s+AS\s+runner$/i.test(line));
-  const build = lines.indexOf('RUN npm run build');
+  const build = lines.findIndex(line => line === 'RUN npm run build' || line === 'RUN node scripts/ci/build-next.mjs');
   const gate = lines.indexOf(dockerGate);
   assert.ok(builder >= 0 && builder < build && build < gate && gate < runner,
     'Native Docker build must verify its standalone artifact before packaging');
   assert.equal(lines.filter(line => line === dockerGate).length, 1);
 }
 
-test('native Dockerfile has an unconditional builder-stage Server Action gate', () => {
+test('native Dockerfile has an unconditional builder-stage Next build and Server Action gate', () => {
   const dockerfile = readFileSync(new URL('../../Dockerfile', import.meta.url), 'utf8');
   assertNativeBuildGate(dockerfile);
 });

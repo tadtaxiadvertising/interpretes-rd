@@ -1,6 +1,7 @@
 // @vitest-environment node
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
+const generation = vi.hoisted(() => ({ run: vi.fn() }));
 vi.mock('@/lib/prisma', () => ({
   default: {
     interpreter: { findFirst: vi.fn(), findMany: vi.fn() },
@@ -15,13 +16,15 @@ vi.mock('@/services/PayrollService', () => ({
   calculateFullPayroll: vi.fn(),
   recalculateWithVerifiedMinutes: vi.fn(),
 }));
+vi.mock('@/lib/payroll/generate-unprocessed-payroll', () => ({
+  generateUnprocessedPayroll: generation.run,
+}));
 
 const notices = vi.hoisted(() => ({ notify: vi.fn() }));
 vi.mock('@/lib/notifications/notify-payroll', () => ({ notifyPayrollMilestone: notices.notify }));
 
 import prisma from '@/lib/prisma';
 import { guardApiAuth } from '@/lib/api-auth';
-import { calculateFullPayroll } from '@/services/PayrollService';
 import { POST as generatePayroll } from '../generate/route';
 import { PATCH as payPayroll } from '../pay/route';
 import { POST as verifyPayroll } from '../verify/route';
@@ -38,6 +41,9 @@ const request = (path: string, method: 'GET' | 'POST' | 'PATCH', body?: unknown)
 const generate = () => generatePayroll(request('/api/v1/payroll/generate', 'POST'));
 const pay = () => payPayroll(request('/api/v1/payroll/pay', 'PATCH', {
   payrollRecordId: 'pay-1', transactionReference: 'BANK-123',
+}));
+const payWithReference = (transactionReference: string) => payPayroll(request('/api/v1/payroll/pay', 'PATCH', {
+  payrollRecordId: 'pay-1', transactionReference,
 }));
 const verify = () => verifyPayroll(request('/api/v1/payroll/verify', 'POST', {
   payrollRecordId: 'pay-1', action: 'markPaid',
@@ -65,6 +71,7 @@ const secrets = /PRIVATE_DB_PASSWORD|PRIVATE_TOKEN|internal\.invalid|postgresql:
 describe('financial administrative API private error boundaries', () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    generation.run.mockResolvedValue(null);
     vi.mocked(guardApiAuth).mockResolvedValue(null);
     // Newly added pay-cycle preflight must be cleared to reach existing cases.
     vi.mocked(prisma.interpreter.findFirst).mockResolvedValue(null);
@@ -110,14 +117,7 @@ describe('financial administrative API private error boundaries', () => {
 
   it('does not expose per-interpreter transaction errors from batch payroll generation', async () => {
     vi.mocked(prisma.interpreter.findMany).mockResolvedValueOnce([{ id: 7 }] as never);
-    vi.mocked(prisma.productionLog.findMany).mockResolvedValueOnce([
-      { id: 42, date: new Date('2026-11-16T12:00:00.000Z') },
-    ] as never);
-    vi.mocked(calculateFullPayroll).mockResolvedValueOnce({
-      totalMinutes: 60, grossTotal: 20, qualityBonus: 0, incentivesTotal: 0,
-      penalidades: 0, transferDeduction: 0, netTotal: 20,
-    } as never);
-    vi.mocked(prisma.$transaction).mockRejectedValueOnce(privateProviderError());
+    generation.run.mockRejectedValueOnce(privateProviderError());
     const log = vi.spyOn(console, 'error').mockImplementation(() => {});
     try {
       const response = await generate();
@@ -154,4 +154,36 @@ describe('financial administrative API private error boundaries', () => {
     expect((await verify()).status).toBe(409);
     expect(notices.notify).not.toHaveBeenCalled();
   });
+
+  it('does not pay an already timestamped record even when its historical status is APPROVED', async () => {
+    vi.mocked(prisma.payrollRecord.findUnique).mockResolvedValue({
+      id: 'pay-1', status: 'APPROVED', paidAt: new Date('2026-01-02T03:04:05.000Z'),
+    } as never);
+    const response = await pay();
+    expect(response.status).toBe(409);
+    expect(prisma.payrollRecord.updateMany).not.toHaveBeenCalled();
+    expect(notices.notify).not.toHaveBeenCalled();
+  });
+
+  it('uses one payment timestamp for paymentDate and paidAt and guards both status and paidAt', async () => {
+    vi.mocked(prisma.payrollRecord.findUnique).mockResolvedValue({
+      id: 'pay-1', status: 'Approved', paidAt: null,
+      interpreter: { metodoPago: 'Bank Transfer' },
+    } as never);
+    vi.mocked(prisma.payrollRecord.updateMany).mockResolvedValue({ count: 1 });
+    const response = await pay();
+    expect(response.status).toBe(200);
+    const write = vi.mocked(prisma.payrollRecord.updateMany).mock.calls[0]?.[0];
+    expect(write?.where).toMatchObject({ id: 'pay-1', status: 'Approved', paidAt: null });
+    expect(write?.data.paymentDate).toEqual(write?.data.paidAt);
+    expect(write?.data.transactionReference).toBe('BANK-123');
+  });
+
+  it.each(['ABC', '/BAD-REF', 'BAD REF', 'A'.repeat(101)])(
+    'rejects payment references that the Server Action rejects (%s)', async reference => {
+      expect((await payWithReference(reference)).status).toBe(400);
+      expect(prisma.payrollRecord.findUnique).not.toHaveBeenCalled();
+      expect(prisma.payrollRecord.updateMany).not.toHaveBeenCalled();
+    },
+  );
 });

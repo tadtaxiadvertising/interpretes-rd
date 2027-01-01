@@ -1,8 +1,7 @@
-import 'dotenv/config';
-
 import { readFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { Client } from 'pg';
+import { readRoleplayCreationCiTarget } from './roleplay-creation-ci-target.mjs';
 import { readCallKeyCatalog } from './call-idempotency-schema-catalog';
 import { classifyCallKeySchema } from './call-idempotency-schema-state';
 
@@ -10,17 +9,7 @@ import { classifyCallKeySchema } from './call-idempotency-schema-state';
 // Unlike production migrations, this script intentionally exercises rejected
 // inserts and rolls back all fixtures and DDL in an isolated CI database.
 function requireDisposableDatabase() {
-  const raw = process.env.DATABASE_URL;
-  if (!raw || process.env.CI !== 'true' || process.env.NODE_ENV === 'production') {
-    throw new Error('Disposable CI database required.');
-  }
-  const url = new URL(raw);
-  if (!['localhost', '127.0.0.1'].includes(url.hostname) ||
-      url.pathname !== '/interpreters_e2e' ||
-      !['postgres:', 'postgresql:'].includes(url.protocol)) {
-    throw new Error('Call idempotency verifier refuses non-isolated database.');
-  }
-  return raw;
+  return readRoleplayCreationCiTarget(process.env);
 }
 
 async function expectSqlState(
@@ -45,7 +34,7 @@ async function expectSqlState(
 }
 
 async function main() {
-  const client = new Client({ connectionString: requireDisposableDatabase() });
+  const client = new Client(requireDisposableDatabase());
   await client.connect();
   let inTransaction = false;
   try {

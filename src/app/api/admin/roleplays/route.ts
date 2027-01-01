@@ -30,6 +30,8 @@ import { openingAssignmentEnabled, readOpeningRequirement, insertOpeningRequired
 import { requireBilingualOpeningBucket } from '@/lib/roleplay/bilingual-opening-bucket';
 import { ROLEPLAY_PRIVATE_AUDIO_BUCKET, requirePrivateRoleplayAudioBucket } from '@/lib/roleplay/private-audio-bucket-readiness';
 import { makePrivateClinicalReference, privateClinicalObjectPath } from '@/lib/roleplay/private-clinical-reference';
+import { publishBulkRoleplayAssignments } from '@/lib/roleplay/bulk-assignment-transaction';
+import { getSupabaseServiceRoleKey, SupabaseAdminUnavailableError } from '@/lib/supabase/admin';
 
 const db = prisma;
 
@@ -339,7 +341,7 @@ export async function POST(req: NextRequest) {
         }, { status: 409 });
       }
       const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL || process.env.SUPABASE_URL;
-      const serviceRoleKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
+      const serviceRoleKey = getSupabaseServiceRoleKey();
       if (!supabaseUrl || !serviceRoleKey) {
         return privateRoleplayJson({ success: false, error: 'Storage is not configured' }, { status: 503 });
       }
@@ -410,7 +412,7 @@ export async function POST(req: NextRequest) {
       // This does not prove object policy isolation; rollout still requires it.
       try {
         const url = process.env.NEXT_PUBLIC_SUPABASE_URL || process.env.SUPABASE_URL;
-        const key = process.env.SUPABASE_SERVICE_ROLE_KEY;
+        const key = getSupabaseServiceRoleKey();
         if (!url || !key) throw new Error();
         const { createClient } = await import('@supabase/supabase-js');
         const storage = supabaseAdmin ?? createClient(url, key, { auth: { persistSession: false } });
@@ -561,7 +563,7 @@ export async function POST(req: NextRequest) {
       const audioUrls: string[] = [...sourceAudioUrls];
       if (!useLibrary) {
       const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL;
-      const serviceRoleKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
+      const serviceRoleKey = getSupabaseServiceRoleKey();
       if (!supabaseUrl || !serviceRoleKey) {
         return privateRoleplayJson({ success: false, error: 'Storage is not configured' }, { status: 503 });
       }
@@ -602,96 +604,20 @@ export async function POST(req: NextRequest) {
 
       audioCommitMayHaveStarted = true;
       stage = 'bulk-publication';
-      const bulkResult = await db.$transaction(async (tx) => {
-        // Match the individual candidate path's participant-before-library lock
-        // order. All candidate IDs are sorted, preventing overlapping batches
-        // from taking the same locks in opposite order.
-        if (isCandidateBulk) {
-          for (const candidate of activeInterpreters) {
-            await tx.$queryRaw`SELECT 1 AS locked FROM (SELECT pg_advisory_xact_lock(hashtextextended(${`roleplay:candidate:${candidate.id}`}, 0))) AS acquired_lock`;
-          }
+      const bulkResult = await publishBulkRoleplayAssignments(db, {
+        recipients: activeInterpreters,
+        candidateBulk: isCandidateBulk,
+        scenarios,
+        audioUrls,
+        firstBaseAudioPath,
+        requiresOpening,
+        libraryFingerprint: useLibrary ? rawLibraryFingerprint as string : null,
+      }).catch(error => {
+        if (useLibrary && error instanceof Error && error.message === 'Roleplay library snapshot archived during assignment') {
+          libraryArchivedDuringAssignment = true;
         }
-        if (useLibrary) {
-          const fingerprint = rawLibraryFingerprint as string;
-          // PostgreSQL advisory locks return void; project an integer for Prisma.
-          await tx.$queryRaw`SELECT 1 AS locked FROM (SELECT pg_advisory_xact_lock(hashtextextended(${`roleplay:library:${fingerprint}`}, 0))) AS acquired_lock`;
-          const visibility = await tx.roleplayLibraryArchive.findUnique({
-            where: { fingerprint },
-            select: { archivedAt: true },
-          });
-          if (visibility?.archivedAt) {
-            libraryArchivedDuringAssignment = true;
-            throw new Error('Roleplay library snapshot archived during assignment');
-          }
-        }
-        const created: Array<{ id: string; interpreterId: number | null }> = [];
-        let skippedCount = 0;
-        for (const interpreter of activeInterpreters) {
-          // A transaction-scoped advisory lock serializes bulk and individual
-          // assignments for this interpreter without requiring a schema change.
-          if (!isCandidateBulk) {
-            await tx.$queryRaw`SELECT 1 AS locked FROM (SELECT pg_advisory_xact_lock(hashtextextended(${`roleplay:interpreter:${interpreter.id}`}, 0))) AS acquired_lock`;
-          }
-          const stillActive = isCandidateBulk
-            ? await tx.recruitmentCandidate.findFirst({ where: { id: interpreter.id, ...bulkCandidateEligibilityScope() }, select: { id: true } })
-            : await tx.interpreter.findFirst({ where: { id: interpreter.id, status: 'Activo' }, select: { id: true } });
-          const existing = stillActive ? await tx.roleplaySession.findFirst({
-            where: {
-              ...(isCandidateBulk ? candidateAssignmentScope(interpreter.id) : interpreterAssignmentScope(interpreter.id)),
-              status: { in: blockingAssignmentStatuses(true) },
-            },
-            select: { id: true },
-          }) : { id: 'inactive' };
-          if (!stillActive || existing) {
-            skippedCount++;
-            continue;
-          }
-          const scenarioRows = scenarios.map((scenario, index) => ({
-                  order: index,
-                  title: scenario.title,
-                  baseAudioUrl: audioUrls[index],
-                  durationLimitSec: scenario.durationLimitSec,
-                  scriptPrompt: scenario.scriptPrompt,
-        studioTurn: scenario.studioTurn,
-        studioSpeaker: scenario.studioSpeaker,
-        studioLanguage: scenario.studioLanguage,
-        sourceStartSec: scenario.sourceStartSec,
-        sourceEndSec: scenario.sourceEndSec,
-                  expectedKeys: scenario.expectedKeys ?? [],
-                }));
-          const sessionData = {
-            interpreterId: isCandidateBulk ? null : interpreter.id,
-            recruitmentCandidateId: isCandidateBulk ? interpreter.id : null,
-            baseAudioUrl: audioUrls[0], baseAudioPath: firstBaseAudioPath,
-            status: isCandidateBulk ? 'DRAFT' as const : 'INVITED' as const,
-          };
-          const session = requiresOpening
-            ? await insertOpeningRequiredSession(tx, sessionData)
-            : await tx.roleplaySession.create({
-                data: { ...sessionData, scenarios: { create: scenarioRows } },
-                select: { id: true },
-              });
-          if (requiresOpening) {
-            await tx.roleplaySession.update({
-              where: { id: session.id }, data: { scenarios: { create: scenarioRows } },
-            });
-          }
-          if (isCandidateBulk) {
-            // Same invitation contract as individual candidate creation:
-            // distinct high-entropy access credentials and no email dispatch.
-            await tx.roleplayAccess.create({
-              data: {
-                sessionId: session.id,
-                tokenHash: createHash('sha256').update(randomBytes(32).toString('hex')).digest('hex'),
-                inviteCode: randomBytes(12).toString('hex').toUpperCase(),
-                expiresAt: new Date(Date.now() + 7 * 24 * 60 * 60 * 1000),
-              },
-            });
-          }
-          created.push({ id: session.id, interpreterId: isCandidateBulk ? null : interpreter.id });
-        }
-        return { created, skippedCount };
-      }, isCandidateBulk ? { timeout: 60_000 } : undefined);
+        throw error;
+      });
       stage = 'bulk-post-commit';
       if (bulkResult.created.length === 0) {
         if (uploadedPaths.length > 0 && supabaseAdmin) {
@@ -730,7 +656,7 @@ export async function POST(req: NextRequest) {
 
     if (!useLibrary) {
     const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL;
-    const serviceRoleKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
+    const serviceRoleKey = getSupabaseServiceRoleKey();
     if (!supabaseUrl || !serviceRoleKey) {
       return privateRoleplayJson({ success: false, error: 'Storage is not configured' }, { status: 503 });
     }
@@ -982,6 +908,12 @@ export async function POST(req: NextRequest) {
       } catch {
         console.error('Roleplay pre-commit audio cleanup failed');
       }
+    }
+    if (error instanceof SupabaseAdminUnavailableError) {
+      return privateRoleplayJson(
+        { success: false, error: 'Storage is not configured' },
+        { status: 503, headers: { 'Cache-Control': 'private, no-store', 'X-Request-Id': requestId } },
+      );
     }
     // Post-transaction orphan reconciliation remains read-only-first and
     // age-gated; see issue #408.

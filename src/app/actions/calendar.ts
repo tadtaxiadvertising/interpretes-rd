@@ -1,6 +1,7 @@
 "use server";
 
 import prisma from "@/lib/prisma";
+import { requireOwnership, requireRole, resolveCurrentIdentity } from "@/lib/identity/resolve-user";
 
 /**
  * Format a Date from a @db.Date column to "YYYY-MM-DD".
@@ -29,6 +30,7 @@ function formatSantoDomingoDate(d: Date): string {
 }
 
 export async function getInterpreterCommitment(interpreterId: number, targetDateStr: string) {
+  requireOwnership(await resolveCurrentIdentity(), interpreterId);
   // Usar 12:00 UTC para evitar que al formatear a Santo Domingo (UTC-4) cambie de día
   const targetDate = new Date(`${targetDateStr}T12:00:00Z`);
   const interpreter = await prisma.interpreter.findUnique({
@@ -116,6 +118,7 @@ export async function getInterpreterCommitment(interpreterId: number, targetDate
  * Returns per-day minute breakdown, goal metrics, and calendar grid helpers.
  */
 export async function getMonthlyProgress(interpreterId: number) {
+  requireOwnership(await resolveCurrentIdentity(), interpreterId);
   const now = new Date();
   const sdNow = new Intl.DateTimeFormat('en-CA', {
     timeZone: 'America/Santo_Domingo',
@@ -169,6 +172,7 @@ export async function getMonthlyProgress(interpreterId: number) {
 }
 
 export async function getComplianceBoard(year: number, month: number) {
+  requireRole(await resolveCurrentIdentity(), ['admin']);
   const interpreters = await prisma.interpreter.findMany();
 
   const startOfMonth = new Date(Date.UTC(year, month - 1, 1, 0, 0, 0, 0));

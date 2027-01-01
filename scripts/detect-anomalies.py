@@ -25,7 +25,7 @@ except ImportError:
 
 # ── Config ──
 SUPABASE_URL = os.environ.get("SUPABASE_URL")
-SERVICE_ROLE_KEY = os.environ.get("SUPABASE_SERVICE_ROLE_KEY")
+SERVICE_ROLE_KEY = os.environ.get("SUPABASE_SECRET_KEY") or os.environ.get("SUPABASE_SERVICE_ROLE_KEY")
 
 if not SUPABASE_URL or not SERVICE_ROLE_KEY:
     print("⚠️  MODO MOCK: faltan env vars SUPABASE_URL y SUPABASE_SERVICE_ROLE_KEY")
@@ -33,7 +33,6 @@ if not SUPABASE_URL or not SERVICE_ROLE_KEY:
 
 HEADERS = {
     "apikey": SERVICE_ROLE_KEY,
-    "Authorization": f"Bearer {SERVICE_ROLE_KEY}",
     "Content-Type": "application/json",
     "Prefer": "return=minimal",
 }
@@ -57,7 +56,7 @@ def rest(url, method="GET", data=None, params=None):
         else:
             raise ValueError(f"Unsupported: {method}")
     if r.status_code >= 400:
-        log(f"  ⚠️ API {r.status_code}: {r.text[:150]}")
+        log(f"  ⚠️ API request failed (HTTP {r.status_code})")
         return None
     if r.text.strip() and r.status_code != 204:
         return r.json()

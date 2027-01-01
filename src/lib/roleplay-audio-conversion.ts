@@ -6,12 +6,13 @@ import ffmpegPath from 'ffmpeg-static';
 import { spawn } from 'child_process';
 import { randomUUID } from 'node:crypto';
 import { ROLEPLAY_RESPONSE_MAX_DURATION_SEC } from '@/lib/roleplay-limits';
+import { getSupabaseServiceRoleKey } from '@/lib/supabase/admin';
 
 export const BUCKET = 'roleplay-audio';
 
 export function getSupabaseAdmin() {
   const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
-  const key = process.env.SUPABASE_SERVICE_ROLE_KEY;
+  const key = getSupabaseServiceRoleKey();
   if (!url || !key) {
     throw new Error('Supabase environment variables not configured');
   }

@@ -3,6 +3,7 @@ import prisma from './prisma';
 const db = prisma;
 
 import { calculateFullPayroll } from '@/services/PayrollService';
+import { assertPayrollPeriodEligible } from './payroll/assert-payroll-period-eligible';
 
 interface PayrollInput {
   interpreterId: number;
@@ -25,25 +26,25 @@ export async function createPayrollRecord(
   periodStart: Date,
   periodEnd: Date
 ) {
-  const calculation = await calculatePayroll({ interpreterId, periodStart, periodEnd });
-
-  const record = await db.payrollRecord.create({
-    data: {
-      interpreterId: interpreterId,
-      periodStart: periodStart,
-      periodEnd: periodEnd,
-      totalMinutes: calculation.totalMinutes,
-      grossTotal: calculation.grossTotal,
-      qualityBonus: calculation.qualityBonus,
-      incentivesTotal: calculation.incentivesTotal,
-      penalidades: calculation.penalidades,
-      transferDeduction: calculation.transferDeduction,
-      netTotal: calculation.netTotal,
-      status: 'Pendiente'
-    }
-  });
-
-  return record;
+  return db.$transaction(async tx => {
+    await assertPayrollPeriodEligible(tx, interpreterId, periodStart, periodEnd);
+    const calculation = await calculateFullPayroll(interpreterId, periodStart, periodEnd, tx);
+    return tx.payrollRecord.create({
+      data: {
+        interpreterId,
+        periodStart,
+        periodEnd,
+        totalMinutes: calculation.totalMinutes,
+        grossTotal: calculation.grossTotal,
+        qualityBonus: calculation.qualityBonus,
+        incentivesTotal: calculation.incentivesTotal,
+        penalidades: calculation.penalidades,
+        transferDeduction: calculation.transferDeduction,
+        netTotal: calculation.netTotal,
+        status: 'Pendiente',
+      },
+    });
+  }, { isolationLevel: 'Serializable' });
 }
 
 export async function calculateBatchPayroll(

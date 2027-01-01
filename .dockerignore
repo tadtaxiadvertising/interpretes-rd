@@ -1,6 +1,9 @@
 .git
 .gitignore
 .github
+.codex-test-repro-20261228/
+tools/roleplay-studio-desktop/__pycache__/
+scripts/ci/__pycache__/
 node_modules
 .next
 # Dotenv files at every depth, including production/staging variants.

@@ -14,6 +14,7 @@ on:
       - 'src/lib/roleplay/decimal-scoring.ts'
       - 'src/lib/roleplay/scoring.ts'
       - 'prisma/schema.prisma'
+      - 'package.json'
       - 'package-lock.json'
 
 permissions:

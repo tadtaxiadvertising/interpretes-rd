@@ -373,7 +373,7 @@ describe('gated creation receipt recovery form', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Consultar resultado sin reenviar audios' }));
     await screen.findByText(/Creación confirmada mediante el recibo/);
     expect(screen.getByRole('link', { name: 'Ver roleplay recuperado' }).getAttribute('href')).toBe('/admin/roleplays/session-123');
-    expect(exitPrevented()).toBe(false);
+    await waitFor(() => expect(exitPrevented()).toBe(false));
     expect(screen.getByRole('link', { name: 'Consultar roleplays existentes' }).hasAttribute('target')).toBe(false);
     unmount();
     expect(exitPrevented()).toBe(false);

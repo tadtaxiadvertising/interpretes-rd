@@ -26,8 +26,10 @@ async function main(){
   assert(path,'local status missing');
   const status=JSON.parse(await readFile(path,'utf8')) as Record<string,unknown>;
   assert(status.API_URL===origin || status.API_URL==='http://localhost:54321','local origin mismatch');
-  assert(typeof status.ANON_KEY==='string' && typeof status.SERVICE_ROLE_KEY==='string' &&
-    status.ANON_KEY!==status.SERVICE_ROLE_KEY,'local keys missing');
+  const anonKey=status.PUBLISHABLE_KEY??status.ANON_KEY;
+  const secretKey=status.SECRET_KEY??status.SERVICE_ROLE_KEY;
+  assert(typeof anonKey==='string' && typeof secretKey==='string' &&
+    anonKey!==secretKey,'local keys missing');
   const options={auth:{persistSession:false,autoRefreshToken:false,detectSessionInUrl:false},
     global:{fetch:(input:RequestInfo|URL,init?:RequestInit)=>{
       const url=new URL(input instanceof Request?input.url:String(input));
@@ -35,8 +37,8 @@ async function main(){
       const signal=AbortSignal.timeout(20_000);
       return fetch(input,{...init,redirect:'error',signal:init?.signal?AbortSignal.any([init.signal,signal]):signal});
     }}};
-  const admin=createClient(origin,status.SERVICE_ROLE_KEY,options).storage;
-  const anon=createClient(origin,status.ANON_KEY,options).storage;
+  const admin=createClient(origin,secretKey,options).storage;
+  const anon=createClient(origin,anonKey,options).storage;
   const before=await admin.listBuckets();
   assert(!before.error && before.data?.length===0,'stack must have no existing buckets');
   const created=await admin.createBucket(bucket,{public:false,fileSizeLimit:15*1024*1024,
@@ -110,8 +112,10 @@ async function main(){
     const reply=await options.global.fetch(origin+'/storage/v1/object/'+bucket+'/'+httpPath,{
       method:'POST',
       headers:{
-        apikey:status.SERVICE_ROLE_KEY as string,
-        Authorization:'Bearer '+status.SERVICE_ROLE_KEY,
+        // New Supabase secret keys are API keys, not JWTs. Keep this direct
+        // provider request on the apikey channel instead of treating the key
+        // as an Auth bearer token.
+        apikey:secretKey,
         'Content-Type':'audio/wav',
         'Cache-Control':'no-cache',
         'x-upsert':'false',

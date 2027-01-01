@@ -53,8 +53,10 @@ describe('npm audit release gate fails closed', () => {
   it('wires the fail-closed parser into the mandatory deployment gate', () => {
     const workflow = readFileSync(new URL('../../.github/workflows/deploy.yml', import.meta.url), 'utf8');
     const start = workflow.indexOf('      - name: Dependency Security Audit');
-    const end = workflow.indexOf('      - name: Prisma Validate', start);
-    assert.ok(start >= 0 && end > start, 'required dependency audit step must exist');
+    assert.ok(start >= 0, 'required dependency audit step must exist');
+    // Scope the assertions to the audit step itself, regardless of which step follows it.
+    const end = workflow.indexOf('\n      - name: ', start + 1);
+    assert.ok(end > start, 'required dependency audit step must have a following step');
     const audit = workflow.slice(start, end);
     assert.match(audit, /id: dependency_security_audit/);
     assert.match(audit, /cd interpreters-api && npm audit --package-lock-only --json/);
@@ -67,6 +69,16 @@ describe('npm audit release gate fails closed', () => {
     assert.match(workflow, /- name: Verify npm audit fail-closed parser/);
     assert.match(workflow, /if: always\(\) && steps\.dependency_security_audit\.outcome == 'failure'/);
     assert.match(workflow, /needs: validate/);
+  });
+
+  it('generates the Prisma client before importing runtime error classes in tests', () => {
+    const workflow = readFileSync(new URL('../../.github/workflows/deploy.yml', import.meta.url), 'utf8');
+    const validate = workflow.indexOf('      - name: Prisma Validate');
+    const generate = workflow.indexOf('      - name: Prisma Generate');
+    const handlerTest = workflow.indexOf('      - name: Verify private Express error handling and logs');
+    assert.ok(validate >= 0 && generate > validate && handlerTest > generate);
+    const generationStep = workflow.slice(generate, handlerTest);
+    assert.match(generationStep, /run: npx prisma generate/);
   });
 
   it('rejects an audit error object even when other fields look valid', () => {

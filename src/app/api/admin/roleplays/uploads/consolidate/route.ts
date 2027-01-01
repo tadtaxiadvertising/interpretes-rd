@@ -1,6 +1,7 @@
 import { NextRequest } from 'next/server';
 import { z } from 'zod';
 import { createClient } from '@supabase/supabase-js';
+import { getSupabaseServiceRoleKey } from '@/lib/supabase/admin';
 import prisma from '@/lib/prisma';
 import { validateAction } from '@/lib/auth/actions';
 import { actorFromBearer } from '@/lib/api-auth';
@@ -67,7 +68,7 @@ export async function POST(req:NextRequest) {
     const command=await readCommand(req);
     if(!command) return fail(400,'Datos de publicación inválidos.');
     const url=process.env.NEXT_PUBLIC_SUPABASE_URL || process.env.SUPABASE_URL;
-    const key=process.env.SUPABASE_SERVICE_ROLE_KEY;
+    const key=getSupabaseServiceRoleKey();
     if(!url || !key) return fail(503,'Almacenamiento no disponible.');
     const signal=AbortSignal.any([req.signal,AbortSignal.timeout(90_000)]);
     const storage=createClient(url,key,{
