@@ -97,9 +97,14 @@ export async function POST(req: NextRequest) {
         }
       }
     } else if (type === 'production') {
-      // Pre-fetch accounts for mapping
-      const accounts = await db.account.findMany();
-      const accountMap = new Map(accounts.map((a: { name: string; id: number }) => [a.name.toLowerCase(), a.id]));
+      // Account names are unique only within a client, not globally.
+      // Keep an ambiguity sentinel instead of silently overwriting a match.
+      const accounts = await db.account.findMany({ select: { id: true, name: true } });
+      const accountMap = new Map<string, number | null>();
+      for (const account of accounts) {
+        const key = account.name.trim().toLowerCase();
+        accountMap.set(key, accountMap.has(key) ? null : account.id);
+      }
 
       for (const [rowIndex, row] of results.entries()) {
         try {
@@ -130,9 +135,18 @@ export async function POST(req: NextRequest) {
             interpreter = matches[0];
           }
 
-          // Try to match account
-          const accountName = row.Account || row.account;
-          const accountId = accountName ? accountMap.get(accountName.toLowerCase()) : null;
+          // Preserve optional accounts, but never drop or guess a supplied
+          // reference. Both aliases use the same case-insensitive matching.
+          const accountPrimary = row.Account?.trim().toLowerCase();
+          const accountAlias = row.account?.trim().toLowerCase();
+          if (accountPrimary && accountAlias && accountPrimary !== accountAlias) {
+            throw new Error('Conflicting account references');
+          }
+          const accountName = accountPrimary || accountAlias;
+          const accountId = accountName ? accountMap.get(accountName) : null;
+          if (accountName && accountId == null) {
+            throw new Error('Account reference is unknown or ambiguous');
+          }
 
           const validated = ProductionLogSchema.parse({
             interpreterId: interpreter.id,

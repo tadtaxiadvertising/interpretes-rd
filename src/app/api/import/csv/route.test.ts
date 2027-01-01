@@ -228,6 +228,75 @@ describe('legacy CSV import administrative privacy and supported input', () => {
     expect(m.create).toHaveBeenCalledOnce();
   });
 
+  it('loads only account identity fields and keeps an omitted account null', async () => {
+    const response = await POST(request('production', csv(production)));
+    expect(await response.json()).toMatchObject({ successCount: 1, errorCount: 0 });
+    expect(m.accounts).toHaveBeenCalledWith({ select: { id: true, name: true } });
+    expect(m.create).toHaveBeenCalledWith({ data: expect.objectContaining({ accountId: null }) });
+  });
+
+  it('resolves a unique supplied account without case or surrounding whitespace sensitivity', async () => {
+    m.accounts.mockResolvedValueOnce([{ id: 21, name: 'Synthetic Account' }]);
+    const input = 'InterpreterID,Date,Minutes,Account\nI-1,2026-12-01,10, synthetic ACCOUNT \n';
+    const response = await POST(request('production', csv(input)));
+    expect(await response.json()).toMatchObject({ successCount: 1, errorCount: 0 });
+    expect(m.create).toHaveBeenCalledWith({ data: expect.objectContaining({ accountId: 21 }) });
+  });
+
+  it('accepts the lower-case account alias', async () => {
+    m.accounts.mockResolvedValueOnce([{ id: 21, name: 'Synthetic Account' }]);
+    const response = await POST(request('production', csv('InterpreterID,Date,Minutes,account\nI-1,2026-12-01,10,Synthetic Account\n')));
+    expect(await response.json()).toMatchObject({ successCount: 1, errorCount: 0 });
+    expect(m.create).toHaveBeenCalledWith({ data: expect.objectContaining({ accountId: 21 }) });
+  });
+
+  it('keeps a blank optional account null', async () => {
+    const response = await POST(request('production', csv('InterpreterID,Date,Minutes,Account,account\nI-1,2026-12-01,10, , \n')));
+    expect(await response.json()).toMatchObject({ successCount: 1, errorCount: 0 });
+    expect(m.create).toHaveBeenCalledWith({ data: expect.objectContaining({ accountId: null }) });
+  });
+
+  it('rejects a supplied unknown account rather than creating an unassigned log', async () => {
+    const response = await POST(request('production', csv('InterpreterID,Date,Minutes,Account\nI-1,2026-12-01,10,Unknown Account\n')));
+    expect(response.status).toBe(200);
+    expectPrivate(response);
+    expect(await response.json()).toEqual({ success: true, successCount: 0, errorCount: 1, errors: ['Row 1: Verify values and references'] });
+    expect(m.create).not.toHaveBeenCalled();
+  });
+
+  it.each(['Synthetic Account', 'synthetic ACCOUNT', ' Synthetic Account '])(
+    'rejects duplicate account matches after normalization: %j', async (duplicate) => {
+      m.accounts.mockResolvedValueOnce([{ id: 21, name: 'Synthetic Account' }, { id: 22, name: duplicate }]);
+      const response = await POST(request('production', csv('InterpreterID,Date,Minutes,Account\nI-1,2026-12-01,10,Synthetic Account\n')));
+      expect(await response.json()).toMatchObject({ successCount: 0, errorCount: 1 });
+      expect(m.create).not.toHaveBeenCalled();
+    },
+  );
+
+  it('rejects contradictory account aliases even when both accounts exist', async () => {
+    m.accounts.mockResolvedValueOnce([{ id: 21, name: 'Account A' }, { id: 22, name: 'Account B' }]);
+    const response = await POST(request('production', csv('InterpreterID,Date,Minutes,Account,account\nI-1,2026-12-01,10,Account A,Account B\n')));
+    expect(await response.json()).toMatchObject({ successCount: 0, errorCount: 1 });
+    expect(m.create).not.toHaveBeenCalled();
+  });
+
+  it('accepts equivalent account aliases and creates only one log', async () => {
+    m.accounts.mockResolvedValueOnce([{ id: 21, name: 'Account A' }]);
+    const response = await POST(request('production', csv('InterpreterID,Date,Minutes,Account,account\nI-1,2026-12-01,10,Account A, account a \n')));
+    expect(await response.json()).toMatchObject({ successCount: 1, errorCount: 0 });
+    expect(m.create).toHaveBeenCalledOnce();
+    expect(m.create).toHaveBeenCalledWith({ data: expect.objectContaining({ accountId: 21 }) });
+  });
+
+  it('keeps valid rows importable while rejecting an ambiguous account in another row', async () => {
+    m.accounts.mockResolvedValueOnce([{ id: 21, name: 'Account A' }, { id: 22, name: 'Account A' }, { id: 23, name: 'Account B' }]);
+    const input = 'InterpreterID,Date,Minutes,Account\nI-1,2026-12-01,10,Account A\nI-1,2026-12-02,20,Account B\n';
+    const response = await POST(request('production', csv(input)));
+    expect(await response.json()).toEqual({ success: true, successCount: 1, errorCount: 1, errors: ['Row 1: Verify values and references'] });
+    expect(m.create).toHaveBeenCalledOnce();
+    expect(m.create).toHaveBeenCalledWith({ data: expect.objectContaining({ accountId: 23, interpretedMinutes: 20 }) });
+  });
+
   it('preserves partial counts and data-row numbers without database diagnostics', async () => {
     m.upsert.mockRejectedValueOnce(new Error(diagnostic));
     const response = await POST(request('interpreters', csv(directory + 'I-2,Other Interpreter,Activo,0.15\n')));
