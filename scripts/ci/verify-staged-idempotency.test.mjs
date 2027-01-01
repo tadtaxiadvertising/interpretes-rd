@@ -118,10 +118,16 @@ test('staged Roleplay verifier targets a new disposable CI database only', () =>
   );
   const workflow = readFileSync(resolve(root, '.github/workflows/deploy.yml'), 'utf8');
 
-  assert.ok(script.includes("process.env.CI !== 'true'"));
-  assert.ok(script.includes("url.pathname !== '/interpreters_e2e'"));
-  assert.ok(script.includes("url.username !== 'postgres'"));
-  assert.ok(script.includes("url.port !== '5432'"));
+  // The shared guard is exercised behaviorally by the tests below. Ensure
+  // this verifier actually uses its validated config before opening a client.
+  assert.match(script, /const target = readRoleplayCreationCiTarget\(process\.env\)/);
+  assert.ok(script.indexOf('readRoleplayCreationCiTarget(process.env)') < script.indexOf('new Client(target)'));
+  assert.match(script, /const temp = \{ \.\.\.target, database: name \}/);
+  assert.match(script, /new Client\(target\)/);
+  assert.match(script, /first = new Client\(temp\)/);
+  assert.match(script, /second = new Client\(temp\)/);
+  assert.match(script, /created = true;\s+first = new Client\(temp\)/);
+  assert.doesNotMatch(script, /connectionString:|new URL\(|process\.env\.DATABASE_URL/);
   assert.ok(script.includes("randomBytes(6)"));
   assert.ok(script.includes('CREATE DATABASE'));
   assert.ok(script.includes('DROP DATABASE'));

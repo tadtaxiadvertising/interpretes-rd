@@ -13,15 +13,6 @@ import { readRoleplayDirectRolloutReadiness } from './roleplay-direct-rollout-re
 import { verifyRoleplayAtomicRollout } from './verify-roleplay-atomic-rollout';
 import { verifyRoleplayCandidateUniqueness } from './verify-roleplay-candidate-uniqueness-postgres';
 
-// ONLY a fresh, disposable PostgreSQL database on the isolated CI service.
-// Never run against production, a shared DB or a remote hostname.
-function isolatedCiUrl(): URL {
-  const raw = process.env.DATABASE_URL;
-  readRoleplayCreationCiTarget(process.env);
-  if (!raw) throw new Error('Disposable PostgreSQL CI required.');
-  return new URL(raw);
-}
-
 type Row = {
   id: string; actor: string; key: string; hash: string; status: string;
   items: unknown; evidence: unknown; publishedSessionIds: unknown; created: Date; expires: Date;
@@ -72,11 +63,11 @@ async function expectRejected(client: Client, input: Row, states: readonly strin
 }
 
 async function main(): Promise<void> {
-  const source = isolatedCiUrl();
+  // Use the validated, bounded loopback configuration, never the original URL.
+  const target = readRoleplayCreationCiTarget(process.env);
   const name = 'rp_upload_ci_' + randomBytes(6).toString('hex');
-  const temp = new URL(source.toString());
-  temp.pathname = '/' + name;
-  const admin = new Client({ connectionString: source.toString() });
+  const temp = { ...target, database: name };
+  const admin = new Client(target);
   let first: Client | undefined;
   let second: Client | undefined;
   let connected = false;
@@ -88,24 +79,22 @@ async function main(): Promise<void> {
     // Fixed prefix + random hex only: never drop a caller-supplied database.
     await admin.query('CREATE DATABASE "' + name + '" TEMPLATE template0');
     created = true;
-    first = new Client({ connectionString: temp.toString() });
-    second = new Client({ connectionString: temp.toString() });
+    first = new Client(temp);
+    second = new Client(temp);
     await first.connect();
     await second.connect();
     safeVerificationPhase = 'roleplay candidate uniqueness';
     await verifyRoleplayCandidateUniqueness(first, second, () => new Client({
-      connectionString: temp.toString(),
+      ...temp,
       application_name: 'ci_migration_disconnect_' + randomUUID(),
       connectionTimeoutMillis: 5000,
       query_timeout: 10000,
     }), (port) => {
-      const proxied = new URL(temp.toString());
-      proxied.hostname = '127.0.0.1';
-      proxied.port = String(port);
-      // No external connection overrides or TLS inside this disposable local proxy.
-      proxied.search = '';
+      // Only the disposable local proxy may change the already validated port.
       return new Client({
-        connectionString: proxied.toString(),
+        ...temp,
+        host: '127.0.0.1',
+        port,
         ssl: false,
         application_name: 'ci_migration_lost_ack_' + randomUUID(),
         connectionTimeoutMillis: 5000,
