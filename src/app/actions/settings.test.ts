@@ -58,6 +58,41 @@ describe('system configuration admin Server Action', () => {
     expect(m.revalidatePath).toHaveBeenCalledWith('/dashboard');
   });
 
+  it.each(['tier1_hours', 'tier1_bonus', 'tier20_hours', 'tier20_bonus', 'tier01_hours', 'tier999_bonus'])(
+    'rejects individual financial configuration writes to %s', async (key) => {
+      expect(await updateSystemConfig(key, '100')).toEqual({
+        success: false,
+        error: 'Incentive tiers must be updated together through the incentive configuration API',
+        code: 'VALIDATION_ERROR',
+      });
+      expect(m.validateAction).toHaveBeenCalledWith('admin');
+      expect(m.upsert).not.toHaveBeenCalled();
+      expect(m.revalidateTag).not.toHaveBeenCalled();
+      expect(m.revalidatePath).not.toHaveBeenCalled();
+    },
+  );
+
+  it('still permits ordinary ranking configuration through the generic action', async () => {
+    expect(await updateSystemConfig('ranking_weight_qa', '0.50')).toEqual({ success: true });
+    expect(m.upsert).toHaveBeenCalledWith({
+      where: { key: 'ranking_weight_qa' },
+      update: { value: '0.50' },
+      create: { key: 'ranking_weight_qa', value: '0.50' },
+      select: { key: true },
+    });
+    expect(m.revalidateTag).toHaveBeenCalledWith('system-config');
+  });
+
+  it('checks admin authorization before disclosing the dedicated incentive writer', async () => {
+    m.validateAction.mockResolvedValueOnce({ error: 'Forbidden', code: 'UNAUTHORIZED' });
+    expect(await updateSystemConfig('tier1_bonus', '100')).toEqual({
+      success: false, error: 'Forbidden', code: 'UNAUTHORIZED',
+    });
+    expect(m.upsert).not.toHaveBeenCalled();
+    expect(m.revalidateTag).not.toHaveBeenCalled();
+    expect(m.revalidatePath).not.toHaveBeenCalled();
+  });
+
   it('never invalidates caches if the database write fails', async () => {
     m.upsert.mockRejectedValueOnce(new Error('DB:PRIVATE_PASSWORD@internal.invalid'));
     const warn = vi.spyOn(console, 'error').mockImplementation(() => {});

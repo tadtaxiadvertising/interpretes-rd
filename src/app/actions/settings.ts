@@ -20,6 +20,16 @@ export async function updateSystemConfig(key: string, value: string): Promise<Ac
     return { success: false, error: 'Invalid config key', code: 'VALIDATION_ERROR' };
   }
 
+  // The payroll reader recognizes these keys as financial pairs, including
+  // leading-zero tier aliases. Do not bypass the dedicated atomic writer.
+  if (/^tier\d+_(hours|bonus)$/.test(key)) {
+    return {
+      success: false,
+      error: 'Incentive tiers must be updated together through the incentive configuration API',
+      code: 'VALIDATION_ERROR',
+    };
+  }
+
   try {
     await db.systemConfig.upsert({
       where: { key },
