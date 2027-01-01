@@ -49,7 +49,10 @@ describe.skipIf(!enabled)('real PostgreSQL incentive configuration atomicity', (
       );
       expect(identity.rows[0]?.database).toBe(target.database);
       expect(identity.rows[0]?.port).toBe(target.port);
-      expect(identity.rows[0]?.version).toMatch(/^17/);
+      // The digest-pinned deploy.yml CI service is PostgreSQL 16 (16.16 observed).
+      // Keep the major-version assertion; do not certify an arbitrary target.
+      expect(identity.rows[0]?.version).toMatch(/^16\d{4}$/);
+      console.log('Isolated PostgreSQL server_version_num:', identity.rows[0]?.version);
       // Never overwrite an existing configuration, even in a CI database.
       expect(await snapshot()).toEqual([undefined, undefined, undefined, undefined]);
       await prisma.systemConfig.createMany({
@@ -82,6 +85,7 @@ describe.skipIf(!enabled)('real PostgreSQL incentive configuration atomicity', (
       expect(rejected.headers.get('Cache-Control')).toBe('private, no-store');
       expect(await rejected.json()).toEqual({ success: false, error: 'Failed to save incentive config' });
       expect(await snapshot()).toEqual(beforeFailure);
+      console.log('PASS: fourth upsert rejected and entire incentive batch rolled back');
       await observer.query('ALTER TABLE public.system_configs DROP CONSTRAINT ci_incentive_atomicity_reject');
       constraintInstalled = false;
 
@@ -90,19 +94,23 @@ describe.skipIf(!enabled)('real PostgreSQL incentive configuration atomicity', (
       await observer.query('BEGIN');
       lockHeld = true;
       await observer.query("SELECT id FROM public.system_configs WHERE key = 'tier19_hours' FOR UPDATE");
-      pending = Promise.all([POST(request(batchA)), POST(request(batchB))]);
+      const competingA = [{ tierNumber: 20, hours: 520, bonus: 220 }, { tierNumber: 19, hours: 500, bonus: 200 }];
+      pending = Promise.all([POST(request(competingA)), POST(request(batchB))]);
       try {
         const deadline = Date.now() + 2500;
         let blocked = false;
         while (Date.now() < deadline) {
+          // PostgreSQL can cache activity statistics within a transaction.
+          await observer.query('SELECT pg_stat_clear_snapshot()');
           const waiting = await observer.query<{ count: string }>(
             "SELECT count(*)::text AS count FROM pg_stat_activity WHERE datname = current_database() AND pid <> pg_backend_pid() AND wait_event_type = 'Lock' AND query ILIKE '%system_configs%'",
           );
-          if (Number(waiting.rows[0]?.count) >= 1) { blocked = true; break; }
+          if (Number(waiting.rows[0]?.count) >= 2) { blocked = true; break; }
           await new Promise(resolve => setTimeout(resolve, 25));
         }
         expect(blocked).toBe(true);
         expect(await snapshot()).toEqual(beforeFailure);
+        console.log('PASS: two concurrent route sessions observed waiting on locks');
       } finally {
         await observer.query('ROLLBACK');
         lockHeld = false;
@@ -112,7 +120,8 @@ describe.skipIf(!enabled)('real PostgreSQL incentive configuration atomicity', (
       expect(responses.map(response => response.status)).toEqual([200, 200]);
       for (const response of responses) expect((await response.json()).success).toBe(true);
       const final = await snapshot();
-      expect([['200', '100', '220', '120'], ['300', '150', '320', '170']]).toContainEqual(final);
+      expect([['500', '200', '520', '220'], ['300', '150', '320', '170']]).toContainEqual(final);
+      console.log('PASS: both concurrent batches committed; final values belong to one complete batch');
       // No mixed hours/bonus or mixed batch values can survive.
     } finally {
       try {
