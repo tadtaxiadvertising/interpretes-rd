@@ -7,6 +7,8 @@ const m = vi.hoisted(() => ({
   outsideUpsert: vi.fn(),
   upsert: vi.fn(),
   transaction: vi.fn(),
+  lock: vi.fn(),
+  readFinal: vi.fn(),
 }));
 
 vi.mock('@/lib/api-auth', () => ({ guardApiAuth: m.guard }));
@@ -51,6 +53,7 @@ describe('incentive configuration atomic administrative batch', () => {
       ['tier1_bonus', { key: 'tier1_bonus', value: '40' }],
       ['tier2_hours', { key: 'tier2_hours', value: '120' }],
       ['tier2_bonus', { key: 'tier2_bonus', value: '90' }],
+      ['tier3_hours', { key: 'tier3_hours', value: '200' }],
       ['tier3_bonus', { key: 'tier3_bonus', value: '200' }],
     ]);
     m.guard.mockResolvedValue(null);
@@ -63,9 +66,11 @@ describe('incentive configuration atomic administrative batch', () => {
     });
     // Simulated transactional visibility, not a real PostgreSQL test:
     // callback failure must never publish staged writes.
-    m.transaction.mockImplementation(async (callback: (tx: { systemConfig: { upsert: typeof m.upsert } }) => Promise<unknown>) => {
+    m.lock.mockResolvedValue(0);
+    m.readFinal.mockImplementation(async () => [...staged.values()]);
+    m.transaction.mockImplementation(async (callback: (tx: { systemConfig: { upsert: typeof m.upsert; findMany: typeof m.readFinal }; $executeRaw: typeof m.lock }) => Promise<unknown>) => {
       staged = new Map(committed);
-      const result = await callback({ systemConfig: { upsert: m.upsert } });
+      const result = await callback({ systemConfig: { upsert: m.upsert, findMany: m.readFinal }, $executeRaw: m.lock });
       committed = staged;
       return result;
     });
@@ -116,7 +121,11 @@ describe('incentive configuration atomic administrative batch', () => {
         { hoursRecord: committed.get('tier1_hours'), bonusRecord: committed.get('tier1_bonus') },
       ],
     });
-    expect([...committed.values()].map(row => row.value)).toEqual(['100', '50', '150', '100', '200']);
+    expect([...committed.values()].map(row => row.value)).toEqual(['100', '50', '150', '100', '200', '200']);
+    expect(m.lock).toHaveBeenCalledTimes(1);
+    expect(m.readFinal).toHaveBeenCalledTimes(1);
+    expect(m.lock.mock.invocationCallOrder[0]).toBeLessThan(m.upsert.mock.invocationCallOrder[0]);
+    expect(m.readFinal.mock.invocationCallOrder[0]).toBeGreaterThan(m.upsert.mock.invocationCallOrder[3]);
   });
 
   it.each([2, 4])('does not report success or publish staged writes when upsert %i fails', async (failureAt) => {
@@ -153,6 +162,40 @@ describe('incentive configuration atomic administrative batch', () => {
       expect(m.upsert).not.toHaveBeenCalled();
       expect(m.outsideUpsert).not.toHaveBeenCalled();
     } finally { log.mockRestore(); }
+  });
+
+  it.each([
+    [[{ tierNumber: 1, hours: 200, bonus: 100 }]],
+    [[{ tierNumber: 1, hours: 150, bonus: 50 }, { tierNumber: 2, hours: 150, bonus: 75 }]],
+  ])('rejects contradictory final thresholds and rolls back the entire batch: %j', async (bodyTiers) => {
+    const before = [...committed.entries()];
+    const response = await POST(post({ tiers: bodyTiers }));
+    expect(response.status).toBe(409);
+    expectPrivate(response);
+    expect(await response.json()).toEqual({ success: false, error: 'Invalid incentive configuration' });
+    expect([...committed.entries()]).toEqual(before);
+  });
+
+  it('rejects a final state with an untouched incomplete historical tier', async () => {
+    committed.delete('tier3_hours');
+    const before = [...committed.entries()];
+    const response = await POST(post());
+    expect(response.status).toBe(409);
+    expect([...committed.entries()]).toEqual(before);
+  });
+
+  it('allows explicit repair of an incomplete canonical tier in the same batch', async () => {
+    committed.delete('tier3_hours');
+    const response = await POST(post({ tiers: [{ tierNumber: 3, hours: 210, bonus: 200 }] }));
+    expect(response.status).toBe(200);
+    expect(committed.get('tier3_hours')?.value).toBe('210');
+    expect(committed.get('tier3_bonus')?.value).toBe('200');
+  });
+
+  it('allows equal thresholds only when the bonuses agree', async () => {
+    const response = await POST(post({ tiers: [{ tierNumber: 1, hours: 200, bonus: 200 }] }));
+    expect(response.status).toBe(200);
+    expect(committed.get('tier1_hours')?.value).toBe('200');
   });
 
   it('preserves the authorized GET contract and privacy without writes', async () => {

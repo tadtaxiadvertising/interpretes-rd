@@ -107,7 +107,7 @@ describe('financial administrative API private error boundaries', () => {
       // callback and inject the provider failure at its transactional upsert.
       vi.mocked(prisma.$transaction).mockImplementationOnce(async (callback: unknown) => {
         if (typeof callback !== 'function') throw new Error('Expected interactive transaction');
-        return callback({ systemConfig: prisma.systemConfig });
+        return callback({ systemConfig: prisma.systemConfig, $executeRaw: vi.fn().mockResolvedValue(0) });
       });
       vi.mocked(prisma.systemConfig.upsert).mockRejectedValueOnce(privateProviderError());
     }, 'Failed to save incentive config'],
