@@ -4,6 +4,7 @@ import { apiError, parseJsonBody } from '@/lib/api-responses';
 import { guardApiAuth } from '@/lib/api-auth';
 import { privateAdminJson, privateAdminResponse } from '@/lib/security/private-admin-response';
 import { safeServerErrorCategory } from '@/lib/security/safe-server-error';
+import { InvalidIncentiveConfigError, parseStoredIncentiveTiers } from '@/lib/payroll/incentive-config';
 
 const db = prisma;
 
@@ -86,6 +87,10 @@ export async function POST(request: Request) {
     // order for concurrent requests, but preserve the caller's result order.
     const orderedTiers = [...tiers].sort((a, b) => a.tierNumber - b.tierNumber);
     const results = await db.$transaction(async (tx) => {
+      // Serialize every dedicated incentive writer, including disjoint tiers.
+      // A row lock on only the submitted keys cannot protect global thresholds.
+      // Transaction-scoped lock; the database releases it on commit/rollback.
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(731912, 1846)`;
       const saved = new Map<number, {
         hoursRecord: Awaited<ReturnType<typeof tx.systemConfig.upsert>>;
         bonusRecord: Awaited<ReturnType<typeof tx.systemConfig.upsert>>;
@@ -124,6 +129,13 @@ export async function POST(request: Request) {
   
         saved.set(tier.tierNumber, { hoursRecord, bonusRecord });
       }
+      // Validate the entire resulting configuration, not just submitted tiers.
+      // A rejection here rolls back all writes in this transaction.
+      const finalConfigs = await tx.systemConfig.findMany({
+        where: { key: { startsWith: 'tier' } },
+        select: { key: true, value: true },
+      });
+      parseStoredIncentiveTiers(finalConfigs);
       return tiers.map(tier => saved.get(tier.tierNumber)!);
     });
 
@@ -133,6 +145,9 @@ export async function POST(request: Request) {
       results,
     });
   } catch (error) {
+    if (error instanceof InvalidIncentiveConfigError) {
+      return privateAdminJson({ success: false, error: 'Invalid incentive configuration' }, { status: 409 });
+    }
     console.error('[POST /api/config/incentives] Error:', safeServerErrorCategory(error));
     return privateAdminResponse(apiError({ error, fallback: 'Failed to save incentive config', exposeMessage: false }));
   }

@@ -89,11 +89,11 @@ describe.skipIf(!enabled)('real PostgreSQL incentive configuration atomicity', (
       await observer.query('ALTER TABLE public.system_configs DROP CONSTRAINT ci_incentive_atomicity_reject');
       constraintInstalled = false;
 
-      // Force actual overlap: a separate session locks the first row while
+      // Force actual overlap: a separate session holds the writer lock while
       // both routes are started. Release only after observing lock contention.
       await observer.query('BEGIN');
       lockHeld = true;
-      await observer.query("SELECT id FROM public.system_configs WHERE key = 'tier19_hours' FOR UPDATE");
+      await observer.query('SELECT pg_advisory_xact_lock(731912, 1846)');
       const competingA = [{ tierNumber: 20, hours: 520, bonus: 220 }, { tierNumber: 19, hours: 500, bonus: 200 }];
       pending = Promise.all([POST(request(competingA)), POST(request(batchB))]);
       try {
@@ -103,7 +103,7 @@ describe.skipIf(!enabled)('real PostgreSQL incentive configuration atomicity', (
           // PostgreSQL can cache activity statistics within a transaction.
           await observer.query('SELECT pg_stat_clear_snapshot()');
           const waiting = await observer.query<{ count: string }>(
-            "SELECT count(*)::text AS count FROM pg_stat_activity WHERE datname = current_database() AND pid <> pg_backend_pid() AND wait_event_type = 'Lock' AND query ILIKE '%system_configs%'",
+            "SELECT count(*)::text AS count FROM pg_stat_activity WHERE datname = current_database() AND pid <> pg_backend_pid() AND wait_event_type = 'Lock' AND query ILIKE '%pg_advisory_xact_lock%'",
           );
           if (Number(waiting.rows[0]?.count) >= 2) { blocked = true; break; }
           await new Promise(resolve => setTimeout(resolve, 25));
@@ -122,7 +122,16 @@ describe.skipIf(!enabled)('real PostgreSQL incentive configuration atomicity', (
       const final = await snapshot();
       expect([['500', '200', '520', '220'], ['300', '150', '320', '170']]).toContainEqual(final);
       console.log('PASS: both concurrent batches committed; final values belong to one complete batch');
-      // No mixed hours/bonus or mixed batch values can survive.
+      // Disjoint tier updates can still conflict globally. Exactly one may
+      // commit when they propose the same new threshold with different bonuses.
+      const disjoint = await Promise.all([
+        POST(request([{ tierNumber: 19, hours: 777, bonus: 222 }])),
+        POST(request([{ tierNumber: 20, hours: 777, bonus: 333 }])),
+      ]);
+      expect(disjoint.map(response => response.status).sort()).toEqual([200, 409]);
+      const afterDisjoint = await snapshot();
+      expect(afterDisjoint.filter((value, index) => index % 2 === 0 && value === '777')).toHaveLength(1);
+      console.log('PASS: disjoint competing tiers cannot commit contradictory thresholds');
     } finally {
       try {
         if (lockHeld) await observer.query('ROLLBACK');
