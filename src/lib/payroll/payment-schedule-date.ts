@@ -37,3 +37,25 @@ export function getSantoDomingoPaymentDay(date: Date | string): {
   }
   return { dayOfWeek, dayOfMonth };
 }
+
+/**
+ * Preserve the legacy first-half-of-current-month default, but determine
+ * the month in the operational timezone. Return UTC midnight DATE labels,
+ * not local midnight instants, for Prisma DATE fields and calendar queries.
+ */
+export function getDefaultPayrollPeriod(now: Date): { periodStart: Date; periodEnd: Date } {
+  const parts = new Intl.DateTimeFormat('en-US', {
+    timeZone: 'America/Santo_Domingo',
+    year: 'numeric',
+    month: '2-digit',
+  }).formatToParts(now);
+  const year = parts.find(part => part.type === 'year')?.value.padStart(4, '0');
+  const month = parts.find(part => part.type === 'month')?.value;
+  if (!year || !month || !/^\d{4}$/.test(year) || year === '0000' || !/^(0[1-9]|1[0-2])$/.test(month)) {
+    throw new Error('Cannot determine default payroll calendar month');
+  }
+  return {
+    periodStart: new Date(year + '-' + month + '-01T00:00:00.000Z'),
+    periodEnd: new Date(year + '-' + month + '-15T00:00:00.000Z'),
+  };
+}

@@ -2,6 +2,7 @@
 
 import prisma from '@/lib/prisma';
 import { createPayrollRecord } from '@/lib/payroll';
+import { getDefaultPayrollPeriod } from '@/lib/payroll/payment-schedule-date';
 import { reconcileProductionMinutes } from '@/lib/payroll/reconcile-production-minutes';
 import { revalidatePath } from 'next/cache';
 import type { ActionResult } from '@/lib/types';
@@ -30,9 +31,9 @@ export async function generatePayrollPeriod(
 
   try {
     const validated = PeriodSchema.parse({ startDate, endDate });
-    const now = new Date();
-    const periodStart = validated.startDate || new Date(now.getFullYear(), now.getMonth(), 1);
-    const periodEnd = validated.endDate || new Date(now.getFullYear(), now.getMonth(), 15);
+    const defaults = getDefaultPayrollPeriod(new Date());
+    const periodStart = validated.startDate ?? defaults.periodStart;
+    const periodEnd = validated.endDate ?? defaults.periodEnd;
     const periodLength = periodEnd.getTime() - periodStart.getTime();
     if (periodLength < 0 || periodLength > 366 * 24 * 60 * 60 * 1000) {
       return { success: false, error: 'El período de nómina debe ser válido y no superar 366 días.', code: 'VALIDATION_ERROR' };
