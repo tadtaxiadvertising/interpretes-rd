@@ -76,6 +76,79 @@ describe('payroll incentive eligibility uses unrounded hours', () => {
     });
   });
 
+  it.each([
+    { tariff: '0.70', expectedFee: 0.04, expectedNet: 0.66 },
+    { tariff: '2.90', expectedFee: 0.15, expectedNet: 2.75 },
+    { tariff: '20.70', expectedFee: 1.04, expectedNet: 19.66 },
+    { tariff: '0.69', expectedFee: 0.03, expectedNet: 0.66 },
+  ])('rounds PayPal fees in decimal arithmetic for tariff $tariff', async ({ tariff, expectedFee, expectedNet }) => {
+    m.interpreter.mockResolvedValue({
+      id: 7, name: 'Synthetic Interpreter', tariffPerMinute: tariff,
+      monthlyGoal: 0, metodoPago: 'PayPal',
+    });
+    m.payroll.mockResolvedValue({
+      interpreter: { tariffPerMinute: tariff, metodoPago: 'PayPal' },
+      qualityBonus: '0', penalidades: '0',
+    });
+    m.production.mockResolvedValue([{ interpretedMinutes: 1, verifiedMinutes: null }]);
+    m.config.mockResolvedValue([]);
+    expect(await calculateFullPayroll(7, start, end)).toMatchObject({
+      grossTotal: Number(tariff), transferDeduction: expectedFee, netTotal: expectedNet,
+    });
+    expect(await recalculateWithVerifiedMinutes('synthetic-payroll', 1)).toMatchObject({
+      grossTotal: Number(tariff), transferDeduction: expectedFee, netTotal: expectedNet,
+    });
+  });
+
+  it('rounds the QA bonus at a half-cent without changing the five-percent rule', async () => {
+    m.interpreter.mockResolvedValue({
+      id: 7, name: 'Synthetic Interpreter', tariffPerMinute: '0.70',
+      monthlyGoal: 0, metodoPago: 'Bank Transfer',
+    });
+    m.production.mockResolvedValue([{ interpretedMinutes: 1, verifiedMinutes: null }]);
+    m.config.mockResolvedValue([]);
+    m.qa.mockResolvedValue([{ totalScore: '95', criticalError: false }]);
+    expect(await calculateFullPayroll(7, start, end)).toMatchObject({
+      grossTotal: 0.70, qualityBonus: 0.04, transferDeduction: 0, netTotal: 0.74,
+    });
+  });
+
+  it('keeps the ten-percent critical error deduction and rounds a half-cent upward', async () => {
+    m.interpreter.mockResolvedValue({
+      id: 7, name: 'Synthetic Interpreter', tariffPerMinute: '0.35',
+      monthlyGoal: 0, metodoPago: 'Bank Transfer',
+    });
+    m.production.mockResolvedValue([{ interpretedMinutes: 1, verifiedMinutes: null }]);
+    m.config.mockResolvedValue([]);
+    m.qa.mockResolvedValue([{ totalScore: '100', criticalError: true }]);
+    expect(await calculateFullPayroll(7, start, end)).toMatchObject({
+      grossTotal: 0.35, qualityBonus: 0, penalidades: 0.04, netTotal: 0.31,
+    });
+  });
+
+  it('preserves the existing Q1 penalty rate of 50 per hour', async () => {
+    m.interpreter.mockResolvedValue({
+      id: 7, name: 'Synthetic Interpreter', tariffPerMinute: '2.00',
+      monthlyGoal: 100, metodoPago: 'Bank Transfer',
+    });
+    m.production.mockResolvedValue([{ interpretedMinutes: 1, verifiedMinutes: null }]);
+    m.config.mockResolvedValue([]);
+    expect(await calculateFullPayroll(7, start, end)).toMatchObject({
+      grossTotal: 2, penalidades: 0.83, netTotal: 1.17,
+    });
+  });
+
+  it('keeps the existing nonnegative net clamp', async () => {
+    m.payroll.mockResolvedValue({
+      interpreter: { tariffPerMinute: '0.70', metodoPago: 'PayPal' },
+      qualityBonus: '0', penalidades: '1.00',
+    });
+    m.config.mockResolvedValue([]);
+    expect(await recalculateWithVerifiedMinutes('synthetic-payroll', 1)).toEqual({
+      grossTotal: 0.70, incentivesTotal: 0, transferDeduction: 0.04, netTotal: 0,
+    });
+  });
+
   it('uses verified zero rather than reverting to imported minutes', async () => {
     m.production.mockResolvedValue([{ interpretedMinutes: 600, verifiedMinutes: 0 }]);
     m.config.mockResolvedValue([
