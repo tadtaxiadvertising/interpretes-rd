@@ -70,6 +70,14 @@ jobs:
       - name: Install dependencies
         run: npm ci --legacy-peer-deps
 
+      # Financial decimal arithmetic and error handlers import generated Prisma
+      # runtime classes. Generate the client before any focused test imports.
+      - name: Prisma Validate
+        run: npx prisma validate
+
+      - name: Prisma Generate
+        run: npx prisma generate
+
       # This probe is fully offline in CI: test doubles replace DNS/TCP.
       # The actual endpoint check runs only in the manual read-only workflow.
       - name: Verify safe Easypanel connectivity diagnostics
@@ -168,7 +176,7 @@ jobs:
       # Financial reconciliation must be atomic and reject settled/paid rows.
       # The supply-chain audit remains mandatory and still blocks deployment.
       - name: Verify transactional payroll reconciliation guards
-        run: npx vitest run src/lib/payroll/reconcile-production-minutes.test.ts src/app/api/reconcile/__tests__/route.test.ts src/app/actions/__tests__/payroll-reconcile-shared-guard.test.ts src/services/PayrollService.refresh.test.ts
+        run: npx vitest run src/lib/payroll/reconcile-production-minutes.test.ts src/app/api/reconcile/__tests__/route.test.ts src/app/actions/__tests__/payroll-reconcile-shared-guard.test.ts src/services/PayrollService.refresh.test.ts src/services/PayrollService.precision.test.ts
 
       # Verify the CSP explicitly substitutes only validated HTTPS origins.
       # Keep the mandatory supply-chain gate unchanged after this regression.
@@ -180,13 +188,6 @@ jobs:
       # Block any regression to unauthenticated PostgreSQL TLS in the Express API.
       - name: Verify dedicated API PostgreSQL trust policy
         run: npx vitest run src/lib/security/backend-database-tls.test.ts
-
-      # Error-handler tests import the generated Prisma runtime classes.
-      - name: Prisma Validate
-        run: npx prisma validate
-
-      - name: Prisma Generate
-        run: npx prisma generate
 
       - name: Verify private Express error handling and logs
         run: npx vitest run src/lib/security/backend-safe-error-logs.test.ts
