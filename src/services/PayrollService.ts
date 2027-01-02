@@ -1,6 +1,7 @@
 import prisma from '@/lib/prisma';
 import { Prisma } from '@prisma/client';
 import { parseStoredIncentiveTiers, type IncentiveTier } from '@/lib/payroll/incentive-config';
+import { getPayrollQaAuditRange } from '@/lib/payroll/qa-audit-period';
 
 const db = prisma;
 
@@ -165,6 +166,8 @@ export async function calculateFullPayroll(
   client: Prisma.TransactionClient = db,
   productionLogIds?: number[],
 ): Promise<PayrollCalculationResult> {
+  const qaAuditRange = getPayrollQaAuditRange(periodStart, periodEnd);
+
   // 1. Obtener intérprete con sus metadatos financieros
   const interpreter = await client.interpreter.findUnique({
     where: { id: interpreterId },
@@ -232,7 +235,7 @@ export async function calculateFullPayroll(
   const qaScores = await client.qAScore.findMany({
     where: {
       interpreterId,
-      auditDate: { gte: periodStart, lte: periodEnd },
+      auditDate: qaAuditRange,
     },
     select: { totalScore: true, criticalError: true },
   }) as QAScoreRecord[];
