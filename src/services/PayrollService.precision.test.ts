@@ -241,6 +241,56 @@ describe('payroll incentive eligibility uses unrounded hours', () => {
     });
   });
 
+  it.each([
+    { first: '2026-12-02', last: '2026-12-15', next: '2026-12-16' },
+    { first: '2026-12-31', last: '2026-12-31', next: '2027-01-01' },
+    { first: '2028-02-29', last: '2028-02-29', next: '2028-03-01' },
+  ])('queries QA using complete Santo Domingo calendar days $first to $last', async ({ first, last, next }) => {
+    m.production.mockResolvedValue([{ interpretedMinutes: 60, verifiedMinutes: null }]);
+    m.config.mockResolvedValue([]);
+    const firstInstant = new Date(first + 'T04:00:00.000Z');
+    const nextInstant = new Date(next + 'T04:00:00.000Z');
+    const rows = [
+      { auditDate: new Date(firstInstant.getTime() - 1), totalScore: '0', criticalError: true },
+      { auditDate: firstInstant, totalScore: '100', criticalError: false },
+      { auditDate: new Date(nextInstant.getTime() - 1), totalScore: '100', criticalError: false },
+      { auditDate: nextInstant, totalScore: '0', criticalError: true },
+    ];
+    m.qa.mockImplementation(async ({ where }: { where: { auditDate: { gte: Date; lt: Date } } }) =>
+      rows.filter(row => row.auditDate >= where.auditDate.gte && row.auditDate < where.auditDate.lt));
+    const result = await calculateFullPayroll(7, new Date(first), new Date(last));
+    expect(m.qa).toHaveBeenCalledExactlyOnceWith({
+      where: { interpreterId: 7, auditDate: { gte: firstInstant, lt: nextInstant } },
+      select: { totalScore: true, criticalError: true },
+    });
+    expect(result).toMatchObject({ qualityBonus: 6, penalidades: 0 });
+  });
+
+  it('includes critical QA errors on the local last day, but not the following day', async () => {
+    m.production.mockResolvedValue([{ interpretedMinutes: 60, verifiedMinutes: null }]);
+    m.config.mockResolvedValue([]);
+    const rows = [
+      { auditDate: new Date('2026-12-16T03:59:59.999Z'), totalScore: '100', criticalError: true },
+      { auditDate: new Date('2026-12-16T04:00:00.000Z'), totalScore: '100', criticalError: true },
+    ];
+    m.qa.mockImplementation(async ({ where }: { where: { auditDate: { gte: Date; lt: Date } } }) =>
+      rows.filter(row => row.auditDate >= where.auditDate.gte && row.auditDate < where.auditDate.lt));
+    expect(await calculateFullPayroll(7, start, end)).toMatchObject({
+      grossTotal: 120, qualityBonus: 0, penalidades: 12, netTotal: 108,
+    });
+  });
+
+  it.each([
+    { first: new Date('invalid'), last: end },
+    { first: start, last: new Date('invalid') },
+    { first: end, last: start },
+  ])('rejects invalid QA calendar boundaries before financial reads', async ({ first, last }) => {
+    await expect(calculateFullPayroll(7, first, last)).rejects.toThrow('Invalid payroll calendar period');
+    expect(m.interpreter).not.toHaveBeenCalled();
+    expect(m.production).not.toHaveBeenCalled();
+    expect(m.qa).not.toHaveBeenCalled();
+  });
+
   it('uses verified zero rather than reverting to imported minutes', async () => {
     m.production.mockResolvedValue([{ interpretedMinutes: 600, verifiedMinutes: 0 }]);
     m.config.mockResolvedValue([
