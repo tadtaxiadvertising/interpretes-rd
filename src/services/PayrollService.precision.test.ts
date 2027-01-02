@@ -15,7 +15,7 @@ vi.mock('@/lib/prisma', () => ({
     productionLog: { findMany: m.production },
     systemConfig: { findMany: m.config },
     qAScore: { findMany: m.qa },
-    payrollRecord: { findUnique: m.payroll, findFirst: m.previousPayroll },
+    payrollRecord: { findUnique: m.payroll, findMany: m.previousPayroll },
   },
 }));
 
@@ -36,7 +36,7 @@ describe('payroll incentive eligibility uses unrounded hours', () => {
       qualityBonus: '0', penalidades: '0',
     });
     m.qa.mockResolvedValue([]);
-    m.previousPayroll.mockResolvedValue(null);
+    m.previousPayroll.mockResolvedValue([]);
   });
 
   const cases = [
@@ -177,7 +177,7 @@ describe('payroll incentive eligibility uses unrounded hours', () => {
       });
       m.production.mockResolvedValue([{ interpretedMinutes: 60, verifiedMinutes: null }]);
       m.config.mockResolvedValue([]);
-      m.previousPayroll.mockResolvedValue({ totalMinutes: 40 });
+      m.previousPayroll.mockResolvedValue([{ totalMinutes: 40 }]);
       const result = await calculateFullPayroll(7, calendarStart, new Date(calendarStart));
       if (expectedQ1) {
         expect(m.previousPayroll).not.toHaveBeenCalled();
@@ -190,6 +190,7 @@ describe('payroll incentive eligibility uses unrounded hours', () => {
             periodEnd: { lte: new Date(day.slice(0, 7) + '-15T00:00:00.000Z') },
           },
           select: { totalMinutes: true },
+          take: 2,
         });
         expect(result).toMatchObject({ incentivesTotal: 33.33, penalidades: 0, netTotal: 153.33 });
       }
@@ -201,6 +202,43 @@ describe('payroll incentive eligibility uses unrounded hours', () => {
       localMonth.mockRestore();
       localYear.mockRestore();
     }
+  });
+
+  const secondHalf = new Date('2026-12-16T00:00:00.000Z');
+
+  function prepareSecondHalf(previous: { totalMinutes: number }[]) {
+    m.interpreter.mockResolvedValue({
+      id: 7, name: 'Synthetic Interpreter', tariffPerMinute: '2.00',
+      monthlyGoal: 100, metodoPago: 'Bank Transfer',
+    });
+    m.production.mockResolvedValue([{ interpretedMinutes: 60, verifiedMinutes: null }]);
+    m.config.mockResolvedValue([]);
+    m.previousPayroll.mockResolvedValue(previous);
+  }
+
+  it.each([
+    [[{ totalMinutes: 40 }, { totalMinutes: 80 }]],
+    [[{ totalMinutes: 80 }, { totalMinutes: 40 }]],
+    [[{ totalMinutes: 40 }, { totalMinutes: 40 }]],
+    [[{ totalMinutes: 0 }, { totalMinutes: 0 }]],
+  ])('rejects ambiguous prior payrolls without choosing or summing: %j', async (previous) => {
+    prepareSecondHalf(previous);
+    await expect(calculateFullPayroll(7, secondHalf, secondHalf))
+      .rejects.toThrow('Multiple first-half payroll records require administrative review');
+    expect(m.previousPayroll).toHaveBeenCalledWith(expect.objectContaining({ take: 2 }));
+  });
+
+  it.each([-1, NaN, Infinity, 1.5])('rejects invalid historical total minutes %s', async (totalMinutes) => {
+    prepareSecondHalf([{ totalMinutes }]);
+    await expect(calculateFullPayroll(7, secondHalf, secondHalf))
+      .rejects.toThrow('Invalid first-half payroll minutes');
+  });
+
+  it.each([{ previous: [] }, { previous: [{ totalMinutes: 0 }] }])('preserves the existing no/zero prior minutes rule: $previous', async ({ previous }) => {
+    prepareSecondHalf(previous);
+    expect(await calculateFullPayroll(7, secondHalf, secondHalf)).toMatchObject({
+      totalMinutes: 60, incentivesTotal: 0, penalidades: 50, netTotal: 70,
+    });
   });
 
   it('uses verified zero rather than reverting to imported minutes', async () => {
