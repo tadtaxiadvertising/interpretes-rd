@@ -217,7 +217,9 @@ export async function calculateFullPayroll(
   const grossTotal = Math.round(totalMinutes * baseRatePerMinute * 100) / 100;
 
   // 6. Incentivos dinámicos
-  const incentive = await calculateIncentive(totalHours, client);
+  // Rounded hours are for display only. Eligibility must use the actual
+  // minutes, otherwise rounding can grant or withhold a threshold bonus.
+  const incentive = await calculateIncentive(totalMinutes / 60, client);
 
   // 7. Quality bonus (QA) con Regla de Auto-Fail
   let qualityBonus = 0;
@@ -361,8 +363,8 @@ export async function recalculateWithVerifiedMinutes(
   const baseRatePerMinute = record.interpreter ? parseFloat(record.interpreter.tariffPerMinute.toString()) : 0;
   const grossTotal = Math.round(verifiedMinutes * baseRatePerMinute * 100) / 100;
 
-  const verifiedHours = Math.round((verifiedMinutes / 60) * 100) / 100;
-  const incentive = await calculateIncentive(verifiedHours);
+  // Apply the same unrounded eligibility rule during reconciliation.
+  const incentive = await calculateIncentive(verifiedMinutes / 60);
 
   const qualityBonus = record.qualityBonus ? parseFloat(record.qualityBonus.toString()) : 0;
   const penalidades = record.penalidades ? parseFloat(record.penalidades.toString()) : 0;
