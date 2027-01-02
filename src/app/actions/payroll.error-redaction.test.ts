@@ -36,6 +36,77 @@ describe('generatePayrollPeriod safe error boundary', () => {
     m.createPayrollRecord.mockResolvedValue(undefined);
   });
 
+  it.each([
+    { instant: '2027-01-01T03:59:59.999Z', month: '2026-12' },
+    { instant: '2027-01-01T04:00:00.000Z', month: '2027-01' },
+    { instant: '2028-03-01T03:59:59.999Z', month: '2028-02' },
+    { instant: '2028-03-01T04:00:00.000Z', month: '2028-03' },
+    { instant: '2027-01-25T12:00:00.000Z', month: '2027-01' },
+  ])('defaults to the first half of operational month $month at $instant', async ({ instant, month }) => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    try {
+      vi.setSystemTime(new Date(instant));
+      const result = await generatePayrollPeriod();
+      const periodStart = new Date(month + '-01T00:00:00.000Z');
+      const periodEnd = new Date(month + '-15T00:00:00.000Z');
+      expect(result.success).toBe(true);
+      expect(m.payrollFindFirst).toHaveBeenCalledExactlyOnceWith({
+        where: { interpreterId: 7, periodStart, periodEnd },
+        select: { id: true },
+      });
+      expect(m.createPayrollRecord).toHaveBeenCalledExactlyOnceWith(7, periodStart, periodEnd);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('preserves explicitly selected calendar dates across an operational year boundary', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    try {
+      vi.setSystemTime(new Date('2027-01-01T02:00:00.000Z'));
+      const periodStart = new Date('2027-02-16T00:00:00.000Z');
+      const periodEnd = new Date('2027-02-28T00:00:00.000Z');
+      expect((await generatePayrollPeriod(periodStart, periodEnd)).success).toBe(true);
+      expect(m.createPayrollRecord).toHaveBeenCalledExactlyOnceWith(7, periodStart, periodEnd);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it.each(['start', 'end'])('preserves the supplied %s and fills only the omitted date', async (which) => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    try {
+      vi.setSystemTime(new Date('2027-01-01T02:00:00.000Z'));
+      const chosenStart = new Date('2026-12-03T00:00:00.000Z');
+      const chosenEnd = new Date('2026-12-12T00:00:00.000Z');
+      expect((await generatePayrollPeriod(
+        which === 'start' ? chosenStart : undefined,
+        which === 'end' ? chosenEnd : undefined,
+      )).success).toBe(true);
+      expect(m.createPayrollRecord).toHaveBeenCalledExactlyOnceWith(
+        7,
+        which === 'start' ? chosenStart : new Date('2026-12-01T00:00:00.000Z'),
+        which === 'end' ? chosenEnd : new Date('2026-12-15T00:00:00.000Z'),
+      );
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('rejects a reversed period resulting from a supplied date and an operational default', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    try {
+      vi.setSystemTime(new Date('2027-01-01T02:00:00.000Z'));
+      const result = await generatePayrollPeriod(new Date('2027-01-01T00:00:00.000Z'));
+      expect(result).toMatchObject({ success: false, code: 'VALIDATION_ERROR' });
+      expect(m.interpreterFindMany).not.toHaveBeenCalled();
+      expect(m.payrollFindFirst).not.toHaveBeenCalled();
+      expect(m.createPayrollRecord).not.toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('refuses non-admin actions before any payroll query', async () => {
     m.validateAction.mockResolvedValueOnce({ error: 'Forbidden', code: 'FORBIDDEN' });
     const res = await generatePayrollPeriod();
