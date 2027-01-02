@@ -4,6 +4,12 @@ import { parseStoredIncentiveTiers, type IncentiveTier } from '@/lib/payroll/inc
 
 const db = prisma;
 
+// Round the same monetary components as before, but in decimal arithmetic.
+// Positive half-cent ties round upward, without binary floating-point drift.
+function roundMoney(value: Prisma.Decimal): number {
+  return value.toDecimalPlaces(2, Prisma.Decimal.ROUND_HALF_UP).toNumber();
+}
+
 // ============================================================
 // PayrollService â€” Motor de NÃ³mina e Incentivos
 // LÃ³gica aislada para cÃ¡lculos financieros contra SystemConfig
@@ -214,7 +220,7 @@ export async function calculateFullPayroll(
   const totalHours = Math.round((totalMinutes / 60) * 100) / 100;
 
   // 5. Cálculo Bruto (Regla: minutos_finales * tariffPerMinute)
-  const grossTotal = Math.round(totalMinutes * baseRatePerMinute * 100) / 100;
+  const grossTotal = roundMoney(new Prisma.Decimal(totalMinutes).mul(baseRatePerMinute));
 
   // 6. Incentivos dinámicos
   // Rounded hours are for display only. Eligibility must use the actual
@@ -240,7 +246,7 @@ export async function calculateFullPayroll(
 
     // El bono se aplica si el promedio es >= 90 (Asumido por lógica previa, no especificado cambio)
     if (avgQA >= 90) {
-      qualityBonus = Math.round(grossTotal * 0.05 * 100) / 100;
+      qualityBonus = roundMoney(new Prisma.Decimal(grossTotal).mul('0.05'));
     }
   }
 
@@ -248,21 +254,20 @@ export async function calculateFullPayroll(
   let penalidades = 0;
   const criticalErrors = (qaScores || []).filter((qa: QAScoreRecord) => qa.criticalError).length;
   if (criticalErrors > 0) {
-    penalidades = Math.round(grossTotal * 0.1 * criticalErrors * 100) / 100;
+    penalidades = roundMoney(new Prisma.Decimal(grossTotal).mul('0.10').mul(criticalErrors));
   }
 
   // 8.5. Penalidades / Recuperaciones por Metas (Q1 / Q2)
   const isQ1 = periodStart.getDate() < 16;
   const PENALTY_PER_HOUR = 50;
-  const penaltyPerMinute = PENALTY_PER_HOUR / 60;
   let q1Refund = 0;
   let superGoalBonus = 0;
 
   if (isQ1) {
     const q1Goal = interpreter.monthlyGoal / 2;
     if (totalMinutes < q1Goal) {
-      const q1GoalPenalty = Math.round(totalMinutes * penaltyPerMinute * 100) / 100;
-      penalidades += q1GoalPenalty;
+      const q1GoalPenalty = roundMoney(new Prisma.Decimal(totalMinutes).mul(PENALTY_PER_HOUR).div(60));
+      penalidades = new Prisma.Decimal(penalidades).plus(q1GoalPenalty).toNumber();
     }
   } else {
     // Es Q2
@@ -286,7 +291,7 @@ export async function calculateFullPayroll(
       // Reembolso de Q1
       const q1Goal = interpreter.monthlyGoal / 2;
       if (q1Minutes < q1Goal) {
-        q1Refund = Math.round(q1Minutes * penaltyPerMinute * 100) / 100;
+        q1Refund = roundMoney(new Prisma.Decimal(q1Minutes).mul(PENALTY_PER_HOUR).div(60));
       }
       
       // Super Goal Bonus (160% of monthly goal)
@@ -296,15 +301,15 @@ export async function calculateFullPayroll(
       }
     } else {
       // Penalidad en Q2
-      const q2GoalPenalty = Math.round(totalMinutes * penaltyPerMinute * 100) / 100;
-      penalidades += q2GoalPenalty;
+      const q2GoalPenalty = roundMoney(new Prisma.Decimal(totalMinutes).mul(PENALTY_PER_HOUR).div(60));
+      penalidades = new Prisma.Decimal(penalidades).plus(q2GoalPenalty).toNumber();
     }
   }
 
   // 9. Deducción de Pasarela (Regla: PayPal 5%, Local 0%)
   let transferDeduction = 0;
   if (interpreter.metodoPago === 'PayPal') {
-    transferDeduction = Math.round(grossTotal * 0.05 * 100) / 100;
+    transferDeduction = roundMoney(new Prisma.Decimal(grossTotal).mul('0.05'));
   } else if (interpreter.metodoPago === 'Bank Transfer') {
     // Asumimos Bank Transfer como local si no es PayPal, según instrucción
     transferDeduction = 0;
@@ -312,10 +317,10 @@ export async function calculateFullPayroll(
 
   // 10. Cálculo Neto Consolidado
   // netTotal = (grossTotal + qualityBonus + incentivesTotal) - (penalidades + transferDeduction)
-  const finalIncentives = incentive.totalIncentive + q1Refund + superGoalBonus;
+  const finalIncentives = new Prisma.Decimal(incentive.totalIncentive).plus(q1Refund).plus(superGoalBonus).toNumber();
   const netTotal = Math.max(
       0,
-      Math.round(((grossTotal + qualityBonus + finalIncentives) - (penalidades + transferDeduction)) * 100) / 100
+      roundMoney(new Prisma.Decimal(grossTotal).plus(qualityBonus).plus(finalIncentives).minus(penalidades).minus(transferDeduction))
     );
 
   return {
@@ -361,7 +366,7 @@ export async function recalculateWithVerifiedMinutes(
   }
 
   const baseRatePerMinute = record.interpreter ? parseFloat(record.interpreter.tariffPerMinute.toString()) : 0;
-  const grossTotal = Math.round(verifiedMinutes * baseRatePerMinute * 100) / 100;
+  const grossTotal = roundMoney(new Prisma.Decimal(verifiedMinutes).mul(baseRatePerMinute));
 
   // Apply the same unrounded eligibility rule during reconciliation.
   const incentive = await calculateIncentive(verifiedMinutes / 60);
@@ -372,12 +377,12 @@ export async function recalculateWithVerifiedMinutes(
   // Regla de Pasarela: PayPal 5%, Local 0%
   let transferDeduction = 0;
   if (record.interpreter?.metodoPago === 'PayPal') {
-    transferDeduction = Math.round(grossTotal * 0.05 * 100) / 100;
+    transferDeduction = roundMoney(new Prisma.Decimal(grossTotal).mul('0.05'));
   }
 
   const netTotal = Math.max(
       0,
-      Math.round(((grossTotal + qualityBonus + incentive.totalIncentive) - (penalidades + transferDeduction)) * 100) / 100
+      roundMoney(new Prisma.Decimal(grossTotal).plus(qualityBonus).plus(incentive.totalIncentive).minus(penalidades).minus(transferDeduction))
     );
 
   return {
