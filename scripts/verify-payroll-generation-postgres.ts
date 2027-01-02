@@ -111,8 +111,14 @@ async function main() {
       periodInterpreterId, new Date('2026-01-11T00:00:00.000Z'), new Date('2026-01-15T00:00:00.000Z'));
     payrollIds.push(adjacentWindow.id);
     assert.equal(adjacentWindow.totalMinutes, 11);
+    // The two valid Q1 windows are not duplicates, but choosing either for
+    // Q2 recovery is ambiguous. Preserve both and reject a new calculation.
+    await assert.rejects(createPayrollRecord(
+      periodInterpreterId, new Date('2026-01-16T00:00:00.000Z'), new Date('2026-01-20T00:00:00.000Z')),
+      /Multiple first-half payroll records require administrative review/);
+    assert.equal(await prisma.payrollRecord.count({ where: { interpreterId: periodInterpreterId } }), 2);
     const disjointWindow = await createPayrollRecord(
-      periodInterpreterId, new Date('2026-01-16T00:00:00.000Z'), new Date('2026-01-20T00:00:00.000Z'));
+      periodInterpreterId, new Date('2026-02-16T00:00:00.000Z'), new Date('2026-02-20T00:00:00.000Z'));
     payrollIds.push(disjointWindow.id);
     assert.equal(disjointWindow.totalMinutes, 0);
 

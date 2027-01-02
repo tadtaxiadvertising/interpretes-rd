@@ -279,17 +279,25 @@ export async function calculateFullPayroll(
     const fifteenthDay = new Date(firstDayOfMonth.getTime());
     fifteenthDay.setUTCDate(15);
     
-    // Buscar registro de nómina de Q1
-    const q1Record = await client.payrollRecord.findFirst({
+    // More than one Q1 record can be legitimate for weekly schedules, but
+    // no approved aggregation/refund policy exists. Never choose one at random.
+    // Two rows are sufficient to detect ambiguity without loading the history.
+    const q1Records = await client.payrollRecord.findMany({
       where: {
         interpreterId,
         periodStart: { gte: firstDayOfMonth },
         periodEnd: { lte: fifteenthDay },
       },
-      select: { totalMinutes: true }
+      select: { totalMinutes: true },
+      take: 2,
     });
-    
-    const q1Minutes = q1Record?.totalMinutes || 0;
+    if (q1Records.length > 1) {
+      throw new Error('Multiple first-half payroll records require administrative review');
+    }
+    const q1Minutes = q1Records[0]?.totalMinutes ?? 0;
+    if (!Number.isSafeInteger(q1Minutes) || q1Minutes < 0) {
+      throw new Error('Invalid first-half payroll minutes');
+    }
     const accumulatedMinutes = q1Minutes + totalMinutes;
     
     if (accumulatedMinutes >= interpreter.monthlyGoal) {
