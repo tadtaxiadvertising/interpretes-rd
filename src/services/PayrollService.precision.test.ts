@@ -7,6 +7,7 @@ const m = vi.hoisted(() => ({
   config: vi.fn(),
   qa: vi.fn(),
   payroll: vi.fn(),
+  previousPayroll: vi.fn(),
 }));
 vi.mock('@/lib/prisma', () => ({
   default: {
@@ -14,7 +15,7 @@ vi.mock('@/lib/prisma', () => ({
     productionLog: { findMany: m.production },
     systemConfig: { findMany: m.config },
     qAScore: { findMany: m.qa },
-    payrollRecord: { findUnique: m.payroll },
+    payrollRecord: { findUnique: m.payroll, findFirst: m.previousPayroll },
   },
 }));
 
@@ -35,6 +36,7 @@ describe('payroll incentive eligibility uses unrounded hours', () => {
       qualityBonus: '0', penalidades: '0',
     });
     m.qa.mockResolvedValue([]);
+    m.previousPayroll.mockResolvedValue(null);
   });
 
   const cases = [
@@ -147,6 +149,58 @@ describe('payroll incentive eligibility uses unrounded hours', () => {
     expect(await recalculateWithVerifiedMinutes('synthetic-payroll', 1)).toEqual({
       grossTotal: 0.70, incentivesTotal: 0, transferDeduction: 0.04, netTotal: 0,
     });
+  });
+
+  it.each([
+    { day: '2026-12-01', expectedQ1: true },
+    { day: '2026-12-15', expectedQ1: true },
+    { day: '2026-12-16', expectedQ1: false },
+    { day: '2026-12-31', expectedQ1: false },
+    { day: '2027-01-01', expectedQ1: true },
+    { day: '2027-01-16', expectedQ1: false },
+    { day: '2028-02-29', expectedQ1: false },
+  ])('classifies UTC calendar date $day without local date getters', async ({ day, expectedQ1 }) => {
+    const calendarStart = new Date(day + 'T00:00:00.000Z');
+    const localDay = vi.spyOn(calendarStart, 'getDate').mockImplementation(() => {
+      throw new Error('Local calendar getter used for date-only payroll');
+    });
+    const localMonth = vi.spyOn(calendarStart, 'getMonth').mockImplementation(() => {
+      throw new Error('Local month getter used for date-only payroll');
+    });
+    const localYear = vi.spyOn(calendarStart, 'getFullYear').mockImplementation(() => {
+      throw new Error('Local year getter used for date-only payroll');
+    });
+    try {
+      m.interpreter.mockResolvedValue({
+        id: 7, name: 'Synthetic Interpreter', tariffPerMinute: '2.00',
+        monthlyGoal: 100, metodoPago: 'Bank Transfer',
+      });
+      m.production.mockResolvedValue([{ interpretedMinutes: 60, verifiedMinutes: null }]);
+      m.config.mockResolvedValue([]);
+      m.previousPayroll.mockResolvedValue({ totalMinutes: 40 });
+      const result = await calculateFullPayroll(7, calendarStart, new Date(calendarStart));
+      if (expectedQ1) {
+        expect(m.previousPayroll).not.toHaveBeenCalled();
+        expect(result).toMatchObject({ incentivesTotal: 0, penalidades: 0, netTotal: 120 });
+      } else {
+        expect(m.previousPayroll).toHaveBeenCalledExactlyOnceWith({
+          where: {
+            interpreterId: 7,
+            periodStart: { gte: new Date(day.slice(0, 7) + '-01T00:00:00.000Z') },
+            periodEnd: { lte: new Date(day.slice(0, 7) + '-15T00:00:00.000Z') },
+          },
+          select: { totalMinutes: true },
+        });
+        expect(result).toMatchObject({ incentivesTotal: 33.33, penalidades: 0, netTotal: 153.33 });
+      }
+      expect(localDay).not.toHaveBeenCalled();
+      expect(localMonth).not.toHaveBeenCalled();
+      expect(localYear).not.toHaveBeenCalled();
+    } finally {
+      localDay.mockRestore();
+      localMonth.mockRestore();
+      localYear.mockRestore();
+    }
   });
 
   it('uses verified zero rather than reverting to imported minutes', async () => {

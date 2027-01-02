@@ -258,7 +258,9 @@ export async function calculateFullPayroll(
   }
 
   // 8.5. Penalidades / Recuperaciones por Metas (Q1 / Q2)
-  const isQ1 = periodStart.getDate() < 16;
+  // Prisma @db.Date and the date-picker contract encode calendar days in
+  // UTC. Local getters can move midnight UTC into the preceding day/month.
+  const isQ1 = periodStart.getUTCDate() < 16;
   const PENALTY_PER_HOUR = 50;
   let q1Refund = 0;
   let superGoalBonus = 0;
@@ -271,8 +273,11 @@ export async function calculateFullPayroll(
     }
   } else {
     // Es Q2
-    const firstDayOfMonth = new Date(periodStart.getFullYear(), periodStart.getMonth(), 1);
-    const fifteenthDay = new Date(periodStart.getFullYear(), periodStart.getMonth(), 15);
+    const firstDayOfMonth = new Date(periodStart.getTime());
+    firstDayOfMonth.setUTCDate(1);
+    firstDayOfMonth.setUTCHours(0, 0, 0, 0);
+    const fifteenthDay = new Date(firstDayOfMonth.getTime());
+    fifteenthDay.setUTCDate(15);
     
     // Buscar registro de nómina de Q1
     const q1Record = await client.payrollRecord.findFirst({
